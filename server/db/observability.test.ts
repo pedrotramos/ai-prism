@@ -13,7 +13,7 @@ const row = (day: string, user: string, o: Record<string, unknown> = {}) => ({
 })
 
 test('rollupActivity zero-fills every day of the period, sums the totals and counts distinct active users', () => {
-  const r = rollupActivity([row('2026-03-10', 'a@x.io', { turns: 2, cost_usd: '0.5', prompt_tokens: '10', chats_created: 1 }), row('2026-03-12', 'b@x.io', { turns: 1, cost_usd: '0.25', unpriced: 2 }), row('2026-03-12', 'a@x.io', { turns: 3 })], { from: '2026-03-10', to: '2026-03-13' })
+  const r = rollupActivity([row('2026-03-10', 'a@example.com', { turns: 2, cost_usd: '0.5', prompt_tokens: '10', chats_created: 1 }), row('2026-03-12', 'b@example.com', { turns: 1, cost_usd: '0.25', unpriced: 2 }), row('2026-03-12', 'a@example.com', { turns: 3 })], { from: '2026-03-10', to: '2026-03-13' })
   assert.deepEqual(r.byDay.map((d) => d.day), ['2026-03-10', '2026-03-11', '2026-03-12', '2026-03-13'])
   assert.equal(r.byDay[1]!.turns, 0)
   assert.equal(r.byDay[2]!.turns, 4)
@@ -28,14 +28,14 @@ test('rollupActivity zero-fills every day of the period, sums the totals and cou
 
 test('rollupActivity ranks users by cost then turns, keeps 100, and reports the last activity', () => {
   const rows = []
-  for (let i = 0; i < 120; i++) rows.push(row('2026-03-10', `u${String(i).padStart(3, '0')}@x.io`, { cost_usd: String(i), turns: 1, last_at: new Date(Date.UTC(2026, 2, 10, 1, i)) }))
-  rows.push(row('2026-03-11', 'u119@x.io', { cost_usd: '0', turns: 5, last_at: new Date('2026-03-11T23:00:00Z') }))
+  for (let i = 0; i < 120; i++) rows.push(row('2026-03-10', `u${String(i).padStart(3, '0')}@example.com`, { cost_usd: String(i), turns: 1, last_at: new Date(Date.UTC(2026, 2, 10, 1, i)) }))
+  rows.push(row('2026-03-11', 'u119@example.com', { cost_usd: '0', turns: 5, last_at: new Date('2026-03-11T23:00:00Z') }))
   const r = rollupActivity(rows, { from: '2026-03-10', to: '2026-03-11' })
   assert.equal(r.byUser.length, 100)
-  assert.equal(r.byUser[0]!.userEmail, 'u119@x.io')
+  assert.equal(r.byUser[0]!.userEmail, 'u119@example.com')
   assert.equal(r.byUser[0]!.lastActiveAt, '2026-03-11T23:00:00.000Z')
   assert.equal(r.byUser[0]!.turns, 6)
-  assert.equal(r.byUser[99]!.userEmail, 'u020@x.io')
+  assert.equal(r.byUser[99]!.userEmail, 'u020@example.com')
   assert.equal(r.totals.activeUsers, 120, 'the totals count everybody, not only the top 100')
   assert.deepEqual(rollupActivity(rows, { from: '2026-03-10', to: '2026-03-11' }, { withUsers: false }).byUser, [], 'a drill-down lists no other user')
 })
@@ -56,7 +56,7 @@ test('the activity cache: 60 s TTL, the key includes the user, at most 50 entrie
   const cache = createActivityCache<Record<string, number>>({ now: () => now })
   cache.set({ from: 'a', to: 'b', user: null }, { v: 1 })
   assert.deepEqual(cache.get({ from: 'a', to: 'b', user: null }), { v: 1 })
-  assert.equal(cache.get({ from: 'a', to: 'b', user: 'x@y.io' }), undefined, 'the user is part of the key')
+  assert.equal(cache.get({ from: 'a', to: 'b', user: 'x@example.com' }), undefined, 'the user is part of the key')
   assert.equal(cache.get({ from: 'a', to: 'c', user: null }), undefined)
   now += 59_999
   assert.ok(cache.get({ from: 'a', to: 'b', user: null }))

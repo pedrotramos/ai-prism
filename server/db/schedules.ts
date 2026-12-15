@@ -10,8 +10,11 @@ import { nextOccurrence } from '../agents/schedule.ts'
 import type { AgentSchedule } from '../agents/definition.ts'
 import { isValidTimeZone } from '../agents/definition.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
-import { assertWithinEnvelope } from './schedulesAdmin.ts'
 import { schedulesLockName } from '../lockKeys.ts'
+import { frequencyTooHigh } from '../scheduler/frequency.ts'
+import { assertFrequencyAllowed, assertWithinEnvelope } from './schedulesAdmin.ts'
+import type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
+export type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
 export const JITTER_WINDOW_MS = 90_000
@@ -62,6 +65,7 @@ const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 
 
 /** A cadence that the engine can compute, or a ScheduleError('schedule_invalid' | 'timezone_invalid'). Hourly is the floor: no sub-hour presets exist. */
 export function parseCadence(raw: unknown): AgentSchedule {
+  if (frequencyTooHigh(raw)) throw new ScheduleError('frequency_too_high')
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ScheduleError('schedule_invalid')
   const r = raw as Record<string, unknown>
   if (typeof r.freq !== 'string' || !FREQS.has(r.freq) || !isInt(r.minute, 0, 59)) throw new ScheduleError('schedule_invalid')
@@ -201,6 +205,8 @@ export async function acceptScheduleProposal(
     try {
       cadence = parseCadence(block.cadence)
     } catch (e) {
+      // more than one fire an hour is the card's "too often" (the same copy as the admin floor)
+      if (e instanceof ScheduleError && e.code === 'frequency_too_high') return { kind: 'refused', code: 'schedule_too_frequent' }
       return { kind: 'refused', code: e instanceof ScheduleError ? e.code : 'schedule_invalid' }
     }
     try {
@@ -259,6 +265,7 @@ export async function getScheduleContent(ownerEmail: string, id: string): Promis
 export async function setSchedulePaused(ownerEmail: string, id: string, paused: boolean): Promise<boolean> {
   if (!isId(id)) return false
   const at = await withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
     const cur = (await c.query(`SELECT status, cadence FROM schedules WHERE id = $1::bigint AND owner_email = $2 FOR UPDATE`, [id, ownerEmail])).rows[0]
     if (!cur) return false
     if (cur.status === 'paused_admin') throw new ScheduleError('admin_paused')
@@ -266,7 +273,10 @@ export async function setSchedulePaused(ownerEmail: string, id: string, paused: 
       await c.query(`UPDATE schedules SET status = 'paused_user', paused_at = coalesce(paused_at, now()), next_run_at = NULL, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])
       return true
     }
-    const next = nextSlot(parseCadence(cur.cadence), new Date(), ownerEmail)
+    const cad = parseCadence(cur.cadence)
+    // an admin floor raised since the schedule was saved applies to a resume as to a create and an edit
+    await assertFrequencyAllowed(c, cur.cadence, cad.freq)
+    const next = nextSlot(cad, new Date(), ownerEmail)
     await c.query(`UPDATE schedules SET status = 'active', paused_at = NULL, paused_reason = NULL, disabled_reason = NULL, consecutive_failures = 0, next_run_at = $3::timestamptz, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail, next])
     return next
   })
@@ -274,10 +284,108 @@ export async function setSchedulePaused(ownerEmail: string, id: string, paused: 
   return at !== false
 }
 
+// ---- "Meus agendamentos" (sched-t5): the owner's page ------------------------------------------------------------------------------------------------
+// Everything below runs as the owner: RLS says owner_email = the caller and every statement names the owner as well. Another user's id is "not found".
+
+const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() : d ? new Date(d as string).toISOString() : null)
+const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reason, s.next_run_at, s.last_run_at, s.last_run_status, s.run_count, k.name, k.prompt, k.language,
+       (SELECT count(*)::int FROM schedule_runs r WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.session_id IS NOT NULL AND r.opened_at IS NULL) AS unread
+  FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email`
+const toView = (r: Raw): ScheduleView => ({
+  id: r.id, name: r.name, prompt: r.prompt, language: r.language, cadence: r.cadence, status: r.status, disabledReason: r.disabled_reason, nextRunAt: iso(r.next_run_at),
+  lastRunAt: iso(r.last_run_at), lastRunStatus: r.last_run_status, runCount: r.run_count, unread: r.unread,
+})
+
+/** The owner's schedules with their text and unread count, newest first. */
+export async function listScheduleViews(ownerEmail: string): Promise<ScheduleView[]> {
+  return withTx(ownerEmail, null, async (c: DbClient) => (await c.query(`${VIEW_SQL} WHERE s.owner_email = $1 ORDER BY s.id DESC`, [ownerEmail])).rows.map(toView))
+}
+
+
+/** The per-owner lock (transaction level): the per-owner limit's count and the write that changes it are one step per owner, on every path (create, edit, resume, run now). */
+async function lockOwner(c: DbClient, ownerEmail: string): Promise<void> {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [schedulesLockName(ownerEmail)])
+}
+
+/**
+ * Edits the owner's schedule: name, prompt and cadence (hourly is the floor: parseCadence has no sub-hour preset). A new cadence moves the slot of an active
+ * schedule (from now, jittered per owner) and leaves a paused one unscheduled. null when it is not hers; ScheduleError: admin_paused, frequency_too_high (more than one fire an hour),
+ * frequency_below_floor (under the admin's floor), schedule_invalid, timezone_invalid, name_invalid, prompt_invalid.
+ */
+export async function updateSchedule(ownerEmail: string, id: string, patch: SchedulePatch): Promise<ScheduleView | null> {
+  if (!isId(id)) return null
+  const has = (k: keyof SchedulePatch) => patch[k] !== undefined
+  if (!has('name') && !has('prompt') && !has('cadence')) throw new ScheduleError('schedule_invalid')
+  const cadence = has('cadence') ? parseCadence(patch.cadence) : null
+  const name = has('name') ? String(patch.name).trim() : null
+  const prompt = has('prompt') ? String(patch.prompt) : null
+  if (name !== null && (name.length < 1 || name.length > 80)) throw new ScheduleError('name_invalid')
+  if (prompt !== null && (prompt.length < 1 || prompt.length > 4000)) throw new ScheduleError('prompt_invalid')
+  const out = await withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
+    const cur = (await c.query(`SELECT status FROM schedules WHERE id = $1::bigint AND owner_email = $2 FOR UPDATE`, [id, ownerEmail])).rows[0]
+    if (!cur) return null
+    if (cur.status === 'paused_admin') throw new ScheduleError('admin_paused')
+    let next: Date | null | undefined
+    if (cadence) {
+      await assertFrequencyAllowed(c, patch.cadence, cadence.freq)
+      next = cur.status === 'active' ? nextSlot(cadence, new Date(), ownerEmail) : null
+      await c.query(`UPDATE schedules SET cadence = $3::jsonb, next_run_at = $4::timestamptz, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail, JSON.stringify(cadence), next])
+    }
+    if (name !== null || prompt !== null) {
+      await c.query(`UPDATE schedule_contents SET name = coalesce($3, name), prompt = coalesce($4, prompt) WHERE schedule_id = $1::bigint AND owner_email = $2`, [id, ownerEmail, name, prompt])
+      if (!cadence) await c.query(`UPDATE schedules SET updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])
+    }
+    return { view: toView((await c.query(`${VIEW_SQL} WHERE s.id = $1::bigint AND s.owner_email = $2`, [id, ownerEmail])).rows[0]), next }
+  })
+  if (!out) return null
+  if (out.next) notifySchedulesChanged({ nextDueAt: out.next })
+  return out.view
+}
+
+/** The owner's runs of one schedule, newest first (the last 30), or null when the schedule is not hers. */
+export async function listScheduleRuns(ownerEmail: string, id: string): Promise<RunView[] | null> {
+  if (!isId(id)) return null
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    if (!(await c.query(`SELECT 1 FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rows[0]) return null
+    const r = await c.query(
+      `SELECT id::text, slot_at, trigger, status, error_code, session_id::text AS session_id, finished_at, (session_id IS NOT NULL AND opened_at IS NULL) AS unread
+         FROM schedule_runs WHERE schedule_id = $1::bigint AND owner_email = $2 ORDER BY slot_at DESC, id LIMIT 30`,
+      [id, ownerEmail]
+    )
+    return r.rows.map((x: Raw): RunView => ({ id: x.id, slotAt: iso(x.slot_at)!, trigger: x.trigger, status: x.status, errorCode: x.error_code, sessionId: x.session_id, finishedAt: iso(x.finished_at), unread: x.unread }))
+  })
+}
+
+/** The owner opened the chat of a run: its unread dot clears. Returns how many runs changed (0: not hers, none, or already opened). */
+export async function markRunOpened(ownerEmail: string, sessionId: string): Promise<number> {
+  if (!isId(sessionId)) return 0
+  return withTx(ownerEmail, null, async (c: DbClient) => (await c.query(`UPDATE schedule_runs SET opened_at = now() WHERE owner_email = $1 AND session_id = $2::bigint AND opened_at IS NULL`, [ownerEmail, sessionId])).rowCount ?? 0)
+}
+
+/** The chats of the owner's runs that she has not opened (the sidebar's dots). */
+export async function unreadRunSessions(ownerEmail: string): Promise<string[]> {
+  return withTx(ownerEmail, null, async (c: DbClient) =>
+    (await c.query(`SELECT DISTINCT session_id::text AS id FROM schedule_runs WHERE owner_email = $1 AND session_id IS NOT NULL AND opened_at IS NULL ORDER BY 1 LIMIT 200`, [ownerEmail])).rows.map((x: Raw) => x.id)
+  )
+}
+
 /** Deletes the owner's schedule (its content and runs go with it). False when it is not hers. */
 export async function deleteSchedule(ownerEmail: string, id: string): Promise<boolean> {
   if (!isId(id)) return false
-  return withTx(ownerEmail, null, async (c: DbClient) => ((await c.query(`DELETE FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rowCount ?? 0) > 0)
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    const gone = ((await c.query(`DELETE FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rowCount ?? 0) > 0
+    // the runs went with the schedule (cascade) but their dispatch did not: one with no live run left must never reach Jobs or a fire
+    if (gone) {
+      await c.query(
+        `UPDATE schedule_dispatches d SET status = 'expired'
+          WHERE d.owner_email = $1 AND d.status IN ('claimed', 'dispatched')
+            AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.dispatch_id = d.id AND r.status IN ('claimed', 'dispatched', 'running'))`,
+        [ownerEmail]
+      )
+    }
+    return gone
+  })
 }
 
 export interface BridgeRow {

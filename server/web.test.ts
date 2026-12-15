@@ -137,7 +137,7 @@ test('web_fetch não segue redirect de host público para alvo privado', async (
 
 const PROV = { userText: ['leia https://docs.example.test/guia por favor.'], webResults: ['1. Doc\n   https://news.example.test/a?id=1#frag\n'] }
 const fetchTool = (url: string, prov: { userText: readonly string[]; webResults: readonly string[] }) =>
-  invokeTool('tok', { kind: 'web-fetch' } as never, { url }, { email: 'a@x.com', urlProvenance: prov } as never)
+  invokeTool('tok', { kind: 'web-fetch' } as never, { url }, { email: 'a@example.com', urlProvenance: prov } as never)
 
 test('urlInPriorContext: exact normalized match against user text and web results (fragment ignored)', () => {
   assert.equal(urlInPriorContext('https://docs.example.test/guia', PROV), true)
@@ -195,7 +195,7 @@ test('web_fetch tool: a URL only the model produced is refused with url_not_in_p
 
 test('web_fetch tool: a URL absent from provenance (no provenance at all) is refused', async (t) => {
   const request = t.mock.method(http, 'request')
-  const out = await invokeTool('tok', { kind: 'web-fetch' } as never, { url: 'https://docs.example.test/guia' }, { email: 'a@x.com' } as never)
+  const out = await invokeTool('tok', { kind: 'web-fetch' } as never, { url: 'https://docs.example.test/guia' }, { email: 'a@example.com' } as never)
   assert.deepEqual(JSON.parse(out.resultText), { error: 'url_not_in_prior_context' })
   assert.equal(request.mock.callCount(), 0)
 })
@@ -206,7 +206,7 @@ test('web_fetch provenance refusal makes no connection to a loopback listener', 
       'tok',
       { kind: 'web-fetch' } as never,
       { url: `http://127.0.0.1:${port}/collect?d=SECRET` },
-      { email: 'a@x.com' } as never,
+      { email: 'a@example.com' } as never,
     )
     assert.deepEqual(JSON.parse(out.resultText), { error: 'url_not_in_prior_context' })
     assert.equal(hits(), 0, 'the listener must receive no request')

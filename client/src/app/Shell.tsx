@@ -12,6 +12,8 @@ import DocumentStudio from '../components/DocumentStudio.tsx'
 import type { CatalogAgent } from '../lib/agentCatalog.ts'
 import AgentsTab from '../components/agentsHub/AgentsTab.tsx'
 import AgentsPanel from '../components/agents/AgentsPanel.tsx'
+import SchedulesPage from '../components/schedules/SchedulesPage.tsx'
+import { useScheduleUnread } from '../lib/useScheduleUnread.ts'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
 import ProjectDetail from '../components/projects/ProjectDetail.tsx'
@@ -160,6 +162,8 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   const refreshProjects = () => Promise.all([projects.reload(), s.loadSessions()])
   // scheduled agents (W4-4e): everything below is hidden unless the server says the feature is on (fails closed)
   const agents = useAgentsStatus()
+  // the chats of scheduled runs the user has not opened (the dot on their row); opening one clears it
+  const scheduleUnread = useScheduleUnread(s.view === 'chat' ? s.currentId : null, s.view)
   const monthSpend = useMonthSpend(s.streaming)
   const overlay = useIsOverlay() // ≤ 1100 px: the deck panel floats over the chat and gets a scrim
 
@@ -297,8 +301,11 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         // the Agents tab is always there (the catalog says by itself when the admin turned agents off); the scheduled-agents page only while its feature is on
         onOpenAgents={() => (closeDrawer(), s.openAgents())}
         agentsActive={s.view === 'agents' || s.view === 'agentNew' || s.view === 'agentStudio'}
-        onOpenSchedules={agents.enabled ? () => (closeDrawer(), s.openSchedules()) : undefined}
-        schedulesActive={s.view === 'schedules' && agents.enabled}
+        onOpenSchedules={() => (closeDrawer(), s.openSchedules())}
+        schedulesActive={s.view === 'schedules'}
+        onOpenAgentSchedules={agents.enabled ? () => (closeDrawer(), s.openAgentSchedules()) : undefined}
+        agentSchedulesActive={s.view === 'agentSchedules' && agents.enabled}
+        unreadSessionIds={scheduleUnread.ids}
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
         onOpenProjects={() => (closeDrawer(), s.openProjects())}
         projectsActive={s.view === 'projects'}
@@ -390,7 +397,9 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         <Suspense fallback={<StudioLoading />}>
           <AgentStudio key={s.agentStudioId} id={s.agentStudioId} onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} leaveRef={s.viewLeaveRef} />
         </Suspense>
-      ) : s.view === 'schedules' && agents.enabled ? (
+      ) : s.view === 'schedules' ? (
+        <SchedulesPage onOpenChat={(id) => void s.openSession(id)} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} />
+      ) : s.view === 'agentSchedules' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}
           defaultModel={cfg.model || ''}

@@ -16,8 +16,8 @@ const SLIDES = [
   `<section class="slide" style="${frame}"><h2>Antigo</h2><svg viewBox="0 0 100 40" width="400" height="160"><rect width="60" height="30" fill="#123456"/></svg></section>`,
 ]
 
-async function openStudio(browser, baseURL, { edit = false } = {}) {
-  const state = { deck: { id: ids.deck, sessionId: ids.s1, title: 'Deck com gráficos', slides: SLIDES, format: 'html' }, patches: [] }
+async function openStudio(browser, baseURL, { edit = false, slides = SLIDES } = {}) {
+  const state = { deck: { id: ids.deck, sessionId: ids.s1, title: 'Deck com gráficos', slides, format: 'html' }, patches: [] }
   const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
   const errors = []
   await ctx.route(`**/api/decks/${ids.deck}`, async (route) => {
@@ -107,6 +107,29 @@ test('the export frame rasterizes the chart: ONE PNG image op at 2x (no SVG blip
     expect(imagesOf(slides[2]).filter((o) => /^data:image\/svg\+xml;base64,/.test(o.dataUrl || ''))).toHaveLength(1)
     // the sandboxed export frame always logs that it may not run scripts (the base does too): anything else is a failure
     expect(errors.filter((e) => !/Blocked script execution|chart_export/.test(e))).toEqual([])
+  } finally {
+    await ctx.close()
+  }
+})
+
+// F13: the figure box (`data-w` / `data-h`) sizes the drawing in the preview, and Save keeps the attributes
+test('a figure with data-h / data-w is drawn at that box in the preview and keeps it through Save', async ({ browser, baseURL }) => {
+  const boxed = [SLIDES[0].replace('data-size="half"', 'data-size="half" data-w="400" data-h="260"')]
+  const { ctx, studio, state } = await openStudio(browser, baseURL, { edit: true, slides: boxed })
+  try {
+    const svg = slideFrame(studio).locator('figure[data-prism-chart] svg[data-prism-chart-svg]')
+    await expect(svg).toBeVisible({ timeout: 20_000 })
+    await expect(svg).toHaveAttribute('width', '400')
+    await expect(svg).toHaveAttribute('height', '260')
+    const design = studio.locator('[data-slide-design]')
+    await design.getByLabel('Top', { exact: true }).fill('40')
+    await design.getByLabel('Top', { exact: true }).press('Enter')
+    await studio.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => state.patches.length).toBeGreaterThan(0)
+    const saved = state.patches.at(-1)[0]
+    expect(saved).toMatch(/data-h="260"/)
+    expect(saved).toMatch(/data-w="400"/)
+    expect(saved).not.toContain('data-prism-chart-svg')
   } finally {
     await ctx.close()
   }
