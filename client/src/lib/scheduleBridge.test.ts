@@ -124,6 +124,29 @@ test('times out after 5 min, once, with no further requests', async () => {
   assert.equal(s.c.pending(), 0)
 })
 
+test('times out at 5 min even when a bridge request never settles', async () => {
+  const c = clock()
+  let calls = 0
+  let timeouts = 0
+  const p = createBridgePoller({
+    fetchState: () => {
+      calls++
+      return new Promise<BridgeView>(() => {})
+    },
+    onState: () => {},
+    onTimeout: () => { timeouts++ },
+    now: c.now,
+    setTimer: c.setTimer,
+    clearTimer: c.clearTimer,
+  })
+  p.start()
+  await c.advance(POLL_MAX_MS)
+  assert.equal(calls, 1)
+  assert.equal(timeouts, 1)
+  assert.equal(c.pending(), 0)
+  p.stop()
+})
+
 test('a failed request does not stop the poll', async () => {
   const s = setup([new Error('HTTP 500'), view({ state: 'active' })])
   s.p.start()
