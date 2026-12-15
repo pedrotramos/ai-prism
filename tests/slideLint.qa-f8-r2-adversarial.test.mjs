@@ -1,10 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from '@playwright/test'
+// Playwright's own Chromium when installed, else the Google Chrome the unit job ships (as tests/slideLint.test.mjs)
+const launch = async () => { try { return await chromium.launch() } catch { return chromium.launch({ channel: 'chrome' }) } }
 import { lintInPage } from '../shared/slideLint/index.ts'
 
 async function inspectPair({ family, size, text, lineHeightEm, placement }) {
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
     await page.setContent(`<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font-family:'${family}',sans-serif;font-size:${size}px;line-height:${lineHeightEm};font-weight:400;white-space:nowrap">${text}</div><div id="b" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font-family:'${family}',sans-serif;font-size:${size}px;line-height:${lineHeightEm};font-weight:400;white-space:nowrap">${text}</div></section></body>`)

@@ -1,10 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from '@playwright/test'
+// Playwright's own Chromium when installed, else the Google Chrome the unit job ships (as tests/slideLint.test.mjs)
+const launch = async () => { try { return await chromium.launch() } catch { return chromium.launch({ channel: 'chrome' }) } }
 import { lintInPage } from '../shared/slideLint/index.ts'
 
 test('visible glyph overlap survives a sub-pixel line-box contact at a tight line-height', async () => {
-  const browser = await chromium.launch()
+  const browser = await launch()
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   try {
     await page.setContent('<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font:72px/.5 Arial,sans-serif;white-space:nowrap">OVERLAPPING GLYPHS</div><div id="b" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font:72px/.5 Arial,sans-serif;white-space:nowrap">OVERLAPPING GLYPHS</div></section></body>')
@@ -37,7 +39,7 @@ test('visible glyph overlap survives a sub-pixel line-box contact at a tight lin
 })
 
 test('a horizontal sub-pixel contact is ignored by the generic one-pixel rule', async () => {
-  const browser = await chromium.launch()
+  const browser = await launch()
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   try {
     await page.setContent('<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:100px;top:100px;margin:0;color:#111;font:20px/20px Arial,sans-serif;white-space:nowrap">M</div><div id="b" style="position:absolute;left:100px;top:100px;margin:0;color:#111;font:20px/20px Arial,sans-serif;white-space:nowrap">M</div></section></body>')
