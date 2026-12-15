@@ -245,11 +245,30 @@ export interface ResolveChartsOptions {
   pending?: (spec: ChartSpec) => boolean
 }
 
-const sizeOf = (open: string): { w: number; h: number } => {
+/** The smallest side a figure box can be set to by `data-h` / `data-w`: below it a chart has no room for its own axes and labels. */
+export const DECK_CHART_MIN_SIDE = 160
+
+/** A whole number written as plain digits (no sign, no unit, no exponent, no decimals); anything else is no override. */
+const boxSide = (open: string, name: 'data-h' | 'data-w'): number | null => {
+  const m = new RegExp(`(?:^|[\\s"'/])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(open)
+  const v = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
+  return /^\d{1,5}$/.test(v) ? Number(v) : null
+}
+
+/**
+ * The box a chart figure is drawn at: its `data-size` base (full 1120x520, half 540x420, third 350x300), with an optional integer `data-h` / `data-w` that makes it smaller,
+ * clamped to [DECK_CHART_MIN_SIDE, the base]. A value that is not a plain whole number is ignored. The ONE sizing function: the studio preview, the editor, the server
+ * check render and the `.pptx` export all draw through it, so they always draw the same SVG size (F13).
+ */
+export function chartBoxOf(open: string): { w: number; h: number } {
   const m = /data-size\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(open)
   const k = (m?.[1] ?? m?.[2] ?? m?.[3] ?? 'full').toLowerCase()
-  return DECK_CHART_SIZES[(k in DECK_CHART_SIZES ? k : 'full') as DeckChartSize]
+  const base = DECK_CHART_SIZES[(k in DECK_CHART_SIZES ? k : 'full') as DeckChartSize]
+  const clamp = (v: number | null, max: number) => (v === null ? max : Math.min(max, Math.max(DECK_CHART_MIN_SIDE, v)))
+  return { w: clamp(boxSide(open, 'data-w'), base.w), h: clamp(boxSide(open, 'data-h'), base.h) }
 }
+
+const sizeOf = chartBoxOf
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string)
 
