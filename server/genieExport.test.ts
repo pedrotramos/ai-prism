@@ -1334,3 +1334,24 @@ test('storage fetch does not auto-follow redirects to another host or down to ht
   const r = await httpLinkRun(`https://bucket.s3.amazonaws.com/k${Q}`)
   assert.deepEqual(r.redirectModes, ['manual'])
 })
+
+test('storage redirect: a 3xx from storage is a refusal (storage stage, redirect marker), never followed, body not read', async () => {
+  for (const [link, marker] of [[`https://bucket.s3.amazonaws.com/k${Q}`, /storage: redirect, upstream_status=302/], [`http://bucket.s3.amazonaws.com/k${Q}`, /storage: upgraded_https:redirect, upstream_status=302/]] as const) {
+    const r = await httpLinkRun(link, { storage: () => new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/x' } }) })
+    assert.equal(r.fetched.length, 1, 'no second request')
+    assert.match(r.warnings[0] ?? '', marker)
+    assert.ok(!/169\.254|sig-not-a-secret/.test(r.lines.join('\n')))
+  }
+})
+
+test('workspace host parsing: scheme case, missing scheme, trailing slash and path all give the same workspace host; garbage matches nothing', async () => {
+  for (const host of ['HTTPS://adb-1234.5.azuredatabricks.net', 'adb-1234.5.azuredatabricks.net', 'https://adb-1234.5.azuredatabricks.net/', 'Https://ADB-1234.5.azuredatabricks.net/some/path/']) {
+    const r = await httpLinkRun(`http://adb-1234.5.azuredatabricks.net/k${Q}`, { env: { DATABRICKS_HOST: host } })
+    assert.deepEqual(r.fetched, [`https://adb-1234.5.azuredatabricks.net/k${Q}`], host)
+  }
+  for (const host of ['', '   ', 'https://', 'ftp://adb-1234.5.azuredatabricks.net', 'http://[bad']) {
+    const r = await httpLinkRun(`http://adb-1234.5.azuredatabricks.net/k${Q}`, { env: { DATABRICKS_HOST: host } })
+    assert.deepEqual(r.fetched, [], `fails closed for ${JSON.stringify(host)}`)
+    assert.match(r.warnings[0] ?? '', /scheme_http_host_other/)
+  }
+})

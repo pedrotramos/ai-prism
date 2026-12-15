@@ -344,10 +344,20 @@ function networkCode(err: unknown): string {
   return 'other'
 }
 
+/**
+ * The workspace base URL from DATABRICKS_HOST: a real URL parse, scheme case-insensitive, `https://` when there is none, path kept, trailing slashes dropped.
+ * Unparseable -> '' (the `workspace` host class then matches nothing: it fails closed, and never a bogus host such as a scheme).
+ */
 function hostOf(env: Record<string, string | undefined>): string {
-  let h = String(env.DATABRICKS_HOST || '').trim()
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h.replace(/\/+$/, '')
+  const raw = String(env.DATABRICKS_HOST || '').trim()
+  if (!raw) return ''
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return ''
+    return `${u.protocol}//${u.host}${u.pathname}`.replace(/\/+$/, '')
+  } catch {
+    return ''
+  }
 }
 
 export function createExportService(deps: ExportServiceDeps = {}) {
@@ -647,10 +657,15 @@ export function createExportService(deps: ExportServiceDeps = {}) {
             for (const [k, v] of Object.entries(link?.http_headers || {})) if (typeof v === 'string' && k.toLowerCase() !== 'authorization') headers[k] = v
             let sr: globalThis.Response
             try {
-              sr = await doFetch(url, { headers, signal: fileAc.signal })
+              // a redirect is never followed: it could leave the host we classified, or drop to http
+              sr = await doFetch(url, { headers, signal: fileAc.signal, redirect: 'manual' })
             } catch (err) {
               if (gone) throw err
               throw fileFailed('storage_network', { status: 502, code: upgraded ? `upgraded_https:${networkCode(err)}` : networkCode(err) })
+            }
+            if (sr.status >= 300 && sr.status < 400) {
+              await sr.body?.cancel().catch(() => {})
+              throw fileFailed('storage', { status: 502, upstream: sr.status, code: upgraded ? 'upgraded_https:redirect' : 'redirect' })
             }
             if (sr.status === 403 && attempt === 0) {
               await sr.body?.cancel().catch(() => {})
