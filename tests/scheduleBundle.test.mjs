@@ -268,3 +268,30 @@ print(f([owner, {'group_name': 'users', 'all_permissions': [{'permission_level':
   assert.equal(out.split('\n').length, 7)
   assert.ok(out.endsWith("['CAN_RUN', 'CAN_READ']"), out)
 })
+
+// sched-t8: deploy wiring (design 14.5 item 1, 7.1). The activation link and the flag reach the app only if they are declared here.
+const appYaml = read('app.yaml')
+const live = (t) => t.replace(/^\s*#.*$/gm, '')
+
+test('databricks.yml passes SCHEDULES_ACTIVATE_PATH to the app: the synced activate notebook, no extension', () => {
+  const cfg = live(yml)
+  const m = cfg.match(/-\s*name:\s*SCHEDULES_ACTIVATE_PATH\s*\n\s*value:\s*['"]?([^'"\n]+?)['"]?\s*$/m)
+  assert.ok(m, 'config.env declares SCHEDULES_ACTIVATE_PATH')
+  // bundle/schedules/* is synced under the bundle files root with its relative path, and auto_config sets the folder ACL there
+  assert.equal(m[1], '${workspace.file_path}/bundle/schedules/activate')
+  assert.ok(existsSync(`${root}bundle/schedules/activate.ipynb`), 'the path names a notebook that is synced')
+  assert.ok(!/\.(ipynb|py)$/.test(m[1]))
+})
+
+test('app.yaml documents SCHEDULES_ENABLED with its default (off) and the activation path is not set there', () => {
+  assert.ok(/#\s*-\s*name:\s*SCHEDULES_ENABLED\s*\n#\s*value:\s*'1'/.test(appYaml), 'a commented SCHEDULES_ENABLED line with value 1, like AGENTS_ENABLED')
+  assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ENABLED/m.test(appYaml), 'off by default: the live line is not present')
+  assert.ok(/docs\/schedules\.md/.test(appYaml))
+  assert.ok(!/^\s*-\s*name:\s*SCHEDULES_ACTIVATE_PATH/m.test(appYaml), 'the path comes from the bundle, never hardcoded here')
+})
+
+test('the scopes lint still passes with the new config.env', () => {
+  const scopes = userApiScopes(yml)
+  assert.ok(scopes.length >= 8)
+  for (const s of scopes) assert.ok(!/^workspace(\.|$)|^jobs|^all-apis$/.test(s), s)
+})
