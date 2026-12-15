@@ -257,6 +257,8 @@ export const JSON_ROUTE_LIMITS = [
   route('POST', '/api/schedules/:id/resume', 'default'),
   route('POST', '/api/schedules/:id/run', 'default'),
   route('POST', '/api/schedules/opened', 'default'),
+  // the click on a proposal card (sched-t6): a title, a prompt of at most 4000 characters and a small cadence
+  route('POST', '/api/schedules/proposals/accept', 'default'),
   route('PUT', '/api/skills/:id', 'default'),
   route('DELETE', '/api/skills/:id', 'default'),
   // memory (W2-4): one entry is ≤ 500 characters

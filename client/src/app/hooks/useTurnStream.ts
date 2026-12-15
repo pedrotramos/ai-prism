@@ -442,6 +442,14 @@ const STOP_RETRY_MS = [1000, 2000]
 const STOP_CHASE_MS = 1000
 const STOP_CHASE_TRIES = 15
 
+const browserTimeZone = (): string | undefined => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
@@ -484,6 +492,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     systemPrompt,
     responseLang,
     uiLang,
+    // the browser's IANA zone: the default of a scheduled-task proposal (chat, continue and regenerate all carry it; the server drops an invalid one)
+    tz: browserTimeZone(),
     enabledTools,
     // the agents mentioned with `@` in the last message sent: chat, continue and regenerate all carry them, so the same tools are offered
     get mentionedAgents() {

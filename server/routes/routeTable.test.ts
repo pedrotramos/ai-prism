@@ -252,6 +252,7 @@ const EXPECTED_ROUTES = [
   'POST /api/schedules/bridge [auth,guard,<anonymous>]',
   'POST /api/schedules/fire [auth,guard,<anonymous>]',
   'POST /api/schedules/opened [auth,guard,<anonymous>]',
+  'POST /api/schedules/proposals/accept [auth,<anonymous>]',
   'POST /api/sessions/:id/compact [auth,<anonymous>]',
   'POST /api/sessions/:id/continue [auth,<anonymous>]',
   'POST /api/sessions/:id/messages/:messageId/edit [auth,<anonymous>]',

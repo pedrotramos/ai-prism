@@ -16,6 +16,8 @@ import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 /** The frequency presets, shortest first; the envelope's floor is one of them ('weekdays' counts as daily). Hourly is the shortest interval there is. */
 export const SCHEDULE_FREQUENCIES = ['hourly', 'daily', 'weekly', 'monthly'] as const
 export type ScheduleFrequencyFloor = (typeof SCHEDULE_FREQUENCIES)[number]
+/** Whether `freq` is below the envelope's floor: the one rule (scheduler/frequency.ts), shared by the create check, the edit and resume checks and the proposal tool. */
+export { frequencyBelowFloor }
 
 export interface ScheduleEnvelope {
   /** the admin's switch: off means nothing is dispatched (the engine's cache holds it) */
