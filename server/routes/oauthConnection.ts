@@ -7,12 +7,12 @@
 //                                            feature_unsupported (with the names) while a feature's build flag is false
 //   POST /api/admin/oauth-connection/verify  admin, 6/min: ONE token-endpoint call with the client credentials and an invalid code
 //
-// No response carries a client id, a secret, a key or a token value. T8 adds the consent routes (authorize, callback, revoke).
+// No response carries a secret, a key or a token value; the client id (not a secret: the integration is a public client) appears only inside `schedules`. T8 adds the consent routes (authorize, callback, revoke).
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { configPresence, processOauthConnection } from '../oauthConnection.ts'
+import { configPresence, orgFromConfig, processOauthConnection } from '../oauthConnection.ts'
 import type { createOauthConnection } from '../oauthConnection.ts'
 import { readHealthAs, readSettingsAs, writeOauthSettings } from '../db/oauthConnection.ts'
 import type { OauthHealth } from '../db/oauthConnection.ts'
@@ -35,6 +35,8 @@ export interface OauthConnectionRouteDeps {
   oauth?: ReturnType<typeof createOauthConnection>
   supported?: FeatureFlags
   db?: OauthConnectionDb
+  /** the zero-ops card's `schedules` block (server/scheduler/schedulesAdminView.ts); default: the production wiring */
+  schedules?: (who: { email: string; token: string | null }) => Promise<unknown>
 }
 
 const realDb: OauthConnectionDb = {
@@ -68,6 +70,19 @@ export default function registerOauthConnectionRoutes(app: Express, deps: OauthC
     return res.status(500).json({ error: 'internal_error', code: 'internal_error' })
   }
 
+  /** The optional `schedules` block: a failure costs the card this block, never the response (the code only is logged). */
+  const schedulesBlock = async (who: { email: string; token: string | null }): Promise<unknown> => {
+    try {
+      // production passes no deps and gets the real wiring; a caller that injects its own database (the tests) gets a block only if it injects the source too
+      const source = deps.schedules ?? (deps.db ? null : await (await import('../scheduler/schedulesAdminView.ts')).realSchedulesAdminView(() => ({ configured: orgFromConfig(env).state === 'ready', clientId: String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim() })))
+      return source ? await source(who) : undefined
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code
+      logger.warn(`oauth connection schedules block failed code=${typeof code === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(code) ? code : 'unknown'}`)
+      return undefined
+    }
+  }
+
   app.get('/api/oauth-connection', auth, async function oauthConnectionStatus(req, res) {
     // capability() never throws: a failure inside is the 'unreachable' / 'internal' view, still a 200
     res.json(await oauth().capability(authed(req).email))
@@ -78,6 +93,7 @@ export default function registerOauthConnectionRoutes(app: Express, deps: OauthC
       const { email, token } = authed(req)
       const [view, settings, health, counts] = await Promise.all([oauth().capability(email), db.readSettings(email, token), db.readHealth(email, token), db.counts(email, token)])
       const host = String(req.get('x-forwarded-host') || req.get('host') || '')
+      const schedules = await schedulesBlock({ email, token })
       res.json({
         ...view,
         config: configPresence(env),
@@ -87,6 +103,7 @@ export default function registerOauthConnectionRoutes(app: Express, deps: OauthC
         requestedScopes: requestedScopes(settings.features),
         health,
         counts,
+        ...(schedules === undefined ? {} : { schedules }),
       })
     } catch (e) {
       fail(res, 'oauth connection admin read', e)
