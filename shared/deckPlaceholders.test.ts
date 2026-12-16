@@ -41,7 +41,8 @@ test('a DS with no logo removes data-ds-logo: no <img>, so no broken_asset', () 
     assert.doesNotMatch(out, /data-ds-logo/)
     assert.match(out, /<h1>T<\/h1>/)
     // the unrelated unresolved asset id is still marked (only the logo shorthand is dropped)
-    assert.match(out, /data-ds-asset-id="x"[^>]*data-ds-missing|data-ds-missing[^>]*data-ds-asset-id="x"/)
+    assert.equal((out.match(/<img\b/g) || []).length, 1)
+    assert.match(out, /data-ds-missing="1"/)
   }
 })
 
