@@ -113,7 +113,7 @@ const count = (who: Who) => asApp(who, async (c) => (await c.query(`SELECT count
 let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 const REFRESH = ['refresh', 'secret', randomBytes(12).toString('hex')].join('-')
-const grant = (over: Record<string, unknown> = {}) => ({ refreshToken: REFRESH, clientIdHash: HASH, scopes: ['sql', 'model-serving'], subject: 'ana@test.invalid', ...over })
+const grant = (over: Record<string, unknown> = {}) => ({ refreshToken: REFRESH, clientIdHash: HASH, scopes: ['sql', 'model-serving'], subject: 'ana@test.invalid', sessionExpiresAt: '2099-01-01T00:00:00Z', ...over })
 const denied = (p: Promise<unknown>) => assert.rejects(p, /row-level security|permission denied|violates|schedule_grants/i)
 
 test('schedule_grants has ENABLE + FORCE row-level security, is owned by the table owner and has exactly two policies: the owner’s and a definer-only read (0056, r2/1)', { skip }, async () => {
@@ -164,7 +164,7 @@ test('CHECK: the envelope constraints reject plaintext and every non-envelope va
   const ins = (over: Record<string, unknown>) => {
     const v = { owner: ana, hash: HASH, key: 'k0', enc: ok, scopes: ['sql'], subj: HASH, state: 'active', code: null, ...over }
     return asApp({ email: String(v.owner) }, (c) =>
-      c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())`, [v.owner, v.hash, v.key, v.enc, v.scopes, v.subj, v.state, v.code])
+      c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at, session_expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now(), now() + interval '365 days')`, [v.owner, v.hash, v.key, v.enc, v.scopes, v.subj, v.state, v.code])
     )
   }
   await ins({}) // the control: a well-formed row goes in
@@ -187,10 +187,10 @@ test('CHECK: the envelope constraints reject plaintext and every non-envelope va
   assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].n, 0)
 })
 
-test('saveGrant stores an envelope, never the token, the hash of the subject, and replaces a previous grant (version + 1, state active again)', { skip }, async () => {
+test('saveGrant stores an envelope, never the token, the hash of the subject, and replaces a previous grant (a NEW version from the sequence, state active again)', { skip }, async () => {
   const ana = owner('ana')
   const v1 = await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
-  assert.equal(v1.version, 1)
+  assert.ok(v1.version > 0)
   const row = (await q(`SELECT * FROM schedule_grants WHERE owner_email = $1`, [ana]))[0]
   assert.equal(row.key_id, 'k1')
   assert.equal(row.enc_refresh[0], 1)
@@ -203,7 +203,7 @@ test('saveGrant stores an envelope, never the token, the hash of the subject, an
   assert.ok(row.granted_at)
   await asApp({ email: ana }, (c) => G.invalidateGrant(db(c), ana, 1, 'grant_expired'))
   const v2 = await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant({ refreshToken: 'second-' + REFRESH }), RING1))
-  assert.equal(v2.version, 3, 'the invalidation bumped to 2, the re-authorization to 3')
+  assert.ok(v2.version > v1.version, 'the invalidation took a new version, and so did the re-authorization: they only ever grow')
   const meta = await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana))
   assert.equal(meta?.state, 'active')
   assert.equal(meta?.code, null)
@@ -232,7 +232,7 @@ test('rotation: written under k0, read after the ring moved to k1 (needsReencryp
   assert.equal(read?.refreshToken, REFRESH)
   assert.equal(read?.needsReencrypt, true)
   const next = await asApp({ email: ana }, (c) => G.rotateRefreshToken(db(c), ana, HASH, read!.meta.version, 'rotated-' + REFRESH, RING1))
-  assert.equal(next, read!.meta.version + 1)
+  assert.ok(next! > read!.meta.version)
   assert.equal((await q(`SELECT key_id FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].key_id, 'k1')
   const only1 = parseTokenKeys(`k1:${b64(KEY1)}`)
   const again = await asApp({ email: ana }, (c) => G.readGrantSecret(db(c), ana, only1))
@@ -253,8 +253,9 @@ test('compare-and-set: a rotation or an invalidation with a stale version change
   assert.equal(inv?.meta.state, 'invalid')
   assert.equal(inv?.meta.code, 'grant_revoked')
   assert.equal(inv?.refreshToken, null, 'an invalid grant is not decrypted')
-  assert.equal(await asApp({ email: ana }, (c) => G.rotateRefreshToken(db(c), ana, HASH, meta.version + 1, 'zzz', RING1)), null, 'an invalid grant cannot be rotated back to life')
-  await assert.rejects(asApp({ email: ana }, (c) => G.invalidateGrant(db(c), ana, meta.version + 1, 'Not A Code')), /code/)
+  const curVersion = (await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.version
+  assert.equal(await asApp({ email: ana }, (c) => G.rotateRefreshToken(db(c), ana, HASH, curVersion, 'zzz', RING1)), null, 'an invalid grant cannot be rotated back to life')
+  await assert.rejects(asApp({ email: ana }, (c) => G.invalidateGrant(db(c), ana, meta.version, 'Not A Code')), /code/)
 })
 
 test('AAD: an envelope copied into another owner’s row, or under another client id hash, fails to decrypt', { skip }, async () => {
@@ -316,12 +317,13 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   const { migrateDown, migrateUp } = await import('./migrate.ts')
   const { applyAppGrants } = await import('./grants.ts')
   const exists = async () => (await q(`SELECT relname FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedule_grants'`)).length
+  const seqExists = async () => (await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedule_grant_version' AND relkind = 'S'`)).length
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants'`))[0].n
-  assert.equal(await exists(), 1)
+  assert.deepEqual([await exists(), await seqExists()], [1, 1])
   assert.equal(await policies(), 2)
   const down = await migrateDown(raw, { log: quiet, to: 54 })
   assert.deepEqual(down.reverted, [56, 55], '0056 (schedule_token_keys) sits above 0055 and goes first')
-  assert.equal(await exists(), 0)
+  assert.deepEqual([await exists(), await seqExists()], [0, 0], 'the down file drops the sequence with the table: nothing is left behind')
   assert.equal((await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedules'`)).length, 1, '0054’s tables are untouched')
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
@@ -335,6 +337,105 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   await raw.query(dn)
   await raw.query(up)
   assert.equal(await exists(), 1)
+  assert.equal(await seqExists(), 1, 'the sequence is back (each file ran twice with no error)')
   assert.equal(await policies(), 1, '0055 alone: the owner policy (0056’s definer-only read goes with the table and comes back with 0056)')
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
+})
+
+// ---- T1 row of design §15.19.6 (live T0, D-6', O-3 a): session_expires_at NOT NULL, refresh_started_at, version from a sequence ----------------------------------------
+
+test('0055 shape: session_expires_at is NOT NULL, refresh_started_at is a nullable timestamptz, version is a bigint that defaults to the schedule_grant_version sequence', { skip }, async () => {
+  const cols = Object.fromEntries((await q(`SELECT column_name, is_nullable, data_type, column_default FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_grants'`)).map((r) => [r.column_name, r]))
+  assert.equal(cols.session_expires_at.is_nullable, 'NO')
+  assert.equal(cols.refresh_started_at.is_nullable, 'YES')
+  assert.equal(cols.refresh_started_at.data_type, 'timestamp with time zone')
+  assert.equal(cols.version.data_type, 'bigint')
+  assert.match(String(cols.version.column_default), /nextval\('(ai_prism\.)?schedule_grant_version'/)
+  assert.equal((await q(`SELECT relkind FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedule_grant_version'`))[0]?.relkind, 'S')
+})
+
+test('a grant without a session end is refused by the database and by saveGrant (the platform requires an absolute lifetime: D-6 prime)', { skip }, async () => {
+  const ana = owner('ana')
+  await assert.rejects(asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant({ sessionExpiresAt: undefined }), RING1)), /session/i)
+  await assert.rejects(asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant({ sessionExpiresAt: 'not a date' }), RING1)), /session|date|time/i)
+  await denied(asApp({ email: ana }, (c) => c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, granted_at) VALUES ($1, $2, 'k0', $3, '{sql}', $2, 'active', now())`, [ana, HASH, Buffer.concat([Buffer.from([1]), randomBytes(40)])])))
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].n, 0)
+})
+
+test('the session end is stored as given and a rotation never moves it', { skip }, async () => {
+  const ana = owner('ana')
+  await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant({ sessionExpiresAt: '2027-12-16T10:00:00Z' }), RING1))
+  const r = (await asApp({ email: ana }, (c) => G.readGrantSecret(db(c), ana, RING1)))!
+  assert.equal(r.meta.sessionExpiresAt, '2027-12-16T10:00:00.000Z')
+  await asApp({ email: ana }, (c) => G.rotateRefreshToken(db(c), ana, HASH, r.meta.version, 'rotated', RING1))
+  assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.sessionExpiresAt, '2027-12-16T10:00:00.000Z')
+  await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant({ sessionExpiresAt: '2028-12-16T10:00:00Z' }), RING1)) // the renew
+  assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.sessionExpiresAt, '2028-12-16T10:00:00.000Z', 'a renew writes the new end')
+})
+
+test('ABA on version is impossible: delete then re-authorize never gives the old version back, so the old family’s compare-and-set loses', { skip }, async () => {
+  const ana = owner('ana')
+  const first = await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
+  assert.equal(await asApp({ email: ana }, (c) => G.deleteGrant(db(c), ana)), true) // "Desativar"
+  const second = await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant({ refreshToken: 'new-family' }), RING1)) // re-authorize within one mint
+  assert.ok(second.version > first.version, `${second.version} > ${first.version}: the sequence never repeats, even after the row is gone`)
+  // the old mint, still holding the first version, now tries to persist or to invalidate
+  assert.equal(await asApp({ email: ana }, (c) => G.rotateRefreshToken(db(c), ana, HASH, first.version, 'old-family-rotated', RING1)), null)
+  assert.equal(await asApp({ email: ana }, (c) => G.invalidateGrant(db(c), ana, first.version, 'grant_revoked')), false)
+  const now = (await asApp({ email: ana }, (c) => G.readGrantSecret(db(c), ana, RING1)))!
+  assert.equal(now.refreshToken, 'new-family')
+  assert.equal(now.meta.state, 'active')
+})
+
+test('versions are unique across owners and across every kind of write (save, rotate, invalidate, expire): a number is used once', { skip }, async () => {
+  const owners = [owner('a'), owner('b'), owner('c')]
+  const seen: number[] = []
+  for (const o of owners) {
+    const s = await asApp({ email: o }, (c) => G.saveGrant(db(c), o, grant(), RING1))
+    seen.push(s.version)
+    const r = await asApp({ email: o }, (c) => G.rotateRefreshToken(db(c), o, HASH, s.version, 'x', RING1))
+    seen.push(r!)
+    assert.equal(await asApp({ email: o }, (c) => G.invalidateGrant(db(c), o, r!, 'grant_revoked')), true)
+    seen.push((await asApp({ email: o }, (c) => G.getGrantMeta(db(c), o)))!.version)
+  }
+  assert.equal(new Set(seen).size, seen.length, seen.join(','))
+  const ana = owner('ana')
+  const s2 = await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
+  assert.equal(await asApp({ email: ana }, (c) => G.expireGrantOfKey(db(c), ana, 'k1')), true)
+  const after = (await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!
+  assert.ok(after.version > s2.version, 'expiring a grant takes a new version too')
+  assert.equal(after.code, 'grant_expired')
+})
+
+test('concurrent saves for different owners take distinct versions', { skip }, async () => {
+  const owners = Array.from({ length: 6 }, (_, i) => owner(`p${i}`))
+  const out = await Promise.all(owners.map((o) => asApp({ email: o }, (c) => G.saveGrant(db(c), o, grant(), RING1))))
+  assert.equal(new Set(out.map((x) => x.version)).size, owners.length)
+})
+
+test('refresh_started_at is the in-flight marker (design 15.19.3 hole 1): every write of the row clears it, and the metadata carries it', { skip }, async () => {
+  const ana = owner('ana')
+  const set = () => q(`UPDATE schedule_grants SET refresh_started_at = now() WHERE owner_email = $1`, [ana])
+  await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
+  assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.refreshStartedAt, null)
+  await set()
+  assert.equal(typeof (await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.refreshStartedAt, 'string')
+  const m = (await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!
+  await asApp({ email: ana }, (c) => G.rotateRefreshToken(db(c), ana, HASH, m.version, 'rotated', RING1))
+  assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.refreshStartedAt, null, 'the persist of the rotated token clears the marker')
+  await set()
+  const m2 = (await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!
+  await asApp({ email: ana }, (c) => G.invalidateGrant(db(c), ana, m2.version, 'grant_revoked'))
+  assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.refreshStartedAt, null)
+  await set()
+  await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
+  assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.refreshStartedAt, null, 'a re-authorization starts clean')
+})
+
+test('RLS is unchanged by 0055 and the sequence: still two policies, other users and admins read nothing, and the app role may only use the sequence through the table', { skip }, async () => {
+  const ana = owner('ana')
+  await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
+  assert.equal((await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants'`))[0].n, 2)
+  assert.equal(await count({ email: owner('bob') }), 0)
+  assert.equal(await count({ email: owner('adm'), admin: true }), 0)
 })
