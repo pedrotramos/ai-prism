@@ -96,3 +96,10 @@ test('no secret reaches the log or an error message: console and stdio capture a
   const all = [...seen, ...errors].join('\n')
   for (const secret of [REFRESH, b64(KEY0), b64(KEY1), KEY0.toString('hex')]) assert.equal(all.includes(secret), false)
 })
+
+test('r2/2 a decrypt-only ring (a stale key cache) opens existing envelopes and refuses to seal a new one', () => {
+  const s = sealRefreshToken(RING1, 'ana@test.invalid', HASH, REFRESH)
+  const stale = RING1.decryptOnly()
+  assert.equal(openRefreshToken(stale, s.keyId, 'ana@test.invalid', HASH, s.envelope), REFRESH)
+  assert.throws(() => sealRefreshToken(stale, 'ana@test.invalid', HASH, REFRESH), { code: 'key_unavailable' })
+})

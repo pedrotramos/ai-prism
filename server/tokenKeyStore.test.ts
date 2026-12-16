@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 
 import { createFakeUcSecrets } from '../tests/helpers/ucSecretsFake.mjs'
 import { ADOPT_DELAY_MS, KEY_CACHE_TTL_MS, createTokenKeyProvider, createUcTokenKeyProvider, keySecretName, parseKeySecretName } from './tokenKeyStore.ts'
-import { TokenKeysError } from './tokenKeys.ts'
+import { buildTokenKeyRing, TokenKeysError } from './tokenKeys.ts'
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
@@ -212,4 +212,115 @@ test('no key material in the logs or stdio around loads, failures and refreshes'
   }
   const all = seen.join('\n')
   for (const s of [value, raw.toString('hex'), raw.toString('base64url')]) assert.equal(all.includes(s), false)
+})
+
+// ---- QA r2 blocker 2: a stale ring decrypts, it never encrypts -------------------------------------------------------------------------------------------------
+
+test('r2/2 after a failed refresh the cached ring is DECRYPT-ONLY: a key the latest successful read no longer vouches for never seals a new row', async () => {
+  const c = clock()
+  const fake = createFakeUcSecrets({ now: c.now, initial: [{ name: 'schedules_token_key_k1', value: b64(), createdAt: new Date(T0.getTime() - DAY) }] })
+  const p = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  const live = await p.ring()
+  assert.equal(live.canEncrypt, true)
+  assert.ok(live.primary)
+  c.advance(KEY_CACHE_TTL_MS + 1)
+  fake.failOn('list', 'uc_unavailable', 1)
+  const stale = await p.ring()
+  assert.equal(stale.canEncrypt, false, 'served from the cache while UC is unreachable')
+  assert.deepEqual(stale.get('k1'), live.get('k1'), 'decrypting still works through the outage')
+  assert.throws(() => stale.primary, { code: 'key_unavailable' })
+  c.advance(61_000)
+  const back = await p.ring()
+  assert.equal(back.canEncrypt, true, 'the next successful read restores encryption')
+})
+
+test('r2/2 a failed forced reload (needId) and an invalidate() followed by an outage are also decrypt-only', async () => {
+  const c = clock()
+  const fake = createFakeUcSecrets({ now: c.now, initial: [{ name: 'schedules_token_key_k1', value: b64(), createdAt: new Date(T0.getTime() - DAY) }] })
+  const p = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  await p.ring()
+  fake.failOn('list', 'uc_unavailable', 1)
+  const viaNeed = await p.ring({ needId: 'k9' })
+  assert.equal(viaNeed.canEncrypt, false)
+  c.advance(61_000)
+  assert.equal((await p.ring()).canEncrypt, true)
+  p.invalidate()
+  fake.failOn('list', 'uc_forbidden', 1)
+  assert.equal((await p.ring()).canEncrypt, false)
+})
+
+test('r2/2 a key retired in UC while the cache is stale is gone from the next successful ring (it can never be the primary again)', async () => {
+  const c = clock()
+  const fake = createFakeUcSecrets({
+    now: c.now,
+    initial: [
+      { name: 'schedules_token_key_k1', value: b64(), createdAt: new Date(T0.getTime() - 200 * DAY) },
+      { name: 'schedules_token_key_k2', value: b64(), createdAt: new Date(T0.getTime() - 100 * DAY) }
+    ]
+  })
+  const p = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  assert.equal((await p.ring()).primaryId, 'k2')
+  await fake.api.remove('cat', 'sch', 'schedules_token_key_k1')
+  c.advance(KEY_CACHE_TTL_MS + 1)
+  const ring = await p.ring()
+  assert.equal(ring.get('k1'), undefined)
+  assert.equal(ring.canEncrypt, true)
+})
+
+test('r2/2 the env ring and a built ring encrypt by default; decryptOnly() is a view that cannot encrypt', () => {
+  const a = randomBytes(32)
+  const ring = buildTokenKeyRing([{ id: 'k1', key: a }], 'k1')
+  assert.equal(ring.canEncrypt, true)
+  const d = ring.decryptOnly()
+  assert.equal(d.canEncrypt, false)
+  assert.deepEqual(d.get('k1'), a)
+  assert.equal(d.decryptOnly().canEncrypt, false)
+  assert.throws(() => d.primary, { code: 'key_unavailable' })
+  assert.equal(ring.canEncrypt, true, 'the original ring is not changed')
+})
+
+// ---- QA r2 blocker 3: a missing or unparseable create_time is not adoptable ----------------------------------------------------------------------------------------
+
+test('r2/3 a key with no create_time does not encrypt until it has been SEEN for the adoption delay (first-seen time, kept locally)', async () => {
+  const c = clock()
+  const fake = createFakeUcSecrets({
+    now: c.now,
+    initial: [
+      { name: 'schedules_token_key_k1', value: b64(), createdAt: new Date(T0.getTime() - 100 * DAY) },
+      { name: 'schedules_token_key_k2', value: b64(), createdAt: null }
+    ]
+  })
+  const p = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  const first = await p.ring()
+  assert.deepEqual([...first.ids()].sort(), ['k1', 'k2'], 'it decrypts at once')
+  assert.equal(first.primaryId, 'k1', 'a timeless k2 is not adoptable on first sight')
+  c.advance(KEY_CACHE_TTL_MS + 1)
+  assert.equal((await p.ring()).primaryId, 'k1', 'seen for 10 minutes: still inside the 15-minute delay')
+  c.advance(KEY_CACHE_TTL_MS) // the next refresh, 20 minutes after it was first seen
+  assert.equal((await p.ring()).primaryId, 'k2', 'seen for the full delay: adopted')
+})
+
+test('r2/3 all keys timeless (a process boot): the highest is the primary, because a key that is too new is recoverable (needId reload) and one about to be retired is not', async () => {
+  const c = clock()
+  const fake = createFakeUcSecrets({
+    now: c.now,
+    initial: [
+      { name: 'schedules_token_key_k1', value: b64(), createdAt: null },
+      { name: 'schedules_token_key_k2', value: b64(), createdAt: null }
+    ]
+  })
+  const ring = await createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now }).ring()
+  assert.equal(ring.primaryId, 'k2')
+})
+
+test('r2/3 a key dated in the future (clock skew) is not adoptable either', async () => {
+  const c = clock()
+  const fake = createFakeUcSecrets({
+    now: c.now,
+    initial: [
+      { name: 'schedules_token_key_k1', value: b64(), createdAt: new Date(T0.getTime() - 100 * DAY) },
+      { name: 'schedules_token_key_k2', value: b64(), createdAt: new Date(T0.getTime() + 3 * DAY) }
+    ]
+  })
+  assert.equal((await createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now }).ring()).primaryId, 'k1')
 })

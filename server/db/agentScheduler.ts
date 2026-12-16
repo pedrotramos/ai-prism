@@ -846,7 +846,8 @@ export async function listKeepAliveOwners(limit = 500): Promise<string[]> {
 /**
  * Runs `fn` as the rotation LEADER: the scheduler identity (no user) in one transaction that holds pg_try_advisory_xact_lock(APR9). Returns null, without calling fn,
  * when another replica leads. The metadata table (schedule_token_keys) and the owners of schedules (schedules, scheduler read policy) are read and written inside
- * `fn` as this identity; a grant row is reached per owner with withTx(owner) by the caller, never from here: schedule_grants keeps its single owner policy.
+ * `fn` as this identity; the owners that still carry a key come from aip_sched_key_carriers (a definer function, e-mails only), and a grant row is changed per owner with
+ * withTx(owner) by the caller, never from here.
  */
 export async function withKeyRotationLeader<T>(fn: (c: DbClient) => Promise<T>): Promise<T | null> {
   return withTx('', null, async (c: DbClient) => {

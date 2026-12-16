@@ -21,7 +21,7 @@ function clock(start = T0) {
 }
 
 // an in-memory KeyRotationStore: metadata, owners, and which owner's active grant carries which key
-function memoryStore(o: { exclusive?: boolean } = {}) {
+function memoryStore(o: { exclusive?: boolean; stuck?: boolean; carriersThrow?: boolean } = {}) {
   const meta = new Map<string, { createdAt: Date; retiredAt: Date | null }>()
   const carrying = new Map<string, Set<string>>() // key id -> owners
   const expired: { owner: string; keyId: string }[] = []
@@ -30,10 +30,13 @@ function memoryStore(o: { exclusive?: boolean } = {}) {
     keys: async () => [...meta.entries()].map(([id, m]) => ({ id, createdAt: m.createdAt, retiredAt: m.retiredAt })),
     recordCreated: async (id, at) => void (meta.has(id) || meta.set(id, { createdAt: at, retiredAt: null })),
     recordRetired: async (id, at) => void (meta.get(id)!.retiredAt = at),
-    ownersCarrying: async (id) => [...(carrying.get(id) ?? [])],
+    ownersCarrying: async (id) => {
+      if (o.carriersThrow) throw new Error('the carriers function is not available')
+      return [...(carrying.get(id) ?? [])]
+    },
     expireGrants: async (owners, id) => {
       for (const ow of owners) {
-        carrying.get(id)?.delete(ow)
+        if (!o.stuck) carrying.get(id)?.delete(ow)
         expired.push({ owner: ow, keyId: id })
       }
       return owners.length
@@ -56,10 +59,10 @@ function memoryStore(o: { exclusive?: boolean } = {}) {
 }
 const lines: string[] = []
 const log = { info: (m: string) => lines.push(`info ${m}`), warn: (m: string) => lines.push(`warn ${m}`) }
-const setup = (o: { exclusive?: boolean; random?: () => Buffer } = {}) => {
+const setup = (o: { exclusive?: boolean; random?: () => Buffer; stuck?: boolean; carriersThrow?: boolean } = {}) => {
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
-  const mem = memoryStore({ exclusive: o.exclusive })
+  const mem = memoryStore({ exclusive: o.exclusive, stuck: o.stuck, carriersThrow: o.carriersThrow })
   const invalidated: number[] = []
   const rot = createKeyRotation({ api: fake.api, store: mem.store, catalog: 'cat', schema: 'sch', now: c.now, randomKey: o.random, log, onChange: () => void invalidated.push(1) })
   return { c, fake, mem, rot, invalidated }
@@ -285,4 +288,33 @@ test('start() runs a tick at once and then on the interval; stop() ends it; neit
   await new Promise((r) => setTimeout(r, 30))
   assert.equal(fake.count('list'), n, 'stopped')
   assert.equal(t, undefined)
+})
+
+// ---- QA r2 blocker 1: a key is never deleted while any grant row may still carry it --------------------------------------------------------------------------------
+
+test('r2/1 if the carriers cannot be determined nothing is deleted (fail closed): a result code, no remove, metadata untouched', async () => {
+  const { c, fake, mem, rot } = setup({ carriersThrow: true })
+  await rot.tick()
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick()
+  c.advance(RETIRE_AFTER_MS + DAY) // even long past the 97-day deadline
+  const r = await rot.tick()
+  assert.equal(r.error, 'rotation_failed')
+  assert.deepEqual(r.retired, [])
+  assert.equal(fake.names('remove').includes(name('k1')), false)
+  assert.equal(mem.meta.get('k1')!.retiredAt, null)
+})
+
+test('r2/1 after expiring the carriers the key is checked AGAIN: a grant that still carries it (a write that raced the expiry) blocks the delete', async () => {
+  const { c, fake, mem, rot } = setup({ stuck: true })
+  await rot.tick()
+  mem.carrying.set('k1', new Set(['ana@test.invalid']))
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick()
+  c.advance(RETIRE_AFTER_MS)
+  const r = await rot.tick()
+  assert.equal(r.expiredGrants, 1, 'it tried')
+  assert.deepEqual(r.retired, [])
+  assert.equal(fake.names('remove').includes(name('k1')), false, 'still carried: kept')
+  assert.equal(r.error, 'key_still_carried')
 })
