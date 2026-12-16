@@ -287,6 +287,42 @@ test('complete: SCIM Me inactive -> owner_inactive; a SCIM that is down -> token
   assert.equal(await row(o), undefined)
 })
 
+test('mint: SCIM Me without active=true refuses the access token', { skip }, async () => {
+  reset()
+  const o = owner('missing-active')
+  await seed(o)
+  fake.user(o).active = undefined
+  const result = await make().mint(o)
+  assert.equal(result.ok, false, 'SCIM Me without active=true must never return an access token')
+  if (result.ok === false) assert.equal(result.code, 'owner_inactive')
+  assert.equal(fake.state.scimCalls, 1)
+})
+
+test('SCIM Me fails CLOSED: only `active === true` passes; absent, null, a string, a number or an object is owner_inactive at mint and at complete, and no token is in the output', { skip }, async () => {
+  for (const bad of [undefined, null, 'true', 'yes', 1, 0, {}, []]) {
+    reset()
+    const o = owner('closed')
+    await seed(o)
+    fake.user(o).active = bad as never
+    const r = await make().mint(o)
+    assert.deepEqual(r, { ok: false, code: 'owner_inactive', transient: false }, JSON.stringify(bad))
+    for (const t of fake.state.issued) assert.ok(!JSON.stringify(r).includes(t), 'no token in the failure output')
+    const c = owner('closed-complete')
+    const g = make()
+    const { authorizeUrl, nonceCookie } = await g.begin(c, 'popup')
+    const f = fake.authorize(authorizeUrl, c)
+    fake.user(c).active = bad as never
+    assert.deepEqual(await g.complete({ forwardedEmail: c, code: f.code, state: f.state, nonceCookie }), { ok: false, code: 'owner_inactive' }, `complete ${JSON.stringify(bad)}`)
+    assert.equal(await row(c), undefined, 'nothing stored')
+    fake.user(o).active = true
+    fake.user(c).active = true
+  }
+  reset()
+  const ok = owner('active-true')
+  await seed(ok)
+  assert.equal((await make().mint(ok)).ok, true, 'a real `active: true` still passes')
+})
+
 test('complete: the scope allowlist and the forbidden set; a missing refresh token; the token endpoint down', { skip }, async () => {
   reset()
   const g = make()
