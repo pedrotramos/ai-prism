@@ -302,3 +302,21 @@ test('claimFire fromClaimed: a run whose schedule was paused since the claim is 
   const c = await seedDispatch({ owner: ana, dispatchStatus: 'claimed' })
   assert.deepEqual(await fire.claimFire(ana, 'tok', c.id, { windowMs: WINDOW }), { kind: 'not_dispatched' })
 })
+
+test('queueManualRun { requireBridge: false } (the offline grant): "Executar agora" needs no bridge; the default still refuses with not_activated', { skip }, async () => {
+  const ana = owner('ana')
+  await setEnvelope(true)
+  const s = await q(
+    `INSERT INTO schedules (owner_email, cadence, status, next_run_at) VALUES ($1, '{"freq":"daily","hour":8,"minute":0,"tz":"UTC"}'::jsonb, 'active', now() + interval '1 day') RETURNING id::text`,
+    [ana]
+  )
+  await q(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt, language) VALUES ($1, $2, 'n', 'p', 'pt')`, [s[0].id, ana])
+  assert.deepEqual(await sched.queueManualRun(ana, s[0].id), { kind: 'not_activated' })
+  const r = await sched.queueManualRun(ana, s[0].id, { requireBridge: false })
+  assert.equal(r.kind, 'queued')
+  if (r.kind !== 'queued') return
+  assert.equal(r.dispatch.bridgeJobId, null)
+  assert.equal(r.dispatch.runs.length, 1)
+  // and the grant's fire claim takes it from claimed
+  assert.equal((await fire.claimFire(ana, 'tok', r.dispatch.dispatchId, { windowMs: WINDOW, fromClaimed: true })).kind, 'started')
+})
