@@ -184,9 +184,9 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
       const model = modelCalls(before)[0]
       const names = (model.body.tools ?? []).map((t: Loose) => t.function?.name)
       assert.ok(!names.includes('ask_genie_one'), 'Genie One is not offered')
-      // the two refs, and the native web search (it rides the gateway too, so it is withheld while the gateway is denied)
-      const dropped = [...offlineCopy.splitOfflineTools(tools, 'denied').dropped, { tool: 'web_search' as const, reason: 'gateway_mcp' as const }]
-      assert.equal(dropped.length, 3)
+      // only what the schedule recorded: web search was not recorded, so it is neither offered nor disclosed
+      const dropped = offlineCopy.splitOfflineTools(tools, 'denied').dropped
+      assert.equal(dropped.length, 2)
       const text = (c: Loose) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: Loose) => p?.text ?? '').join('') : '')
       assert.ok(model.body.messages.some((m: Loose) => m.role === 'system' && text(m.content).includes(offlineCopy.offlineDirective(dropped, 'pt'))), 'the directive line reaches the model')
       const rows = await query(`SELECT role, content, blocks FROM chat_messages WHERE session_id = $1 ORDER BY id`, [r.sessionId])
@@ -228,6 +228,25 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
     gw.mcpServices(false)
     const rows = await query(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
     assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'), 'nothing was withheld: no notice')
+  })
+
+  test('sched-g-t4: a scheduled turn does not offer web search when its recorded tools omit it, even with a warm availability cache', async () => {
+    gw.mcpServices(true)
+    const webSearch = await import('./webSearch/index.ts')
+    webSearch.resetWebSearchForTests()
+    try {
+      await webSearch.warmWebSearch({ token: USER_TOKEN, email: OWNER })
+      const before = gw.requests.length
+      const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('no-web-search', { tools: ['genie-one'] }) })).done
+      assert.equal(r.status, 'succeeded', JSON.stringify(r))
+      const names = (modelCalls(before)[0].body.tools ?? []).map((t: Loose) => t.function?.name)
+      assert.ok(!names.includes('web_search') && !names.includes('web_fetch'), `unrecorded web search must be withheld: ${names}`)
+      assert.ok(names.includes('ask_genie_one'), 'the recorded Genie One is offered')
+      assert.equal(gw.requests.slice(before).filter((x: Loose) => x.path === '/ai-gateway/mcp-services/system.ai.web_search').length, 0, 'not one call to the search service')
+    } finally {
+      gw.mcpServices(false)
+      webSearch.resetWebSearchForTests()
+    }
   })
 
   test('sched-g-t4: image-gen is STRIPPED with the notice, an agent grant too (unproven), and an unknown string is ignored without failing the run', async () => {

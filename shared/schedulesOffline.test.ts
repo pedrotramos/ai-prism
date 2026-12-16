@@ -2,7 +2,7 @@
 //   node --test shared/schedulesOffline.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { toTurnRef, offlineToolClass, offlineToolReason, splitOfflineTools, offlineDirective, offlineNotice, OFFLINE_GENIE_ONE_SERVICE, OFFLINE_WEB_SEARCH_SERVICE, usedToolIds, proposalOffline, runNoticeBlock } from './schedulesOffline.ts'
+import { hasRecordedWebSearch, toTurnRef, offlineToolClass, offlineToolReason, splitOfflineTools, offlineDirective, offlineNotice, OFFLINE_GENIE_ONE_SERVICE, OFFLINE_WEB_SEARCH_SERVICE, usedToolIds, proposalOffline, runNoticeBlock } from './schedulesOffline.ts'
 
 test('Q-r: Genie One and web search (the gateway MCP services T0 proved with the offline token) are offline_ok; Genie spaces, Vector Search, UC functions and artifacts too', () => {
   for (const ref of [{ kind: 'genie-one' }, { kind: 'web-search' }, { kind: 'genie', spaceId: 's1' }, { kind: 'vector-search', indexName: 'a.b.c' }, { kind: 'uc', catalog: 'a', schema: 'b', name: 'f' }, 'artifact:document']) {
@@ -111,4 +111,12 @@ test('toTurnRef: ONE mapping of the recorded string refs to the objects buildToo
   assert.equal(toTurnRef('artifact:deck'), 'artifact:deck')
   // web search and image generation are not refs of buildToolDefs (the turn decides them): nothing to hand over
   for (const r of ['web-search', 'image-gen', 'not-a-tool', 'mcp-external:', '', 7, null, undefined, {}, { kind: 5 }]) assert.equal(toTurnRef(r as never), null, String(r))
+})
+
+test('hasRecordedWebSearch: a schedule gets native web search only when it recorded it (string or object form)', () => {
+  assert.equal(hasRecordedWebSearch(['genie-one', 'web-search']), true)
+  assert.equal(hasRecordedWebSearch([{ kind: 'web-search' }]), true)
+  assert.equal(hasRecordedWebSearch(['genie-one', { kind: 'genie' }, 'image-gen']), false)
+  assert.equal(hasRecordedWebSearch([{ kind: 'web-search', off: true }]), false, 'an explicit off is not a record')
+  assert.equal(hasRecordedWebSearch(undefined as never), false)
 })
