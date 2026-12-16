@@ -3,7 +3,7 @@
 // Synthetic fixtures only: neutral colors, tiny fake data URLs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildDeckAssetMap, resolveDeckAssets } from './deckPlaceholders.ts'
+import { buildDeckAssetMap, canonicalizeAssetIds, resolveDeckAssets } from './deckPlaceholders.ts'
 
 const WHITE = 'data:image/png;base64,WHITELOCKUP' // logoDataUrl: light lockup, for dark slides
 const COLOR = 'data:image/png;base64,COLORLOCKUP' // logoLightDataUrl: colour lockup, for light slides
@@ -49,4 +49,67 @@ test('a DS with no logo removes data-ds-logo: no <img>, so no broken_asset', () 
 test('the editor (keepMarker) keeps the logo marker on a logo-less DS so the stored id survives', () => {
   const out = resolveDeckAssets(SLIDE('#FFFFFF'), buildDeckAssetMap({}), { keepMarker: true })
   assert.match(out, /data-ds-logo/)
+})
+
+// ---- S4: a made-up asset id snaps to the real asset (label, then same kind + word overlap), else the <img> goes ----
+// Synthetic DS: opaque ids with human labels, like an imported DS carries them.
+const D = (n: string) => `data:image/png;base64,${n}`
+const CANON_TEMPLATE = {
+  iconAssets: [
+    { id: 'icon_ds_1', kind: 'icon', label: 'Network', dataUrl: D('ICON_NETWORK') },
+    { id: 'illustration_ds_4', kind: 'illustration', label: 'Illustration Network', dataUrl: D('ILL_NETWORK') },
+    { id: 'illustration_ds_65', kind: 'illustration', label: 'Ilustração nodal 01', dataUrl: D('ILL_NODAL_01') },
+    { id: 'illustration_ds_66', kind: 'illustration', label: 'Ilustração nodal 02', dataUrl: D('ILL_NODAL_02') },
+    { id: 'image_ds_9', kind: 'image', label: 'Skyline', dataUrl: D('IMG_SKYLINE') },
+    { id: 'wm_1', kind: 'watermark', label: 'Mark', dataUrl: D('WM') },
+  ],
+}
+const img = (id: string, extra = '') => `<section><img data-ds-asset-id="${id}" style="width:300px"${extra}></section>`
+const idOf = (html: string) => /data-ds-asset-id="([^"]*)"/.exec(html)?.[1]
+
+test('S4: an exact id is left untouched', () => {
+  assert.equal(canonicalizeAssetIds(img('illustration_ds_4'), CANON_TEMPLATE), img('illustration_ds_4'))
+})
+
+test('S4: the label written as the id snaps by slug (ctl case: "Illustration Network")', () => {
+  for (const made of ['Illustration Network', 'illustration-network', 'ILLUSTRATION_NETWORK']) {
+    assert.equal(idOf(canonicalizeAssetIds(img(made), CANON_TEMPLATE)), 'illustration_ds_4', made)
+  }
+})
+
+test('S4: a semantic name snaps by kind + word overlap (ctl: network-motif)', () => {
+  assert.equal(idOf(canonicalizeAssetIds(img('network-motif'), CANON_TEMPLATE)), 'illustration_ds_4')
+  assert.equal(idOf(canonicalizeAssetIds(img('network'), CANON_TEMPLATE)), 'icon_ds_1', 'no kind word: the first listed asset with the overlap')
+})
+
+test('S4: ref pattern: a coral nodal id snaps to the first nodal illustration (ties go to the first listed)', () => {
+  assert.equal(idOf(canonicalizeAssetIds(img('illustration-nodal-coral'), CANON_TEMPLATE)), 'illustration_ds_65')
+})
+
+test('S4: never matches across kinds', () => {
+  // "skyline" is only an image; an illustration-kind id with that word must not take it
+  assert.doesNotMatch(canonicalizeAssetIds(img('illustration-skyline'), CANON_TEMPLATE), /<img/)
+  assert.equal(idOf(canonicalizeAssetIds(img('image-skyline'), CANON_TEMPLATE)), 'image_ds_9')
+})
+
+test('S4: no match removes the <img> and keeps the rest; watermarks are never a target', () => {
+  const out = canonicalizeAssetIds('<section><h1>T</h1><img data-ds-asset-id="rocket-launch" alt="x"><p>p</p><img data-ds-asset-id="Mark"></section>', CANON_TEMPLATE)
+  assert.equal(out, '<section><h1>T</h1><p>p</p></section>')
+})
+
+test('S4: attributes survive the rewrite; logo ids, data-ds-logo and a DS with no assets', () => {
+  assert.match(canonicalizeAssetIds(img('Illustration Network', ' alt="a" class="art"'), CANON_TEMPLATE), /^<section><img data-ds-asset-id="illustration_ds_4" style="width:300px" alt="a" class="art"><\/section>$/)
+  const withLogo = { ...CANON_TEMPLATE, logoDataUrl: D('L') }
+  assert.equal(canonicalizeAssetIds('<img data-ds-logo><img data-ds-asset-id="logo">', withLogo), '<img data-ds-logo><img data-ds-asset-id="logo">')
+  assert.doesNotMatch(canonicalizeAssetIds(img('anything'), {}), /<img/)
+  assert.equal(canonicalizeAssetIds(img('anything'), null), '')
+  assert.equal(canonicalizeAssetIds('<p>no images</p>', CANON_TEMPLATE), '<p>no images</p>')
+})
+
+test('S4: idempotent, and the result resolves to real art', () => {
+  const once = canonicalizeAssetIds(img('Illustration Network'), CANON_TEMPLATE)
+  assert.equal(canonicalizeAssetIds(once, CANON_TEMPLATE), once)
+  const resolved = resolveDeckAssets(once, buildDeckAssetMap(CANON_TEMPLATE))
+  assert.match(resolved, /ILL_NETWORK/)
+  assert.doesNotMatch(resolved, /data-ds-missing/)
 })
