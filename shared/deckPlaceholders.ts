@@ -25,15 +25,15 @@ import type { LogoMark } from './logoMarks.ts'
 
 /** The slice of a DS template the asset resolver reads. */
 interface DeckAssetTemplate {
-  iconAssets?: { id?: string | number; dataUrl?: unknown }[] | null
+  iconAssets?: readonly { id?: string | number; dataUrl?: unknown; kind?: string | null; label?: string | null }[] | null
   logoDataUrl?: string | null
   logoLightDataUrl?: string | null
-  logoMarks?: LogoMark[] | null
+  logoMarks?: readonly LogoMark[] | null
   backgroundColor?: string | null
   primaryColor?: string | null
   secondaryColor?: string | null
   accentColor?: string | null
-  palette?: { varName?: string; value?: unknown }[] | null
+  palette?: readonly { varName?: string | null; value?: unknown }[] | null
 }
 
 // Side entries of the asset map (`<prefix><variant>:<id>` -> data URL) so `data-ds-logo` can choose among the marked
@@ -142,6 +142,56 @@ export function resolveDeckAssets(html: string | null | undefined, assetMap: Map
     return buildResolvedImg(pre + post, url, marker, resolvedMark)
   })
   return out
+}
+
+// ---- S4: asset id canonicalization ----
+// The model sometimes writes an asset's LABEL or a semantic name where the opaque id belongs. Before the slide is stored
+// (and before the review renders it) each `data-ds-asset-id` is snapped to a real asset:
+//   1. the id is real (or a logo id)             -> untouched
+//   2. its slug equals the slug of a real id or of a label ("Illustration Network" <-> illustration-network)
+//   3. else the same KIND (a kind word in the id: illustration/motif -> illustration, ...) with the most words in common
+//      with the asset's label + id (ties go to the first listed); never across kinds
+//   4. else the <img> is removed (nothing to show beats a hidden broken image that leaves the review incomplete).
+const KIND_WORDS: Record<string, string> = {
+  icon: 'icon', icons: 'icon', icone: 'icon', icones: 'icon', glyph: 'icon',
+  illustration: 'illustration', illustrations: 'illustration', ilustracao: 'illustration', ilustracoes: 'illustration', motif: 'illustration', motifs: 'illustration', pattern: 'illustration', art: 'illustration',
+  image: 'image', images: 'image', imagem: 'image', imagens: 'image', photo: 'image', foto: 'image', picture: 'image',
+  background: 'background', backgrounds: 'background', fundo: 'background',
+}
+const foldWords = (s: string): string[] =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+const slugOf = (s: string): string => foldWords(s).join('-')
+
+export function canonicalizeAssetIds(html: string | null | undefined, template: DeckAssetTemplate | null | undefined): string {
+  if (typeof html !== 'string' || !html) return html || ''
+  const exact = new Set<string>()
+  for (const k of buildDeckAssetMap(template).keys()) if (!k.startsWith('__')) exact.add(k)
+  const candidates = (template?.iconAssets || [])
+    .filter((a) => a?.id != null && String(a.id) !== '' && typeof a.dataUrl === 'string' && a.dataUrl && a.kind !== 'watermark')
+    .map((a) => ({ id: String(a.id), kind: String(a.kind || 'icon'), idSlug: slugOf(String(a.id)), labelSlug: slugOf(String(a.label || '')), words: new Set([...foldWords(String(a.label || '')), ...foldWords(String(a.id))]) }))
+  const snap = (raw: string): string | null => {
+    const id = raw.trim()
+    if (exact.has(id)) return id
+    const slug = slugOf(id)
+    if (!slug) return null
+    const bySlug = candidates.find((c) => c.idSlug === slug) || candidates.find((c) => c.labelSlug && c.labelSlug === slug)
+    if (bySlug) return bySlug.id
+    const words = foldWords(id)
+    const kinds = new Set(words.map((w) => KIND_WORDS[w]).filter(Boolean))
+    const content = words.filter((w) => !KIND_WORDS[w])
+    let best: { id: string; n: number } | null = null
+    for (const c of candidates) {
+      if (kinds.size && !kinds.has(c.kind)) continue
+      const n = content.filter((w) => c.words.has(w)).length
+      if (n > 0 && (!best || n > best.n)) best = { id: c.id, n }
+    }
+    return best?.id ?? null
+  }
+  return html.replace(/<img\b([^>]*?)\bdata-ds-asset-id=(["'])((?:(?!\2)[^>])*)\2([^>]*?)>/gi, (m: string, pre: string, q: string, id: string, post: string) => {
+    const real = snap(id)
+    if (real === null) return ''
+    return real === id ? m : `<img${pre}data-ds-asset-id=${q}${real}${q}${post}>`
+  })
 }
 
 function tokenMap(assetMap: Map<string, string>): Map<string, string> {

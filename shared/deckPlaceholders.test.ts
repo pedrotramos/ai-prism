@@ -102,7 +102,7 @@ test('S4: attributes survive the rewrite; logo ids, data-ds-logo and a DS with n
   const withLogo = { ...CANON_TEMPLATE, logoDataUrl: D('L') }
   assert.equal(canonicalizeAssetIds('<img data-ds-logo><img data-ds-asset-id="logo">', withLogo), '<img data-ds-logo><img data-ds-asset-id="logo">')
   assert.doesNotMatch(canonicalizeAssetIds(img('anything'), {}), /<img/)
-  assert.equal(canonicalizeAssetIds(img('anything'), null), '')
+  assert.equal(canonicalizeAssetIds(img('anything'), null), '<section></section>')
   assert.equal(canonicalizeAssetIds('<p>no images</p>', CANON_TEMPLATE), '<p>no images</p>')
 })
 
