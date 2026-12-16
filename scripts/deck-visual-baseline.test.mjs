@@ -565,9 +565,9 @@ test('reviewIncompleteCauses is always on: geometry / contrast / asset / skipped
     sl({ f: [finding('contrast')] }), sl({ f: [finding('broken_asset')] }), sl({ f: [finding('empty_slide')] }),
   ]
   const none = reviewIncompleteCauses(slides, {})
-  assert.deepEqual(none, { geometry: 3, contrast: 2, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count')
+  assert.deepEqual(none, { geometry: 3, contrast: 1, contrast_by_vision: 0, contrast_unverified: 1, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count, incomplete contrast is unverified')
   const withSkip = reviewIncompleteCauses([sl({ f: [] })], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 2, remaining: {}, mode: 'full' }, slides: {} } })
-  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, asset: 0, skipped: 2, total: 2 })
+  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, contrast_by_vision: 0, contrast_unverified: 0, asset: 0, skipped: 2, total: 2 })
   const m = deckMetrics(slides, {})
   assert.equal(m.reviewIncompleteDeck, true)
   assert.deepEqual(m.reviewIncomplete, none)

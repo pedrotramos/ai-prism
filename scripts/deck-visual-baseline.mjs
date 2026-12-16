@@ -92,15 +92,20 @@ const geometryOf = (m) => (m.textOverflow || 0) + (m.outOfBounds || 0) + (m.over
  * the review itself gave up on (its summary, else the slide states). `total` is their sum; a deck is incomplete when it is above 0.
  */
 export function reviewIncompleteCauses(slides, meta = {}) {
-  const c = { geometry: 0, contrast: 0, asset: 0, skipped: 0 }
-  for (const s of slides) {
+  const c = { geometry: 0, contrast: 0, contrast_by_vision: 0, contrast_unverified: 0, asset: 0, skipped: 0 }
+  slides.forEach((s, i) => {
     if (geometryOf(s.m) > 0) c.geometry++
-    if ((s.m.contrast || 0) + (s.m.contrastIncomplete || 0) > 0) c.contrast++
+    if ((s.m.contrast || 0) > 0) c.contrast++
+    else if ((s.m.contrastIncomplete || 0) > 0) {
+      // S11/H1: axe could not decide; the vision pass looked at the slide. Only the slides it did NOT verify (failed, skipped, absent, no review) are incomplete
+      if (meta.review?.slides?.[s.index ?? i]?.vision === 'ok') c.contrast_by_vision++
+      else c.contrast_unverified++
+    }
     if ((s.m.brokenAssets || 0) > 0) c.asset++
-  }
+  })
   const r = meta.review
   c.skipped = r?.summary?.skipped ?? Object.values(r?.slides || {}).filter((x) => x.state === 'skipped').length
-  return { ...c, total: c.geometry + c.contrast + c.asset + c.skipped }
+  return { ...c, total: c.geometry + c.contrast + c.contrast_unverified + c.asset + c.skipped }
 }
 
 /** The rules the fit targets (FitOptions.targets): its Tier 1 numbers count these, not empty_slide / text_too_small, which it never tries to clear. */
@@ -201,6 +206,8 @@ function reviewMetrics(meta) {
   for (const x of reported) for (const [k, n] of Object.entries(x.rejected)) rejected[k] = (rejected[k] || 0) + n
   for (const [k, n] of Object.entries(r?.summary?.rejected || {})) if (!reported.length) rejected[k] = (rejected[k] || 0) + n
   const guardViolations = rejected ? Object.entries(rejected).filter(([k]) => !NON_GUARD_REASONS.has(k)).reduce((a, [, n]) => a + n, 0) : null
+  const withVerdict = rs.filter((x) => VISION_VERDICTS.includes(x.vision))
+  const visionFailed = withVerdict.length ? withVerdict.filter((x) => x.vision === 'failed').length : Number.isInteger(r?.summary?.vision?.failed) ? r.summary.vision.failed : null
   return {
     reviewFixCalls: r ? rs.reduce((a, x) => a + (x.fixes || 0), 0) : null,
     reviewSlidesChecked: r?.summary?.checked ?? (r ? rs.length : null),
@@ -212,6 +219,8 @@ function reviewMetrics(meta) {
     reviewSkipReasons: reasons,
     reviewFixed: r?.summary?.fixed ?? 0,
     reviewSkipped: r?.summary?.skipped ?? 0,
+    // S11: slides whose vision call failed. null = the run has no verdicts (no review, or an engine older than S11): never a fake 0
+    reviewVisionFailed: visionFailed,
     reviewIssues: r?.summary?.issues ?? 0,
     // DS-native items the review left alone (D-T1): null = no review ran, never a fake 0
     reviewAdvisory: r?.summary ? (Number.isInteger(r.summary.advisory) && r.summary.advisory > 0 ? r.summary.advisory : 0) : null,
@@ -219,6 +228,9 @@ function reviewMetrics(meta) {
     reviewUsd: ru?.usd ?? 0,
   }
 }
+
+// S11: the verdicts the server may emit per slide (server/deckReview.ts VisionVerdict)
+const VISION_VERDICTS = ['ok', 'issues', 'skipped', 'failed']
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v)
 
@@ -396,6 +408,9 @@ export function collectTurn(events) {
       // F1 (SlideReview.rejected / condensed) rides on the review events when the engine has it; absent = not measured
       if (e.rejected && typeof e.rejected === 'object') cur.rejected = e.rejected
       if (e.condensed) cur.condensed = true
+      // S11: the terminal event carries the vision verdict and the axe-incomplete count; an event without them leaves them absent (never a fake value)
+      if (VISION_VERDICTS.includes(e.vision)) cur.vision = e.vision
+      if (Number.isInteger(e.contrastIncomplete) && e.contrastIncomplete >= 0) cur.contrastIncomplete = e.contrastIncomplete
     } else if (e.type === 'deck_review_summary') {
       r.review ||= { summary: null, slides: {}, tailMs: null }
       r.review.summary = e.summary
@@ -724,8 +739,11 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push(`| Rejected by reason | ${known('reviewRejected').length ? Object.entries(rejTot).map(([r, n]) => `${r} ${n}`).join(', ') || 'none' : 'not measured'} |`)
     L.push(`| Review tokens per deck (mean / p95) | ${tk.reviewTokens.n && tk.reviewTokens.mean > 0 ? `${Math.round(tk.reviewTokens.mean)} / ${Math.round(tk.reviewTokens.p95)}` : 'not measured'} |`)
     L.push(`| Review tail p50 / p95 (s) | ${tk.reviewTailMs.n ? `${sec(tk.reviewTailMs.median)} / ${sec(tk.reviewTailMs.p95)}` : 'not measured'} |`, '')
-    L.push('Review incomplete by cause (always on, counted from the measured slides; `skipped` from the review summary):', '', '| Review incomplete: geometry | contrast | asset | skipped | decks incomplete |', '|---:|---:|---:|---:|---:|')
-    L.push(`| ${tot('geometry')} | ${tot('contrast')} | ${tot('asset')} | ${tot('skipped')} | ${sets[k].decks.filter((d) => d.reviewIncompleteDeck).length} of ${sets[k].decks.length} |`, '')
+    L.push('Review incomplete by cause (always on, counted from the measured slides; `skipped` from the review summary):', '', '| Review incomplete: geometry | contrast | contrast unverified | asset | skipped | decks incomplete |', '|---:|---:|---:|---:|---:|---:|')
+    L.push(`| ${tot('geometry')} | ${tot('contrast')} | ${tot('contrast_unverified')} | ${tot('asset')} | ${tot('skipped')} | ${sets[k].decks.filter((d) => d.reviewIncompleteDeck).length} of ${sets[k].decks.length} |`, '')
+    // S11/H1: axe-incomplete contrast the vision pass resolved is reported, never counted as incomplete; vision failures are shown, `not measured` when the run has no verdicts
+    L.push(`Contrast by vision (axe-incomplete slides the vision pass verified, not incomplete): ${tot('contrast_by_vision')}`, '')
+    L.push(`Vision failed (slides whose vision call or reply broke; not a pass): ${known('reviewVisionFailed').length ? sumKnown('reviewVisionFailed') : 'not measured'}`, '')
   }
   L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | advisory | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
   for (const [k, s] of Object.entries(sets)) {

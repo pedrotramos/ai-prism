@@ -6,10 +6,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, reviewDeps, reviewEventOf, reviewSlide, sealReview, summarizeReviews } from './deckReview.ts'
+import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, REJECT_REASONS, reviewDeps, reviewEventOf, reviewSlide, sealReview, summarizeReviews } from './deckReview.ts'
 import { logger, setLogWriter } from './log.ts'
 
 type Loose = any
+
+// S7b: a review that ran zero-fills every reason of the summary's `rejected`
+const ZERO = Object.fromEntries(REJECT_REASONS.map((r) => [r, 0]))
 
 const slide = (body: string) => `<section class="slide">${body}</section>`
 const BASE = slide('<h2>Receita cresceu 12%</h2><p>Meta de 2026: R$ 4,5 mi em 3 regiões</p><p>Margem estável e caixa saudável no trimestre</p>')
@@ -437,16 +440,17 @@ test('S7: rejected counts drop non-reason and prototype keys plus invalid number
 test('S7: summarizeReviews sums the refusals of every slide into `rejected`', () => {
   const mk = (index: number, rejected?: Loose) => ({ index, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, ...(rejected ? { rejected } : {}) }) as Loose
   const s = summarizeReviews([mk(0, { empty: 1, not_better: 2 }), mk(1), mk(2, { empty: 2 })], 'lint')
-  assert.deepEqual(s.rejected, { empty: 3, not_better: 2 })
-  assert.deepEqual(sealReview(s).rejected, { empty: 3, not_better: 2 })
-  assert.equal(summarizeReviews([mk(0)], 'lint').rejected, undefined)
+  assert.deepEqual(s.rejected, { ...ZERO, empty: 3, not_better: 2 })
+  assert.deepEqual(sealReview(s).rejected, { ...ZERO, empty: 3, not_better: 2 })
+  assert.deepEqual(summarizeReviews([mk(0)], 'lint').rejected, ZERO, 'a review that ran and refused nothing says 0, not nothing')
+  assert.equal(summarizeReviews([], 'off').rejected, undefined, 'no review ran: absent')
 })
 
 test('S7: the summary and its seal carry counts, never text', () => {
   const sentinel = 'SENSITIVE_SLIDE_SENTINEL_s7'
   const r = { index: 0, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, rejected: { empty: 1, [sentinel]: 4 } } as Loose
   const sealed = sealReview(summarizeReviews([r], 'lint')) as Loose
-  assert.deepEqual(sealed.rejected, { empty: 1 })
+  assert.deepEqual(sealed.rejected, { ...ZERO, empty: 1 })
   assert.doesNotMatch(JSON.stringify(sealed), new RegExp(sentinel))
 })
 
@@ -460,7 +464,7 @@ test('S7: the reviewer summary carries the counts of budget refusals, and no tex
     const events: Loose[] = []
     for (let i = 0; i < 2; i++) await r.reviewSlide(slide(`<h2>${SECRET} ${i}</h2><p>corpo ${i}</p>`), { kind: 'content' } as Loose, i, (state, extra) => events.push({ state, extra }))
     const s = r.summary() as Loose
-    assert.deepEqual(s.rejected, { budget: 2 })
+    assert.deepEqual(s.rejected, { ...ZERO, budget: 2 })
     assert.deepEqual(events.filter((e) => e.state === 'issues').map((e) => e.extra.rejected), [{ budget: 1 }, { budget: 1 }])
     assert.ok(!JSON.stringify(s.rejected).includes(SECRET))
   } finally {
