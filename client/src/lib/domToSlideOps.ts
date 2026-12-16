@@ -96,15 +96,58 @@ function primaryFamily(family: string | null | undefined): string {
 //    file opens identically on any machine — matches Claude Design's default.
 //  • 'brand': the design system's real family name, so the deck renders in the
 //    brand font when that font travels with the file (embedded) or is installed.
-function resolveFont(family: string | null | undefined, mode: string): string {
+export function resolveFont(family: string | null | undefined, mode: string): string {
   if (mode === 'brand') {
     const brand = primaryFamily(family)
     if (brand) return brand
   }
-  const f = (family || '').toLowerCase()
-  if (/mono|courier|consolas|menlo/.test(f)) return 'Courier New'
-  if (/georgia|times|serif/.test(f) && !/sans/.test(f)) return 'Georgia'
+  const stack = (family || '').toLowerCase()
+  // The class comes from the FIRST family: the token style writes every face as `'X',system-ui,…,sans-serif`, so the generic at the tail says nothing
+  // about X. The stack's own generic is used only when the first family is unknown.
+  const first = stack.split(',')[0]!.trim().replace(/^['"]|['"]$/g, '')
+  const MONO = /mono|courier|consolas|menlo/
+  const SANS = /sans|arial|helvetica|verdana|tahoma|trebuchet|calibri|segoe|roboto|inter\b|system-ui|-apple-system/
+  const SERIF = /serif|georgia|times|garamond|palatino|cambria|baskerville|bodoni|didot|playfair|merriweather|lora\b|charter|minion|caslon/
+  const klass = (f: string): 'mono' | 'sans' | 'serif' | null => (MONO.test(f) ? 'mono' : SANS.test(f) ? 'sans' : SERIF.test(f) ? 'serif' : null)
+  const k = klass(first) ?? (/(^|,)\s*(ui-)?monospace\s*(,|$)/.test(stack) ? 'mono' : /(^|,)\s*(ui-)?serif\s*(,|$)/.test(stack) ? 'serif' : null)
+  if (k === 'mono') return 'Courier New'
+  if (k === 'serif') return 'Georgia'
   return 'Arial'
+}
+
+// A CSS border as .pptx shapes. Sides are read one by one: a uniform 4-side border is the rect's outline (`line`); anything else (a top rule, a left
+// accent bar, mixed widths or colours) is one thin filled rect per painted side, so a one-sided border never turns into a full box.
+type BorderSide = 'Top' | 'Right' | 'Bottom' | 'Left'
+interface SideStyle { width: number; color: ParsedColor | null }
+function bordersOf(cs: CSSStyleDeclaration): Record<BorderSide, SideStyle> {
+  const read = (side: BorderSide): SideStyle => {
+    const get = (k: string): string => String((cs as unknown as Record<string, string>)[`border${side}${k}`] ?? '')
+    const style = get('Style')
+    const width = style === 'none' || style === 'hidden' ? 0 : parseFloat(get('Width')) || 0
+    return { width, color: width > 0 ? parseColor(get('Color')) : null }
+  }
+  return { Top: read('Top'), Right: read('Right'), Bottom: read('Bottom'), Left: read('Left') }
+}
+const SIDES: BorderSide[] = ['Top', 'Right', 'Bottom', 'Left']
+function uniformBorder(b: Record<BorderSide, SideStyle>): SideStyle | null {
+  const t = b.Top
+  if (!t.color || t.width <= 0) return null
+  return SIDES.every((s) => b[s].width === t.width && b[s].color?.hex === t.color!.hex && b[s].color?.a === t.color!.a) ? t : null
+}
+function sideRects(b: Record<BorderSide, SideStyle>, box: Box, sx: number, sy: number, paint: (c: ParsedColor) => string | null): Array<Box & { fill: string }> {
+  const out: Array<Box & { fill: string }> = []
+  for (const s of SIDES) {
+    const { width, color } = b[s]
+    const fill = color ? paint(color) : null
+    if (!fill) continue
+    const horizontal = s === 'Top' || s === 'Bottom'
+    const t = Math.max(1, Math.round(width * (horizontal ? sy : sx)))
+    if (s === 'Top') out.push({ x: box.x, y: box.y, w: box.w, h: t, fill })
+    else if (s === 'Bottom') out.push({ x: box.x, y: box.y + box.h - t, w: box.w, h: t, fill })
+    else if (s === 'Left') out.push({ x: box.x, y: box.y, w: t, h: box.h, fill })
+    else out.push({ x: box.x + box.w - t, y: box.y, w: t, h: box.h, fill })
+  }
+  return out
 }
 
 const weightToBold = (w: string): boolean => {
@@ -431,16 +474,19 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     if (!box) return
     const bgParsed = parseColor(p.cs.backgroundColor)
     const bg = bgParsed ? fadeHex(flattenColor(bgParsed, backdrop)!, pOpacity, backdrop) : null
-    const bw = px(p.cs.borderTopWidth) || 0
-    const border = bw > 0 ? parseColor(p.cs.borderTopColor) : null
-    if (bg || border) {
-      ops.push({
+    const borders = bordersOf(p.cs)
+    const uniform = uniformBorder(borders)
+    const paintOf = (c: ParsedColor): string => fadeHex(flattenColor(c, backdrop)!, pOpacity, backdrop)
+    const anyBorder = SIDES.some((s) => borders[s].color)
+    if (bg || anyBorder) {
+      if (bg || uniform) ops.push({
         type: 'rect',
         ...box,
         fill: bg,
         radius: Math.round((px(p.cs.borderTopLeftRadius) || 0) * sx),
-        line: border ? { color: fadeHex(flattenColor(border, backdrop)!, pOpacity, backdrop), width: Math.max(0.5, bw * sx) } : null,
+        line: uniform ? { color: paintOf(uniform.color!), width: Math.max(0.5, uniform.width * sx) } : null,
       })
+      if (!uniform) for (const r of sideRects(borders, box, sx, sy, paintOf)) ops.push({ type: 'rect', ...r, radius: 0, line: null })
     }
     if (hasText && p.positioned) {
       const color = fadeHex(flattenColor(parseColor(p.cs.color), backdrop) || '000000', pOpacity, backdrop)
@@ -535,17 +581,20 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
     const bgFlat = bgParsed ? flattenColor(bgParsed, backdrop) : null
     // bake the element's cumulative CSS opacity into the fill/border color too
     const bg = bgFlat ? fadeHex(bgFlat, opacity, backdrop) : null
-    const bw = parseFloat(cs.borderTopWidth) || 0
-    const border = bw > 0 ? parseColor(cs.borderTopColor) : null
-    if (bg || border) {
+    const borders = bordersOf(cs)
+    const uniform = uniformBorder(borders)
+    const paintOf = (c: ParsedColor): string => fadeHex(flattenColor(c, backdrop)!, opacity, backdrop)
+    const anyBorder = SIDES.some((s) => borders[s].color)
+    if (bg || anyBorder) {
       const radius = parseFloat(cs.borderTopLeftRadius) || 0
-      ops.push({
+      if (bg || uniform) ops.push({
         type: 'rect',
         ...b,
         fill: bg || null,
         radius: Math.round(radius * sx),
-        line: border ? { color: fadeHex(flattenColor(border, backdrop), opacity, backdrop), width: Math.max(0.5, bw * sx) } : null,
+        line: uniform ? { color: paintOf(uniform.color!), width: Math.max(0.5, uniform.width * sx) } : null,
       })
+      if (!uniform) for (const r of sideRects(borders, b, sx, sy, paintOf)) ops.push({ type: 'rect', ...r, radius: 0, line: null })
     }
     // an opaque bg becomes the backdrop for descendants (translucent children
     // composite over IT, not the slide bg). Use the FADED bg so a child's text
