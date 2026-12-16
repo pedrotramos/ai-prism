@@ -109,3 +109,36 @@ test('falls to 1x when 1.5x is still over 600 KB (a gradient-heavy sankey)', asy
   await rasterizeChartSvg(svgNode, { w: 1120, h: 520 }, { fontCss: '', background: '#fff', deps: { ...f.deps, serialize: ser } })
   assert.deepEqual(f.calls.map((c) => c.w), [2240, 1680, 1120])
 })
+
+// P1 (design-deck-generation §14, row 6b): the .pptx font class comes from the FIRST family of the stack, not from the generic fallback at its end.
+// The token style writes every font as `'X',system-ui,-apple-system,sans-serif`, so a serif brand face used to be exported as Arial.
+import * as domOps from './domToSlideOps.ts'
+const resolve = (family: string | null | undefined, mode = 'universal'): string => (domOps as unknown as { resolveFont: (f: string | null | undefined, m: string) => string }).resolveFont(family, mode)
+
+test('resolveFont: a serif first family with a sans generic tail stays Georgia', () => {
+  assert.equal(resolve("'Georgia',system-ui,-apple-system,sans-serif"), 'Georgia')
+  assert.equal(resolve("'Playfair Display',system-ui,-apple-system,sans-serif"), 'Georgia')
+  assert.equal(resolve("'Source Serif Pro',system-ui,sans-serif"), 'Georgia')
+})
+
+test('resolveFont: a sans first family stays Arial', () => {
+  assert.equal(resolve("'DM Sans',system-ui,-apple-system,sans-serif"), 'Arial')
+  assert.equal(resolve("'Inter',system-ui,sans-serif"), 'Arial')
+  assert.equal(resolve('Arial, Helvetica, sans-serif'), 'Arial')
+})
+
+test('resolveFont: an unknown first family uses the generic of the stack', () => {
+  assert.equal(resolve("'Acme Display', serif"), 'Georgia')
+  assert.equal(resolve("'Acme Display', system-ui, sans-serif"), 'Arial')
+  assert.equal(resolve("'Acme Code', ui-monospace, monospace"), 'Courier New')
+})
+
+test('resolveFont: mono first family and empty input', () => {
+  assert.equal(resolve("'JetBrains Mono',system-ui,sans-serif"), 'Courier New')
+  assert.equal(resolve(''), 'Arial')
+  assert.equal(resolve(null), 'Arial')
+})
+
+test('resolveFont: brand mode still returns the first concrete family', () => {
+  assert.equal(resolve("'DM Sans',system-ui,sans-serif", 'brand'), 'DM Sans')
+})
