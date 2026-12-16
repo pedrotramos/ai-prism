@@ -93,15 +93,16 @@ function harness() {
     },
     openChannel: (name) => {
       assert.equal(name, GRANT_CHANNEL)
-      return {
+      const ch = {
         onmessage: null as ((e: { data: unknown }) => void) | null,
         close() {
           channelClosed = true
         },
         _push(d: unknown) {
-          this.onmessage?.({ data: d })
+          ch.onmessage?.({ data: d })
         },
-      } as never
+      }
+      return ch as never
     },
     onStorage: (fn) => {
       storageListeners.push(fn)

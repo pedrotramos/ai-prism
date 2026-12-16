@@ -2,15 +2,13 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
-import { useAssistantName } from '../../lib/branding.tsx'
-import { useBridgeState } from '../../lib/useBridgeState.ts'
+import { revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
 import { ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
 import type { RunItem, ScheduleItem } from '../../lib/schedulesApi.ts'
 import { cadenceLabel, canRunNow, errorKeyOf, runStatusKey, scheduleState } from '../../lib/scheduleUi.ts'
 import { formatInstant } from '../agents/agentsLogic.ts'
-import { ConfirmDialog, ghostBtn, primaryBtn } from '../projects/ui.tsx'
-import ActivationDialog, { renderBold } from './ActivationDialog.tsx'
-import BridgeBanners from './BridgeBanners.tsx'
+import { ConfirmDialog, ghostBtn } from '../projects/ui.tsx'
+import GrantBanner from './GrantBanner.tsx'
 import ScheduleEditDialog from './ScheduleEditDialog.tsx'
 
 const Dot = ({ label }: { label: string }) => <span data-testid="unread-dot" role="img" aria-label={label} className="inline-block w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
@@ -19,19 +17,20 @@ interface Props {
   onOpenChat: (sessionId: string) => void
   onBack: () => void
   onOpenMenu: () => void
+  /** the administrator sees one note when the schedules setup is missing (never a user banner) */
+  isAdmin?: boolean
 }
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 
-// #/schedules, "Meus agendamentos" (design-schedules-jobs.md 5.5, 6.2, 7.1, 14.3 T5): the user's own scheduled tasks. It is the page's <main>. The activation state
-// (T4: useBridgeState, ActivationDialog, BridgeBanners) decides what is offered (D60); the list comes from the owner-scoped routes, so nothing here can see another
-// user's schedule. An administrator's pause is shown and cannot be changed.
-export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props) {
+// #/schedules, "Meus agendamentos" (design-schedules-jobs.md 5.5, 6.2, 15.5): the user's own scheduled tasks. It is the page's <main>. Her authorization (sched-g-t5:
+// useScheduleGrant, GrantBanner) decides what is offered: the banners (renew, expiring, turned off), "Desativar", and the disabled state when the administrator has not
+// configured schedules (D63). The list comes from the owner-scoped routes, so nothing here can see another user's schedule. An administrator's pause is shown and cannot be changed.
+export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin = false }: Props) {
   const { t, locale } = useI18n()
-  const app = useAssistantName()
   const titleId = useId()
-  const [dialog, setDialog] = useState(false)
-  const [watchKey, setWatchKey] = useState<number | null>(null)
-  const { view, ui, timedOut, reload } = useBridgeState(dialog ? watchKey : null)
+  const { ui, reload, setView } = useScheduleGrant()
+  const [turnOff, setTurnOff] = useState(false)
+  const [turningOff, setTurningOff] = useState(false)
   const [items, setItems] = useState<ScheduleItem[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [editing, setEditing] = useState<ScheduleItem | null>(null)
@@ -41,7 +40,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
   const [openRuns, setOpenRuns] = useState<string | null>(null)
   const [runs, setRuns] = useState<RunItem[] | null>(null)
 
-  const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off'
+  const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off' || ui?.kind === 'not_configured'
   const listable = ui != null && !off && ui.kind !== 'unavailable'
 
   const load = useCallback(async () => {
@@ -55,9 +54,12 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
   useEffect(() => {
     if (listable) void load()
   }, [listable, load])
-  useEffect(() => {
-    if (ui?.kind === 'active' && dialog && watchKey !== null) void load()
-  }, [ui?.kind, dialog, watchKey, load])
+  // a finished authorization resumes her schedules on the server: read both again
+  const authorized = useCallback(() => {
+    void reload()
+    void load()
+  }, [reload, load])
+  const { state: auth, authorize } = useGrantAuthorize(authorized)
 
   const loadRuns = useCallback(async (id: string) => {
     setRuns(null)
@@ -88,11 +90,23 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
     setOpenRuns(id)
     void loadRuns(id)
   }
-  const closeDialog = () => {
-    setDialog(false)
-    setWatchKey(null)
+  const doTurnOff = async () => {
+    setTurningOff(true)
+    try {
+      setView(await revokeGrant())
+      setTurnOff(false)
+      setNotice({ tone: 'ok', text: t('schedules.grant.disabled') })
+      await load()
+    } catch {
+      setTurnOff(false)
+      setNotice({ tone: 'error', text: t('schedules.turnOff.failed') })
+    } finally {
+      setTurningOff(false)
+    }
   }
-  const bridgeKind = ui?.kind === 'active' ? 'active' : 'other'
+  const grantKind = ui?.kind === 'active' || ui?.kind === 'expiring' ? 'active' : 'other'
+  const canTurnOff = ui?.kind === 'active' || ui?.kind === 'expiring' || ui?.kind === 'invalid' || ui?.kind === 'quiet'
+  const hasPaused = (items ?? []).some((i) => i.status === 'paused_system')
   const when = (iso: string | null, tz: string) => formatInstant(iso, tz, locale)
   const small = 'min-h-9 px-3 text-label'
 
@@ -112,7 +126,14 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-3xl w-full mx-auto px-4 md:px-6 py-5 flex flex-col gap-3">
-          <BridgeBanners ui={ui} onActivate={() => setDialog(true)} />
+          <GrantBanner ui={ui} hasPaused={hasPaused} isAdmin={isAdmin} auth={auth} onAuthorize={authorize} />
+          {canTurnOff && (
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setTurnOff(true)} className={`${ghostBtn} min-h-9 px-3 text-label`}>
+                {t('schedules.grant.turnOffButton')}
+              </button>
+            </div>
+          )}
           {notice && (
             <p role={notice.tone === 'error' ? 'alert' : 'status'} className={`text-label rounded-control border px-3 py-2 ${notice.tone === 'error' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--border)] text-[var(--text)] bg-[var(--surface-2)]'}`}>
               {notice.text}
@@ -133,16 +154,6 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
               </button>
             </section>
           )}
-          {ui?.kind === 'not_activated' && (
-            <section data-testid="schedules-activate" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 space-y-3">
-              <h2 className="text-body font-semibold">{t('schedules.activate.title')}</h2>
-              <p className="text-body text-[var(--muted)]">{renderBold(t('schedules.activate.body', { app }))}</p>
-              <button type="button" onClick={() => setDialog(true)} className={primaryBtn}>
-                {t('schedules.activate.cta')}
-              </button>
-            </section>
-          )}
-
           {listable && items === null && !loadFailed && <Skeleton className="h-24 w-full" />}
           {listable && loadFailed && (
             <section role="alert" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 flex flex-wrap items-center justify-between gap-3">
@@ -152,7 +163,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
               </button>
             </section>
           )}
-          {listable && items && items.length === 0 && ui.kind !== 'not_activated' && (
+          {listable && items && items.length === 0 && (
             <section className="rounded-card border border-dashed border-[var(--border)] p-6 text-center space-y-1">
               <p className="text-body font-semibold">{t('schedules.empty.title')}</p>
               <p className="text-label text-[var(--muted)]">{t('schedules.empty.hint')}</p>
@@ -202,7 +213,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
                           {t('schedules.action.resume')}
                         </button>
                       )}
-                      {canRunNow(it.status, bridgeKind) && (
+                      {canRunNow(it.status, grantKind) && (
                         <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.runNow(it.id), 'schedules.runRequested')} className={`${ghostBtn} ${small}`}>
                           {t('schedules.action.runNow')}
                         </button>
@@ -277,7 +288,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu }: Props)
           }}
         />
       )}
-      {dialog && <ActivationDialog view={view} ui={ui} watching={watchKey !== null} timedOut={timedOut} onOpened={() => setWatchKey((k) => (k ?? 0) + 1)} onRetry={() => setWatchKey((k) => (k ?? 0) + 1)} onClose={closeDialog} />}
+      {turnOff && <ConfirmDialog title={t('schedules.turnOff.title')} body={t('schedules.turnOff.body')} confirmLabel={t('schedules.turnOff.confirm')} busy={turningOff} onCancel={() => setTurnOff(false)} onConfirm={() => void doTurnOff()} />}
     </main>
   )
 }
