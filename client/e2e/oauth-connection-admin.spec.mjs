@@ -47,11 +47,11 @@ for (const theme of ['light', 'dark']) {
     await expect(card.getByTestId('oauth-connection-header')).toContainText('requires an OAuth integration')
     await expect(card.getByTestId('oauth-connection-header')).toContainText('/api/oauth-connection/callback')
     await expect(card.getByTestId('oauth-connection-header')).toContainText('offline_access')
-    for (const f of ['offlineSchedules', 'budgetUsage']) {
-      await expect(card.getByTestId(`oauth-feature-${f}`)).toBeDisabled()
-      await expect(card.getByTestId(`oauth-feature-${f}`)).not.toBeChecked()
-    }
-    await expect(card.getByText('Not available in this version yet.')).toHaveCount(2)
+    // sched-g-t6: the card is back for offline schedules only; the budget row is not offered
+    await expect(card.getByTestId('oauth-feature-offlineSchedules')).toBeDisabled()
+    await expect(card.getByTestId('oauth-feature-offlineSchedules')).not.toBeChecked()
+    await expect(card.getByTestId('oauth-feature-budgetUsage')).toHaveCount(0)
+    await expect(card.getByText('Not available in this version yet.')).toHaveCount(1)
     await expect(card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'disabled')
     await expect(card.getByTestId('oauth-connection-status')).toContainText('Off.')
     await shot(card, `admin-card-${theme}-shipped`)
@@ -71,7 +71,7 @@ test('a supported feature can be chosen and is saved with the switch state', asy
   const body = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'ready', orgCode: 'unverified' })
   const { ctx, card, puts } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
   await expect(card.getByTestId('oauth-feature-offlineSchedules')).toBeEnabled()
-  await expect(card.getByTestId('oauth-feature-budgetUsage')).toBeDisabled()
+  await expect(card.getByTestId('oauth-feature-budgetUsage')).toHaveCount(0)
   await card.getByTestId('oauth-feature-offlineSchedules').click()
   await expect.poll(() => puts.length).toBe(1)
   expect(puts[0]).toEqual({ enabled: true, features: { offlineSchedules: true, budgetUsage: false } })
