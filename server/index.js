@@ -20,6 +20,7 @@ import registerUcSkillsRoutes from './routes/ucSkills.ts'
 import registerUcSkillsUserRoutes from './routes/ucSkillsUser.ts'
 import registerPreferencesRoutes from './routes/preferences.ts'
 import registerOauthConnectionRoutes from './routes/oauthConnection.ts'
+import registerSchedulesRotateKeyRoutes from './routes/schedulesRotateKey.ts'
 import registerTourRoutes from './routes/tour.ts'
 import registerScheduleRoutes from './routes/schedules.ts'
 import registerScheduleProposalRoutes from './routes/scheduleProposals.ts'
@@ -135,6 +136,7 @@ const routes = [
   registerGenieExportRoutes,
   registerPreferencesRoutes,
   registerOauthConnectionRoutes,
+  registerSchedulesRotateKeyRoutes,
   registerBrandingRoutes,
   registerStudioAgentRoutes,
   registerAgentCatalogRoutes,

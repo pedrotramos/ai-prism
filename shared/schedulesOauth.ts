@@ -98,3 +98,13 @@ export const SCOPE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   'vectorsearch.vector-search-indexes': 'vector-search',
   'dashboards.genie': 'genie'
 })
+
+/** A scope is forbidden when it equals a FORBIDDEN_SCOPES entry or sits below one (`jobs.jobs`, `files:read`). (sched-g-t6: the deploy lint and the tests use it.) */
+export function isForbiddenScope(scope: string): boolean {
+  return FORBIDDEN_SCOPES.some((f) => scope === f || scope.startsWith(`${f}.`) || scope.startsWith(`${f}:`))
+}
+
+/** A scope in the canonical vocabulary (SCOPE_ALIASES above; a scope with no alias is its own). For comparison only: never sent to Databricks. */
+export function normalizeScope(scope: string): string {
+  return SCOPE_ALIASES[scope] ?? scope
+}
