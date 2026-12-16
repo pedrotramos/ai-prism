@@ -235,7 +235,7 @@ test('the env ring is used ONLY behind SCHEDULES_KEY_STORE=secret_scope; AI_PRIS
   const k = b64()
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now, initial: [{ name: 'schedules_token_key_k5', value: b64(), createdAt: new Date(T0.getTime() - DAY) }] })
-  const base = { api: fake.api, catalog: 'cat', schema: 'sch', now: c.now }
+  const base = { api: fake.api, catalog: 'cat', schema: 'sch', now: c.now, live: live('k5') }
   for (const flag of [undefined, '', 'env', 'true', 'SECRET_SCOPE', 'secret_scope ', 'uc']) {
     const p = createTokenKeyProvider({ ...base, env: { AI_PRISM_TOKEN_KEYS: `k1:${k}`, ...(flag === undefined ? {} : { SCHEDULES_KEY_STORE: flag }) } })
     assert.equal(p.kind, 'uc', String(flag))

@@ -380,8 +380,8 @@ test('r4 a chain k1, k2, k3: both older keys are fenced once their successors ar
   c.advance(ROTATE_AFTER_MS)
   await rot.tick() // k3
   c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + MIN)
-  const r = await rot.tick()
-  assert.deepEqual(r.fenced.sort(), ['k1', 'k2'])
+  await rot.tick()
+  assert.deepEqual(mem.events.filter((e) => e.startsWith('fence:')), ['fence:k1', 'fence:k2'], 'k1 when k3 was created (k2 was old), k2 once k3 was old enough')
   assert.deepEqual([...fake.store.keys()], [name('k3')])
   assert.equal(mem.isLive('k3'), true, 'the newest key is never fenced')
 })
