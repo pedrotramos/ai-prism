@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=d2c42d939c6176044db6e2bf34cf28a5fa466b7f status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=01da7aba4d6ee247f747f313c3ba3501291ee688 status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -238,7 +238,7 @@ Riscos residuais, registrados de propósito: um administrador pode aprovar o pr�
 
 ### 3.2.2 Agendamentos offline: a aresta da autorização offline
 
-As [tarefas agendadas](schedules.md) executam um turno **como a pessoa** enquanto ela está offline, com um refresh token por usuário de uma integração de app OAuth **pública** (PKCE S256, sem client secret, refresh tokens de uso único, validade deslizante de 90 dias, sem teto absoluto). Não existe job, notebook nem runtime. O único segredo é o chaveiro de chaves de token, nos **segredos do Unity Catalog**, de propriedade do service principal do app, que o cria e o rotaciona a cada 90 dias. Fronteiras de confiança: (1) navegador para o app, inalterada; (2) navegador para a página de autorização da plataforma, uma vez, em uma janela que se fecha sozinha; (3) app para o endpoint de token, só com o refresh token; (4) app para os segredos do Unity Catalog com a própria credencial de plataforma.
+As [tarefas agendadas](schedules.md) executam um turno **como a pessoa** enquanto ela está offline, com um refresh token por usuário de uma integração de app OAuth **pública** (PKCE S256, sem client secret, refresh tokens de uso único, refresh deslizante de 90 dias dentro de uma autorização de 365 dias). Não existe job, notebook nem runtime. O único segredo é o chaveiro de chaves de token, nos **segredos do Unity Catalog**, de propriedade do service principal do app, que o cria e o rotaciona a cada 90 dias. Fronteiras de confiança: (1) navegador para o app, inalterada; (2) navegador para a página de autorização da plataforma, uma vez, em uma janela que se fecha sozinha; (3) app para o endpoint de token, só com o refresh token; (4) app para os segredos do Unity Catalog com a própria credencial de plataforma.
 
 **O que mudou em relação à bridge, dito sem rodeios.** O AI Prism agora **guarda um refresh token criptografado** de cada usuário que confirmou um agendamento. A bridge não guardava nada e podia ser desligada apagando um job. Em troca, não há código executando com todos os direitos do usuário, os escopos são mais estreitos que os do app e a jornada funciona sem ninguém presente.
 
@@ -262,7 +262,7 @@ As [tarefas agendadas](schedules.md) executam um turno **como a pessoa** enquant
 **Riscos residuais, aceitos e registrados.**
 
 - Sem client secret: um refresh token em texto puro que vaze funciona sozinho até ser usado ou expirar.
-- Sem teto absoluto por padrão: a autorização desliza enquanto o dono estiver ativo, tiver um agendamento e mantiver `CAN_USE`; as verificações a cada emissão fazem as vezes de uma parada rígida.
+- A autorização dura 365 dias (a plataforma exige um limite absoluto com tokens de uso único); dentro dela o refresh desliza enquanto o dono estiver ativo, tiver um agendamento e mantiver `CAN_USE`, e cada emissão confere os dois de novo. Os últimos 30 dias mostram um **Renovar** de um clique.
 - Metastore admins podem conceder a si mesmos acesso de leitura à chave; a consulta de auditoria é o controle.
 - Suposições que a plataforma não documenta e que não foram sondadas ao vivo: que uma integração pública devolve um refresh token e o rotaciona, as strings exatas de escopo, o formato das requisições dos segredos do Unity Catalog, a redação do `invalid_client` depois da exclusão e a chave `request_params` da auditoria. Elas ficam em um só lugar no código (`shared/schedulesOauth.ts`, `server/ucSecrets.ts`) e estão listadas nos pull requests em "Checked by T0".
 

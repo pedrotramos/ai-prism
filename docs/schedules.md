@@ -26,10 +26,16 @@ what is stored where, how to switch it off, how to fix each error code, how to a
 5. **Results are chats.** Each run is one chat, titled with the question and the time. **My schedules** shows the last run
    and opens it.
 
-**What a scheduled turn cannot do.** It has a narrower set of permissions than a chat: it cannot write files, start jobs or
-touch the workspace (see [what is stored where](#what-is-stored-where)). A tool that needs such a permission fails with a
-disclosed reason; the card says so before you confirm. Today that is image generation into the Unity Catalog volume and
-skills read from files.
+**The consent screen, once.** The first time a user authorizes, Databricks shows its own consent screen for what AI Prism may
+use on their behalf. Every later authorization, including **Renew**, is silent: the window opens and closes by itself.
+
+**What a scheduled turn can and cannot use.** Its permissions are narrower than a chat's: it cannot write files, start jobs or
+touch the workspace. A tool that needs more is withheld, never attempted, and the card says so before you confirm (see
+[what a scheduled run can use offline](#what-a-scheduled-run-can-use-offline)).
+
+**Renew.** The authorization lasts 365 days. In its last 30 days a banner shows the date and says your schedules keep running
+until then, with a **Renew** button: one click opens the same self-closing window and starts a new 365 days. After the date,
+schedules pause until you renew.
 
 **Deactivate** any time in **My schedules**: the authorization is deleted and every schedule of yours pauses.
 
@@ -45,7 +51,7 @@ Two people, once. Nothing here repeats.
    ```
 
    It runs `scripts/schedules-oauth.sh`, which is idempotent: it finds the integration by name or creates it
-   (`confidential: false`, PKCE S256, single-use refresh tokens, a 90-day sliding refresh and no absolute cap), keeps its
+   (`confidential: false`, PKCE S256, single-use refresh tokens, a 90-day sliding refresh and a 365-day authorization lifetime), keeps its
    redirect URL (`<app url>/api/schedules/grant/callback`) and scopes in sync with the app, and writes the **client id**
    (it is not a secret) as a plain `OAUTH_CONNECTION_CLIENT_ID` value in `app.yaml`.
 2. **Unity Catalog grants to the app's service principal**, on the app's schema (made by the script when the deployer owns
@@ -74,8 +80,11 @@ After that step nobody rotates anything, ever.
   authorize again). RFC 9700 §2.2.2 accepts a public client whose refresh tokens rotate, and these do.
 - **Single-use refresh tokens.** Every use returns a new refresh token and invalidates the old one; the new one is saved in
   the same database transaction before the access token is used.
-- **90-day sliding lifetime, no absolute cap.** A refresh token is good for 90 days from its last use. The app keeps it alive
-  by itself: at most once an hour, a grant not refreshed for 7 days is used once (the access token is discarded), but only
+- **90-day sliding refresh, 365-day authorization.** A refresh token is good for 90 days from its last use, and the
+  platform requires an absolute limit with single-use tokens, at most one year, so each authorization lasts 365 days from the
+  moment it was given (the app records the end date; a rotation never moves it). **Renew** in the last 30 days gives a new one.
+  Schedules keep running until the date. A changed policy applies to new authorizations only. The app keeps the refresh
+  alive by itself: at most once an hour, a grant not refreshed for 7 days is used once (the access token is discarded), but only
   for an owner who still has an enabled schedule and who is still active and still has `CAN_USE` on the app. A user who
   never comes back and has no schedule is not kept alive: their grant lapses and their row is deleted with their last schedule.
 - **The encryption key rings itself.** The refresh tokens are encrypted with a key that lives in **Unity Catalog secrets**
@@ -87,7 +96,11 @@ After that step nobody rotates anything, ever.
   key working. Only one replica rotates at a time (an advisory lock), and the database holds no key material, only key ids
   and dates.
 
-**Nothing expires**, so there is no expiry warning for the administrator and no expiry banner for users.
+**Nothing needs an administrator.** The key and the refresh rotate by themselves; the only recurring action is a user's own
+one-click **Renew**, once a year, shown 30 days ahead. The admin card has an incident-only **Rotate key now** button (see the
+[runbook](#incident-runbook)): it calls `POST /api/admin/schedules/rotate-key`, admin only, and writes a `started` audit row
+**before** it acts, so if the audit cannot be written nothing is rotated; a second row records how it ended
+(`server/routes/schedulesRotateKey.ts:1-11,39-62`).
 
 ## What is stored where
 
@@ -104,10 +117,39 @@ After that step nobody rotates anything, ever.
 No token, refresh token, key or code is ever written to a log, a response body or an audit row. Only fixed codes are.
 
 **The scope allowlist.** A scheduled turn runs with exactly the scopes in `OFFLINE_SCOPES`
-(`shared/schedulesOauth.ts`): model serving, SQL, Genie, dashboards (Genie), vector search, AI Gateway and reading the
+(`shared/schedulesOauth.ts`): model serving, SQL, Genie, vector search, AI Gateway and reading the
 current user. It never has `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` or `postgres`
 (`FORBIDDEN_SCOPES`): nothing that can write or run code as the user. This is enforced three times: the deploy script, a
 lint test over the two lists and the authorization callback, which refuses a grant carrying one (`grant_scope_invalid`).
+
+**What the `genie` scope can do.** The platform's `genie` scope lets AI Prism, acting as you, also edit Genie spaces that you
+can edit. AI Prism's scheduled runs only list, read and ask: a lint test fails the build if any server code calls PATCH, PUT
+or DELETE on `/api/2.0/genie/spaces` (`server/scheduler/schedule.lint.test.ts:128-142`, PR #380). `dashboards.genie` is not
+requested.
+
+## What a scheduled run can use offline
+
+A scheduled run holds only the offline grant, so each tool is classed before the run (`offlineToolClass`,
+`shared/schedulesOffline.ts:73-91`, PR #380). An `interactive_only` tool is **withheld** from the run, never attempted: the
+card names it before you confirm, the run chat opens with a notice, and the run still succeeds. A withheld tool never pauses
+a schedule.
+
+| Tool | Offline | Why |
+|---|---|---|
+| Genie One (company data) | `offline_ok` | works with the `ai-gateway` scope (checked live) |
+| Web search | `offline_ok` | works with the `ai-gateway` scope (checked live) |
+| Genie spaces | `offline_ok` | `genie` scope; list, ask and read only |
+| Vector Search | `offline_ok` | `vector-search` scope |
+| SQL (tables and functions) | `offline_ok` | `sql` scope |
+| Model serving | `offline_ok` | `model-serving` scope |
+| Image generation | `interactive_only` | needs Files (the Unity Catalog volume) |
+| Unity Catalog skills | `interactive_only` | read through Files |
+| Files | `interactive_only` | `files` is forbidden offline |
+| Agents | `interactive_only` | not proven offline |
+| Other gateway MCP services | `interactive_only` | not proven offline |
+
+If the app's own boot-time check finds that the gateway refuses the offline grant, Genie One and web search become
+`interactive_only` too (reason `gateway_mcp`, `shared/schedulesOffline.ts:83`).
 
 ## Limits and the admin envelope
 
@@ -120,6 +162,12 @@ lint test over the two lists and the authorization callback, which refuses a gra
   floor. Turning it off stops claims and mints at once: **zero token calls while it is off**. Turn schedules on or off only
   there (or `PUT /api/admin/schedules/settings`): the write and every claim are serialised in the database, so no new run
   starts after the off is committed. A manual SQL `UPDATE` of `schedules_enabled` bypasses that fence.
+- **Never run the engine locally against a shared database.** The engine, the keep-alive and the key rotation start only
+  inside the deployment of record (`DATABRICKS_APP_NAME`, checked against `SCHEDULES_APP_NAME` when set), or with
+  `SCHEDULES_ENGINE_LOCAL=1` on a database whose `app_settings` marks it non-production
+  (`server/scheduler/engineGuard.ts:1-23`, PR #380). A local process on the shared database would present real users' refresh
+  tokens, which can destroy them. **A point-in-time restore or a branch copy of the database ends every grant** (the copy
+  holds spent refresh tokens of a single-use family): after one, every user selects **Renew** once.
 - **Cost.** Zero job compute: there is no job, notebook or cluster. The LLM cost lands on the user (`requester` is the
   user, with the app's usage context) in the usage ledger with kind `scheduled`, and the user's budgets apply.
 
@@ -134,7 +182,8 @@ lint test over the two lists and the authorization callback, which refuses a gra
      with no back-fill.
    - *Remove `SCHEDULES_ENABLED` and redeploy*: the routes answer 404 and the engine stops. Tables stay.
    - *Delete the integration* (an account admin, `databricks account custom-app-integration delete <id>`): every refresh
-     token dies, within about 30 minutes. See the [runbook](#incident-runbook).
+     token dies, within about 30 minutes: the token endpoint answers `401 invalid_client`. This is the kill switch for
+     everyone. See the [runbook](#incident-runbook).
    - Until the old per-user bridge is removed, `SCHEDULES_IDENTITY=bridge` restores it. The default is `grant`.
 
 ## Offboarding
@@ -172,7 +221,7 @@ pause as `paused_system` with this reason), **retry** (retried at the next tick 
 | Code | Slot | Meaning | Fix |
 |---|---|---|---|
 | `not_authorized` | pause | No grant (never authorized, or Deactivate) | Schedule again or **Renew** |
-| `grant_expired` | pause | The refresh lapsed (90 days unused, or the integration was recreated), or the row was on a retired key | **Renew** |
+| `grant_expired` | pause | The 365-day authorization ended, the refresh lapsed (90 days unused, or the integration was recreated), or the row was on a retired key | **Renew** |
 | `grant_revoked` | pause | The platform answered that the grant was revoked | **Renew**; if unexpected, see the [runbook](#incident-runbook) |
 | `owner_inactive` | pause | The owner is not an active workspace member | Re-activate the account, then resume the schedules |
 | `app_access_revoked` | pause | The owner no longer has `CAN_USE` on the app | Grant `CAN_USE`, then resume |
@@ -204,19 +253,22 @@ access token that runs out in the middle of a batch is minted again once.
 
 ## Audit
 
-Every token issuance appears under the integration in the account audit log. Every read of a key appears in
-`system.access.audit` with `action_name = 'getSecret'`. Only the app's service principal should ever read a key. In a SQL
-warehouse (needs access to the system tables):
+Every token issuance appears under the integration in the account audit log. Every create, read, update and delete of a key
+secret appears in `system.access.audit` with `service_name = 'unityCatalog'` and `action_name` `createSecret`, `getSecret`,
+`updateSecret` or `deleteSecret`, the secret in `request_params['full_name']` and the principal in `user_identity.email`.
+Only the app's service principal should ever touch a key. In a SQL warehouse (needs access to the system tables):
 
 ```sql
 SELECT event_time, user_identity.email, action_name, request_params
 FROM system.access.audit
-WHERE action_name = 'getSecret'
+WHERE service_name = 'unityCatalog'
+  AND action_name IN ('createSecret', 'getSecret', 'updateSecret', 'deleteSecret')
   AND request_params['full_name'] LIKE '%.schedules_token_key_%'
   AND user_identity.email <> '<app service principal application id>'
 ```
 
-The `request_params` key that names the secret is recorded as an assumption to confirm on your workspace. Metastore admins
+Rows appear about 70 minutes after the event. `getSecret` is also logged for a read of a secret's metadata, so it cannot tell
+a value read from a metadata read: treat any row from another principal as worth a look. Metastore admins
 and holders of `MANAGE` cannot read a value but can grant themselves `READ SECRET`; that grant is itself audited, so alert on
 any row this query returns. The admin card also counts "possible token reuse": an `invalid_grant` on a grant refreshed
 less than one refresh lifetime ago. It cannot be told from a crash between the refresh and the commit, which the database
@@ -230,7 +282,8 @@ One-off actions. Nothing here is routine.
    1. an administrator turns the envelope **off**;
    2. an account admin deletes the integration (`databricks account custom-app-integration delete <id>`): every refresh
       token dies, within about 30 minutes;
-   3. an administrator runs the admin card's **Rotate key now** action, so the next key is a new one;
+   3. an administrator selects **Rotate key now** on the admin card (`POST /api/admin/schedules/rotate-key`, audited before it
+      acts), so the next key is a new one;
    4. an account admin runs `scripts/schedules-oauth.sh --recreate-integration <PROFILE>` (the new integration has a new
       client id, so every old grant is unusable by construction);
    5. an administrator turns the envelope **on**. Each user selects **Renew** once.

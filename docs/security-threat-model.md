@@ -177,7 +177,7 @@ Residual risks, recorded on purpose: an administrator may approve their own agen
 
 ### 3.2.2 Offline schedules: the offline-grant edge
 
-[Scheduled tasks](schedules.md) run a turn **as the person** while they are offline, with a per-user refresh token from a **public** OAuth app integration (PKCE S256, no client secret, single-use refresh tokens, a 90-day sliding lifetime, no absolute cap). No job, notebook or runtime exists. The only secret is the token key ring, in **Unity Catalog secrets**, owned, created and rotated every 90 days by the app's service principal. Trust boundaries: (1) browser to app, unchanged; (2) browser to the platform's authorize page, once, in a self-closing window; (3) app to the token endpoint, with the refresh token only; (4) app to Unity Catalog secrets with its own platform credential.
+[Scheduled tasks](schedules.md) run a turn **as the person** while they are offline, with a per-user refresh token from a **public** OAuth app integration (PKCE S256, no client secret, single-use refresh tokens, a 90-day sliding refresh inside a 365-day authorization). No job, notebook or runtime exists. The only secret is the token key ring, in **Unity Catalog secrets**, owned, created and rotated every 90 days by the app's service principal. Trust boundaries: (1) browser to app, unchanged; (2) browser to the platform's authorize page, once, in a self-closing window; (3) app to the token endpoint, with the refresh token only; (4) app to Unity Catalog secrets with its own platform credential.
 
 **What changed against the bridge, said plainly.** AI Prism now **stores an encrypted refresh token** for each user who confirmed a schedule. The bridge stored nothing and could be shut off by deleting a job. In exchange there is no code that runs with the user's full rights, the scopes are narrower than the app's, and the journey works with nobody present.
 
@@ -201,7 +201,7 @@ Residual risks, recorded on purpose: an administrator may approve their own agen
 **Residual risks, accepted and recorded.**
 
 - No client secret: a leaked plaintext refresh token works on its own until used or lapsed.
-- No absolute cap by default: the grant slides while its owner is active, has a schedule and keeps `CAN_USE`; checks at every mint stand in for a hard stop.
+- The authorization lasts 365 days (the platform requires an absolute limit with single-use tokens); within it the refresh slides while the owner is active, has a schedule and keeps `CAN_USE`, and every mint re-checks both. The last 30 days show a one-click **Renew**.
 - Metastore admins can grant themselves read access to the key; the audit query is the control.
 - Assumptions the platform does not document and that were not probed live: that a public integration returns a refresh token and rotates it, the exact scope strings, the Unity Catalog secrets request shape, the `invalid_client` wording after deletion, and the audit `request_params` key. They live in one place in the code (`shared/schedulesOauth.ts`, `server/ucSecrets.ts`) and are listed in the pull requests under "Checked by T0".
 

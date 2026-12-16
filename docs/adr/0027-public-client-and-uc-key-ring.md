@@ -16,7 +16,7 @@ Environment page.
 ## Decision
 
 1. **The integration is a public client** (`confidential: false`, PKCE S256, single-use refresh tokens, a 90-day sliding
-   refresh lifetime, no absolute cap). There is no client secret. Changing the client type later means recreating the
+   refresh lifetime inside a 365-day authorization, the platform maximum, which single-use tokens require; Renew restarts it). There is no client secret. Changing the client type later means recreating the
    integration, and every user authorizes again.
 2. **The token key ring lives in Unity Catalog secrets**, named `<catalog>.<schema>.schedules_token_key_k<N>`, owned by the
    app's service principal, which creates `k1`, creates `k(N+1)` when the primary is older than 90 days and deletes `kN`
