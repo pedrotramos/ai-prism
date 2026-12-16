@@ -519,6 +519,33 @@ test('QA probe: a lease lost after the final check cannot hand off an access tok
   assert.equal([a, b].filter((result) => result.ok).length, 1, 'only one holder may return an access token')
 })
 
+test('mint: with no rotation the grant is STILL fenced: version + 1 and refreshed_at on every successful mint, the same refresh token re-sealed', { skip }, async () => {
+  reset()
+  const o = owner('norot')
+  const refresh = await seed(o)
+  fake.state.rotate = false
+  const before = await row(o)
+  assert.equal(before.refreshed_at, null)
+  assert.equal((await make().mint(o)).ok, true)
+  const after = await row(o)
+  assert.equal(after.version, before.version + 1)
+  assert.ok(after.refreshed_at)
+  assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), refresh, 'the unchanged refresh token, re-sealed')
+  assert.equal((await make().mint(o)).ok, true)
+  assert.equal((await row(o)).version, before.version + 2)
+})
+
+test('mint: with no rotation, a fence write that fails for good hands out no token, spent nothing and invalidates nothing', { skip }, async () => {
+  reset()
+  const o = owner('norot-fail')
+  await seed(o)
+  fake.state.rotate = false
+  assert.deepEqual(await make({ tx: failingAfterRefresh(3) }).mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true })
+  assert.equal((await row(o)).state, 'active', 'the stored refresh token was not spent')
+  assert.equal(fake.state.scimCalls, 0, 'an unfenced holder never uses its access token')
+  assert.equal((await make().mint(o)).ok, true)
+})
+
 test('mint: a transaction retry after a successful refresh does not present the single-use refresh token twice', { skip }, async () => {
   reset()
   const o = owner('ana')
