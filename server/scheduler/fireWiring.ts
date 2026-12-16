@@ -9,6 +9,7 @@ import { schedulesDegraded } from './degraded.ts'
 import { schedulesEnvelopeEnabled } from './envelope.ts'
 import { scheduleKeyRotation } from './keyRotationWiring.ts'
 import { createGrantDispatcher, createScheduleDispatchRouter, grantClaimGate, schedulesIdentity } from './grantDispatch.ts'
+import { sharedOfflineGateway } from './offlineGateway.ts'
 import { configFromEnv, sharedOfflineGrant } from './offlineGrant.ts'
 import { runFiredRuns, scheduledTurnStarter, setFireDeps } from './fireRuns.ts'
 import type { ScheduleRunOutcome } from './fireRuns.ts'
@@ -51,6 +52,7 @@ const grantDispatcher = createGrantDispatcher({
     failDispatch: (id, owner, code, o) => failScheduleDispatch(id, owner, code, { pauseOwner: o.pauseOwner }),
     skipDispatches: skipClaimedDispatches,
   },
+  selfCheck: (token) => sharedOfflineGateway().check(token),
   startTurn: scheduledTurnStarter,
   finish: finishWithRetry,
 })

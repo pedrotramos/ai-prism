@@ -101,6 +101,9 @@ import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
 import { randomUUID } from 'node:crypto'
 import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
+import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
+import { offlineDirective, offlineNotice, splitOfflineTools } from '../shared/schedulesOffline.ts'
+import type { DroppedTool } from '../shared/schedulesOffline.ts'
 import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
 import type { FiredRun } from './db/scheduleFire.ts'
 import { trace, context, SpanStatusCode } from '@opentelemetry/api'
@@ -479,9 +482,9 @@ function msgLang(responseLang: Loose, uiLang: Loose) {
 // supports tools and provisioning succeeded) plus whichever Genie/UC refs the
 // session has enabled. Shared by /api/chat and the regenerate endpoint so
 // both attach tools identically.
-async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose, { includeImage = false, suppressDataTools = false, artifacts = null, schedule = null, toolPolicy: policy = null, webSearch = null, headless = false, agentLang = 'pt' }: Loose = {}) {
+async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose, { offline = false, includeImage = false, suppressDataTools = false, artifacts = null, schedule = null, toolPolicy: policy = null, webSearch = null, headless = false, agentLang = 'pt' }: Loose = {}) {
   const modelInfo = modelById(model)!
-  if (!modelInfo.tools) return { toolDefs: null, toolResolvers: null }
+  if (!modelInfo.tools) return { toolDefs: null, toolResolvers: null, toolGuide: '', offlineDropped: [] as DroppedTool[] }
   // an unattended run offers only what its agent lists: the built-in Python tool is not an agent tool
   const ts = headless ? { ready: false } : await ensureTools(req)
   // org tool policy: an admin can disable a whole tool group for everyone.
@@ -496,7 +499,12 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
   const mcpInfo = new Map(
     (await getMcpCatalog(req.email, req.token).catch(() => [])).map((e) => [e.connectionName, e])
   )
-  const refs = await withAdoptedMcp(req, enabledToolRefs)
+  // an OFFLINE (scheduled) turn admits only what the offline grant can reach (shared/schedulesOffline.ts): the user's adopted connections and any ref that is
+  // interactive_only are withheld, and named so the turn can say so
+  const adopted = await withAdoptedMcp(req, enabledToolRefs)
+  const offlineSplit = offline ? splitOfflineTools(adopted, offlineGatewayStatus()) : null
+  const refs = offlineSplit ? offlineSplit.kept : adopted
+  const offlineDropped: DroppedTool[] = offlineSplit ? offlineSplit.dropped : []
   // the image tool is offered only when the turn is plausibly about an image
   // (caps.image, passed as includeImage) AND the org hasn't disabled the group;
   // buildToolDefs re-checks the policy, this just avoids the work when off.
@@ -517,8 +525,8 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
     // the language of an agent call's own texts (errors, the declined approval)
     agentLang,
   })
-  if (!built.tools.length) return { toolDefs: null, toolResolvers: null, toolGuide: '' }
-  return { toolDefs: built.tools, toolResolvers: built.resolvers, toolGuide: built.guide || '' }
+  if (!built.tools.length) return { toolDefs: null, toolResolvers: null, toolGuide: '', offlineDropped }
+  return { toolDefs: built.tools, toolResolvers: built.resolvers, toolGuide: built.guide || '', offlineDropped }
 }
 
 // MCP connections the user adopted are ON by default in every chat — the
@@ -637,6 +645,14 @@ export function applyImageFallbackNotice(fallback: ImageFallback | null | undefi
   // names are already sanitized (serving.safeModelName); the line is one paragraph so it stays the trailing notice card
   send({ type: 'notice', code: 'image_model_fallback', message, requested: { id: fallback.requestedId, name: fallback.requestedName }, used: { id: fallback.usedId, name: fallback.usedName } })
   return content ? `${content}\n\n${message}` : message
+}
+
+/** A scheduled run that had to do without tools says so at the TOP of its chat (never a failure, never a pause): a `notice` event and the line before the answer. */
+export function applyOfflineNotice(offline: { dropped: DroppedTool[] } | null | undefined, content: Loose, send: Loose, lang = 'pt') {
+  const message = offline?.dropped?.length ? offlineNotice(offline.dropped, lang) : ''
+  if (!message) return content
+  send({ type: 'notice', code: 'offline_tools_missing', message, tools: offline!.dropped.map((d) => d.tool) })
+  return content ? `${message}\n\n${content}` : message
 }
 
 // Deck generation Phase 2 (opção 1 — por slide). When the turn's answer carries a
@@ -1353,8 +1369,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   const toolPolicy = await toolPolicyP
   const webSearch = headless && !headless.webSearch
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
-    : !headless && webSearchOptedOut(opts.enabledToolRefs)
-      ? { registered: false, shadowedServices: new Set<string>(), reason: 'conversation off' }
+    : !headless && (webSearchOptedOut(opts.enabledToolRefs) || opts.offline?.dropped?.some((d: DroppedTool) => d.tool === 'web_search'))
+      ? { registered: false, shadowedServices: new Set<string>(), reason: opts.offline ? 'offline' : 'conversation off' }
       : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, env: await webSearchEngine.env(req.email, req.token) })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
   // evidence: none
@@ -1381,7 +1397,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // skill, inject its body, and tell the client which fired (ephemeral badge)
   // Released Unity Catalog skills (SK2) take part only after their mode and the CALLER's access were decided (never headless: an
   // agent's skills are an explicit grant). The router sees no text; what was selected is loaded from the pinned copy.
-  const ucCandidates = headless ? [] : await resolveUcSkills(req, sessionId, opts.skills)
+  const ucCandidates = headless || opts.offline ? [] : await resolveUcSkills(req, sessionId, opts.skills)
   const routed = headless ? [] : await routeSkills(req, userText, { forced: opts.skills, extra: ucCandidates as Loose[], semantic: async () => !(await isTemporary()) })
   const { skills: activeSkills, used: ucUsed } = headless ? { skills: [], used: [] } : await hydrateUcSkills(req, routed as Loose[])
   if (activeSkills.length) {
@@ -1425,9 +1441,11 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // provisioning failed (e.g. no SQL_WAREHOUSE_ID / no CREATE FUNCTION grant).
   const lang = msgLang(opts.responseLang, opts.uiLang)
   // agents (T5): mentioned agents first, then the toggled ones, at most 8; an `@` works even with nothing toggled
-  const { toolDefs, toolResolvers, toolGuide } = await resolveToolDefs(req, model, selectAgentRefs(opts.enabledToolRefs, opts.mentionedAgents), {
+  const { toolDefs, toolResolvers, toolGuide, offlineDropped } = await resolveToolDefs(req, model, selectAgentRefs(opts.enabledToolRefs, opts.mentionedAgents), {
     agentLang: lang,
-    includeImage: caps.image && !!imageModel,
+    offline: !!opts.offline,
+    // an offline run never offers image generation (it writes through Files): it is named instead
+    includeImage: caps.image && !!imageModel && !opts.offline,
     suppressDataTools: caps.suppressDataTools,
     artifacts: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document, known: knownArtifacts(history) },
     schedule: caps.schedule ? { tz: opts.tz } : null,
@@ -1440,6 +1458,15 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // whether/how to call a tool
   // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
+  // an offline (scheduled) run says what it does not have, to the model (one line) and, in finishTurn, to the reader (the notice at the top of the chat)
+  const offline: { dropped: DroppedTool[] } | null = opts.offline ? { dropped: [...(opts.offline.dropped ?? []), ...(offlineDropped ?? [])] } : null
+  if (offline && caps.image && !!imageModel) offline.dropped.push({ tool: 'image', reason: 'files' })
+  if (offline) {
+    offline.dropped = offline.dropped.filter((d, i, all) => all.findIndex((x) => x.tool === d.tool) === i)
+    const directive = offlineDirective(offline.dropped, lang)
+    // evidence: none
+    if (directive) apiMessages.push({ role: 'system', content: directive })
+  }
   // one `@mention`: the catalog flag `toolChoice` forces that function on round 1; a model without it gets a directive (design-agents §6.2)
   const offeredAgents = [...(toolResolvers?.entries() ?? [])].filter(([, r]: Loose) => r?.kind === 'agent').map(([toolName, r]: Loose) => ({ key: r.key, toolName, name: r.label || toolName }))
   const agentChoice = toolChoiceFor(modelById(model), opts.mentionedAgents, offeredAgents, lang)
@@ -1479,6 +1506,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     chartState,
     imageModel,
     imageFallback: imageChoice.fallback,
+    offline,
     baseImages: imageAttachments,
     lang,
     signal,
@@ -1578,7 +1606,7 @@ async function finishTurn(ctx: Loose, result: Loose, opts: Loose = {}) {
 }
 
 async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED }: Loose = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, routing } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, offline, routing } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1651,6 +1679,7 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
   finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
   finalContent = applyStoppedByRunnerNotice(cancel.stopped, finalContent, lang)
+  finalContent = applyOfflineNotice(offline, finalContent, send, lang)
   // a router that has answered by now is recorded with the answer (and its ledger row buffered with the turn); one still pending
   // (shadow only, an applied decision already waited) is never waited for: recordRouteLater writes it after the commit
   const routeSettled = routing ? (routing.settled ?? (routing.call ? null : await settleRouting(routing))) : null
@@ -1915,10 +1944,15 @@ export async function startScheduledTurn(input: { ownerEmail: string; token: str
   }
   await ensureReady(req)
   // the request /api/chat would receive for this prompt: the options come from the SAME function
-  const payload: Loose = { prompt: run.prompt, enabledTools: run.tools }
+  // the tools an OFFLINE run may use: what the offline grant can reach (shared/schedulesOffline.ts); the rest is withheld and disclosed, never attempted
+  const gateway = offlineGatewayStatus()
+  const split = splitOfflineTools(run.tools, gateway)
+  // the native web search rides the gateway too: with the gateway denied it is withheld even when no ref names it
+  if (gateway === 'denied' && !split.dropped.some((d) => d.tool === 'web_search')) split.dropped.push({ tool: 'web_search', reason: 'gateway_mcp' })
+  const payload: Loose = { prompt: run.prompt, enabledTools: split.kept }
   if (run.model) payload.model = run.model
   if (run.language) Object.assign(payload, { responseLang: run.language, uiLang: run.language })
-  const opts: Loose = { ...(await turnOptionsFor(req, payload)), noScheduleTool: true } // an unattended run never proposes another schedule
+  const opts: Loose = { ...(await turnOptionsFor(req, payload)), noScheduleTool: true, offline: { dropped: split.dropped } } // an unattended run never proposes another schedule
   // the owner's cap, BEFORE a chat exists: at the cap nothing is created and the caller waits for a slot
   await turnRunner.checkLimit(ownerEmail, token)
   const title = run.name

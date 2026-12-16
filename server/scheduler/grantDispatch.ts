@@ -92,6 +92,8 @@ export interface GrantDispatchDeps {
     /** releases a claimed dispatch that will not run (the envelope is off): its runs are skipped, never failed */
     skipDispatches(dispatchIds: string[], code?: string): Promise<unknown>
   }
+  /** told the minted token once per dispatch (the engine's self-check of the gateway MCP, server/scheduler/offlineGateway.ts: cached 24 h). A failure never fails the slot. */
+  selfCheck?(token: string): Promise<unknown>
   startTurn: TurnStarter
   finish: (ownerEmail: string, runId: string, out: ScheduleRunOutcome) => Promise<unknown>
   sleep?: (ms: number) => Promise<void>
@@ -156,6 +158,13 @@ export function createGrantDispatcher(o: GrantDispatchDeps): { onDispatch(d: Dis
           log.warn('schedule grant dispatch: the owner no longer has the app', { dispatch_id: d.dispatchId, code: 'app_access_revoked' })
           await o.db.failDispatch(d.dispatchId, d.ownerEmail, 'app_access_revoked', { pauseOwner: true })
           return
+        }
+      }
+      if (o.selfCheck) {
+        try {
+          await o.selfCheck(m.token)
+        } catch {
+          log.warn('schedule grant dispatch: the gateway self-check failed', { dispatch_id: d.dispatchId, code: 'gateway_check_failed' }) // never the message
         }
       }
       const claim = await o.db.fire(d.ownerEmail, m.token, d.dispatchId)

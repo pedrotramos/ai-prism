@@ -857,3 +857,13 @@ export async function withKeyRotationLeader<T>(fn: (c: DbClient) => Promise<T>):
     return fn(c)
   })
 }
+
+
+/** Whether this database is marked non-prod (app_settings `schedules_non_prod` = true): the only way a LOCAL process may run the schedule engine (server/scheduler/engineGuard.ts). */
+export async function readNonProdMarker(): Promise<boolean> {
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT value FROM app_settings WHERE key = 'schedules_non_prod'`)
+    return r.rows[0]?.value === true
+  })
+}

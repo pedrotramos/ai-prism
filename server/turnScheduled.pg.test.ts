@@ -184,9 +184,11 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
       const model = modelCalls(before)[0]
       const names = (model.body.tools ?? []).map((t: Loose) => t.function?.name)
       assert.ok(!names.includes('ask_genie_one'), 'Genie One is not offered')
-      const dropped = offlineCopy.splitOfflineTools(tools, 'denied').dropped
-      assert.ok(dropped.length === 2)
-      assert.ok(model.body.messages.some((m: Loose) => m.role === 'system' && String(m.content).includes(offlineCopy.offlineDirective(dropped, 'pt'))), 'the directive line reaches the model')
+      // the two refs, and the native web search (it rides the gateway too, so it is withheld while the gateway is denied)
+      const dropped = [...offlineCopy.splitOfflineTools(tools, 'denied').dropped, { tool: 'web_search' as const, reason: 'gateway_mcp' as const }]
+      assert.equal(dropped.length, 3)
+      const text = (c: Loose) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: Loose) => p?.text ?? '').join('') : '')
+      assert.ok(model.body.messages.some((m: Loose) => m.role === 'system' && text(m.content).includes(offlineCopy.offlineDirective(dropped, 'pt'))), 'the directive line reaches the model')
       const rows = await query(`SELECT role, content FROM chat_messages WHERE session_id = $1 ORDER BY id`, [r.sessionId])
       assert.deepEqual(rows.map((m) => m.role), ['user', 'assistant'])
       assert.ok(String(rows[1]!.content).startsWith(offlineCopy.offlineNotice(dropped, 'pt')), 'the notice is the top of the answer')
