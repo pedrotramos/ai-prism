@@ -151,6 +151,10 @@ export const RLS_0054_TABLES = Object.freeze(['schedules', 'schedule_contents', 
 // and no scheduler policy. ENABLE + FORCE (no definer reads it).
 export const RLS_0055_TABLES = Object.freeze(['schedule_grants'])
 
+// created with its policies by 0056_schedule_token_keys (v2-scope sched-g-t1, zero-ops): the METADATA of the app-owned token key ring (key id, created, retired; no key
+// material, which lives in UC secrets). The scheduler identity reads and writes it (the rotation leader), an admin reads it (the admin card). ENABLE + FORCE.
+export const RLS_0056_TABLES = Object.freeze(['schedule_token_keys'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -173,4 +177,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0052_TABLES,
   ...RLS_0054_TABLES,
   ...RLS_0055_TABLES,
+  ...RLS_0056_TABLES,
 ])

@@ -15,7 +15,7 @@ import type { OauthConnectionDeps } from './oauthConnection.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const KEY = Buffer.alloc(32, 3).toString('base64')
-const FULL = { OAUTH_CONNECTION_CLIENT_ID: 'id', OAUTH_CONNECTION_CLIENT_SECRET: 's', AI_PRISM_TOKEN_KEYS: `k1:${KEY}`, DATABRICKS_HOST: 'https://adb-1.example.net' }
+const FULL = { OAUTH_CONNECTION_CLIENT_ID: 'id', DATABRICKS_HOST: 'https://adb-1.example.net', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.com' }
 const ON = { enabled: true, features: { offlineSchedules: true, budgetUsage: true } }
 const NOW = Date.UTC(2026, 11, 6)
 

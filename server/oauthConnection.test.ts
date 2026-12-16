@@ -11,7 +11,7 @@ import { OAUTH_CONNECTION_SUPPORTED, requestedScopes } from '../shared/oauthConn
 import type { OauthSettings } from '../shared/oauthConnection.ts'
 
 const KEY = Buffer.alloc(32, 7).toString('base64')
-const FULL_ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-id-canary', OAUTH_CONNECTION_CLIENT_SECRET: 'secret-canary', AI_PRISM_TOKEN_KEYS: `k1:${KEY}`, DATABRICKS_HOST: 'https://adb-1.example.net' }
+const FULL_ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-id-canary', DATABRICKS_HOST: 'https://adb-1.example.net', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.com' } // a PUBLIC client: no secret, no key env (zero-ops)
 const ON_BOTH: OauthSettings = { enabled: true, features: { offlineSchedules: true, budgetUsage: true } }
 const BOTH_SUPPORTED = { offlineSchedules: true, budgetUsage: true }
 const NOW = Date.UTC(2026, 11, 6, 12, 0, 0)
@@ -41,16 +41,15 @@ test('shipped build flags: both features are unsupported', () => {
 })
 
 test('AC1 reason precedence: every row of the D60.1 status table', async () => {
-  const noKeys = { ...FULL_ENV, AI_PRISM_TOKEN_KEYS: undefined }
   const rows: { name: string; deps: Partial<OauthConnectionDeps>; org: string; orgCode?: string; user: string; userCode?: string; offline: string; budget: string }[] = [
     { name: 'unsupported wins over a disabled switch', deps: { supported: { offlineSchedules: false, budgetUsage: false }, readSettings: async () => ({ enabled: false, features: { offlineSchedules: false, budgetUsage: false } }) }, org: 'disabled', user: 'not_consented', offline: 'unsupported', budget: 'unsupported' },
     { name: 'unsupported on a configured, enabled app', deps: { supported: { offlineSchedules: false, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', user: 'not_consented', offline: 'unsupported', budget: 'unsupported' },
     { name: 'no key at all = disabled', deps: { readSettings: async () => ({ enabled: false, features: { offlineSchedules: true, budgetUsage: true } }) }, org: 'disabled', user: 'not_consented', offline: 'disabled', budget: 'disabled' },
     { name: 'feature_off for the feature not chosen', deps: { readSettings: async () => ({ enabled: true, features: { offlineSchedules: true, budgetUsage: false } }) }, org: 'ready', orgCode: 'unverified', user: 'not_consented', offline: 'not_consented', budget: 'feature_off' },
     { name: 'not_configured: missing client id', deps: { env: { ...FULL_ENV, OAUTH_CONNECTION_CLIENT_ID: '' } }, org: 'not_configured', orgCode: 'missing_client_id', user: 'not_consented', offline: 'not_configured', budget: 'not_configured' },
-    { name: 'not_configured: missing secret', deps: { env: { ...FULL_ENV, OAUTH_CONNECTION_CLIENT_SECRET: undefined } }, org: 'not_configured', orgCode: 'missing_client_secret', user: 'not_consented', offline: 'not_configured', budget: 'not_configured' },
-    { name: 'not_configured: missing token keys', deps: { env: noKeys }, org: 'not_configured', orgCode: 'missing_token_keys', user: 'not_consented', offline: 'not_configured', budget: 'not_configured' },
-    { name: 'not_configured: token keys that do not parse', deps: { env: { ...FULL_ENV, AI_PRISM_TOKEN_KEYS: 'garbage' } }, org: 'not_configured', orgCode: 'bad_token_keys', user: 'not_consented', offline: 'not_configured', budget: 'not_configured' },
+    { name: 'not_configured: missing host', deps: { env: { ...FULL_ENV, DATABRICKS_HOST: '' } }, org: 'not_configured', orgCode: 'missing_host', user: 'not_consented', offline: 'not_configured', budget: 'not_configured' },
+    { name: 'not_configured: missing app origin', deps: { env: { ...FULL_ENV, A2A_OAUTH_REDIRECT_BASE: '' } }, org: 'not_configured', orgCode: 'missing_origin', user: 'not_consented', offline: 'not_configured', budget: 'not_configured' },
+    { name: 'ready with leftover client secret and token-key env vars that nothing reads', deps: { env: { ...FULL_ENV, OAUTH_CONNECTION_CLIENT_SECRET: 'old', AI_PRISM_TOKEN_KEYS: 'garbage' }, readHealth: async () => ({ lastOkAt: NOW - 1000, lastErrorAt: null, lastErrorCode: null }) }, org: 'ready', user: 'not_consented', offline: 'not_consented', budget: 'not_consented' },
     { name: 'unreachable after a recent failure', deps: { readHealth: async () => ({ lastOkAt: null, lastErrorAt: NOW - 60_000, lastErrorCode: 'http_5xx' }) }, org: 'unreachable', orgCode: 'http_5xx', user: 'not_consented', offline: 'unreachable', budget: 'unreachable' },
     { name: 'ready, no grant: not_consented', deps: { readHealth: async () => ({ lastOkAt: NOW - 1000, lastErrorAt: null, lastErrorCode: null }) }, org: 'ready', user: 'not_consented', offline: 'not_consented', budget: 'not_consented' },
     { name: 'refused grant', deps: { readGrant: async () => ({ state: 'refused', code: 'invalid_grant', scopes: [] }), readHealth: async () => ({ lastOkAt: NOW - 1000, lastErrorAt: null, lastErrorCode: null }) }, org: 'ready', user: 'refused', userCode: 'invalid_grant', offline: 'refused', budget: 'refused' },
@@ -78,10 +77,11 @@ test('the user state is not_consented whenever the org is not ready, even with a
   assert.equal(v.user, 'not_consented')
 })
 
-test('orgFromConfig: the pure config check, codes in the documented order', () => {
+test('orgFromConfig: the pure config check for a PUBLIC client: client id, workspace host and app origin, in that order; no secret, no key env', () => {
   assert.deepEqual(orgFromConfig({}), { state: 'not_configured', code: 'missing_client_id' })
-  assert.deepEqual(orgFromConfig({ OAUTH_CONNECTION_CLIENT_ID: 'x' }), { state: 'not_configured', code: 'missing_client_secret' })
-  assert.deepEqual(orgFromConfig({ OAUTH_CONNECTION_CLIENT_ID: 'x', OAUTH_CONNECTION_CLIENT_SECRET: 'y' }), { state: 'not_configured', code: 'missing_token_keys' })
+  assert.deepEqual(orgFromConfig({ OAUTH_CONNECTION_CLIENT_ID: 'x' }), { state: 'not_configured', code: 'missing_host' })
+  assert.deepEqual(orgFromConfig({ OAUTH_CONNECTION_CLIENT_ID: 'x', DATABRICKS_HOST: 'h' }), { state: 'not_configured', code: 'missing_origin' })
+  assert.deepEqual(orgFromConfig({ OAUTH_CONNECTION_CLIENT_ID: 'x', DATABRICKS_HOST: 'h', DATABRICKS_APP_URL: 'https://app.example.com' }), { state: 'ready', code: undefined }, 'the app’s own URL is the origin when nothing overrides it')
   assert.deepEqual(orgFromConfig(FULL_ENV), { state: 'ready', code: undefined })
 })
 
@@ -187,6 +187,8 @@ test('AC7 verify makes exactly one token call, reports the outcome, and never ec
   assert.equal(sent.length, 1)
   assert.equal(sent[0]!.url, 'https://adb-1.example.net/oidc/v1/token')
   assert.match(String(sent[0]!.init.body), /grant_type=authorization_code/)
+  assert.match(String(sent[0]!.init.body), /client_id=client-id-canary/, 'a public client: the id rides in the body')
+  assert.equal(JSON.stringify(sent[0]!.init.headers ?? {}).toLowerCase().includes('authorization'), false, 'and there is no Authorization header')
   assert.deepEqual(reports, [[true, undefined]])
   // invalid_client = the secret or id is wrong
   r = await mk(401, { error: 'invalid_client' }).verify('https://app.example.com/api/oauth-connection/callback')

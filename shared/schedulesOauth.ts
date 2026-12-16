@@ -60,6 +60,16 @@ export const SESSION_CAP_FIELD: string | null = null
 /** D-2: the grant is shown as `expiring` this long before its absolute cap. */
 export const EXPIRING_WINDOW_DAYS = 14
 
+// ---- the zero-ops deltas (§15.15, D-5/D-6/D-7): a PUBLIC client, nothing to rotate ------------------------------------------------------------------
+/** T0 Q-j: a public custom integration (`confidential: false`, PKCE S256) returns a refresh token for `offline_access` and rotates it on every use. No-go: fall back to a confidential client. */
+export const PUBLIC_CLIENT_RETURNS_REFRESH_TOKEN = true
+/** T0 Q-p: once the integration is deleted or disabled the token endpoint answers `invalid_client` (not `invalid_grant`). It is the ADMIN's problem: never a user's grant state. */
+export const DELETED_INTEGRATION_ERROR = INVALID_CLIENT_ERROR
+/** T0 Q-k: the refresh-token TTL of the integration's policy (129600 min = 90 days, sliding). An `invalid_grant` on a grant younger than this is counted as a possible reuse (a stolen token used first, or a crash before commit). */
+export const REFRESH_TTL_DAYS = 90
+/** The keep-alive: a grant not refreshed for this long is minted once (and the token discarded) so its sliding refresh TTL never lapses. */
+export const KEEP_ALIVE_AFTER_DAYS = 7
+
 export const TOKEN_TIMEOUT_MS = 10_000
 export const SCIM_TIMEOUT_MS = 10_000
 
@@ -75,6 +85,7 @@ export type GrantCode =
   | 'grant_undecryptable'
   | 'oauth_not_configured'
   | 'token_endpoint_unavailable' // transient
+  | 'key_unavailable' // transient: the key ring could not be had (the UC secrets API is unreachable and nothing is cached); never the user's fault
   | 'lease_lost' // transient: the per-owner lock was lost, or another holder rotated the grant first; the next slot re-reads
 
 export interface GrantView {

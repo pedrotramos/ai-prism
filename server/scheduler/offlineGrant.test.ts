@@ -7,14 +7,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 
-import { createOfflineGrant, OfflineGrantError } from './offlineGrant.ts'
+import { configFromEnv, createOfflineGrant, OfflineGrantError } from './offlineGrant.ts'
 import { parseTokenKeys } from '../tokenKeys.ts'
 import { BASE_SCOPES, OFFLINE_SCOPES } from '../../shared/schedulesOauth.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const RING = parseTokenKeys(`k0:${randomBytes(32).toString('base64')}`)
-const SECRET = ['client', 'secret', randomBytes(8).toString('hex')].join('-')
-const cfg = { host: 'https://ws.example.test', clientId: 'client-abc', clientSecret: SECRET, redirectBase: 'https://app.example.test' }
+const cfg = { host: 'https://ws.example.test', clientId: 'client-abc', redirectBase: 'https://app.example.test' }
 const noDb = (async () => {
   throw new Error('begin must not touch the database')
 }) as never
@@ -32,7 +31,6 @@ test('begin builds the authorize URL: client id, S256 PKCE, the app callback, ex
   assert.deepEqual(new Set(u.searchParams.get('scope')!.split(' ')), new Set([...OFFLINE_SCOPES, ...BASE_SCOPES]))
   assert.equal(u.searchParams.has('prompt'), false, 'no prompt=none: the popup may need the Databricks UI')
   assert.equal(u.searchParams.has('client_secret'), false)
-  assert.ok(!authorizeUrl.includes(SECRET))
   const state = u.searchParams.get('state')!
   assert.match(state, /^[A-Za-z0-9_-]{20,2048}$/)
   assert.ok(!Buffer.from(state, 'base64url').toString('latin1').includes('ana@test.invalid'), 'the state is encrypted, not readable')
@@ -70,4 +68,17 @@ test('offlineGrant.ts never logs and never reaches a platform other than the fix
   assert.doesNotMatch(src, /console\.|process\.std(out|err)|\bdebugger\b/, 'the module has no logging channel of its own: events go through the injected sink, as fixed codes')
   assert.doesNotMatch(src, /all-apis|app_sp|runTurnHeadless|appServiceToken/, 'a grant never touches the app service principal (D61)')
   assert.doesNotMatch(src, /\.cause|JSON\.stringify\(\s*(e|err|error)\b/, 'an error is never forwarded with its cause or serialized')
+})
+
+test('the configuration of a PUBLIC client has no secret: host, client id and the app origin are enough', () => {
+  const env = { DATABRICKS_HOST: 'https://ws.example.test', OAUTH_CONNECTION_CLIENT_ID: 'client-abc', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.test' }
+  assert.deepEqual(configFromEnv(env), { host: 'https://ws.example.test', clientId: 'client-abc', redirectBase: 'https://app.example.test' })
+  assert.equal(configFromEnv({ ...env, OAUTH_CONNECTION_CLIENT_ID: '' }), null)
+  assert.equal(configFromEnv({ ...env, OAUTH_CONNECTION_CLIENT_SECRET: 'ignored' })?.clientId, 'client-abc')
+  assert.ok(!('clientSecret' in (configFromEnv({ ...env, OAUTH_CONNECTION_CLIENT_SECRET: 'ignored' }) ?? {})), 'a leftover secret in the environment is never read')
+})
+
+test('begin with a decrypt-only ring (a stale key cache) refuses with key_unavailable, not a raw error', async () => {
+  const g = createOfflineGrant({ tx: noDb, ring: () => RING.decryptOnly(), config: () => cfg })
+  await assert.rejects(g.begin('ana@test.invalid', 'popup'), (e: unknown) => e instanceof OfflineGrantError && e.code === 'key_unavailable')
 })

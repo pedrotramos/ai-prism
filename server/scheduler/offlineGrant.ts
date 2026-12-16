@@ -15,16 +15,15 @@
 //             dispatch: never stored, never logged
 //   state     the owner's GrantView (no secret); revoke deletes the row (there is no platform-side revoke)
 //
-// Every failure is a fixed code (GrantCode): no message, log event or result carries a token, a refresh token, a code, a verifier, a state, the client secret, a key
+// Every failure is a fixed code (GrantCode): no message, log event or result carries a token, a refresh token, a code, a verifier, a state, a key
 // or the platform's own words. The module has no logging channel of its own: events go to the injected sink with fixed fields.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
-import { deleteGrant, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
+import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
-import { basicAuthorization } from '../oauthBasic.ts'
-import { tokenKeysFromEnv } from '../tokenKeys.ts'
+import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
 import {
   ASSUME_REQUESTED_SCOPES_WHEN_NOT_ECHOED,
@@ -35,6 +34,8 @@ import {
   FORBIDDEN_SCOPES,
   GRANT_CALLBACK_PATH,
   INVALID_CLIENT_ERROR,
+  KEEP_ALIVE_AFTER_DAYS,
+  REFRESH_TTL_DAYS,
   INVALID_GRANT_ERROR,
   OFFLINE_SCOPES,
   REVOKED_HINT,
@@ -52,10 +53,16 @@ export type CompleteFailure = GrantCode | 'invalid_state' | 'state_used' | 'stat
 export type CompleteResult = { ok: true; mode: BeginMode; returnTo: string | null } | { ok: false; code: CompleteFailure }
 export type MintResult = { ok: true; token: string; expiresAt: number } | { ok: false; code: GrantCode; transient: boolean }
 
+export type KeepAliveResult = { ok: true; minted: boolean } | { ok: false; code: GrantCode; transient: boolean }
+
 export interface OfflineGrant {
   begin(ownerEmail: string, mode: BeginMode, returnTo?: string): Promise<{ authorizeUrl: string; nonceCookie: string }>
   complete(i: { forwardedEmail: string; code: string; state: string; nonceCookie: string }): Promise<CompleteResult>
   mint(ownerEmail: string): Promise<MintResult>
+  /** mints for a grant not refreshed for 7 days and discards the token (never returned); `minted: false` when it was not stale */
+  keepAlive(ownerEmail: string): Promise<KeepAliveResult>
+  /** admin counters of this process (the admin card sums them): `possibleReuse` = invalid_grant on a grant refreshed less than one refresh TTL ago */
+  counters(): { possibleReuse: number }
   state(ownerEmail: string): Promise<GrantView>
   /** deletes the row; there is no platform revoke (Z4) */
   revoke(ownerEmail: string): Promise<void>
@@ -65,7 +72,6 @@ export interface OfflineGrantConfig {
   /** the workspace origin, https (cleartext only to loopback, which the offline tests use) */
   host: string
   clientId: string
-  clientSecret: string
   /** the app's public origin: the redirect URI is `<redirectBase>/api/schedules/grant/callback` */
   redirectBase: string
 }
@@ -84,7 +90,8 @@ export type OwnerLease = (() => Promise<void>) & { readonly signal?: AbortSignal
 export interface OfflineGrantDeps {
   /** one transaction as `owner` (app.user_email = owner): the scheduler's identity for the claimed dispatch, or the owner's own request */
   tx?: <T>(owner: string, fn: (c: DbClient) => Promise<T>) => Promise<T>
-  ring?: () => TokenKeyRing
+  /** The key ring (T1). A failure carrying `code: 'key_unavailable'` is transient and never the user's fault; any other failure is a configuration problem. */
+  ring?: () => TokenKeyRing | Promise<TokenKeyRing>
   config?: () => OfflineGrantConfig | null
   fetch?: typeof fetch
   now?: () => number
@@ -98,6 +105,11 @@ export interface OfflineGrantDeps {
    * Resolves with the release function once the lock is held.
    */
   lock?: (owner: string) => Promise<OwnerLease>
+  /**
+   * A fresh ring, for a seal whose key the database fence refused (the leader retired it after this ring was read). Default (when `ring` is not injected):
+   * the shared provider's `ring({ fresh: true })`. Without one a fenced seal is the transient key_unavailable.
+   */
+  reloadRing?: () => Promise<TokenKeyRing>
   scimTimeoutMs?: number
 }
 
@@ -118,7 +130,7 @@ const CODE_MAX = 4096
 const TOKEN_MAX = 8192 // an access or refresh token: well under the envelope's 16384-byte ceiling
 const BODY_MAX = 64 * 1024
 const MAX_TTL_SECONDS = 86_400
-const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'lease_lost']
+const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'key_unavailable', 'lease_lost']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const lower = (s: unknown): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
@@ -139,14 +151,13 @@ function originOf(v: unknown): string | null {
   }
 }
 
-/** The integration as the deploy configures it (OAUTH_CONNECTION_CLIENT_ID / _CLIENT_SECRET, docs/oauth-connection.md), or null when any piece is missing. */
+/** The PUBLIC integration as the deploy configures it (OAUTH_CONNECTION_CLIENT_ID: a client id is not a secret; there is no client secret), or null when any piece is missing. */
 export function configFromEnv(env: Record<string, string | undefined> = process.env): OfflineGrantConfig | null {
   const rawHost = String(env.DATABRICKS_HOST ?? '').trim()
   const host = originOf(/^[a-z]+:\/\//i.test(rawHost) ? rawHost : rawHost ? `https://${rawHost}` : '')
   const redirectBase = defaultRedirectBase(env)
   const clientId = String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim()
-  const clientSecret = String(env.OAUTH_CONNECTION_CLIENT_SECRET ?? '').trim()
-  return host && redirectBase && clientId && clientSecret ? { host, clientId, clientSecret, redirectBase } : null
+  return host && redirectBase && clientId ? { host, clientId, redirectBase } : null
 }
 
 /** A scope the forbidden set covers: the scope itself or one under it (`jobs.jobs`, `files.files`). */
@@ -171,7 +182,7 @@ function idTokenEmail(idToken: unknown): string | null {
 
 export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
   const now = deps.now ?? Date.now
-  const ringOf = deps.ring ?? (() => tokenKeysFromEnv())
+  const ringOf = deps.ring ?? (() => sharedTokenKeyProvider().ring())
   const configOf = deps.config ?? (() => configFromEnv())
   const doFetch = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const tokenTimeout = deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS
@@ -205,18 +216,20 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     } catch {
       return null
     }
-    if (!c || !c.clientId || !c.clientSecret) return null
+    if (!c || !c.clientId) return null
     const host = originOf(c.host)
     const redirectBase = originOf(c.redirectBase)
     return host && redirectBase ? { ...c, host, redirectBase } : null
   }
-  const ring = (): TokenKeyRing | null => {
+  const ring = async (): Promise<TokenKeyRing | 'key_unavailable' | null> => {
     try {
-      return ringOf()
-    } catch {
-      return null
+      return await ringOf()
+    } catch (e) {
+      return (e as { code?: unknown })?.code === 'key_unavailable' ? 'key_unavailable' : null
     }
   }
+  let possibleReuse = 0
+  const reloadOf: (() => Promise<TokenKeyRing>) | undefined = deps.reloadRing ?? (deps.ring ? undefined : () => sharedTokenKeyProvider().ring({ fresh: true }))
 
   async function post(cfg: OfflineGrantConfig, form: Record<string, string>, lease?: AbortSignal): Promise<TokenOutcome> {
     let res: Response
@@ -224,9 +237,9 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     try {
       res = await doFetch(`${cfg.host}${TOKEN_ENDPOINT_PATH}`, {
         method: 'POST',
-        redirect: 'manual', // the client secret is never replayed to a redirect target
-        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuthorization(cfg.clientId, cfg.clientSecret) },
-        body: new URLSearchParams(form),
+        redirect: 'manual', // a redirect target never sees the request
+        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', },
+        body: new URLSearchParams({ client_id: cfg.clientId, ...form }), // a public client: no Authorization header, no secret
         signal: lease ? AbortSignal.any([AbortSignal.timeout(tokenTimeout), lease]) : AbortSignal.timeout(tokenTimeout)
       })
       text = await res.text()
@@ -277,7 +290,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
     if (res.status === 401 || res.status === 403) return fail('owner_inactive') // a deactivated user's fresh token is refused
     if (res.status !== 200 || !isObj(json) || typeof json.userName !== 'string') return fail('token_endpoint_unavailable', true)
-    if (json.active === false) return fail('owner_inactive')
+    if (json.active !== true) return fail('owner_inactive') // fail CLOSED: only an explicit `active: true` proves the owner is active (absent, null, a string... are not proof)
     if (lower(json.userName) !== owner) return fail('grant_identity_mismatch')
     return { ok: true, userName: owner }
   }
@@ -317,8 +330,10 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (!owner || (mode !== 'popup' && mode !== 'redirect')) throw new OfflineGrantError('invalid_request')
     if (returnTo !== undefined && !(typeof returnTo === 'string' && RETURN_RE.test(returnTo))) throw new OfflineGrantError('invalid_return')
     const cfg = config()
-    const r = ring()
+    const r = await ring()
+    if (r === 'key_unavailable') throw new OfflineGrantError('key_unavailable')
     if (!cfg || !r) throw new OfflineGrantError('oauth_not_configured')
+    if (!r.canEncrypt) throw new OfflineGrantError('key_unavailable') // a stale key cache only decrypts: nothing new may be sealed under it
     const pkce = newPkce()
     const nonce = randomBytes(16).toString('base64url')
     const state = sealState(r, { email: owner, nonce, verifier: pkce.verifier, mode, returnTo: returnTo ?? null })
@@ -340,8 +355,10 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       return { ok: false, code }
     }
     const cfg = config()
-    const r = ring()
+    const r = await ring()
+    if (r === 'key_unavailable') return done('key_unavailable')
     if (!cfg || !r) return done('oauth_not_configured')
+    if (!r.canEncrypt) return done('key_unavailable') // before the state is consumed and before the code reaches the platform: the user can simply try again
     if (typeof i?.code !== 'string' || !i.code || i.code.length > CODE_MAX) return done('invalid_state')
     const st = readState(r, i.state)
     if (!st) return done('invalid_state')
@@ -372,8 +389,10 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const scopes = [...new Set(granted)]
     if (scopes.length > 32 || scopes.some(isForbiddenScope) || ![...OFFLINE_SCOPES, 'offline_access'].every((s) => scopes.includes(s)) || !t.refreshToken) return done('grant_scope_invalid')
     try {
-      await tx(owner, (c) => saveGrant(c, owner, { refreshToken: t.refreshToken!, clientIdHash: hashOf(cfg.clientId), scopes, subject: who.userName }, r))
+      // the seal takes the key fence INSIDE this write transaction (a retired key reloads the ring once, then key_unavailable)
+      await tx(owner, (c) => saveGrant(c, owner, { refreshToken: t.refreshToken!, clientIdHash: hashOf(cfg.clientId), scopes, subject: who.userName }, r, { reload: reloadOf }))
     } catch (e) {
+      if ((e as { code?: unknown })?.code === 'key_unavailable') return done('key_unavailable')
       storageFailure(e)
       return done('token_endpoint_unavailable')
     }
@@ -425,11 +444,36 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
     if (g.meta.clientIdHash !== clientHash) return invalidate('grant_revoked') // a new integration: the user authorizes again
     if (g.meta.sessionExpiresAt && Date.parse(g.meta.sessionExpiresAt) <= now()) return invalidate('grant_expired')
+    // The key the write will seal under must be live BEFORE the refresh token is presented: a spent token with nowhere to save its successor costs the user the
+    // grant. The fence is asked in a transaction of its own here (the write below asks again in ITS transaction, which is what holds the key until commit); a
+    // retired key reloads the ring once, and if no live key results nothing was presented and nothing changed.
+    let sealRing = r
+    try {
+      if (sealRing.fenced && !(await tx(owner, (c) => fenceKey(c, sealRing.primaryId)))) {
+        if (!reloadOf) return fail('key_unavailable', true)
+        sealRing = await reloadOf()
+        if (!sealRing.canEncrypt || (sealRing.fenced && !(await tx(owner, (c) => fenceKey(c, sealRing.primaryId))))) return fail('key_unavailable', true)
+      }
+    } catch (e) {
+      if ((e as { code?: unknown })?.code === 'key_unavailable') return fail('key_unavailable', true)
+      storageFailure(e)
+      return fail('token_endpoint_unavailable', true)
+    }
     if (leaseLost()) return fail('lease_lost', true) // checked immediately before the call: a lost lock means another holder may be refreshing this very token
     const out = await post(cfg, { grant_type: 'refresh_token', refresh_token: g.refreshToken! }, lease) // the one and only call; the lock's loss aborts it
     if (out.kind === 'aborted') return fail('lease_lost', true)
-    if (out.kind === 'invalid_grant') return invalidate(out.revoked ? 'grant_revoked' : 'grant_expired')
-    if (out.kind === 'invalid_client') return invalidate('grant_revoked')
+    if (out.kind === 'invalid_grant') {
+      // refreshed less than one refresh TTL ago and still refused: it cannot be told apart from a crash before commit (the fence makes that rare), but it may be a
+      // token used by someone else first. An admin counter, never a user-facing message
+      if (Date.parse(g.meta.refreshedAt ?? g.meta.grantedAt) > now() - REFRESH_TTL_DAYS * 86_400_000) {
+        possibleReuse++
+        emit({ event: 'mint', code: 'possible_reuse' })
+      }
+      return invalidate(out.revoked ? 'grant_revoked' : 'grant_expired')
+    }
+    // the integration was deleted or disabled: the ADMIN's incident, not this user's. The grant is not touched (it works again the moment the integration is back),
+    // and the caller records the slot as skipped(oauth_not_configured) without pausing anyone
+    if (out.kind === 'invalid_client') return fail('oauth_not_configured')
     if (out.kind !== 'ok') return fail('token_endpoint_unavailable', true)
     // The rotation, in its own commit and before the access token is used (a missing one keeps the stored token; a row sealed under an old key is re-sealed
     // under the primary one). A failed persist is retried, the PERSIST only: the token above is already spent.
@@ -443,16 +487,18 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const rotated = out.reply.refreshToken !== null
     const next = out.reply.refreshToken ?? g.refreshToken!
     let saved: number | null | undefined
+    let keyGone = false // the persist failed because no live key could seal (the key store is down or the key was retired), not because the database is down
     for (let attempt = 1; attempt <= PERSIST_ATTEMPTS && saved === undefined; attempt++) {
       try {
-        saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, r))
+        saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, sealRing, { reload: reloadOf }))
       } catch (e) {
+        if ((e as { code?: unknown })?.code === 'key_unavailable') keyGone = true
         storageFailure(e)
         if (attempt < PERSIST_ATTEMPTS && persistRetryDelay > 0) await new Promise((res) => setTimeout(res, persistRetryDelay * attempt))
       }
     }
     if (saved === undefined) {
-      if (!rotated) return fail('token_endpoint_unavailable', true) // nothing was spent: the stored token still works, and this holder is unfenced, so it hands nothing out
+      if (!rotated) return fail(keyGone ? 'key_unavailable' : 'token_endpoint_unavailable', true) // nothing was spent: the stored token still works, and this holder is unfenced, so it hands nothing out
       // definitively failed: the platform has consumed the stored refresh token and we cannot keep the new one. The grant is over; say so if the database lets us
       emit({ event: 'storage_error', code: 'rotation_lost' })
       return invalidate('grant_expired')
@@ -468,8 +514,12 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       return res
     }
     const cfg = config()
-    const r = ring()
+    const r = await ring()
+    if (r === 'key_unavailable') return finish(fail('key_unavailable', true))
     if (!cfg || !r) return finish(fail('oauth_not_configured'))
+    // Every mint ends in a fenced write that seals the refresh token under the PRIMARY key. A decrypt-only ring (a stale key cache) cannot, so the refresh token
+    // is not presented at all: a spent token with nowhere to save its successor would cost the user the grant. Transient, nothing changes.
+    if (!r.canEncrypt) return finish(fail('key_unavailable', true))
     let release: OwnerLease
     try {
       release = await lock(owner)
@@ -510,6 +560,30 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     return run
   }
 
+  /**
+   * The keep-alive (§15.15.4): a grant not refreshed for KEEP_ALIVE_AFTER_DAYS is minted once, so its sliding refresh TTL never lapses. It is the same `mint`
+   * (the lock, the fence, SCIM `active`, the owner check) and the access token is discarded: it never leaves this function. The ENGINE decides whom to ask
+   * (owners with an enabled schedule); a grant that is not stale is left alone, so asking early costs one read.
+   */
+  async function keepAlive(ownerEmail: string): Promise<KeepAliveResult> {
+    const owner = lower(ownerEmail)
+    if (!owner) return fail('not_authorized')
+    let meta: Awaited<ReturnType<typeof getGrantMeta>>
+    try {
+      meta = await tx(owner, (c) => getGrantMeta(c, owner))
+    } catch (e) {
+      storageFailure(e)
+      return fail('token_endpoint_unavailable', true)
+    }
+    if (!meta) return fail('not_authorized')
+    if (meta.state === 'invalid') return fail(GRANT_CODES.includes(String(meta.code)) ? (meta.code as GrantCode) : 'grant_expired')
+    if (Date.parse(meta.refreshedAt ?? meta.grantedAt) > now() - KEEP_ALIVE_AFTER_DAYS * 86_400_000) return { ok: true, minted: false }
+    const res = await mint(owner)
+    return res.ok ? { ok: true, minted: true } : res
+  }
+
+  const counters = () => ({ possibleReuse })
+
   async function state(ownerEmail: string): Promise<GrantView> {
     const owner = lower(ownerEmail)
     const capability: GrantView['capability'] = config() ? (deps.capability?.() ?? 'ok') : 'not_configured'
@@ -527,7 +601,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     await tx(owner, (c) => deleteGrant(c, owner))
   }
 
-  return { begin, complete, mint, state, revoke }
+  return { begin, complete, mint, keepAlive, counters, state, revoke }
 }
 
 let shared: OfflineGrant | null = null

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 
 import { decryptToken, encryptToken } from './agentCatalog.ts'
 import type { DbClient } from './pool.ts'
+import { TokenKeysError } from '../tokenKeys.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
 
 /** The smallest possible envelope (format byte + 12-byte nonce + 1 byte + 16-byte tag) and the CHECK's ceiling; the column's CHECK uses the same two numbers. */
@@ -59,7 +60,42 @@ export function hashOf(value: string): string {
 export function sealRefreshToken(ring: TokenKeyRing, owner: string, clientIdHash: string, refreshToken: string): { keyId: string; envelope: Buffer } {
   if (typeof refreshToken !== 'string' || refreshToken.length === 0) throw new Error('a grant needs a refresh token')
   const aad = grantAad(owner, checkHash(clientIdHash))
-  return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, ring.primary, aad) }
+  const key = ring.primary // throws key_unavailable on a decrypt-only ring (a stale key cache)
+  return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, key, aad) }
+}
+
+/**
+ * The database fence of a seal (migration 0056, r4): true when the key's row in schedule_token_keys exists and is not retired. aip_token_key_fence takes
+ * FOR SHARE on that row, so the answer holds until the CALLER'S TRANSACTION ends: the leader cannot close the fence (retired_at) while this seal is
+ * in flight, and once it has closed it no later seal passes. Call it in the transaction that writes the grant, before the write.
+ */
+export async function fenceKey(c: DbClient, keyId: string): Promise<boolean> {
+  const r = await c.query(`SELECT aip_token_key_fence($1) AS ok`, [keyId])
+  return r.rows[0]?.ok === true
+}
+
+/**
+ * Seals a refresh token under the ring's primary key and has the fence confirm the key is live, in the writer's transaction. A fenced key (the ring was read
+ * before the leader retired it) reloads the ring ONCE and seals again with the key that is live now; if that does not help, or no reload is given, it is
+ * key_unavailable (transient) and nothing is returned to write. A decrypt-only ring reloads first. An unfenced ring (the env ring) never asks the fence. An
+ * error from the fence propagates: it is never read as "fenced", and never as "live".
+ */
+export async function sealUnderFence(
+  ring: TokenKeyRing,
+  owner: string,
+  clientIdHash: string,
+  refreshToken: string,
+  o: { fence: (keyId: string) => Promise<boolean>; reload?: () => Promise<TokenKeyRing> }
+): Promise<{ keyId: string; envelope: Buffer }> {
+  let r = ring
+  if (!r.canEncrypt && o.reload) r = await o.reload()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sealed = sealRefreshToken(r, owner, clientIdHash, refreshToken) // key_unavailable on a decrypt-only ring
+    if (!r.fenced || (await o.fence(sealed.keyId))) return sealed
+    if (attempt === 1 || !o.reload) break
+    r = await o.reload()
+  }
+  throw new TokenKeysError('key_unavailable', 'the token key in use was retired; try again')
 }
 
 /** Opens an envelope with the key the row names. A wrong owner, hash, key id, key or tampering all fail the same generic way. */
@@ -107,10 +143,11 @@ export async function saveGrant(
   c: DbClient,
   owner: string,
   g: { refreshToken: string; clientIdHash: string; scopes: string[]; subject: string; sessionExpiresAt?: string | Date | null },
-  ring: TokenKeyRing
+  ring: TokenKeyRing,
+  opts: { reload?: () => Promise<TokenKeyRing> } = {}
 ): Promise<{ version: number }> {
   const o = normOwner(owner)
-  const sealed = sealRefreshToken(ring, o, g.clientIdHash, g.refreshToken)
+  const sealed = await sealUnderFence(ring, o, g.clientIdHash, g.refreshToken, { fence: (id) => fenceKey(c, id), reload: opts.reload })
   const scopes = [...new Set((g.scopes ?? []).map(String))]
   if (scopes.length > MAX_SCOPES) throw new Error('too many scopes')
   const r = await c.query(
@@ -163,10 +200,10 @@ export async function rotateRefreshToken(
   expectedVersion: number,
   newRefreshToken: string,
   ring: TokenKeyRing,
-  opts: { sessionExpiresAt?: string | Date | null } = {}
+  opts: { sessionExpiresAt?: string | Date | null; reload?: () => Promise<TokenKeyRing> } = {}
 ): Promise<number | null> {
   const o = normOwner(owner)
-  const sealed = sealRefreshToken(ring, o, clientIdHash, newRefreshToken)
+  const sealed = await sealUnderFence(ring, o, clientIdHash, newRefreshToken, { fence: (id) => fenceKey(c, id), reload: opts.reload })
   const r = await c.query(
     `UPDATE schedule_grants SET key_id = $4, enc_refresh = $5, version = version + 1, refreshed_at = now(), session_expires_at = COALESCE($6::timestamptz, session_expires_at)
       WHERE owner_email = $1 AND version = $2 AND client_id_hash = $3 AND state = 'active' RETURNING version`,
@@ -185,5 +222,14 @@ export async function invalidateGrant(c: DbClient, owner: string, expectedVersio
 /** Deletes the owner's grant ("Desativar"). True when a row was removed. */
 export async function deleteGrant(c: DbClient, owner: string): Promise<boolean> {
   const r = await c.query(`DELETE FROM schedule_grants WHERE owner_email = $1`, [normOwner(owner)])
+  return (r.rowCount ?? 0) > 0
+}
+
+/**
+ * The key is being retired and this owner's active grant still carries it: its refresh TTL has passed (the rotation retires a key 97 days after its successor,
+ * and every mint rewrites the row), so the grant is invalid(grant_expired) and the user renews with one click. Compare-and-set is the state itself.
+ */
+export async function expireGrantOfKey(c: DbClient, owner: string, keyId: string): Promise<boolean> {
+  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired', version = version + 1 WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
   return (r.rowCount ?? 0) > 0
 }
