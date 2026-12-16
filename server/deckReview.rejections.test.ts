@@ -274,7 +274,7 @@ test('the slide chip count is grouped too, while the lint report and review.afte
   d.emit = (s: string, x?: Record<string, unknown>) => events.push({ s, x })
   const out = await reviewSlide({ html: BASE, brief, index: 0 }, d)
   assert.equal(out.review.after.out_of_bounds, 3, 'the lint truth is per node')
-  assert.deepEqual(events.at(-1)!.x, { counts: { out_of_bounds: 1 } })
+  assert.deepEqual(events.at(-1)!.x?.counts, { out_of_bounds: 1 })
 })
 
 // ---- error paths never log provider text ------------------------------------------------------------------------------------------------------------------

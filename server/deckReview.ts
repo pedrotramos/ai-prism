@@ -68,11 +68,21 @@ export function cleanFindings(list: unknown): ReviewFinding[] {
   return out
 }
 
+/** Refusal counts as they may leave the server: reason keys (`[a-z_]`) with positive integer counts, nothing else (absent when none). */
+export function cleanRejected(r: unknown): Partial<Record<RejectReason, number>> | undefined {
+  if (!r || typeof r !== 'object') return undefined
+  const out: Record<string, number> = {}
+  for (const [k, n] of Object.entries(r as Record<string, unknown>)) if (/^[a-z_]{1,40}$/.test(k) && Number.isInteger(n) && (n as number) > 0) out[k] = n as number
+  return Object.keys(out).length ? (out as Partial<Record<RejectReason, number>>) : undefined
+}
+
 /** The summary as it may be stored or attached: a copy whose findings are cleaned and capped (the one place the cap lives). */
 export function sealReview(s: DeckReviewSummary): DeckReviewSummary {
   const { findings, ...rest } = s
   const clean = cleanFindings(findings)
-  return { ...rest, remaining: { ...s.remaining }, ...(clean.length ? { findings: clean } : {}) }
+  const { rejected: _rejected, ...base } = rest
+  const rejected = cleanRejected(s.rejected)
+  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(clean.length ? { findings: clean } : {}) }
 }
 
 /** What a review leaves behind: counts, plus the leftover findings (the user's own text, kept only in the deck's `meta.review`). */
@@ -89,6 +99,8 @@ export interface DeckReviewSummary {
   stop?: 'budget' | 'cancelled'
   /** slides the deterministic fit resized (absent: none, or the fit was off) */
   fitted?: number
+  /** fix candidates the review threw away, by reason, over the deck (counts only; absent: none) */
+  rejected?: Partial<Record<RejectReason, number>>
 }
 
 type Usage = Record<string, number>
@@ -600,7 +612,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   const skip = (reason: SkipReason) => {
     review.outcome = 'skipped'
     review.reason = reason
-    deps.emit('skipped', { reason })
+    deps.emit('skipped', { reason, ...(review.rejected ? { rejected: review.rejected } : {}) })
     return { html: original, review }
   }
   if (deps.signal.aborted) return skip('cancelled')
@@ -761,7 +773,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   } else review.outcome = best.html !== original ? 'fixed' : 'passed'
   // a bound or a cancel that stopped work the slide still wanted is recorded whatever the outcome (a clean slide stays `passed`; the summary still says it stopped)
   if (blocked || signal.aborted) review.reason = stoppedReason()
-  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after) })
+  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after), ...(review.rejected ? { rejected: review.rejected } : {}) })
   return { html: best.html, review }
 }
 
@@ -804,8 +816,10 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   let budgetStop = false
   let cancelStop = false
   let fitted = 0
+  const rejected: Record<string, number> = {}
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
+    for (const [k, n] of Object.entries(r.rejected ?? {})) if (n) rejected[k] = (rejected[k] ?? 0) + n
     if (r.reason === 'budget') budgetStop = true
     else if (r.reason === 'cancelled') cancelStop = true
     if (r.outcome === 'skipped') {
@@ -820,7 +834,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(Object.keys(rejected).length ? { rejected } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -880,6 +894,7 @@ export function reviewEventOf(index: number, state: string, extra?: Record<strin
     attempt: Number(extra?.attempt) || 0,
     ...(extra?.counts ? { counts: extra.counts } : {}),
     ...(typeof extra?.reason === 'string' ? { reason: extra.reason } : {}),
+    ...(cleanRejected(extra?.rejected) ? { rejected: cleanRejected(extra?.rejected) } : {}),
   }
 }
 
