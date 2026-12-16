@@ -661,7 +661,7 @@ export type ManualRunResult =
  * clicks at once make one run and one `run_pending` (the unique index on active runs is the backstop). It writes as the scheduler identity because the
  * owner has no insert policy on runs and dispatches: the fire is the only place a user's session changes them.
  */
-export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now = {}): Promise<ManualRunResult> {
+export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now & { requireBridge?: boolean } = {}): Promise<ManualRunResult> {
   if (typeof scheduleId !== 'string' || !/^\d{1,18}$/.test(scheduleId) || !ownerEmail) return { kind: 'not_found' }
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient): Promise<ManualRunResult> => {
@@ -674,8 +674,9 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
     if (s.status !== 'active') return { kind: 'not_runnable' }
     // the global stop (the admin's envelope switch, the same ENVELOPE_ON as the claim and markDispatching) holds for a manual run; read in this same transaction
     if (!(await c.query(`SELECT ${ENVELOPE_ON} AS on`)).rows[0].on) return { kind: 'schedules_off' }
-    const b = (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
-    if (!b || b.state !== 'active') return { kind: 'not_activated' }
+    // under the offline grant (sched-g-t4) there is no bridge: the owner's grant is checked when the run mints its token, not here
+    const b = o.requireBridge === false ? null : (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
+    if (o.requireBridge !== false && (!b || b.state !== 'active')) return { kind: 'not_activated' }
     if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ${ACTIVE_RUN} LIMIT 1`, [scheduleId])).rows.length) return { kind: 'run_pending' }
     const dispatchId = crypto.randomUUID()
     const run = (
@@ -687,7 +688,7 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
     ).rows[0]
     await c.query(`INSERT INTO schedule_dispatches (id, owner_email, status, claimed_at) VALUES ($1::uuid, $2, 'claimed', ${NOW(3)})`, [dispatchId, ownerEmail, now])
     const slotAt = iso(run.slot_at)
-    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, bridgeJobId: Number(b.job_id), bridgeState: b.state, runs: [{ runId: run.id, scheduleId, slotAt }] } }
+    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, bridgeJobId: b ? Number(b.job_id) : null, bridgeState: b ? b.state : null, runs: [{ runId: run.id, scheduleId, slotAt }] } }
   })
 }
 

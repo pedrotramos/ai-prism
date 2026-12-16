@@ -2,10 +2,13 @@
 // so the fire route itself never reaches the scheduler's database module or the SP (server/scheduler/schedule.lint.test.ts).
 import { claimFire } from '../db/scheduleFire.ts'
 import * as owned from '../db/schedules.ts'
-import { failScheduleDispatch, finishScheduleRun, markDispatching, queueManualRun, recordJobRun } from '../db/agentScheduler.ts'
+import { failScheduleDispatch, finishScheduleRun, markDispatching, queueManualRun, recordJobRun, skipClaimedDispatches } from '../db/agentScheduler.ts'
 import type { ClaimedDispatch } from '../db/agentScheduler.ts'
 import { createDispatcher, createWatchdog, defaultSpRunner, WATCHDOG_MS } from './dispatch.ts'
 import { schedulesDegraded } from './degraded.ts'
+import { schedulesEnvelopeEnabled } from './envelope.ts'
+import { createGrantDispatcher, createScheduleDispatchRouter, schedulesIdentity } from './grantDispatch.ts'
+import { sharedOfflineGrant } from './offlineGrant.ts'
 import { runFiredRuns, scheduledTurnStarter, setFireDeps } from './fireRuns.ts'
 import type { ScheduleRunOutcome } from './fireRuns.ts'
 import { logger } from '../log.ts'
@@ -38,8 +41,22 @@ const dispatcher = createDispatcher({
   watchdog: scheduleWatchdog,
 })
 
-/** The engine's `onDispatch`. */
-export const onScheduleDispatch = (d: ClaimedDispatch) => dispatcher.onDispatch(d)
+// The offline grant (sched-g-t4, design §15): a claimed slot is fired in this process with the owner's minted token. No Jobs call, no bridge, no SP.
+const grantDispatcher = createGrantDispatcher({
+  mint: (owner) => sharedOfflineGrant().mint(owner),
+  envelopeEnabled: schedulesEnvelopeEnabled,
+  db: {
+    fire: (owner, token, id) => claimFire(owner, token, id, { windowMs: WATCHDOG_MS, fromClaimed: true }),
+    failDispatch: (id, owner, code, o) => failScheduleDispatch(id, owner, code, { pauseOwner: o.pauseOwner }),
+    skipDispatches: skipClaimedDispatches,
+  },
+  startTurn: scheduledTurnStarter,
+  finish: finishWithRetry,
+})
+
+/** The engine's `onDispatch`: the grant path by default, the bridge's run-now while `SCHEDULES_IDENTITY=bridge` (the rollback until T8). */
+const router = createScheduleDispatchRouter({ identity: () => schedulesIdentity(), bridge: dispatcher, grant: grantDispatcher })
+export const onScheduleDispatch = (d: ClaimedDispatch) => router.onDispatch(d)
 
 /** The fire route's dependencies. Call once at boot. */
 export function wireScheduleFire(): void {
@@ -62,7 +79,7 @@ export function wireScheduleFire(): void {
       unread: owned.unreadRunSessions,
     },
     runNow: async (owner, scheduleId) => {
-      const r = await queueManualRun(owner, scheduleId)
+      const r = await queueManualRun(owner, scheduleId, { requireBridge: schedulesIdentity() === 'bridge' })
       if (r.kind !== 'queued') return r
       // the same path as a due slot: marked dispatched, run-now as the SP, the watchdog armed. The answer does not wait for the 2 min of setup.
       void onScheduleDispatch(r.dispatch).catch((e) => logger.warn('schedule run now: the dispatch ended abnormally', { dispatch_id: r.dispatch.dispatchId, err: e }))

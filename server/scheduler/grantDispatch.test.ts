@@ -169,6 +169,17 @@ test('the app-access check: an owner who lost the app pauses as app_access_revok
   assert.deepEqual(h.calls, ['mint', 'failDispatch'])
 })
 
+test('the app-access check throws: the dispatch fails closed, WITHOUT pausing the owner, no turn', async () => {
+  const h = harness({
+    appAccess: async () => {
+      throw new Error('acl unreadable')
+    },
+  })
+  await h.d.onDispatch(dispatch())
+  assert.deepEqual(h.failed, [{ id: D1, owner: OWNER, code: 'app_access_check_failed', pauseOwner: false }])
+  assert.equal(h.started.length, 0)
+})
+
 test('no app-access check configured (T0 Q-h unknown): the slot is not blocked', async () => {
   const h = harness()
   await h.d.onDispatch(dispatch())
