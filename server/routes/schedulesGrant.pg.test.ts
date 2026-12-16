@@ -123,10 +123,14 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 const events: object[] = []
+let ringDown = false
 function mount() {
   const grant = OG.createOfflineGrant({
-    ring: () => RING,
-    config: () => ({ host: fake.host, clientId: fake.state.clientId, clientSecret: fake.state.clientSecret, redirectBase: 'http://127.0.0.1:9' }),
+    ring: () => {
+      if (ringDown) throw Object.assign(new Error('uc secrets unreachable'), { code: 'key_unavailable' })
+      return RING
+    },
+    config: () => ({ host: fake.host, clientId: fake.state.clientId, redirectBase: 'http://127.0.0.1:9' }),
     now: () => clock,
     log: (e) => events.push(e)
   })
@@ -446,6 +450,47 @@ test('no code, state, nonce, token, refresh token or client secret appears in an
   }
   const everything = [...out, ...bodies, JSON.stringify(events)].join('\n')
   for (const s of [...secrets, ...fake.state.issued]) assert.ok(!everything.includes(s), `a secret leaked: ${String(s).slice(0, 12)}…`)
-  assert.ok(!everything.includes(fake.state.clientSecret))
-  assert.ok(!everything.includes(KEY0.toString('base64')))
+    assert.ok(!everything.includes(KEY0.toString('base64')))
+})
+
+test('D-5 public client: the code exchange sends client_id in the body, PKCE, and NO Authorization header and NO client_secret', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    assert.equal((await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })).status, 200)
+  })
+  assert.equal(fake.state.tokenCalls.length, 1)
+  const call = fake.state.tokenCalls[0]
+  assert.equal(call.grant, 'authorization_code')
+  assert.equal(call.authOk, true, 'the fake accepts only: no Authorization header, no client_secret, client_id in the body')
+  const body = new URLSearchParams(call.body)
+  assert.equal(body.get('client_id'), fake.state.clientId)
+  assert.ok(body.get('code_verifier'), 'PKCE')
+  assert.ok(!body.has('client_secret') && !body.has('client_assertion'))
+})
+
+test('key_unavailable at start and at the return: 503 both times, nothing stored, and once the ring is back the SAME return completes (the state was not burnt)', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const s = await sched(o, { status: 'paused_system', reason: 'not_authorized' })
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    ringDown = true
+    try {
+      const down = await send(base, '/api/schedules/grant/start', o)
+      assert.equal(down.status, 503)
+      const res = await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })
+      assert.equal(res.status, 503)
+      assert.ok((await res.text()).includes('"code":"key_unavailable"'))
+    } finally {
+      ringDown = false
+    }
+    assert.equal(await grantRow(o), undefined)
+    assert.equal(fake.state.tokenCalls.length, 0, 'the platform was never asked')
+    assert.equal((await status(s)).status, 'paused_system')
+    assert.equal((await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })).status, 200)
+  })
+  assert.equal((await grantRow(o)).state, 'active')
+  assert.equal((await status(s)).status, 'active')
 })

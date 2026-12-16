@@ -52,6 +52,10 @@ function harness(over: { complete?: CompleteResult; enabled?: boolean; begin?: O
     async mint() {
       throw new Error('a route never mints')
     },
+    async keepAlive() {
+      throw new Error('a route never keeps alive')
+    },
+    counters: () => ({ possibleReuse: 0 }),
     async state(owner) {
       rec('state', owner)
       return over.views?.[owner] ?? { state: 'none', capability: 'ok' }
@@ -157,6 +161,41 @@ test('start: the integration is not configured → 503 oauth_not_configured; the
     assert.equal((await get(base, '/api/schedules/grant/start')).status, 404)
   })
   assert.deepEqual(off.calls, [])
+})
+
+test('start: the key ring is unreachable (key_unavailable) → 503 with Retry-After, no cookie and no redirect: retryable, never the user’s fault', async () => {
+  const { OfflineGrantError } = await import('../scheduler/offlineGrant.ts')
+  const h = harness({ begin: async () => Promise.reject(new OfflineGrantError('key_unavailable')) })
+  await serve(h.app, async (base) => {
+    const res = await get(base, '/api/schedules/grant/start')
+    assert.equal(res.status, 503)
+    assert.deepEqual(await res.json(), { error: 'key_unavailable', code: 'key_unavailable' })
+    assert.ok(Number(res.headers.get('retry-after')) > 0, 'a retry hint')
+    assert.ok(!res.headers.get('location'))
+    assert.deepEqual(cookiesOf(res), [], 'no nonce cookie for a flow that did not start')
+  })
+})
+
+test('callback: key_unavailable is a retryable page (503, Retry-After, a "try again" line), the grant stores nothing, resumes nothing and the browser’s nonce cookie is kept so the same return can be retried', async () => {
+  const h = harness({ complete: { ok: false, code: 'key_unavailable' } })
+  await serve(h.app, async (base) => {
+    const res = await get(base, `/api/schedules/grant/callback?code=c&state=${SECRET_STATE}`, { cookie: `${COOKIE}=${NONCE}`, 'accept-language': 'pt-BR' })
+    assert.equal(res.status, 503)
+    assert.ok(Number(res.headers.get('retry-after')) > 0)
+    const html = await res.text()
+    assert.ok(html.includes('"code":"key_unavailable"') && html.includes('"ok":false') && html.includes('"retry":true'), 'the opener is told it may retry')
+    assert.match(html, /Tente novamente/)
+    assert.ok(!cookiesOf(res).some((c) => c.startsWith(`${COOKIE}=;`)), 'the nonce cookie is not spent: the state was not consumed')
+  })
+  assert.deepEqual(h.names(), ['complete'])
+})
+
+test('callback: a terminal refusal is not marked retryable', async () => {
+  const h = harness({ complete: { ok: false, code: 'state_used' } })
+  await serve(h.app, async (base) => {
+    const html = await (await get(base, `/api/schedules/grant/callback?code=c&state=${SECRET_STATE}`, { cookie: `${COOKIE}=${NONCE}` })).text()
+    assert.ok(html.includes('"retry":false'))
+  })
 })
 
 test('start without a signed-in user is 401 and builds nothing', async () => {
@@ -322,7 +361,7 @@ test('callback: a resume that fails does not turn a stored grant into an error p
     grant: {
       begin: async () => ({ authorizeUrl: 'https://ws.example.test/x', nonceCookie: NONCE }),
       complete: async () => ({ ok: true, mode: 'popup', returnTo: null }),
-      mint: async () => Promise.reject(new Error('no')),
+      mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0 }),
       state: async () => ({ state: 'active', capability: 'ok' }),
       revoke: async () => {}
     },
@@ -371,7 +410,7 @@ test('GET /api/schedules/grant: the capability follows the feature flag and the 
   const app = express()
   registerScheduleGrantRoutes(app, {
     auth: fakeAuth,
-    grant: { begin: async () => Promise.reject(new Error('no')), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), state: async () => ({ state: 'active', capability: 'ok' }), revoke: async () => {} },
+    grant: { begin: async () => Promise.reject(new Error('no')), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0 }), state: async () => ({ state: 'active', capability: 'ok' }), revoke: async () => {} },
     schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => 0 },
     env: { SCHEDULES_ENABLED: '1' },
     envelopeEnabled: () => false
@@ -397,7 +436,7 @@ test('DELETE: a pause that fails after the revoke is a 500 the client can retry;
   const calls: string[] = []
   registerScheduleGrantRoutes(app, {
     auth: fakeAuth,
-    grant: { begin: async () => ({ authorizeUrl: 'https://x.test/', nonceCookie: NONCE }), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), state: async () => ({ state: 'none', capability: 'ok' }), revoke: async () => void calls.push('revoke') },
+    grant: { begin: async () => ({ authorizeUrl: 'https://x.test/', nonceCookie: NONCE }), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0 }), state: async () => ({ state: 'none', capability: 'ok' }), revoke: async () => void calls.push('revoke') },
     schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => Promise.reject(new Error('db down')) },
     env: { SCHEDULES_ENABLED: '1' },
     envelopeEnabled: () => true

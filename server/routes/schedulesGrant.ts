@@ -51,7 +51,10 @@ const TAB_RE = /^[A-Za-z0-9_-]{6,40}$/
 const CHANNEL = 'aiprism-grant'
 const RESULT_KEY = 'aiprism-grant-result'
 /** the refusals that prove nothing about this browser or this user: they never end a flow she may have under way */
-const UNBOUND: ReadonlySet<string> = new Set(['invalid_state', 'state_expired', 'grant_identity_mismatch', 'denied'])
+const UNBOUND: ReadonlySet<string> = new Set(['invalid_state', 'state_expired', 'grant_identity_mismatch', 'denied', 'key_unavailable'])
+/** the refusals that are nobody's fault: the page says "try again" (key_unavailable leaves the state unspent, so the same return works; after a token-endpoint failure she starts again) */
+const RETRYABLE: ReadonlySet<string> = new Set(['key_unavailable', 'token_endpoint_unavailable'])
+const RETRY_AFTER_S = '30'
 
 /** every code a return can carry, with the HTTP status of the page that carries it */
 const STATUS: Readonly<Record<string, number>> = {
@@ -69,16 +72,17 @@ const STATUS: Readonly<Record<string, number>> = {
   grant_identity_mismatch: 403,
   oauth_not_configured: 503,
   token_endpoint_unavailable: 503,
+  key_unavailable: 503,
   internal_error: 500
 }
 const codeOf = (c: unknown): string => (typeof c === 'string' && Object.hasOwn(STATUS, c) ? c : 'internal_error')
 
 type Lang = 'pt' | 'en' | 'es'
 /** the words of the page the window shows for a moment (the client's catalogs are not loaded here). Never "token", "OAuth", "job" or "workspace". */
-const WORDS: Readonly<Record<Lang, { title: string; connecting: string; done: string; failed: string; back: string }>> = {
-  pt: { title: 'AI Prism', connecting: 'Conectando com a sua conta…', done: 'Pronto. Você já pode fechar esta janela.', failed: 'Não foi possível concluir a autorização.', back: 'Voltar ao AI Prism' },
-  en: { title: 'AI Prism', connecting: 'Connecting to your account…', done: 'Done. You can close this window.', failed: 'We could not complete the authorization.', back: 'Back to AI Prism' },
-  es: { title: 'AI Prism', connecting: 'Conectando con tu cuenta…', done: 'Listo. Ya puedes cerrar esta ventana.', failed: 'No pudimos completar la autorización.', back: 'Volver a AI Prism' }
+const WORDS: Readonly<Record<Lang, { title: string; connecting: string; done: string; failed: string; retry: string; back: string }>> = {
+  pt: { title: 'AI Prism', connecting: 'Conectando com a sua conta…', done: 'Pronto. Você já pode fechar esta janela.', failed: 'Não foi possível concluir a autorização.', retry: 'Serviço indisponível no momento. Tente novamente em instantes.', back: 'Voltar ao AI Prism' },
+  en: { title: 'AI Prism', connecting: 'Connecting to your account…', done: 'Done. You can close this window.', failed: 'We could not complete the authorization.', retry: 'The service is unavailable right now. Please try again in a moment.', back: 'Back to AI Prism' },
+  es: { title: 'AI Prism', connecting: 'Conectando con tu cuenta…', done: 'Listo. Ya puedes cerrar esta ventana.', failed: 'No pudimos completar la autorización.', retry: 'El servicio no está disponible por ahora. Inténtalo de nuevo en unos instantes.', back: 'Volver a AI Prism' }
 }
 function langOf(req: Request): Lang {
   for (const part of String(req.headers['accept-language'] ?? '').split(',').slice(0, 6)) {
@@ -108,18 +112,19 @@ const setCookie = (res: Response, name: string, value: string) => res.append('Se
 const clearCookie = (res: Response, name: string) => res.append('Set-Cookie', `${name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`)
 
 /** The self-closing page. `nonce` is fresh per response; the inline script is the only script and the CSP names exactly it. */
-function pageHtml(lang: Lang, msg: { tabId: string; ok: boolean; code: string | null }, nonce: string): string {
+function pageHtml(lang: Lang, msg: { tabId: string; ok: boolean; code: string | null; retry: boolean }, nonce: string): string {
   const w = WORDS[lang]
+  const bad = msg.retry ? w.retry : w.failed
   return `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escHtml(w.title)}</title>
 <style nonce="${nonce}">:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:1rem}a{color:inherit}</style></head>
-<body><p id="m">${escHtml(msg.ok ? w.connecting : w.failed)}</p><p id="b" hidden><a href="/">${escHtml(w.back)}</a></p>
+<body><p id="m">${escHtml(msg.ok ? w.connecting : bad)}</p><p id="b" hidden><a href="/">${escHtml(w.back)}</a></p>
 <script nonce="${nonce}">
 (function () {
   var msg = ${scriptJson({ type: CHANNEL, ...msg })};
   try { var ch = new BroadcastChannel('${CHANNEL}'); ch.postMessage(msg); ch.close(); } catch (e) {}
-  try { localStorage.setItem('${RESULT_KEY}', JSON.stringify({ tabId: msg.tabId, ok: msg.ok, code: msg.code, at: Date.now() })); } catch (e) {}
-  var words = ${scriptJson({ done: w.done, failed: w.failed })};
+  try { localStorage.setItem('${RESULT_KEY}', JSON.stringify({ tabId: msg.tabId, ok: msg.ok, code: msg.code, retry: msg.retry, at: Date.now() })); } catch (e) {}
+  var words = ${scriptJson({ done: w.done, failed: bad })};
   setTimeout(function () {
     document.getElementById('m').textContent = msg.ok ? words.done : words.failed;
     document.getElementById('b').hidden = false;
@@ -178,7 +183,13 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
       if (tab) setCookie(res, TAB_COOKIE, tab)
       res.redirect(302, b.authorizeUrl)
     } catch (e) {
-      if (e instanceof OfflineGrantError) return fail(res, 'start', e.code === 'oauth_not_configured' ? 503 : 400, e.code === 'invalid_return' || e.code === 'invalid_request' || e.code === 'oauth_not_configured' ? e.code : 'internal_error')
+      if (e instanceof OfflineGrantError) {
+        if (e.code === 'key_unavailable') {
+          res.setHeader('Retry-After', RETRY_AFTER_S) // the key store is unreachable: not the user's fault, try again
+          return fail(res, 'start', 503, 'key_unavailable')
+        }
+        return fail(res, 'start', e.code === 'oauth_not_configured' ? 503 : 400, e.code === 'invalid_return' || e.code === 'invalid_request' || e.code === 'oauth_not_configured' ? e.code : 'internal_error')
+      }
       fail(res, 'start', 500, 'internal_error')
     }
   })
@@ -194,11 +205,12 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
         clearCookie(res, NONCE_COOKIE)
         clearCookie(res, TAB_COOKIE)
       }
-      sendPage(res, STATUS[c] ?? 500, { tabId, ok: false, code: c })
+      sendPage(res, STATUS[c] ?? 500, { tabId, ok: false, code: c, retry: RETRYABLE.has(c) })
     }
-    const sendPage = (r: Response, status: number, msg: { tabId: string; ok: boolean; code: string | null }) => {
+    const sendPage = (r: Response, status: number, msg: { tabId: string; ok: boolean; code: string | null; retry: boolean }) => {
       const nonce = randomBytes(18).toString('base64')
       noStore(r)
+      if (RETRYABLE.has(msg.code ?? '')) r.setHeader('Retry-After', RETRY_AFTER_S)
       r.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`)
       r.status(status).type('html').send(pageHtml(lang, msg, nonce))
     }
@@ -229,7 +241,7 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
         noStore(res)
         return void res.redirect(302, `/?schedules_grant=ok${back}`)
       }
-      sendPage(res, 200, { tabId, ok: true, code: null })
+      sendPage(res, 200, { tabId, ok: true, code: null, retry: false })
     } catch {
       logger.warn('schedule grant: callback failed (code=internal_error)')
       if (!res.headersSent) refuse('internal_error')
