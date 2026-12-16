@@ -132,6 +132,14 @@ for (const flavor of ['sh', 'ps1']) {
     assert.ok(res.out.includes(recover), res.out)
   })
 
+  t('post-create secret write failure does not claim the rotated integration was not created', (b, go) => {
+    go(ARGS)
+    const res = go(['--rotate-client-secret', ...ARGS], { FAKE_ECHO_STDIN_ON_FAIL: 'client-secret' })
+    assert.notEqual(res.code, 0)
+    assert.ok(!res.out.includes('SECRET-2'), res.out)
+    assert.ok(!res.out.includes('new one was NOT created'), res.out)
+  })
+
   t('a policy-only drift (redirect and scopes right) is one update with the full desired policy', (b, go) => {
     writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: true, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: { access_token_ttl_in_minutes: 5 } }]))
     writeFileSync(path.join(b.state, 'secrets.json'), JSON.stringify({ 'ai-prism-schedules/client-id': 'cid-9', 'ai-prism-schedules/client-secret': 'S9', 'ai-prism-schedules/token-keys': 'k1:keep' }))
