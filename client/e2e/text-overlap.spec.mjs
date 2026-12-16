@@ -38,7 +38,7 @@ async function openProject(browser, baseURL, { width, theme, locale }) {
 }
 
 for (const locale of ['en-US', 'pt-BR', 'es-ES']) {
-  for (const width of [360, 480, 1280]) {
+  for (const width of [360, 480, 900, 1280]) {
     test(`Files header never overlaps or collapses at ${width}px (${locale})`, async ({ browser, baseURL }) => {
       const { ctx, page, files } = await openProject(browser, baseURL, { width, theme: 'dark', locale })
       try {
@@ -56,13 +56,17 @@ for (const locale of ['en-US', 'pt-BR', 'es-ES']) {
           expect(intersects(t, b), `title vs button ${i}`).toBe(false)
           expect(intersects(h, b), `hint vs button ${i}`).toBe(false)
         }
-        if (width <= 480) {
-          expect(h.width, 'hint width').toBeGreaterThanOrEqual(contentW * 0.6)
+        // wrapped (actions below the text) or beside it: either way the text stays readable
+        const wrapped = (await buttons.nth(0).boundingBox()).y >= h.y + h.height - 0.5
+        if (wrapped) {
+          expect(h.width, 'hint width when wrapped').toBeGreaterThanOrEqual(contentW * 0.6)
           for (let i = 0; i < n; i++) expect((await buttons.nth(i).boundingBox()).y, `button ${i} below hint`).toBeGreaterThanOrEqual(h.y + h.height - 0.5)
         } else {
-          // wide layout: the actions stay beside the text, on the right
+          expect(h.width, 'hint width when beside the actions').toBeGreaterThanOrEqual(240)
           for (let i = 0; i < n; i++) expect((await buttons.nth(i).boundingBox()).x, `button ${i} right of hint`).toBeGreaterThanOrEqual(h.x + h.width - 0.5)
         }
+        if (width <= 480) expect(wrapped, 'actions wrap below the text on a narrow card').toBe(true)
+        if (width === 900) expect(wrapped, 'a wide card keeps the actions beside the text').toBe(false)
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
       } finally {
         await ctx.close()
