@@ -146,7 +146,7 @@ async function serve<T>(fn: (base: string) => Promise<T>): Promise<T> {
 }
 const send = (base: string, p: string, as: string, extra: { cookie?: string; method?: string } = {}) =>
   fetch(`${base}${p}`, { method: extra.method ?? 'GET', redirect: 'manual', headers: { 'x-test-email': as, ...(extra.cookie ? { cookie: extra.cookie } : {}) } })
-const nonceOf = (res: globalThis.Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${COOKIE}=`))!.split(';')[0].slice(COOKIE.length + 1)
+const nonceOf = (res: globalThis.Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${COOKIE}=`))!.split(';')[0]!.slice(COOKIE.length + 1)
 
 /** start → the platform's authorize endpoint (the fake) → the return URL path the browser follows */
 async function begin(base: string, o: string, qs = 'mode=popup&return=%23%2Fschedules') {
@@ -213,7 +213,11 @@ test('resume leaves alone what a grant did not pause: paused_user, paused_admin,
   const failing = await sched(o, { status: 'paused_system', reason: 'consecutive_failures' })
   const inactive = await sched(o, { status: 'paused_system', reason: 'owner_inactive' })
   const admin = await sched(o)
-  await q(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1::bigint`, [admin])
+  // the admin's pause is the admin's act: the guard trigger refuses it from anyone else, even the superuser
+  await raw.query('BEGIN')
+  await raw.query(`SELECT set_config('app.user_email', 'admin@test.invalid', true), set_config('app.is_admin', 'on', true)`)
+  await raw.query(`UPDATE schedules SET status = 'paused_admin', paused_at = now(), next_run_at = NULL WHERE id = $1::bigint`, [admin])
+  await raw.query('COMMIT')
   const theirs = await sched(other, { status: 'paused_system', reason: 'not_authorized' })
   const mine = await sched(o, { status: 'paused_system', reason: 'grant_expired' }) // a lapsed authorization is renewed by the same flow
   await serve(async (base) => {

@@ -91,7 +91,7 @@ async function serve<T>(app: express.Express, fn: (base: string) => Promise<T>):
   }
 }
 const get = (base: string, path: string, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { redirect: 'manual', headers: { 'x-test-email': ANA, ...headers } })
-const cookiesOf = (res: Response | globalThis.Response) => res.headers.getSetCookie?.() ?? []
+const cookiesOf = (res: globalThis.Response): string[] => res.headers.getSetCookie()
 
 test('start: 302 to the authorize URL, a __Host- nonce cookie (HttpOnly, Secure, SameSite=Lax, Path=/, no Domain), never cached, no referrer', async () => {
   const h = harness()
@@ -206,7 +206,7 @@ test('callback: each nonce is a fresh CSP nonce', async () => {
   await serve(h.app, async (base) => {
     for (let i = 0; i < 3; i++) {
       const res = await get(base, `/api/schedules/grant/callback?code=c${i}&state=${SECRET_STATE}`, { cookie: `${COOKIE}=${NONCE}` })
-      seen.add(/'nonce-([^']+)'/.exec(res.headers.get('content-security-policy') ?? '')![1])
+      seen.add(/'nonce-([^']+)'/.exec(res.headers.get('content-security-policy') ?? '')![1]!)
     }
   })
   assert.equal(seen.size, 3)
@@ -274,7 +274,7 @@ test('callback: the signed-in user is the one the proxy names, never a query or 
     assert.ok(html.includes('"ok":false') && html.includes('"code":"grant_identity_mismatch"'))
     assert.ok(!cookiesOf(res).some((c) => c.startsWith(`${COOKIE}=;`)), 'a return that is not hers does not end her own flow')
   })
-  assert.deepEqual((h.calls[0].args[0] as { forwardedEmail: string }).forwardedEmail, BOB)
+  assert.deepEqual((h.calls[0]!.args[0] as { forwardedEmail: string }).forwardedEmail, BOB)
   assert.deepEqual(h.names(), ['complete'])
 })
 
@@ -405,7 +405,7 @@ test('DELETE: a pause that fails after the revoke is a 500 the client can retry;
   await serve(app, async (base) => {
     const res = await fetch(`${base}/api/schedules/grant`, { method: 'DELETE', headers: { 'x-test-email': ANA } })
     assert.equal(res.status, 500)
-    assert.deepEqual(await res.json(), { error: 'internal_error' })
+    assert.deepEqual(await res.json(), { error: 'internal_error', code: 'internal_error' })
   })
   assert.deepEqual(calls, ['revoke'])
 })
@@ -419,5 +419,5 @@ test('the route source never logs a token, a code or a state, and never touches 
   const src = fs.readFileSync(new URL('./schedulesGrant.ts', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
   assert.doesNotMatch(src, /console\.|process\.std(out|err)/)
   assert.doesNotMatch(src, /all-apis|app_sp|runTurnHeadless|appServiceToken|req\.token|\.token\b/, 'a grant route never reads the caller’s token or the app SP’s')
-  assert.doesNotMatch(src, /logger\.\w+\([^)]*(req\.query|req\.url|req\.originalUrl|code=\$|state=\$)/, 'a log line never carries the request URL or the query')
+  assert.doesNotMatch(src, /logger\.\w+\([^)]*(req\.query|req\.url|req\.originalUrl|\$\{[^}]*(req|state|nonce|token|query)[^}]*\})/, 'a log line never carries the request URL or the query')
 })
