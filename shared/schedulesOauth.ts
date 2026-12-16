@@ -4,7 +4,7 @@
 // confirm or correct; each is listed under "Checked by T0" in the PR that introduced it. Nothing here touches the network, the clock or the database.
 
 /** The exact set of scopes a scheduled turn needs, in the integration's scope vocabulary. T0 Q-d pins the strings: change them here and nowhere else. */
-export const OFFLINE_SCOPES: readonly string[] = Object.freeze(['model-serving', 'sql', 'genie', 'dashboards.genie', 'vector-search', 'ai-gateway', 'iam.current-user:read'])
+export const OFFLINE_SCOPES: readonly string[] = Object.freeze(['model-serving', 'sql', 'genie', 'vector-search', 'ai-gateway', 'iam.current-user:read'])
 
 /** What the OIDC flow itself needs: the identity token (`openid email`) and the refresh token (`offline_access`). */
 export const BASE_SCOPES: readonly string[] = Object.freeze(['openid', 'email', 'offline_access'])
@@ -39,10 +39,16 @@ export const REVOKED_HINT = /revok/i
 export const ASSUME_REQUESTED_SCOPES_WHEN_NOT_ECHOED = true
 /** T0 Q-d: the access token's lifetime when the reply carries no `expires_in` (the platform documents one hour). */
 export const DEFAULT_ACCESS_TTL_SECONDS = 3600
-/** The Beta field that tells the absolute cap of a grant is not relied on (T0): `schedule_grants.session_expires_at` stays null until it is confirmed. */
-export const SESSION_CAP_FIELD: string | null = null
-/** D-2: the grant is shown as `expiring` this long before its absolute cap. */
-export const EXPIRING_WINDOW_DAYS = 14
+/** The grant is shown as `expiring` this long before the end of its session (§15.19.2). */
+export const EXPIRING_WINDOW_DAYS = 30
+
+// ---- the lifetimes of the integration's policy (live T0 Q-l, Q-s; §15.19.2). T6 holds the same two constants: keep the names and values identical. ----
+/** The refresh-token TTL of the integration (sliding: every refresh restarts it). */
+export const REFRESH_TTL_MINUTES = 129600
+/** The absolute session lifetime: required by the platform with single-use refresh tokens, at most one year. It is anchored at EACH authorization (live Q-s), never moved by a rotation. */
+export const SESSION_LIFETIME_MINUTES = 525600
+/** How long a refresh that was started and not yet persisted is respected (§15.19.3): longer than the 10 s token timeout plus the persist retries. */
+export const IN_FLIGHT_WINDOW_SECONDS = 30
 
 // ---- the zero-ops deltas (§15.15, D-5/D-6/D-7): a PUBLIC client, nothing to rotate ------------------------------------------------------------------
 /** T0 Q-j: a public custom integration (`confidential: false`, PKCE S256) returns a refresh token for `offline_access` and rotates it on every use. No-go: fall back to a confidential client. */
@@ -50,7 +56,7 @@ export const PUBLIC_CLIENT_RETURNS_REFRESH_TOKEN = true
 /** T0 Q-p: once the integration is deleted or disabled the token endpoint answers `invalid_client` (not `invalid_grant`). It is the ADMIN's problem: never a user's grant state. */
 export const DELETED_INTEGRATION_ERROR = INVALID_CLIENT_ERROR
 /** T0 Q-k: the refresh-token TTL of the integration's policy (129600 min = 90 days, sliding). An `invalid_grant` on a grant younger than this is counted as a possible reuse (a stolen token used first, or a crash before commit). */
-export const REFRESH_TTL_DAYS = 90
+export const REFRESH_TTL_DAYS = REFRESH_TTL_MINUTES / (24 * 60)
 /** The keep-alive: a grant not refreshed for this long is minted once (and the token discarded) so its sliding refresh TTL never lapses. */
 export const KEEP_ALIVE_AFTER_DAYS = 7
 
@@ -80,3 +86,15 @@ export interface GrantView {
   /** not_configured = no integration secrets (D63 hover) */
   capability: 'ok' | 'feature_off' | 'admin_off' | 'not_configured'
 }
+
+/**
+ * The other scope vocabulary (the bundle's `user_api_scopes`, a token's echo) onto the canonical OFFLINE_SCOPES, used ONLY to compare: the callback's granted ⊇ allowlist
+ * check, and the lint against the bundle. A scope is never stored or requested under its alias, and the forbidden set is checked on what was echoed. Live Q-d pins
+ * the canonical strings; an alias is a guess at what another surface calls the same permission, so it can only ever make a comparison MORE lenient for these names.
+ */
+export const SCOPE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  'serving.serving-endpoints': 'model-serving',
+  'vectorsearch.vector-search-endpoints': 'vector-search',
+  'vectorsearch.vector-search-indexes': 'vector-search',
+  'dashboards.genie': 'genie'
+})

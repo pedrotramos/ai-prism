@@ -4,6 +4,8 @@
 
 - **The optional OAuth connection is configured by a client id alone** (`server/oauthConnection.ts`): the deploy config is complete with `OAUTH_CONNECTION_CLIENT_ID`, the workspace host and the app origin; the client secret and `AI_PRISM_TOKEN_KEYS` are no longer required (a public client, and the key ring lives in Unity Catalog secrets). `Verify` sends the client id in the body with no `Authorization` header. `GET /api/admin/oauth-connection` gains an optional `schedules` block for the admin card (integration configured, key ring state, possible-reuse counter; never a key, a token or a secret).
 
+- **The grant's session and the in-flight marker (live T0 results):** a grant's session ends 525600 minutes (365 days) after the authorization began (a rotation never moves it; a new authorization restarts it) and shows as `expiring` for the last 30 days; past the end no token is presented. Before a refresh token is presented its `refresh_started_at` marker is set in the database and the persist clears it, so two holders never present the same single-use token (the platform revokes the whole token family on reuse): a fresh marker answers `lease_lost` and presents nothing, a stale one lets one holder retry once (counted as `ambiguousRetry`, not as a reuse). A client-id mismatch no longer invalidates a grant. `dashboards.genie` is no longer requested (`genie` suffices); an echo in the other scope vocabulary is accepted for the comparison.
+
 ### Deploy notes
 
 - No migration and no new environment variable: the integration is read from `OAUTH_CONNECTION_CLIENT_ID` (a client id, not a secret) and `DATABRICKS_HOST`; `OAUTH_CONNECTION_CLIENT_SECRET` is no longer read. The key ring comes from the T1 source. Nothing calls the service yet.

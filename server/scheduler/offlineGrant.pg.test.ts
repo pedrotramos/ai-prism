@@ -172,6 +172,8 @@ async function waitFor(condition: () => boolean, description: string, timeoutMs 
   }
 }
 const SESSION_MS = SESSION_LIFETIME_MINUTES * 60_000
+/** the in-flight window has passed: the platform's answer to the last presentation is never going to arrive */
+const ageMarker = (o: string) => raw.query(`UPDATE schedule_grants SET refresh_started_at = now() - interval '31 seconds' WHERE owner_email = $1 AND refresh_started_at IS NOT NULL`, [o])
 const ver = async (o: string) => Number((await row(o)).version) // versions come from a sequence: compare, never hard-code
 const row = async (o: string) => (await raw.query(`SELECT * FROM schedule_grants WHERE owner_email = $1`, [o])).rows[0]
 const ALL_SCOPES = [...OFFLINE_SCOPES, ...BASE_SCOPES].join(' ')
@@ -510,21 +512,24 @@ test('complete: sessionExpiresAt = the sealed state’s issue time + 525600 minu
   reset()
   const o = owner('session')
   const t0 = clock
-  const g = make()
-  const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
-  const f = fake.authorize(authorizeUrl, o)
-  clock = t0 + 5 * 60_000 // the user took five minutes on the platform’s page
-  assert.equal(((await g.complete({ forwardedEmail: o, code: f.code, state: f.state, nonceCookie })) as { ok: boolean }).ok, true)
-  clock = t0
-  assert.equal(new Date((await row(o)).session_expires_at).getTime(), t0 + SESSION_MS, 'anchored at begin (the state’s iat), never later than the platform’s own end')
-  const fixed = (await row(o)).session_expires_at
-  clock = t0 + 10 * 86_400_000
-  assert.equal((await make().mint(o)).ok, true)
-  assert.equal(new Date((await row(o)).session_expires_at).getTime(), new Date(fixed).getTime(), 'a rotation never changes the end')
-  const again = await authorize(make(), o) // renew
-  assert.equal((again.result as { ok: boolean }).ok, true)
-  assert.equal(new Date((await row(o)).session_expires_at).getTime(), clock + SESSION_MS, 'a re-authorization restarts the window')
-  clock = t0
+  try {
+    const g = make()
+    const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
+    const f = fake.authorize(authorizeUrl, o)
+    clock = t0 + 5 * 60_000 // the user took five minutes on the platform’s page
+    assert.equal(((await g.complete({ forwardedEmail: o, code: f.code, state: f.state, nonceCookie })) as { ok: boolean }).ok, true)
+    assert.equal(new Date((await row(o)).session_expires_at).getTime(), t0 + SESSION_MS, 'anchored at begin (the state’s iat), never later than the platform’s own end')
+    const fixed = new Date((await row(o)).session_expires_at).getTime()
+    clock = t0 + 20 * 60_000
+    assert.equal((await make().mint(o)).ok, true)
+    assert.equal(new Date((await row(o)).session_expires_at).getTime(), fixed, 'a rotation never changes the end')
+    clock = t0 + 30 * 60_000 // (the shared state ledger refuses an expiry more than an hour away, so the renew is simulated half an hour later)
+    const again = await authorize(make(), o) // renew
+    assert.equal((again.result as { ok: boolean }).ok, true)
+    assert.equal(new Date((await row(o)).session_expires_at).getTime(), clock + SESSION_MS, 'a re-authorization restarts the window')
+  } finally {
+    clock = t0
+  }
 })
 
 test('session end on a fake clock: 335 days left is `expiring` (30-day window) and still mints; past 365 days it is grant_expired with no call', { skip }, async () => {
@@ -585,7 +590,8 @@ test('in-flight marker: a stale one (> 30 s, the holder crashed) lets ONE holder
   const noLock: OfflineGrantDeps['lock'] = async () => async () => {}
   const racing = [make({ lock: noLock }), make({ lock: noLock })]
   fake.state.delayMs = 100
-  const [a, b] = await Promise.all(racing.map((x) => x.mint(o)))
+  const results = await Promise.all(racing.map((x) => x.mint(o)))
+  const [a, b] = [results[0]!, results[1]!]
   assert.equal(fake.state.tokenCalls.length, 1, 'at most ONE holder presents it, even with the lock gone')
   assert.equal([a, b].filter((r) => r.ok).length, 1)
   assert.deepEqual([a, b].filter((r) => !r.ok), [{ ok: false, code: 'lease_lost', transient: true }])
@@ -914,6 +920,7 @@ test('mint: with no rotation, a fence write that fails for good hands out no tok
   assert.deepEqual(await make({ tx: failingAfterRefresh(3) }).mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true })
   assert.equal((await row(o)).state, 'active', 'the stored refresh token was not spent')
   assert.equal(fake.state.scimCalls, 0, 'an unfenced holder never uses its access token')
+  await ageMarker(o) // the presentation's outcome is unknown until the window passes
   assert.equal((await make().mint(o)).ok, true)
 })
 
@@ -990,6 +997,8 @@ test('mint: the lock is released at the end of every mint, success or failure, s
   await seed(o)
   fake.state.nextToken.push('503')
   assert.equal((await make().mint(o)).ok, false)
+  assert.equal((await make().mint(o)).ok, false, 'inside the in-flight window nothing is presented (and the lock is free: it answered at once)')
+  await ageMarker(o)
   assert.equal((await make().mint(o)).ok, true)
   assert.equal(await grantLocksOf([o]), 0, 'no advisory lock is left behind')
 })
@@ -1058,16 +1067,19 @@ test('mint: a token endpoint that answers 5xx, garbage, times out or is gone is 
   const before = await row(o)
   const g = make({ tokenTimeoutMs: 300 })
   for (const mode of ['503', 'garbage', 'hang'] as const) {
+    await ageMarker(o) // each presentation's fate is unknown until the in-flight window passes
     fake.state.nextToken.push(mode)
     assert.deepEqual(await g.mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true }, mode)
   }
+  await ageMarker(o)
   const gone = make({ config: () => ({ ...baseCfg(), host: 'http://127.0.0.1:1' }) })
   assert.deepEqual(await gone.mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true }, 'connection refused')
   const after = await row(o)
   assert.equal(after.version, before.version)
   assert.equal(after.state, 'active')
   assert.ok(Buffer.from(after.enc_refresh).equals(Buffer.from(before.enc_refresh)), 'the stored refresh token is untouched')
-  assert.equal((await make().mint(o)).ok, true, 'and the next tick works')
+  await ageMarker(o)
+  assert.equal((await make().mint(o)).ok, true, 'and the next tick after the in-flight window works')
 })
 
 test('mint: invalid_client (the integration was deleted or disabled) is the ADMIN’s: oauth_not_configured, the grant and the user are untouched, no banner', { skip }, async () => {
@@ -1137,18 +1149,18 @@ test('keepAlive: mints (and discards the token) only for a grant not refreshed f
 test('reuse counter: an invalid_grant on a grant refreshed less than one refresh TTL ago counts as a possible reuse; an old one does not', { skip }, async () => {
   reset()
   const g = make()
-  assert.deepEqual(g.counters(), { possibleReuse: 0 })
+  assert.deepEqual(g.counters(), { possibleReuse: 0, ambiguousRetry: 0 })
   const recent = owner('recent')
   await seed(recent)
   fake.state.nextToken.push('invalid_grant')
   assert.equal((await g.mint(recent)).ok, false)
-  assert.deepEqual(g.counters(), { possibleReuse: 1 })
+  assert.deepEqual(g.counters(), { possibleReuse: 1, ambiguousRetry: 0 })
   const old = owner('old')
   await seed(old)
   await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '100 days', granted_at = now() - interval '200 days' WHERE owner_email = $1`, [old])
   fake.state.nextToken.push('invalid_grant')
   assert.equal((await g.mint(old)).ok, false)
-  assert.deepEqual(g.counters(), { possibleReuse: 1 }, 'a grant whose refresh TTL had passed expired by itself')
+  assert.deepEqual(g.counters(), { possibleReuse: 1, ambiguousRetry: 0 }, 'a grant whose refresh TTL had passed expired by itself')
   assert.ok(events.some((e) => (e as { code?: string }).code === 'possible_reuse'))
 })
 
