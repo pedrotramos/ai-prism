@@ -54,7 +54,7 @@ test('the AAD binds the owner (case-insensitively normalised) and the client id 
 test('a tampered envelope, the wrong key id and an unknown key id all fail with the same generic message', () => {
   const s = sealRefreshToken(RING1, 'ana@test.invalid', HASH, REFRESH)
   const flipped = Buffer.from(s.envelope)
-  flipped[flipped.length - 1] ^= 1
+  flipped[flipped.length - 1]! ^= 1
   assert.throws(() => openRefreshToken(RING1, s.keyId, 'ana@test.invalid', HASH, flipped), /token decrypt failed/)
   assert.throws(() => openRefreshToken(RING1, 'k0', 'ana@test.invalid', HASH, s.envelope), /token decrypt failed/)
   assert.throws(() => openRefreshToken(RING1, 'k7', 'ana@test.invalid', HASH, s.envelope), /token decrypt failed/)
