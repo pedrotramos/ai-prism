@@ -4,7 +4,7 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { useAssistantName } from '../../lib/branding.tsx'
 import { acceptProposal, refusalKey } from '../../lib/scheduleProposal.ts'
 import type { AcceptResult, ProposalBlock } from '../../lib/scheduleProposal.ts'
-import { needsAuthorization } from '../../lib/scheduleGrant.ts'
+import { needsAuthorization, offlineGaps } from '../../lib/scheduleGrant.ts'
 import { currentReturn, openGrantWindow, redirectToGrant, useScheduleGrant, waitForGrant } from '../../lib/useScheduleGrant.ts'
 import { authorizeMessageKey } from './GrantBanner.tsx'
 import { renderBold } from './renderBold.tsx'
@@ -147,6 +147,8 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
   }
 
   const needs = needsAuthorization(grant.ui)
+  const gaps = offlineGaps(block)
+  const gapTools = gaps.tools.map((x) => t(`schedules.tool.${x}`))
   const open = !readOnly && (phase.kind === 'idle' || phase.kind === 'saving' || phase.kind === 'failed')
   const problem = phase.kind === 'needsAuth' ? authorizeMessageKey(phase.why === 'failed' ? { kind: 'failed', code: phase.code ?? '' } : { kind: phase.why }) : null
 
@@ -175,6 +177,11 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
       <p data-testid="schedule-proposal-notice" className="text-label text-muted">
         {t('schedules.proposal.notice')}
       </p>
+      {!readOnly && gaps.tools.length > 0 && (
+        <p data-testid="schedule-offline-gap" className="text-label text-muted">
+          {gaps.tools.includes('genie_one') && gaps.genieSpaces ? t('schedules.grant.gap.genieSpaces', { app }) : t('schedules.grant.gap.intro', { app, tools: gapTools.join(', ') })}
+        </p>
+      )}
       {open && needs && (
         <>
           <p data-testid="schedule-grant-scope" className="text-label text-muted">

@@ -135,7 +135,7 @@ export default {
   'schedules.grant.done': 'Scheduled. Next run {when}. Answers are kept in **My scheduled tasks**.',
   'schedules.grant.doneNoNext': 'Scheduled. Answers are kept in **My scheduled tasks**.',
   'schedules.grant.viewSchedules': 'View schedules',
-  'schedules.grant.expiring': 'Your authorization for schedules expires in {days} days.',
+  'schedules.grant.expiring': 'Your authorization for schedules expires in {days} days ({date}). Your schedules keep running until then.',
   'schedules.grant.renewNow': 'Renew now',
   'schedules.grant.expired': 'Your schedules are paused because the authorization expired. Renew to continue.',
   'schedules.grant.renew': 'Renew',
@@ -144,4 +144,13 @@ export default {
   'schedules.grant.disabled': 'Schedules turned off. No task will run.',
   'schedules.grant.turnOffButton': 'Turn off schedules',
   'schedules.grant.pausedNote': 'Waiting for your authorization. Authorize to run again.',
+  // D-6′ and offline readiness (sched-g-t5, design §15.19)
+  'schedules.grant.expiringOne': 'Your authorization for schedules expires in 1 day ({date}). Your schedules keep running until then.',
+  'schedules.grant.renewed': 'Authorization renewed until {date}.',
+  'schedules.grant.gap.intro': 'With {app} closed, this question cannot use: {tools}. Runs answer without it.',
+  'schedules.grant.gap.genieSpaces': 'With {app} closed, the company data comes from your Genie spaces.',
+  'schedules.tool.genie_one': 'Genie One (company data)',
+  'schedules.tool.web_search': 'web search',
+  'schedules.tool.image_generation': 'image generation',
+  'schedules.runNotice.unavailable': 'In this run, {tool} was not available because it only works while you are in {app}.',
 }

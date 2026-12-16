@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
-import { revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
+import { fetchGrant, revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
 import { ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
 import type { RunItem, ScheduleItem } from '../../lib/schedulesApi.ts'
 import { cadenceLabel, canRunNow, errorKeyOf, runStatusKey, scheduleState } from '../../lib/scheduleUi.ts'
 import { formatInstant } from '../agents/agentsLogic.ts'
 import { ConfirmDialog, ghostBtn } from '../projects/ui.tsx'
-import GrantBanner from './GrantBanner.tsx'
+import GrantBanner, { formatGrantDate } from './GrantBanner.tsx'
 import ScheduleEditDialog from './ScheduleEditDialog.tsx'
 
 const Dot = ({ label }: { label: string }) => <span data-testid="unread-dot" role="img" aria-label={label} className="inline-block w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
@@ -55,10 +55,23 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     if (listable) void load()
   }, [listable, load])
   // a finished authorization resumes her schedules on the server: read both again
+  const [renewed, setRenewed] = useState<string | null>(null)
+  const wasOverRef = useRef(false)
+  wasOverRef.current = ui?.kind === 'expiring' || ui?.kind === 'invalid'
   const authorized = useCallback(() => {
-    void reload()
+    const renewing = wasOverRef.current
+    void (async () => {
+      try {
+        const v = await fetchGrant()
+        setView(v)
+        // a renewal restarts the 365 days: she is told until when
+        if (renewing && v.sessionExpiresAt) setRenewed(formatGrantDate(v.sessionExpiresAt, locale))
+      } catch {
+        void reload()
+      }
+    })()
     void load()
-  }, [reload, load])
+  }, [reload, load, setView, locale])
   const { state: auth, authorize } = useGrantAuthorize(authorized)
 
   const loadRuns = useCallback(async (id: string) => {
@@ -133,6 +146,11 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                 {t('schedules.grant.turnOffButton')}
               </button>
             </div>
+          )}
+          {renewed && (
+            <p data-testid="grant-renewed" role="status" className="text-label rounded-control border border-[var(--border)] text-[var(--text)] bg-[var(--surface-2)] px-3 py-2">
+              {t('schedules.grant.renewed', { date: renewed })}
+            </p>
           )}
           {notice && (
             <p role={notice.tone === 'error' ? 'alert' : 'status'} className={`text-label rounded-control border px-3 py-2 ${notice.tone === 'error' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--border)] text-[var(--text)] bg-[var(--surface-2)]'}`}>

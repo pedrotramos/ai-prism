@@ -135,7 +135,7 @@ export default {
   'schedules.grant.done': 'Programada. Próxima ejecución {when}. Las respuestas quedan en **Mis tareas programadas**.',
   'schedules.grant.doneNoNext': 'Programada. Las respuestas quedan en **Mis tareas programadas**.',
   'schedules.grant.viewSchedules': 'Ver tareas programadas',
-  'schedules.grant.expiring': 'Tu autorización para las tareas programadas vence en {days} días.',
+  'schedules.grant.expiring': 'Tu autorización para las tareas programadas vence en {days} días ({date}). Tus tareas siguen funcionando hasta entonces.',
   'schedules.grant.renewNow': 'Renovar ahora',
   'schedules.grant.expired': 'Tus tareas programadas están en pausa porque la autorización venció. Renueva para continuar.',
   'schedules.grant.renew': 'Renovar',
@@ -144,4 +144,13 @@ export default {
   'schedules.grant.disabled': 'Tareas programadas desactivadas. Ninguna tarea se ejecutará.',
   'schedules.grant.turnOffButton': 'Desactivar tareas programadas',
   'schedules.grant.pausedNote': 'Esperando tu autorización. Autoriza para que vuelva a ejecutarse.',
+  // D-6′ and offline readiness (sched-g-t5, design §15.19)
+  'schedules.grant.expiringOne': 'Tu autorización para las tareas programadas vence en 1 día ({date}). Tus tareas siguen funcionando hasta entonces.',
+  'schedules.grant.renewed': 'Autorización renovada hasta el {date}.',
+  'schedules.grant.gap.intro': 'Con {app} cerrado, esta pregunta no puede usar: {tools}. Las ejecuciones responden sin eso.',
+  'schedules.grant.gap.genieSpaces': 'Con {app} cerrado, los datos de la empresa vienen de tus espacios de Genie.',
+  'schedules.tool.genie_one': 'Genie One (datos de la empresa)',
+  'schedules.tool.web_search': 'búsqueda web',
+  'schedules.tool.image_generation': 'generación de imágenes',
+  'schedules.runNotice.unavailable': 'En esta ejecución, {tool} no estaba disponible porque solo funciona contigo en {app}.',
 }

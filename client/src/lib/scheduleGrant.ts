@@ -27,8 +27,8 @@ export type GrantUi =
   | { kind: 'unavailable' }
   | { kind: 'none' }
   | { kind: 'active' }
-  /** only for a KNOWN absolute cap (D-6: there is none by default, so there is no yearly banner) */
-  | { kind: 'expiring'; days: number }
+  /** the last EXPIRING_BANNER_DAYS of a KNOWN session end (D-6′: 365 days from the authorization, measured by the app); no date, no banner */
+  | { kind: 'expiring'; days: number; until: string }
   | { kind: 'invalid'; code: string }
   | { kind: 'quiet'; code: string }
 
@@ -38,6 +38,8 @@ export interface FetchFailure {
 }
 
 const DAY_MS = 86_400_000
+/** D-6′ (design §15.19.2): the banner shows in the last 30 days of the 365. The client measures it from the date itself, so the server's own window never decides. */
+export const EXPIRING_BANNER_DAYS = 30
 
 export function classifyGrant(view: GrantView | null, failure?: FetchFailure, now: number = Date.now()): GrantUi {
   if (!view) return failure?.status === 404 && failure.code === 'schedules_disabled' ? { kind: 'feature_off' } : { kind: 'unavailable' }
@@ -53,11 +55,9 @@ export function classifyGrant(view: GrantView | null, failure?: FetchFailure, no
     if (QUIET_CODES.has(code)) return { kind: 'quiet', code }
     return { kind: 'invalid', code: RENEW_CODES.has(code) ? code : 'grant_expired' }
   }
-  if (view.state === 'expiring') {
-    const at = view.sessionExpiresAt ? Date.parse(view.sessionExpiresAt) : NaN
-    if (!Number.isFinite(at)) return { kind: 'active' }
-    return { kind: 'expiring', days: Math.max(1, Math.ceil((at - now) / DAY_MS)) }
-  }
+  // `expiring` and `active` both run until the date: the banner is a function of the date alone
+  const end = view.sessionExpiresAt ? Date.parse(view.sessionExpiresAt) : NaN
+  if (Number.isFinite(end) && end > now && end - now <= EXPIRING_BANNER_DAYS * DAY_MS) return { kind: 'expiring', days: Math.max(1, Math.ceil((end - now) / DAY_MS)), until: view.sessionExpiresAt! }
   return { kind: 'active' }
 }
 
@@ -206,4 +206,20 @@ export function awaitGrantResult(tabId: string, win: { closed: boolean } | null,
   }
   later(() => finish({ kind: 'closed' }), DEADLINE_MS)
   return { promise, cancel: () => finish({ kind: 'closed' }) }
+}
+
+// ---- what cannot run with the app closed (design §15.19.1; the class comes from the server's shared/schedulesOffline.ts) ----------------------------------
+/** The fixed set of tool kinds the copy knows; anything else is dropped, never shown. */
+export const OFFLINE_GAP_TOOLS = ['genie_one', 'web_search', 'image_generation'] as const
+export type OfflineGapTool = (typeof OFFLINE_GAP_TOOLS)[number]
+
+/**
+ * Reads `block.offline` ({ interactiveOnly: string[], genieSpaces?: boolean }): the tools the proposal's turn used that are `interactive_only` for a scheduled run, and whether
+ * the Genie spaces stand in for Genie One. Lenient: a shape it does not know is "no gap" (the card then shows nothing, as before).
+ */
+export function offlineGaps(block: unknown): { tools: OfflineGapTool[]; genieSpaces: boolean } {
+  const o = (block as { offline?: { interactiveOnly?: unknown; genieSpaces?: unknown } } | null | undefined)?.offline
+  const list = Array.isArray(o?.interactiveOnly) ? o.interactiveOnly : []
+  const tools = OFFLINE_GAP_TOOLS.filter((t) => list.includes(t))
+  return { tools, genieSpaces: o?.genieSpaces === true }
 }

@@ -135,7 +135,7 @@ export default {
   'schedules.grant.done': 'Agendado. Próxima execução {when}. As respostas ficam em **Meus agendamentos**.',
   'schedules.grant.doneNoNext': 'Agendado. As respostas ficam em **Meus agendamentos**.',
   'schedules.grant.viewSchedules': 'Ver agendamentos',
-  'schedules.grant.expiring': 'Sua autorização para agendamentos vence em {days} dias.',
+  'schedules.grant.expiring': 'Sua autorização para agendamentos vence em {days} dias ({date}). Seus agendamentos continuam até lá.',
   'schedules.grant.renewNow': 'Renovar agora',
   'schedules.grant.expired': 'Seus agendamentos estão pausados porque a autorização venceu. Renove para continuar.',
   'schedules.grant.renew': 'Renovar',
@@ -144,4 +144,13 @@ export default {
   'schedules.grant.disabled': 'Agendamentos desativados. Nenhuma tarefa será executada.',
   'schedules.grant.turnOffButton': 'Desativar agendamentos',
   'schedules.grant.pausedNote': 'Aguardando a sua autorização. Autorize para voltar a rodar.',
+  // D-6′ and offline readiness (sched-g-t5, design §15.19)
+  'schedules.grant.expiringOne': 'Sua autorização para agendamentos vence em 1 dia ({date}). Seus agendamentos continuam até lá.',
+  'schedules.grant.renewed': 'Autorização renovada até {date}.',
+  'schedules.grant.gap.intro': 'Com o {app} fechado, esta pergunta não consegue usar: {tools}. As execuções respondem sem isso.',
+  'schedules.grant.gap.genieSpaces': 'Com o {app} fechado, os dados da empresa vêm dos seus espaços do Genie.',
+  'schedules.tool.genie_one': 'Genie One (dados da empresa)',
+  'schedules.tool.web_search': 'busca na web',
+  'schedules.tool.image_generation': 'geração de imagem',
+  'schedules.runNotice.unavailable': 'Nesta execução, {tool} não estava disponível porque só funciona com você no {app}.',
 }
