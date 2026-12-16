@@ -359,21 +359,34 @@ const attrKey = (a: Record<string, string>): string =>
     .map((k) => `${k}=${a[k]}`)
     .join('&')
 
-/** A value as canonical JSON: object keys sorted, so the same data written in another key order is the same data. */
-function canonical(v: unknown, depth = 0): string {
-  if (depth > 12 || !v || typeof v !== 'object') return JSON.stringify(v) ?? 'null'
-  if (Array.isArray(v)) return `[${v.map((x) => canonical(x, depth + 1)).join(',')}]`
-  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k], depth + 1)}`).join(',')}}`
+/** More nodes than this in a spec's data: not canonicalized, compared as bytes (a real spec is far below it). */
+const MAX_CANONICAL_NODES = 50_000
+/** A value as canonical JSON: object keys sorted at EVERY depth, so the same data in another key order is the same data. Null when it has too many nodes. */
+function canonical(v: unknown): string | null {
+  let nodes = 0
+  const walk = (x: unknown): string => {
+    if (++nodes > MAX_CANONICAL_NODES) throw new RangeError('too many nodes')
+    if (!x || typeof x !== 'object') return JSON.stringify(x) ?? 'null'
+    if (Array.isArray(x)) return `[${x.map(walk).join(',')}]`
+    const o = x as Record<string, unknown>
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${walk(o[k])}`).join(',')}}`
+  }
+  try {
+    return walk(v)
+  } catch {
+    return null // too many nodes, or nested deeper than the stack
+  }
 }
 /**
  * What a figure says, for the guard: its type and ALL of its `data` (numbers, category labels whether text or numeric, series names, geo codes). A review fix
  * only reflows layout; it never changes what a chart says. Size (`data-h/w/size`) and `format` (title, number format, colours) are not part of it.
- * A spec that is not JSON is its own bytes.
+ * A spec that is not JSON, or too large to canonicalize, is its own bytes (never a key-order-sensitive form).
  */
 function figureSignature(attr: string): string {
   try {
     const s = JSON.parse(attr) as { type?: unknown; data?: unknown } | null
-    if (s && typeof s === 'object') return `${typeof s.type === 'string' ? s.type : ''}|${canonical(s.data)}`
+    const data = s && typeof s === 'object' ? canonical(s.data) : null
+    if (data !== null) return `${typeof s!.type === 'string' ? s!.type : ''}|${data}`
   } catch {
     /* kept verbatim below */
   }
