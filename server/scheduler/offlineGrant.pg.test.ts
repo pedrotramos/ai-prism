@@ -118,6 +118,17 @@ async function asOwner<T>(owner: string, fn: (c: DbClient) => Promise<T>): Promi
   }
 }
 
+/** The lock the production code takes (db/pool.ts holdAdvisoryLock), on a connection of its own: a transaction-level advisory lock held until released. */
+async function testLock(owner: string): Promise<() => Promise<void>> {
+  const c = new pg.Client(conn(SCRATCH, APP_ROLE))
+  await c.connect()
+  await c.query('BEGIN')
+  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`schedule_grant:${owner}`])
+  return async () => {
+    await c.query('ROLLBACK').catch(() => {})
+    await c.end().catch(() => {})
+  }
+}
 let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
@@ -126,6 +137,8 @@ const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.sta
 function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx'] } = {}): OfflineGrant {
   return OG.createOfflineGrant({
     tx: over.tx ?? asOwner,
+    lock: testLock,
+    persistRetryDelayMs: 0,
     ring: () => over.ring ?? RING1,
     config: over.config ?? baseCfg,
     now: () => clock,
@@ -384,11 +397,78 @@ test('mint: a transaction retry after a successful refresh does not present the 
   }
   const result = await make({ tx: retryingTx }).mint(o)
   const presented = fake.state.tokenCalls.map((call) => call.refresh)
-  assert.equal(presented.length, 2, 'one successful refresh is followed by one retried transaction')
-  assert.equal(new Set(presented).size, presented.length, 'the rolled-back refresh token must not be presented again')
-  assert.ok(result.ok, 'a replay must not consume a single-use token twice and invalidate the grant')
+  // the token call is never inside a callback the pool may re-run: a re-run of the database work cannot present a consumed refresh token again
+  assert.equal(presented.length, 1, 'the token endpoint is called exactly once, whatever the transactions do')
   assert.equal(presented[0], first)
-  assert.equal(presented[1], [...fake.state.refreshTokens.keys()][1], 'retry must use the committed rotated refresh token')
+  assert.ok(result.ok, 'a retried transaction must not consume a single-use token twice and invalidate the grant')
+  assert.equal((await row(o)).state, 'active')
+  assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), [...fake.state.refreshTokens.keys()].at(-1), 'the rotated token is the stored one')
+})
+
+/** a tx that fails the next `n` database transactions opened AFTER the token endpoint was called (the persist of the rotation), then works */
+const failingAfterRefresh = (n: number): NonNullable<OfflineGrantDeps['tx']> => {
+  let left = n
+  return async (owner, fn) => {
+    if (left > 0 && fake.state.tokenCalls.length > 0) {
+      left--
+      throw Object.assign(new Error('simulated commit failure'), { code: '57P01' })
+    }
+    return asOwner(owner, fn)
+  }
+}
+
+test('mint: the persist of the rotation fails once -> it is retried, the token endpoint is still called exactly once, and the rotated token is stored before the access token is used', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const first = await seed(o)
+  const r = await make({ tx: failingAfterRefresh(1) }).mint(o)
+  assert.ok(r.ok)
+  assert.equal(fake.state.tokenCalls.length, 1)
+  assert.equal(fake.state.tokenCalls[0].refresh, first)
+  const rotated = [...fake.state.refreshTokens.keys()].at(-1)
+  assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), rotated)
+  assert.equal((await row(o)).state, 'active')
+  assert.equal((await make().mint(o)).ok, true, 'and the next mint uses the rotated token')
+  assert.equal(fake.state.tokenCalls[1].refresh, rotated)
+})
+
+test('mint: the persist fails for good -> still ONE token call, the grant is invalid (grant_expired), and the event is a code, never the token', { skip }, async () => {
+  reset()
+  events.length = 0
+  const o = owner('ana')
+  await seed(o)
+  assert.deepEqual(await make({ tx: failingAfterRefresh(3) }).mint(o), { ok: false, code: 'grant_expired', transient: false })
+  assert.equal(fake.state.tokenCalls.length, 1, 'the retries were of the persist only')
+  assert.equal((await row(o)).state, 'invalid')
+  assert.ok(events.some((e) => (e as { code?: string }).code === 'rotation_lost'))
+  for (const t of fake.state.issued) assert.ok(!JSON.stringify(events).includes(t))
+})
+
+test('mint: the lock is released at the end of every mint, success or failure, so the next one is not blocked', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  fake.state.nextToken.push('503')
+  assert.equal((await make().mint(o)).ok, false)
+  assert.equal((await make().mint(o)).ok, true)
+  const held = await raw.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory'`)
+  assert.equal(held.rows[0].n, 0, 'no advisory lock is left behind')
+})
+
+test('complete: client_secret_basic form-encodes reserved characters (: % + space non-ASCII) in client id and secret', { skip }, async () => {
+  for (const [clientId, clientSecret] of [['id:with colon', 's:e%c+r et/ü€'], ['plain', 'a b'], ['i%d+', 'p~!\'()*']] as const) {
+    const special = await startFakeOidc({ clientId, clientSecret })
+    try {
+      const o = owner('enc')
+      const g = make({ config: () => ({ ...baseCfg(), host: special.host, clientId, clientSecret }) })
+      const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
+      const { code, state } = special.authorize(authorizeUrl, o)
+      assert.equal(((await g.complete({ forwardedEmail: o, code, state, nonceCookie })) as { ok: boolean }).ok, true, `${clientId} / ${clientSecret}`)
+      assert.equal(special.state.tokenCalls[0].authOk, true)
+    } finally {
+      await special.close()
+    }
+  }
 })
 
 test('mint: invalid_grant -> the grant is invalid (grant_expired), compare-and-set once, no more calls; “revoked” -> grant_revoked; authorizing again revives it', { skip }, async () => {

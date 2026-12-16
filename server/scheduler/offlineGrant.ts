@@ -7,10 +7,12 @@
 //             matches, the state's owner is the signed-in user (`x-forwarded-email`), and the state has not been used (one statement against the shared ledger
 //             of migration 0052, so single use holds on every replica). After the exchange: SCIM `Me` is the user, active; the granted scopes contain the
 //             allowlist and none of the forbidden set; a refresh token came back. Only then is the grant stored. A refusal stores nothing
-//   mint      the only offline path to an access token. One transaction holds the owner's row `FOR UPDATE` across the refresh call and saves the ROTATED refresh
-//             token before it commits; the access token is used (SCIM `Me`, then the caller) only after that commit, so a crash can never lose the rotation
-//             while a token is in use. A second mint of the same owner waits on the lock and refreshes with the rotated token (a refresh token is never
-//             presented twice); two mints in one process share one call. An access token lives in memory for one dispatch: never stored, never logged
+//   mint      the only offline path to an access token. Mints of one owner are serialized across replicas by a lock that is not part of any retryable
+//             transaction (db/pool.ts holdAdvisoryLock: a transaction-level advisory lock on a connection of its own). Under it: read the envelope (one short
+//             transaction), call the token endpoint ONCE (never inside a database callback, which the pool may re-run), persist the rotated refresh token in its
+//             own short commit (a failed persist is retried, the persist only), and only then use the access token (SCIM `Me`, then the caller). The lock is
+//             released last. A refresh token is never presented twice; two mints in one process share one call. An access token lives in memory for one
+//             dispatch: never stored, never logged
 //   state     the owner's GrantView (no secret); revoke deletes the row (there is no platform-side revoke)
 //
 // Every failure is a fixed code (GrantCode): no message, log event or result carries a token, a refresh token, a code, a verifier, a state, the client secret, a key
@@ -21,6 +23,7 @@ import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
 import { deleteGrant, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
+import { basicAuthorization } from '../oauthBasic.ts'
 import { tokenKeysFromEnv } from '../tokenKeys.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
 import {
@@ -85,6 +88,13 @@ export interface OfflineGrantDeps {
   log?: (e: GrantEvent) => void
   capability?: () => GrantView['capability']
   tokenTimeoutMs?: number
+  /** pause before each retry of the rotation's persist (ms); 0 retries at once */
+  persistRetryDelayMs?: number
+  /**
+   * Serializes mints of one owner across processes with a lock that is NOT part of any retryable transaction (default: db/pool.ts holdAdvisoryLock).
+   * Resolves with the release function once the lock is held.
+   */
+  lock?: (owner: string) => Promise<() => Promise<void>>
   scimTimeoutMs?: number
 }
 
@@ -97,6 +107,7 @@ export class OfflineGrantError extends Error {
   }
 }
 
+const PERSIST_ATTEMPTS = 3
 const STATE_AAD = 'schedule-grant-state:v1'
 const STATE_TTL_MS = 10 * 60_000
 const RETURN_RE = /^#\/[a-z0-9/_-]{0,64}$/
@@ -168,6 +179,13 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       const { withTx } = await import('../db/pool.ts')
       return withTx(owner, null, fn)
     })
+  const persistRetryDelay = deps.persistRetryDelayMs ?? 100
+  const lock: NonNullable<OfflineGrantDeps['lock']> =
+    deps.lock ??
+    (async (owner) => {
+      const { holdAdvisoryLock } = await import('../db/pool.ts')
+      return holdAdvisoryLock(owner, `schedule_grant:${owner}`)
+    })
   const emit = (e: GrantEvent) => {
     try {
       deps.log?.(e)
@@ -204,7 +222,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       res = await doFetch(`${cfg.host}${TOKEN_ENDPOINT_PATH}`, {
         method: 'POST',
         redirect: 'manual', // the client secret is never replayed to a redirect target
-        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64')}` },
+        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuthorization(cfg.clientId, cfg.clientSecret) },
         body: new URLSearchParams(form),
         signal: AbortSignal.timeout(tokenTimeout)
       })
@@ -360,34 +378,62 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     return { ok: true, mode: st.mode, returnTo: st.returnTo }
   }
 
-  /** Phase 1 of a mint: the row lock, the refresh, the rotation saved. The access token leaves this function only after the transaction COMMITTED. */
-  async function refreshUnderLock(owner: string, cfg: OfflineGrantConfig, r: TokenKeyRing): Promise<{ ok: true; reply: TokenReply } | { ok: false; code: GrantCode; transient: boolean }> {
-    return tx(owner, async (c) => {
-      let g: Awaited<ReturnType<typeof readGrantSecret>>
+  /**
+   * The mint, with the owner's lock held (see `lock`). The token endpoint is called exactly ONCE and never from inside a database callback: every `tx` below is
+   * database work only, so a transaction the pool re-runs can never present a consumed single-use refresh token again. The order is the contract:
+   * read the envelope, call the endpoint, persist the rotated refresh token in its own short commit (retrying the PERSIST only), and only then use the access token.
+   */
+  async function mintLocked(owner: string, cfg: OfflineGrantConfig, r: TokenKeyRing): Promise<MintResult> {
+    let g: Awaited<ReturnType<typeof readGrantSecret>>
+    try {
+      g = await tx(owner, (c) => readGrantSecret(c, owner, r))
+    } catch (e) {
+      if (/decrypt/.test(String((e as Error)?.message))) return fail('grant_undecryptable') // the key is gone or wrong: the row stays for the right key
+      storageFailure(e)
+      return fail('token_endpoint_unavailable', true)
+    }
+    if (!g) return fail('not_authorized')
+    if (g.meta.state !== 'active') return fail(GRANT_CODES.includes(String(g.meta.code)) ? (g.meta.code as GrantCode) : 'grant_expired')
+    const version = g.meta.version
+    const clientHash = hashOf(cfg.clientId)
+    /** compare-and-set on version: the winner records it once; a storage failure here leaves the row as it was (the next mint reads the same facts) */
+    const invalidate = async (code: GrantCode): Promise<MintResult> => {
       try {
-        g = await readGrantSecret(c, owner, r, { forUpdate: true })
+        await tx(owner, (c) => invalidateGrant(c, owner, version, code))
       } catch (e) {
-        if (/decrypt/.test(String((e as Error)?.message))) return fail('grant_undecryptable') // the key is gone or wrong: the row stays for the right key
-        throw e
+        storageFailure(e)
       }
-      if (!g) return fail('not_authorized')
-      if (g.meta.state !== 'active') return fail(GRANT_CODES.includes(String(g.meta.code)) ? (g.meta.code as GrantCode) : 'grant_expired')
-      const clientHash = hashOf(cfg.clientId)
-      const invalidate = async (code: GrantCode) => {
-        await invalidateGrant(c, owner, g!.meta.version, code) // compare-and-set on version: the winner records it once
-        return fail(code)
+      return fail(code)
+    }
+    if (g.meta.clientIdHash !== clientHash) return invalidate('grant_revoked') // a new integration: the user authorizes again
+    if (g.meta.sessionExpiresAt && Date.parse(g.meta.sessionExpiresAt) <= now()) return invalidate('grant_expired')
+    const out = await post(cfg, { grant_type: 'refresh_token', refresh_token: g.refreshToken! }) // the one and only call
+    if (out.kind === 'invalid_grant') return invalidate(out.revoked ? 'grant_revoked' : 'grant_expired')
+    if (out.kind === 'invalid_client') return invalidate('grant_revoked')
+    if (out.kind !== 'ok') return fail('token_endpoint_unavailable', true)
+    // The rotation, in its own commit and before the access token is used (a missing one keeps the stored token; a row sealed under an old key is re-sealed
+    // under the primary one). A failed persist is retried, the PERSIST only: the token above is already spent.
+    const next = out.reply.refreshToken ?? (g.needsReencrypt ? g.refreshToken : null)
+    if (next !== null) {
+      let saved: number | null | undefined
+      for (let attempt = 1; attempt <= PERSIST_ATTEMPTS && saved === undefined; attempt++) {
+        try {
+          saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, r))
+        } catch (e) {
+          storageFailure(e)
+          if (attempt < PERSIST_ATTEMPTS && persistRetryDelay > 0) await new Promise((res) => setTimeout(res, persistRetryDelay * attempt))
+        }
       }
-      if (g.meta.clientIdHash !== clientHash) return invalidate('grant_revoked') // a new integration: the user authorizes again
-      if (g.meta.sessionExpiresAt && Date.parse(g.meta.sessionExpiresAt) <= now()) return invalidate('grant_expired')
-      const out = await post(cfg, { grant_type: 'refresh_token', refresh_token: g.refreshToken! })
-      if (out.kind === 'invalid_grant') return invalidate(out.revoked ? 'grant_revoked' : 'grant_expired')
-      if (out.kind === 'invalid_client') return invalidate('grant_revoked')
-      if (out.kind !== 'ok') return fail('token_endpoint_unavailable', true)
-      // the rotation is saved in THIS transaction (a missing one keeps the stored token; a row sealed under an old key is re-sealed under the primary one)
-      const next = out.reply.refreshToken ?? (g.needsReencrypt ? g.refreshToken : null)
-      if (next !== null && (await rotateRefreshToken(c, owner, clientHash, g.meta.version, next, r)) === null) return fail('token_endpoint_unavailable', true)
-      return { ok: true as const, reply: out.reply }
-    })
+      if (saved === undefined) {
+        // definitively failed: the platform has consumed the stored refresh token and we cannot keep the new one. The grant is over; say so if the database lets us
+        emit({ event: 'storage_error', code: 'rotation_lost' })
+        return invalidate('grant_expired')
+      }
+      if (saved === null) return fail('not_authorized') // the row changed under the lock (deleted or replaced): this access token is not used
+    }
+    const who = await identity(cfg, out.reply.accessToken, owner) // after the commit, still under the lock
+    if (!who.ok) return who
+    return { ok: true, token: out.reply.accessToken, expiresAt: now() + out.reply.expiresInSeconds * 1000 }
   }
 
   async function mintOnce(owner: string): Promise<MintResult> {
@@ -398,17 +444,18 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const cfg = config()
     const r = ring()
     if (!cfg || !r) return finish(fail('oauth_not_configured'))
-    let p1: Awaited<ReturnType<typeof refreshUnderLock>>
+    let release: () => Promise<void>
     try {
-      p1 = await refreshUnderLock(owner, cfg, r)
+      release = await lock(owner)
     } catch (e) {
       storageFailure(e)
       return finish(fail('token_endpoint_unavailable', true))
     }
-    if (!p1.ok) return finish(p1)
-    const who = await identity(cfg, p1.reply.accessToken, owner) // outside the transaction, after the commit
-    if (!who.ok) return finish(who)
-    return finish({ ok: true, token: p1.reply.accessToken, expiresAt: now() + p1.reply.expiresInSeconds * 1000 })
+    try {
+      return finish(await mintLocked(owner, cfg, r))
+    } finally {
+      await release().catch(() => {}) // the lock goes last
+    }
   }
 
   function mint(ownerEmail: string): Promise<MintResult> {
