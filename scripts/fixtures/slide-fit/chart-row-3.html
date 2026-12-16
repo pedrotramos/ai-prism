@@ -1,0 +1,39 @@
+<!-- expect: fitted -->
+<section class="slide" style="display:flex;flex-direction:column;padding:56px 72px 48px;gap:20px;box-sizing:border-box;">
+  <style>
+    .s3-body{display:flex;gap:48px;align-items:stretch;flex:1;min-height:0}
+    .s3-chart{flex:1.7;display:flex;align-items:center}
+    .s3-chart figure{width:100%;margin:0}
+    .s3-side{flex:1;display:flex;flex-direction:column;justify-content:center;gap:28px}
+    .s3-stat .n{font-family:var(--font-heading);font-size:56px;line-height:1;color:var(--accent)}
+    .s3-stat .l{font-family:var(--font-body);font-size:18px;margin-top:6px;color:var(--primary)}
+    .s3-sub{font-family:var(--font-body);font-size:20px;color:var(--primary);margin:0}
+    .s3-sowhat{font-family:var(--font-body);font-size:20px;line-height:1.35;color:var(--primary);margin:0;padding-top:20px;border-top:2px solid var(--accent)}
+    .s3-foot{font-family:var(--font-body);font-size:13px;color:var(--primary);opacity:.7;margin:0}
+  </style>
+
+  <div>
+    <div class="eyebrow">Variação anual</div>
+    <h1 class="title" style="margin:8px 0 10px;">As regiões menores crescem mais rápido: Norte avança 12,3 p.p. e o Sudeste, 4,1 p.p.</h1>
+    <p class="s3-sub">Variação anual da receita por região, em pontos percentuais</p>
+  </div>
+
+  <div class="s3-body">
+    <div class="s3-chart">
+      <figure class="prism-chart" data-prism-chart='{"v":2,"type":"bar","data":{"series":[{"name":"Variação anual (p.p.)","data":[{"label":"Norte","value":12.3},{"label":"Nordeste","value":9.2},{"label":"Centro-Oeste","value":7.5},{"label":"Sul","value":6.8},{"label":"Sudeste","value":4.1}]}]},"format":{"orientation":"horizontal"}}' data-size="full"><svg width="1120" height="520" viewBox="0 0 1120 520" style="display:block" xmlns="http://www.w3.org/2000/svg" data-prism-chart-svg><rect x="120" y="30" width="900" height="52" fill="#1f1f2b"/><text x="10" y="62" font-size="13" fill="#333333">Region 1</text><rect x="120" y="122" width="750" height="52" fill="#1f1f2b"/><text x="10" y="154" font-size="13" fill="#333333">Region 2</text><rect x="120" y="214" width="600" height="52" fill="#1f1f2b"/><text x="10" y="246" font-size="13" fill="#333333">Region 3</text><rect x="120" y="306" width="450" height="52" fill="#1f1f2b"/><text x="10" y="338" font-size="13" fill="#333333">Region 4</text><rect x="120" y="398" width="300" height="52" fill="#1f1f2b"/><text x="10" y="430" font-size="13" fill="#333333">Region 5</text><text x="120" y="505" font-size="12" fill="#555555">0</text><text x="1000" y="505" font-size="12" fill="#555555">500</text></svg></figure>
+    </div>
+    <div class="s3-side">
+      <div class="s3-stat">
+        <div class="n">12,3 p.p.</div>
+        <div class="l">Norte, o maior avanço</div>
+      </div>
+      <div class="s3-stat">
+        <div class="n">4,1 p.p.</div>
+        <div class="l">Sudeste, o menor avanço</div>
+      </div>
+      <p class="s3-sowhat">O crescimento está se deslocando das regiões maiores para as menores.</p>
+    </div>
+  </div>
+
+  <p class="s3-foot">Fonte: dados fornecidos pelo time comercial da Nexo Telecom (variação anual em pontos percentuais, 2025).</p>
+</section>

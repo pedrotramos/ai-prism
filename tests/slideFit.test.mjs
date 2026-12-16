@@ -164,6 +164,84 @@ test('chart fitting leaves the live SVG unchanged while returning figure data-h'
   }
 })
 
+// S5 (design-deck-generation §14.3): a full-size figure (1120 px) in a flex:1.7 cell next to a flex:1 callout column widens its cell by the svg's intrinsic
+// width and pushes the callouts off the stage (neutral/pt-bar-chart-r1, slides 2 and 3). The fit sizes the figure's WIDTH to its cell (`data-w`).
+for (const [name, callouts] of [['chart-row-2.html', 3], ['chart-row-3.html', 2]]) {
+  test(`${name}: the callout column is off the stage before the fit; the fit writes data-w = the cell width and ends with 0 out_of_bounds`, async () => {
+    const before = await geometryOf(fixture(name))
+    assert.ok(before.filter((f) => f.rule === 'out_of_bounds').length >= callouts, `the defect is real before the fit (${before.map((f) => f.rule).join(',')})`)
+    const { r, fitted } = await fit(name)
+    assert.equal(r.outcome, 'fitted')
+    assert.equal(r.after, 0)
+    const chart = r.patch.find((e) => e.attrs?.['data-w'])
+    assert.ok(chart, 'the patch carries data-w for the figure')
+    const w = Number(chart.attrs['data-w'])
+    assert.ok(w >= 160 && w < 1120, `data-w ${w} is inside [160, base)`)
+    assert.match(fitted, /<figure[^>]*data-w="\d+"/)
+    // (the static svg of this fixture is not redrawn by anything here; the redraw at data-w is asserted in chromiumHost.fit.real.test.ts)
+    // the callouts are untouched: no patch entry touches the side column's text, and its bytes are kept
+    const side = fixture(name).match(/<div class="s[23]-side">[\s\S]*?<\/div>\s*<\/div>\s*(?:<p class="s3-sowhat">[\s\S]*?<\/p>\s*<\/div>)?/)[0]
+    assert.ok(fitted.includes(side.slice(0, 120)), 'callout column markup is intact')
+    assert.ok(r.scale === 1, `the width fix alone is enough, text keeps its size (scale ${r.scale})`)
+    assert.ok(!/data-pf/.test(fitted))
+    assert.deepEqual(checkContent({ before: fixture(name), after: fitted, briefText: '' }), { ok: true })
+  })
+}
+
+test('a chart in a CSS grid writes both width and height when both cells overflow', async () => {
+  const html = stampForFit(fixture('chart-row-2.html').replace(
+    '.s2-body{display:flex;gap:48px;',
+    '.s2-body{display:grid;grid-template-columns:1.7fr 1fr;gap:48px;',
+  ))
+  const page = await open(html)
+  try {
+    const r = await fitInPage(page)
+    const chart = r.patch.find((entry) => entry.attrs?.['data-w'])
+    assert.ok(chart, 'the grid chart receives data-w')
+    assert.ok(chart.attrs['data-h'], 'the same chart entry also keeps data-h')
+    assert.ok(Number(chart.attrs['data-w']) >= 160 && Number(chart.attrs['data-w']) < 1120)
+    assert.ok(Number(chart.attrs['data-h']) >= 160 && Number(chart.attrs['data-h']) < 520)
+  } finally {
+    await page.close()
+  }
+})
+
+test('a centered figure wider than its column is width-fit even when it stays on the stage', async () => {
+  let html = fixture('chart-row-2.html')
+    .replace('display:flex;flex-direction:column;padding:56px 72px 48px;gap:20px;box-sizing:border-box;', 'display:block;padding:0;box-sizing:border-box;')
+    .replace('.s2-body{display:flex;gap:48px;align-items:stretch;flex:1;min-height:0}', '.s2-body{display:flex;justify-content:center;align-items:center;width:1280px;height:720px}')
+    .replace('.s2-chart{flex:1.7;display:flex;align-items:center}', '.s2-chart{flex:none;width:960px;display:flex;align-items:center}')
+    .replace('.s2-side{flex:1;display:flex;flex-direction:column;justify-content:center;gap:28px}', '.s2-side{display:none}')
+    .replace('</style>', '.slide > div:not(.s2-body),.slide > h1,.slide > p{display:none!important}</style>')
+  html = stampForFit(html)
+  const page = await open(html)
+  try {
+    const box = await page.locator('figure[data-prism-chart]').evaluate((el) => {
+      const svg = el.querySelector('svg').getBoundingClientRect()
+      return { cellWidth: el.getBoundingClientRect().width, svgWidth: svg.width, svgRight: svg.right }
+    })
+    assert.deepEqual(box, { cellWidth: 960, svgWidth: 1120, svgRight: 1280 })
+    const r = await fitInPage(page)
+    const chart = r.patch.find((entry) => entry.attrs?.['data-w'])
+    assert.equal(chart?.attrs?.['data-w'], '960', 'a chart wider than its centered cell gets the cell width')
+  } finally {
+    await page.close()
+  }
+})
+
+test('a figure that already fits its cell gets no data-w', async () => {
+  const { r } = await fit('chart-axis-overlap.html')
+  assert.ok(!r.patch.some((e) => e.attrs?.['data-w']), 'the half-size figure sits inside its cell: only data-h')
+})
+
+test('applyFitPatch writes a digit-only data-w and nothing else', () => {
+  const html = '<section data-pf="1"><figure data-pf="2" data-size="full" data-w="900"></figure></section>'
+  const mk = (w) => ({ scale: 1, outcome: 'fitted', steps: 1, before: 10, after: 0, patch: [{ pf: '2', style: {}, attrs: { 'data-w': w } }] })
+  assert.match(applyFitPatch(html, mk('700')), /<figure[^>]*data-w="700"/)
+  assert.ok(!/data-w="900"/.test(applyFitPatch(html, mk('700'))), 'an existing data-w is replaced')
+  assert.match(applyFitPatch(html, mk('7x0" onload="x')), /data-w="900"/, 'a non-digit value is dropped')
+})
+
 /** What a painted slide is, for equality: every element's tag, rounded box and font size, plus each svg's markup and each figure's data-h. */
 const paintedState = (page) => page.evaluate(() => ({
   boxes: [...document.querySelectorAll('section, section *')].filter((e) => e.namespaceURI === 'http://www.w3.org/1999/xhtml').map((e) => {
@@ -172,9 +250,10 @@ const paintedState = (page) => page.evaluate(() => ({
   }),
   svgs: [...document.querySelectorAll('svg')].map((e) => e.outerHTML.replace(/ data-pf="\d+"/g, '')), // the stamps exist only in the page the fit measured
   figureH: [...document.querySelectorAll('[data-prism-chart]')].map((e) => e.getAttribute('data-h')),
+  figureW: [...document.querySelectorAll('[data-prism-chart]')].map((e) => e.getAttribute('data-w')),
 }))
 
-for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overlap.html', 'over-capacity.html', 'chart-cell-too-small.html', 'fits-clean.html']) {
+for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overlap.html', 'over-capacity.html', 'chart-cell-too-small.html', 'fits-clean.html', 'chart-row-2.html', 'chart-row-3.html']) {
   test(`${name}: the page fitInPage leaves is exactly what applyFitPatch renders fresh (boxes, font sizes, svg markup, data-h, lint)`, async () => {
     const html = stampForFit(fixture(name))
     const page = await open(html)
@@ -191,6 +270,7 @@ for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overl
       const got = await paintedState(fresh)
       assert.deepEqual(got.svgs, left.svgs, 'svg markup identical')
       assert.deepEqual(got.figureH, left.figureH, 'figure data-h identical')
+    assert.deepEqual(got.figureW, left.figureW, 'figure data-w identical')
       assert.deepEqual(got.boxes, left.boxes, 'every box and font size identical')
       assert.deepEqual(geometry(await lintOf(fresh)).map((f) => `${f.rule}|${f.path}`), leftLint, 'same lint')
     } finally {
@@ -365,3 +445,19 @@ for (const dir of SPECIMEN_DIRS) {
     })
   }
 }
+
+test('a clean slide whose figure fits its cell stays byte-identical, with one measurement (the width probe costs no lint)', async () => {
+  const html = stampForFit('<section style="position:relative;box-sizing:border-box;padding:48px 64px;width:1280px;height:720px;font:22px/1.4 Helvetica,Arial,sans-serif"><h1 style="margin:0 0 16px;font-size:40px">Revenue</h1><div style="width:900px"><figure class="prism-chart" data-prism-chart=\'{"v":2}\' data-size="half" style="margin:0"><svg width="540" height="300" viewBox="0 0 540 300" style="display:block" xmlns="http://www.w3.org/2000/svg" data-prism-chart-svg><rect x="40" y="20" width="60" height="200" fill="#0b5fff"/></svg></figure></div></section>')
+  const page = await open(html)
+  let lints = 0
+  const counting = { evaluate: (s) => { if (s.startsWith(LINT_SCRIPT)) lints++; return page.evaluate(s) } }
+  try {
+    const r = await fitInPage(counting)
+    assert.equal(r.outcome, 'clean')
+    assert.deepEqual(r.patch, [])
+    assert.equal(lints, 1)
+    assert.equal(applyFitPatch(html, r), html.replace(/ data-pf="\d+"/g, ''))
+  } finally {
+    await page.close()
+  }
+})

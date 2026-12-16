@@ -29,13 +29,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GUARD_REASONS, REJECT_REASONS } from '../server/deckReviewReasons.ts'
+import { setsChartBox } from '../shared/slideFit/chartBox.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // pure: per-slide and per-deck metrics
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The numeric metrics every slide and deck carries (summed into the deck, averaged into the set). */
-export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'inkFallback', 'errors', 'warns']
+export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'inkFallback', 'errors', 'warns', 'advisoryContrast', 'advisoryTextTooSmall']
 
 /** The live hard cap of the Tier-2 benchmark (design-deck-generation §6, decision Q4): US$ 150. */
 export const DEFAULT_CAP_USD = 150
@@ -46,6 +47,12 @@ export const benchmarkCapUsd = (costs) => (costs && Number.isFinite(costs.capUsd
 export function slideMetrics(report) {
   const m = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   for (const f of report.findings || []) {
+    // DS-native (advisory) findings are the brand's own (design-deck-generation §14.2 D-T1): counted apart, never in the blocking buckets, errors or warns
+    if (f.detail?.advisory === 'ds_native') {
+      if (f.rule === 'contrast') m.advisoryContrast++
+      else if (f.rule === 'text_too_small') m.advisoryTextTooSmall++
+      continue
+    }
     // out_of_bounds is an error for TEXT and a warning for image/SVG/canvas bleed (lintSlide): only text is overflow
     if (f.rule === 'text_overflow') {
       m.overflow++
@@ -641,10 +648,12 @@ const REPORT_ROWS = [
   ['textOverflow', 'Text overflow'],
   ['outOfBounds', 'Out of bounds (text)'],
   ['emptySlide', 'Empty slide'],
-  ['textTooSmall', 'Text too small'],
+  ['textTooSmall', 'Text too small (blocking)'],
+  ['advisoryTextTooSmall', 'Text too small, DS-native (advisory)'],
   ['misalignment', 'Misalignment (misalignment + spacing)'],
   ['overlap', 'Text overlap'],
-  ['contrast', 'Contrast violations (axe)'],
+  ['contrast', 'Contrast violations (axe, blocking)'],
+  ['advisoryContrast', 'Contrast, DS-native (advisory)'],
   ['contrastIncomplete', 'Contrast incomplete (axe, goes to vision)'],
   ['fontFallback', 'Font fallback'],
   ['brokenAssets', 'Broken assets'],
@@ -1075,7 +1084,7 @@ export async function loadFitHook(importer = (p) => import(p)) {
         await paint(stamped)
         if (pass === 0 && onFirstPaint) await onFirstPaint()
         const r = await mod.fitInPage(page, fitOpts)
-        settled = !r.patch.some((e) => e.attrs?.['data-h'])
+        settled = !setsChartBox(r.patch)
         let merged = r
         if (acc) {
           const scale = Math.round(acc.scale * r.scale * 1000) / 1000
@@ -1100,7 +1109,7 @@ async function measure(argv) {
   const outDir = resolve(arg(argv, 'out', inDir))
   const { chromium } = await import('@playwright/test')
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
-  const { lintInPage } = await import('../shared/slideLint/index.ts')
+  const { lintInPage, dsBaselineOf } = await import('../shared/slideLint/index.ts')
   const { resolveDeckCharts } = await import('../shared/deckChartPlaceholders.ts')
   const { renderChartSvg } = await import('../shared/chart/svg.ts')
   const { chartThemeFromTemplate } = await import('../shared/chart/theme.ts')
@@ -1118,6 +1127,8 @@ async function measure(argv) {
   try {
     for (const [ds, set] of Object.entries(sets)) {
       const tpl = set.template
+      // the DS's own baseline (shared/slideLint/dsBaseline.ts): its smallest text and its palette are the brand's, so findings on them are advisory, reported apart. `--no-ds-baseline`: strict, as before
+      const dsBaseline = argv.includes('--no-ds-baseline') ? undefined : dsBaselineOf(tpl)
       const fonts = [...new Set([...(tpl.fontAssets || []).map((f) => f.family), tpl.headingFont, tpl.bodyFont].filter(Boolean))]
       const theme = chartThemeFromTemplate(tpl)
       const decksOut = []
@@ -1138,10 +1149,10 @@ async function measure(argv) {
             const fitted = fitHook
               ? await fitHook.fitLoop(raw, tpl, paint, page, async () => {
                 // the untouched slide, measured with 0 slack: the only honest "had a geometry finding" (the fit's own score also counts its slack)
-                pre = fitTargetsOf(slideMetrics(await lintInPage(page, { dsFontFamilies: fonts })))
+                pre = fitTargetsOf(slideMetrics(await lintInPage(page, { dsFontFamilies: fonts, ...(dsBaseline ? { dsBaseline } : {}) })))
               })
               : (await paint(raw), null)
-            const rep = await lintInPage(page, { dsFontFamilies: fonts })
+            const rep = await lintInPage(page, { dsFontFamilies: fonts, ...(dsBaseline ? { dsBaseline } : {}) })
             const png = join(slidesDir, `${i + 1}.png`)
             await page.screenshot({ path: png, clip: { x: 0, y: 0, width: 1280, height: 720 } })
             if (fitted?.html) writeFileSync(join(slidesDir, `${i + 1}.fitted.html`), fitted.html)

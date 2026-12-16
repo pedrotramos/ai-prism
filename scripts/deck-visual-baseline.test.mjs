@@ -1021,6 +1021,21 @@ test('fitLoop paints the chart replay before the second fit, and the final resul
   assert.match(result.html, /chart-height/)
 })
 
+test('offline fitLoop replays a width-only chart patch before the second fit (F4 parity)', async () => {
+  const paints = []
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => html,
+    applyFitPatch: (html, result) => result.patch.length ? `${html}|chart-width` : html,
+    fitInPage: async () => pass++ === 0
+      ? { scale: 1, outcome: 'fitted', steps: 1, before: 1, after: 0, patch: [{ pf: 'chart', attrs: { 'data-w': '680' }, style: {} }] }
+      : { scale: 1, outcome: 'clean', steps: 1, before: 0, after: 0, patch: [] },
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  await hook.fitLoop('raw', { fontAssets: [{}] }, async (html) => paints.push(html), {}, async () => {})
+  assert.deepEqual(paints, ['raw', 'raw|chart-width'], 'width-only sizing follows the same redraw pass as height sizing')
+})
+
 test('a finding the chart redraw leaves is the last pass\'s verdict: over_capacity, counted as residual, never clean (QA r2)', async () => {
   let pass = 0
   const fitModule = {
@@ -1040,4 +1055,52 @@ test('a finding the chart redraw leaves is the last pass\'s verdict: over_capaci
   // and the Tier 1 count: the final lint still sees the overlap, so the slide is a residual that is over_capacity, not a clean one
   const m = deckMetrics([{ html: 'x', m: slideMetrics(report([finding('text_overlap')])), fit: { outcome: fit.outcome, scale: fit.scale, before: fit.before, after: fit.after, pre: 1 } }], {})
   assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 1, cleaned: 0, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 })
+})
+
+// ---- S1: blocking and advisory (DS-native) findings are reported apart (design-deck-generation §14.2 D-T1)
+
+const adv = (rule, severity = 'warn') => ({ ...finding(rule, severity), detail: { advisory: 'ds_native' } })
+
+test('slideMetrics counts DS-native findings apart: advisory ones leave the blocking buckets, errors and warns', () => {
+  const m = slideMetrics(report([finding('text_too_small', 'warn'), adv('text_too_small'), adv('text_too_small'), finding('contrast'), adv('contrast', 'error')]))
+  assert.equal(m.textTooSmall, 1, 'blocking only')
+  assert.equal(m.advisoryTextTooSmall, 2)
+  assert.equal(m.contrast, 1)
+  assert.equal(m.advisoryContrast, 1)
+  assert.equal(m.errors, 1)
+  assert.equal(m.warns, 1)
+  for (const k of ['advisoryContrast', 'advisoryTextTooSmall']) assert.ok(METRIC_KEYS.includes(k), k)
+})
+
+test('a slide with only advisory findings has no blocking geometry, no contrast cause and a clean error count', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), adv('contrast', 'error')])) }
+  const d = deckMetrics([s])
+  assert.equal(d.geometryFindings, 0)
+  assert.equal(d.geometrySlides, 0)
+  assert.equal(d.zeroErrors, true)
+  assert.equal(d.reviewIncomplete.total, 0)
+  assert.equal(d.advisoryTextTooSmall, 1)
+  assert.equal(d.advisoryContrast, 1)
+})
+
+test('the report carries the advisory rows beside the blocking ones, never hidden', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), finding('text_too_small', 'warn')])) }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [{ id: 'p', run: 1, ...deckMetrics([s]) }] } } })
+  assert.match(md, /Text too small \(blocking\)/)
+  assert.match(md, /Text too small, DS-native \(advisory\)/)
+  assert.match(md, /Contrast, DS-native \(advisory\)/)
+})
+
+test('rejected counts are read from the review summary when the slides carry none', () => {
+  const rev = { tailMs: 1, summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, rejected: { not_better: 1, numbers_changed: 2 } }, slides: { 0: { state: 'passed', fixes: 0 }, 1: { state: 'passed', fixes: 0 } } }
+  const m = deckMetrics([{ html: 'x', m: slideMetrics(report([])) }], { review: rev })
+  assert.deepEqual(m.reviewRejected, { not_better: 1, numbers_changed: 2 })
+  assert.equal(m.reviewGuardViolations, 2)
+})
+
+test('measure wires the DS baseline into the lint (and --no-ds-baseline turns it off)', () => {
+  const src = readFileSync(join(root, 'deck-visual-baseline.mjs'), 'utf8')
+  assert.match(src, /dsBaselineOf\(tpl\)/)
+  assert.match(src, /dsBaseline/)
+  assert.match(src, /--no-ds-baseline/)
 })
