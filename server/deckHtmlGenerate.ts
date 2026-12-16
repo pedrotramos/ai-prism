@@ -15,6 +15,7 @@ import { createSlideStreamer } from './deckSlideStream.ts'
 import { SLIDE_MATERIALIZE_POLICY, buildDsStyleContract, pickSpecimens, buildSpecimenSection, applySpecimenSurface, anchorIndex } from './deckHtmlPolicy.ts'
 import type { DsTemplate, SlideBrief, DeckOutline, Specimen } from './deckHtmlPolicy.ts'
 import { deckTokenNames } from '../shared/deckTokenStyle.ts'
+import { canonicalizeAssetIds } from '../shared/deckPlaceholders.ts'
 import { stripRemoteCustomProps } from '../shared/cssCustomPropGuard.ts'
 import type { DeckReviewer, DeckReviewSummary, SlideReviewState } from './deckReview.ts'
 
@@ -29,6 +30,8 @@ interface SlideContext {
   dsCssLoaded?: boolean | undefined
   // the custom property names the DS's token style defines: all a specimen surface may reach through var()
   tokens?: ReadonlySet<string> | undefined
+  // the DS template: a made-up asset id in the slide snaps to a real asset (S4)
+  template?: DsTemplate | null | undefined
 }
 interface SlideResult {
   html: string
@@ -184,7 +187,7 @@ async function genOneSlide(
     const clean = cleanSlideHtml(text)
     // the specimen's own surface (a template that is only a body/section variant of the shared sheet) rides on the section, where the model left it unsaid
     // and no custom property of the slide carries a foreign URL: the slide is shown live before it is persisted (the deck sanitizer strips them there)
-    const html = clean ? stripRemoteCustomProps(applySpecimenSurface(clean, ctx.specimens?.[0]?.surface || '', ctx.tokens)) : ''
+    const html = clean ? canonicalizeAssetIds(stripRemoteCustomProps(applySpecimenSurface(clean, ctx.specimens?.[0]?.surface || '', ctx.tokens)), ctx.template) : ''
     return { html: html || fallbackSlide(brief), usage, ok: !!html }
   } catch {
     if (signal?.aborted) return null
@@ -223,6 +226,7 @@ export async function generateDeckFromOutline(
     anchorHtml,
     dsCssLoaded,
     tokens,
+    template,
     specimens: pickSpecimens(outline.slides[i]?.kind, outline.slides[i], template?.dsCards, { dsCssLoaded, tokens }),
   })
   onTitle?.(outline.title as string, n) // sanitizeDeckOutline rejects an outline without a title

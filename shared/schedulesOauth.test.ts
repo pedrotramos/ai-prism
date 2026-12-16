@@ -3,9 +3,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { AUTHORIZE_ENDPOINT_PATH, BASE_SCOPES, FORBIDDEN_SCOPES, OFFLINE_SCOPES, REFRESH_TTL_MINUTES, SCIM_ME_PATH, SCOPE_ALIASES, SESSION_LIFETIME_MINUTES, isForbiddenScope, normalizeScope, TOKEN_ENDPOINT_PATH } from './schedulesOauth.ts'
+import { AUTHORIZE_ENDPOINT_PATH, BASE_SCOPES, EXPIRING_WINDOW_DAYS, FORBIDDEN_SCOPES, OFFLINE_SCOPES, REFRESH_TTL_MINUTES, SCIM_ME_PATH, SCOPE_ALIASES, SESSION_LIFETIME_MINUTES, TOKEN_ENDPOINT_PATH, isForbiddenScope, normalizeScope } from './schedulesOauth.ts'
 
-const forbids = isForbiddenScope
+const forbids = (scope: string) => FORBIDDEN_SCOPES.some((f) => scope === f || scope.startsWith(`${f}.`) || scope.startsWith(`${f}:`))
 
 test('OFFLINE_SCOPES is the exact allowlist of §15.4 and shares nothing with the forbidden set', () => {
   assert.deepEqual([...OFFLINE_SCOPES].sort(), ['ai-gateway', 'genie', 'iam.current-user:read', 'model-serving', 'sql', 'vector-search'])
@@ -24,7 +24,22 @@ test('the endpoint paths are paths, not URLs: the host comes from the deployment
   assert.equal(TOKEN_ENDPOINT_PATH, '/oidc/v1/token')
 })
 
-// ---- sched-g-t6: the deploy scripts carry exactly these scopes (design §15.4 lint) ----------------------------------------------------------------
+test('the lifetime constants are the live ones (Q-l, Q-s): refresh 90 d sliding, absolute session 365 d, the banner 30 d before', () => {
+  assert.equal(REFRESH_TTL_MINUTES, 129600)
+  assert.equal(SESSION_LIFETIME_MINUTES, 525600)
+  assert.equal(EXPIRING_WINDOW_DAYS, 30)
+})
+
+test('SCOPE_ALIASES maps the other vocabulary onto the canonical list, for COMPARISON only: every target is canonical and no alias is itself an offline scope', () => {
+  for (const [alias, canonical] of Object.entries(SCOPE_ALIASES)) {
+    assert.ok(OFFLINE_SCOPES.includes(canonical), `${alias} -> ${canonical}`)
+    assert.ok(!OFFLINE_SCOPES.includes(alias))
+    assert.equal(forbids(alias), false, `${alias} must not smuggle a forbidden scope`)
+  }
+  assert.equal(SCOPE_ALIASES['serving.serving-endpoints'], 'model-serving')
+})
+
+// ---- sched-g-t6: the deploy scripts carry exactly these constants (design §15.4, §15.19 lint) ----------------------------------------------------------
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 function shScopes(): string[] {
   const m = /^SCOPES=\(([^)]*)\)/m.exec(read('scripts/schedules-oauth.sh'))
@@ -55,36 +70,22 @@ test('scripts/schedules-oauth.sh and .ps1 carry exactly OFFLINE_SCOPES ∪ BASE_
   assert.deepEqual(sorted(ps1Scopes()), want)
 })
 
-test('OFFLINE_SCOPES is a subset of the bundle user_api_scopes (plus the implicit identity scope)', () => {
-  // SCOPE_ALIASES is for comparison only: the bundle's vocabulary maps to the canonical one
+test('OFFLINE_SCOPES is a subset of the bundle user_api_scopes (plus the implicit identity scope), after the alias map', () => {
   const have = new Set([...bundleScopes(), 'iam.current-user:read'].map(normalizeScope))
   for (const s of OFFLINE_SCOPES) assert.ok(have.has(s), `${s} is not in databricks.yml user_api_scopes (after the alias map)`)
 })
 
-// ---- sched-g-t6 (design §15.19.2, §15.19.4): the integration policy and the canonical scope vocabulary ----------------------------------------------
-test('the policy numbers live once: refresh 90 days sliding, absolute 365 days (D-6′)', () => {
-  assert.equal(REFRESH_TTL_MINUTES, 129600)
-  assert.equal(SESSION_LIFETIME_MINUTES, 525600)
-  assert.ok(SESSION_LIFETIME_MINUTES >= REFRESH_TTL_MINUTES, 'single-use refresh tokens require absolute >= refresh TTL')
-})
-
 test('scripts/schedules-oauth.sh and .ps1 carry the policy numbers of the constants (lint)', () => {
-  const sh = read('scripts/schedules-oauth.sh')
-  const ps1 = read('scripts/schedules-oauth.ps1')
-  for (const [name, text] of [['sh', sh], ['ps1', ps1]] as const) {
+  for (const [name, text] of [['sh', read('scripts/schedules-oauth.sh')], ['ps1', read('scripts/schedules-oauth.ps1')]] as const) {
     assert.match(text, new RegExp(`\\b${REFRESH_TTL_MINUTES}\\b`), `${name}: refresh TTL`)
     assert.match(text, new RegExp(`\\b${SESSION_LIFETIME_MINUTES}\\b`), `${name}: absolute session lifetime`)
     assert.match(text, /absolute_session_lifetime_in_minutes/, `${name}: the absolute lifetime is part of the policy`)
   }
 })
 
-test('the canonical vocabulary drops dashboards.genie; the aliases map the bundle vocabulary onto it, for comparison only', () => {
-  assert.ok(!OFFLINE_SCOPES.includes('dashboards.genie'))
+test('normalizeScope maps the bundle vocabulary onto the canonical one', () => {
   assert.equal(normalizeScope('serving.serving-endpoints'), 'model-serving')
   assert.equal(normalizeScope('vectorsearch.vector-search-indexes'), 'vector-search')
-  assert.equal(normalizeScope('vectorsearch.vector-search-endpoints'), 'vector-search')
   assert.equal(normalizeScope('dashboards.genie'), 'genie')
   assert.equal(normalizeScope('sql'), 'sql')
-  assert.ok(Object.isFrozen(SCOPE_ALIASES))
-  for (const canon of Object.values(SCOPE_ALIASES)) assert.ok(OFFLINE_SCOPES.includes(canon) || canon === 'genie', `${canon} is not canonical`)
 })

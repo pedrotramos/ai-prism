@@ -15,6 +15,12 @@ export interface ReviewSummaryLike {
   stop?: 'budget' | 'cancelled'
   /** slides the deterministic fit resized (server/deckReview.ts DeckReviewSummary.fitted) */
   fitted?: number
+  /** the vision pass over the checked slides (server/deckReview.ts DeckReviewSummary.vision): counted, never read by the label (a failed call is not a finding in 2.0.0) */
+  vision?: { ok: number; issues: number; skipped: number; failed: number }
+  /** refusals by reason, zero-filled when a review ran (counts only; not shown) */
+  rejected?: Record<string, number>
+  /** DS-native items below AA the review left alone (server/deckReview.ts DeckReviewSummary.advisory): shown once, never an alert */
+  advisory?: number
 }
 
 export type ChipState = 'building' | 'checking' | 'fixing' | 'ok' | 'fixed' | 'alerts' | 'skipped'
@@ -79,10 +85,16 @@ export interface SummaryView {
   stop?: 'budget' | 'cancelled'
   /** slides resized to fit: shown as one line, never silent */
   fitted?: number
+  /** items inherited from the design system below AA: one line, never an alert and never makes the review incomplete */
+  advisory?: number
 }
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
-const stopOf = (s: ReviewSummaryLike): { stop?: 'budget' | 'cancelled'; fitted?: number } => ({ ...(s.stop === 'budget' || s.stop === 'cancelled' ? { stop: s.stop } : {}), ...(count(s.fitted) ? { fitted: count(s.fitted) } : {}) })
+const stopOf = (s: ReviewSummaryLike): { stop?: 'budget' | 'cancelled'; fitted?: number; advisory?: number } => ({
+  ...(s.stop === 'budget' || s.stop === 'cancelled' ? { stop: s.stop } : {}),
+  ...(count(s.fitted) ? { fitted: count(s.fitted) } : {}),
+  ...(count(s.advisory) ? { advisory: count(s.advisory) } : {}),
+})
 
 /**
  * What a finished review says to the user. Null = say nothing: no review, `off` (the operator turned the check off, so there is nothing to disclose and a

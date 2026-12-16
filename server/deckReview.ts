@@ -15,6 +15,8 @@
 //   PROVENANCE  the model never supplies a review: the summary lives in the turn's in-memory ledger, bound to a digest of the exact slides it reviewed, and the
 //               server attaches it to a deck block at commit time only when the block's slides match (attachReviews). No key, nothing to forge or replay.
 // Everything model-facing goes through the AI Gateway with the caller's token, ledgered as kind `deck_review`. Telemetry carries counts only, never slide text.
+import { GUARD_REASONS, REJECT_REASONS } from './deckReviewReasons.ts'
+import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 import { createHash } from 'node:crypto'
 import { Parser } from 'htmlparser2'
 import { completeWithUsage, modelById, AUX_FAST_MODEL } from './llm.ts'
@@ -25,7 +27,8 @@ import type { SlideRenderHost } from './slideRender/host.ts'
 import { startSpan, finishSpan } from './telemetry.ts'
 import { logger } from './log.ts'
 import { score } from '../shared/slideLint/types.ts'
-import type { LintFinding, LintReport, LintRule } from '../shared/slideLint/types.ts'
+import { dsBaselineOf } from '../shared/slideLint/index.ts'
+import type { LintFinding, LintOptions, LintReport, LintRule } from '../shared/slideLint/types.ts'
 import type { SlideDocTemplate, SlideDocVersion } from '../shared/slideDocument.ts'
 import type { FitOptions, FitResult } from '../shared/slideFit/index.ts'
 import { sanitizeHtmlDeck } from './blocks.ts'
@@ -68,11 +71,69 @@ export function cleanFindings(list: unknown): ReviewFinding[] {
   return out
 }
 
+export { GUARD_REASONS, REJECT_REASONS }
+export type RejectReason = (typeof REJECT_REASONS)[number]
+
+/**
+ * Refusal counts as they may leave the server: only the keys of REJECT_REASONS (an allowlist, never the input's own keys, so `constructor`, `__proto__` and
+ * any text are never read as a key) with positive integer counts. Absent when there is none.
+ */
+export function cleanRejected(r: unknown): Partial<Record<RejectReason, number>> | undefined {
+  if (!r || typeof r !== 'object') return undefined
+  const counts = r instanceof Map ? r : new Map(Object.entries(r))
+  const out: Partial<Record<RejectReason, number>> = {}
+  let any = false
+  for (const reason of REJECT_REASONS) {
+    const n = counts.get(reason)
+    if (typeof n === 'number' && Number.isInteger(n) && n > 0) {
+      out[reason] = n
+      any = true
+    }
+  }
+  return any ? out : undefined
+}
+
+/**
+ * `cleanRejected`'s zero-filled twin (S7b): EVERY reason of REJECT_REASONS, zeros included, so a review that ran and refused nothing says "0" and not nothing.
+ * Same allowlist (never the input's own keys). Used for the summary only; the per-slide events stay positive-only.
+ */
+export function rejectedCounts(r: unknown): Record<RejectReason, number> {
+  const counts = r instanceof Map ? r : r && typeof r === 'object' ? new Map(Object.entries(r)) : new Map<string, unknown>()
+  const out = {} as Record<RejectReason, number>
+  for (const reason of REJECT_REASONS) {
+    const n = counts.get(reason)
+    out[reason] = typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0
+  }
+  return out
+}
+
+/** What the vision pass did over a deck's checked slides (counts only). `failed` (the call or its reply broke) is never counted as `ok`. */
+export interface VisionCounts {
+  ok: number
+  issues: number
+  skipped: number
+  failed: number
+}
+const VISION_VERDICTS = ['ok', 'issues', 'skipped', 'failed'] as const
+export type VisionVerdict = (typeof VISION_VERDICTS)[number]
+/** A vision-counts object as it may leave the server: the four known keys, non-negative integers. Absent when the input is not an object. */
+export function cleanVision(v: unknown): VisionCounts | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const o = v as Record<string, unknown>
+  const n = (k: string): number => (typeof o[k] === 'number' && Number.isInteger(o[k]) && (o[k] as number) > 0 ? (o[k] as number) : 0)
+  return { ok: n('ok'), issues: n('issues'), skipped: n('skipped'), failed: n('failed') }
+}
+
 /** The summary as it may be stored or attached: a copy whose findings are cleaned and capped (the one place the cap lives). */
 export function sealReview(s: DeckReviewSummary): DeckReviewSummary {
   const { findings, ...rest } = s
   const clean = cleanFindings(findings)
-  return { ...rest, remaining: { ...s.remaining }, ...(clean.length ? { findings: clean } : {}) }
+  const { rejected: _rejected, vision: _vision, advisory: _advisory, ...base } = rest
+  // present (even all zeros) means a review ran; absent stays absent
+  const rejected = s.rejected && typeof s.rejected === 'object' ? rejectedCounts(s.rejected) : undefined
+  const vision = cleanVision(s.vision)
+  const advisory = Number.isInteger(s.advisory) && (s.advisory as number) > 0 ? (s.advisory as number) : 0
+  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(vision ? { vision } : {}), ...(advisory ? { advisory } : {}), ...(clean.length ? { findings: clean } : {}) }
 }
 
 /** What a review leaves behind: counts, plus the leftover findings (the user's own text, kept only in the deck's `meta.review`). */
@@ -89,6 +150,15 @@ export interface DeckReviewSummary {
   stop?: 'budget' | 'cancelled'
   /** slides the deterministic fit resized (absent: none, or the fit was off) */
   fitted?: number
+  /** fix candidates the review threw away, by reason, over the deck (counts only). A review that ran zero-fills every reason; absent: no review ran (S7b) */
+  rejected?: Partial<Record<RejectReason, number>>
+  /** the vision pass over the checked slides: ok / issues / skipped / failed (counts only; absent: no review ran). A `failed` call is not a pass and, in 2.0.0, not an incomplete review (S11) */
+  vision?: VisionCounts
+  /**
+   * DS-native findings (`detail.advisory === 'ds_native'`, design-deck-generation §14.2 D-T1) over the deck: the brand's own below-AA items. They are counted and
+   * shown, never fixed, never `remaining`, and never make the review incomplete. Absent: none (or DECK_REVIEW_DS_ADVISORY=0).
+   */
+  advisory?: number
 }
 
 type Usage = Record<string, number>
@@ -100,7 +170,10 @@ export interface SlideReview {
   outcome: 'passed' | 'fixed' | 'issues' | 'skipped'
   before: Partial<Record<LintRule, number>>
   after: Partial<Record<LintRule, number>>
-  vision: 'ok' | 'issues' | 'skipped'
+  /** `skipped`: no vision call was made (lint mode, budget, cancel); `failed`: the call threw or its reply was not the JSON asked for. Never `ok` unless the model said so */
+  vision: VisionVerdict
+  /** axe-incomplete contrast nodes of the slide's final render (the lint counts them and nothing else; the vision pass looks at the slide), absent: not rendered */
+  contrastIncomplete?: number
   fixCalls: number
   renderMs: number
   reason?: SkipReason
@@ -110,13 +183,14 @@ export interface SlideReview {
   findings?: Array<{ rule: string; text: string; path?: string }>
   /** fix candidates the loop threw away, by reason (counts only) */
   rejected?: Partial<Record<RejectReason, number>>
+  /** DS-native findings left on the slide (advisory: no fix call, not in `after`, not an issue; absent: none) */
+  advisory?: number
   /** what the deterministic fit did to the slide the review hands on (absent: the fit was off, or the slide was not rendered) */
   fit?: { scale: number; outcome: FitResult['outcome'] }
   /** measurements the fit took on this slide, over every render of it (telemetry) */
   fitSteps?: number
 }
 /** Why a fix candidate was not used: a content-guard reason, or one of the loop's own refusals. */
-export type RejectReason = GuardReason | 'budget' | 'empty' | 'identical' | 'fix_failed' | 'render_failed' | 'not_better' | 'vision_not_better'
 
 // ---------------------------------------------------------------- budget
 
@@ -304,6 +378,8 @@ interface Facts {
   remote: Set<string>
   /** every script, handler and javascript: URL, by value */
   unsafe: Set<string>
+  /** one signature per `prism-chart` figure (type and all of its data; size and format are not data) */
+  figures: string[]
 }
 const SRC_DESCRIPTOR = /^\d+(?:\.\d+)?[wx]$/i
 const isData = (u: string): boolean => /^data:/i.test(u.trim())
@@ -330,8 +406,42 @@ const attrKey = (a: Record<string, string>): string =>
     .map((k) => `${k}=${a[k]}`)
     .join('&')
 
+/** More nodes than this in a spec's data: not canonicalized, compared as bytes (a real spec is far below it). */
+const MAX_CANONICAL_NODES = 50_000
+/** A value as canonical JSON: object keys sorted at EVERY depth, so the same data in another key order is the same data. Null when it has too many nodes. */
+function canonical(v: unknown): string | null {
+  let nodes = 0
+  const walk = (x: unknown): string => {
+    if (++nodes > MAX_CANONICAL_NODES) throw new RangeError('too many nodes')
+    if (!x || typeof x !== 'object') return JSON.stringify(x) ?? 'null'
+    if (Array.isArray(x)) return `[${x.map(walk).join(',')}]`
+    const o = x as Record<string, unknown>
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${walk(o[k])}`).join(',')}}`
+  }
+  try {
+    return walk(v)
+  } catch {
+    return null // too many nodes, or nested deeper than the stack
+  }
+}
+/**
+ * What a figure says, for the guard: its type and ALL of its `data` (numbers, category labels whether text or numeric, series names, geo codes). A review fix
+ * only reflows layout; it never changes what a chart says. Size (`data-h/w/size`) and `format` (title, number format, colours) are not part of it.
+ * A spec that is not JSON, or too large to canonicalize, is its own bytes (never a key-order-sensitive form).
+ */
+function figureSignature(attr: string): string {
+  try {
+    const s = JSON.parse(attr) as { type?: unknown; data?: unknown } | null
+    const data = s && typeof s === 'object' ? canonical(s.data) : null
+    if (data !== null) return `${typeof s!.type === 'string' ? s!.type : ''}|${data}`
+  } catch {
+    /* kept verbatim below */
+  }
+  return `raw:${attr.trim()}`
+}
+
 function factsOf(html: string): Facts {
-  const f: Facts = { hasSection: false, text: '', assets: new Set(), remote: new Set(), unsafe: new Set() }
+  const f: Facts = { hasSection: false, text: '', assets: new Set(), remote: new Set(), unsafe: new Set(), figures: [] }
   const words: string[] = []
   // a <source> counts for the DS image only if a DS image sits in the same <picture>
   const pictures: Array<{ sources: string[]; ds: boolean }> = []
@@ -388,8 +498,23 @@ function factsOf(html: string): Facts {
   )
   parser.write(html)
   parser.end()
+  // the figures are the ones the renderer draws (same finder, same tags), so a placeholder on a tag it ignores is no figure
+  for (const fg of findChartFigures(html)) f.figures.push(figureSignature(fg.spec ?? ''))
   f.text = words.join(' ')
   return f
+}
+
+/** Figures are compared as a multiset of signatures: fewer than before = dropped; the same count with other signatures, or more, = changed. */
+function figuresChange(before: string[], after: string[]): 'figure_dropped' | 'figure_changed' | null {
+  if (after.length < before.length) return 'figure_dropped'
+  const left = new Map<string, number>()
+  for (const s of before) left.set(s, (left.get(s) ?? 0) + 1)
+  for (const s of after) {
+    const n = left.get(s) ?? 0
+    if (!n) return 'figure_changed'
+    left.set(s, n - 1)
+  }
+  return after.length > before.length ? 'figure_changed' : null
 }
 
 /** The numbers of a text, as a multiset, each with its sign (a typographic minus is a minus). A sign counts only when it starts the number's own word. */
@@ -413,7 +538,7 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
 }
 export const MIN_TEXT_SIMILARITY = 0.85
 
-export type GuardReason = 'no_section' | 'unsafe' | 'remote_image' | 'asset_invented' | 'asset_dropped' | 'numbers_dropped' | 'numbers_invented' | 'text_drift'
+export type GuardReason = (typeof GUARD_REASONS)[number]
 export type GuardResult = { ok: true } | { ok: false; reason: GuardReason }
 
 const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b.has(x))
@@ -425,6 +550,7 @@ const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b
  *   remote    every URL the slide fetches already was in `before` (a swapped URL is a new resource)
  *   unsafe    every script, handler and javascript: URL already was in `before`, byte for byte
  *   DS images ids, src, srcset and the picture's <source>s are identical
+ *   figures   every `prism-chart` the renderer draws keeps its type and its data, labels and series names included (a resize by data-h / data-w / data-size, format and colours are allowed); none dropped, none new
  */
 export function checkContent({ before, after, briefText }: { before: string; after: string; briefText: string }): GuardResult {
   const a = factsOf(before)
@@ -434,6 +560,8 @@ export function checkContent({ before, after, briefText }: { before: string; aft
   if (notIn(b.remote, a.remote)) return { ok: false, reason: 'remote_image' }
   if (notIn(b.assets, a.assets)) return { ok: false, reason: 'asset_invented' }
   if (notIn(a.assets, b.assets)) return { ok: false, reason: 'asset_dropped' }
+  const figure = figuresChange(a.figures, b.figures)
+  if (figure) return { ok: false, reason: figure }
   const was = numbersOf(a.text)
   const now = numbersOf(b.text)
   const fromBrief = numbersOf(briefText)
@@ -492,6 +620,10 @@ export interface ReviewDeps {
   estimateFixTokens?: (html: string, findings: Array<LintFinding | VisionFinding>, hint?: FixHint) => number
   /** the deterministic fit, run by the render host on every render (FIT0 and after every candidate); absent = no fit, the loop as it was */
   fit?: FitOptions
+  /** Checker options for every render (the DS baseline, D-T1). */
+  lint?: Partial<LintOptions>
+  /** DS-native findings are advisory (D-T1): split off the report before the loop reads it. Absent/false: every finding blocks, as before. */
+  advisory?: boolean
 }
 
 // What the budget is asked for. The input of a fix is its prompt (the DS contract is the big part), estimated at 3 chars a token, on the safe side; the output is the
@@ -589,6 +721,19 @@ export function errTag(e: unknown): string {
   return name + status
 }
 
+const isAdvisory = (f: { detail?: unknown }): boolean => (f.detail as { advisory?: unknown } | undefined)?.advisory === 'ds_native'
+
+/**
+ * The report the loop works on and the DS-native items it sets aside (D-T1). With `on`, an advisory finding is not in `report`, so no fix call hears it, the acceptance
+ * score ignores it and it is never left as an issue; it is only counted. Off: the report is whole, as before.
+ */
+export function splitAdvisory(report: LintReport, on: boolean): { report: LintReport; advisory: number } {
+  if (!on) return { report, advisory: 0 }
+  const kept = report.findings.filter((f) => !isAdvisory(f))
+  const advisory = report.findings.length - kept.length
+  return advisory ? { report: { ...report, findings: kept }, advisory } : { report, advisory: 0 }
+}
+
 export async function reviewSlide(input: { html: string; brief: Partial<SlideBrief>; index: number }, deps: ReviewDeps): Promise<{ html: string; review: SlideReview }> {
   const { html: original, brief, index } = input
   const { budget } = deps
@@ -597,10 +742,12 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   const signal = AbortSignal.any([deps.signal, budget.signal])
   const stoppedReason = (): SkipReason => (deps.signal.aborted ? 'cancelled' : 'budget')
   const review: SlideReview = { index, outcome: 'passed', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0 }
-  const skip = (reason: SkipReason) => {
+  // every terminal path says its vision verdict (known: `skipped`, no pass ran) and the axe-incomplete count only where the lint actually measured one
+  const skip = (reason: SkipReason, measuredIncomplete?: number) => {
     review.outcome = 'skipped'
     review.reason = reason
-    deps.emit('skipped', { reason })
+    if (Number.isInteger(measuredIncomplete) && (measuredIncomplete as number) >= 0) review.contrastIncomplete = measuredIncomplete
+    deps.emit('skipped', { reason, vision: review.vision, ...(review.contrastIncomplete !== undefined ? { contrastIncomplete: review.contrastIncomplete } : {}), ...(review.rejected ? { rejected: review.rejected } : {}) })
     return { html: original, review }
   }
   if (deps.signal.aborted) return skip('cancelled')
@@ -608,19 +755,19 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   deps.emit('checking')
   const briefText = briefTextOf(brief)
   const wantPng = deps.mode === 'full'
-  type Best = { html: string; report: LintReport; png?: Buffer; fit?: SlideReview['fit'] }
+  type Best = { html: string; report: LintReport; advisory: number; png?: Buffer; fit?: SlideReview['fit'] }
   // the host fits the slide in the page it renders (FIT0 on the first render, and again on every candidate): what comes back is the fitted section and the lint OF it
   const render = async (html: string): Promise<{ r: Awaited<ReturnType<SlideRenderHost['render']>>; best: (cand?: string) => Best }> => {
-    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal, ...(deps.fit ? { fit: deps.fit } : {}) }), signal)
+    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal, ...(deps.lint ? { lint: deps.lint } : {}), ...(deps.fit ? { fit: deps.fit } : {}) }), signal)
     review.renderMs += r.metrics?.renderMs ?? 0
     if (r.fit) review.fitSteps = (review.fitSteps ?? 0) + (r.fit.steps || 0)
-    return { r, best: () => ({ html: r.html ?? html, report: r.lint, png: r.png, ...(r.fit ? { fit: { scale: r.fit.scale, outcome: r.fit.outcome } } : {}) }) }
+    return { r, best: () => ({ html: r.html ?? html, ...splitAdvisory(r.lint, !!deps.advisory), png: r.png, ...(r.fit ? { fit: { scale: r.fit.scale, outcome: r.fit.outcome } } : {}) }) }
   }
   let best: Best
   try {
     const { r, best: first } = await render(original)
     // a chart region the check could not draw is not reviewed: the slide is skipped (so the deck is incomplete), never passed
-    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered')
+    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered', r.lint?.contrastIncomplete)
     best = first()
   } catch (e) {
     return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))
@@ -732,6 +879,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
       } finally {
         budget.settle(vres, usage)
       }
+      if (!seen && !blocked && !signal.aborted) review.vision = 'failed'
       if (seen) {
         const high = seen.issues.filter((i) => i.severity === 'high')
         review.vision = high.length ? 'issues' : 'ok'
@@ -753,6 +901,8 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
 
   review.after = countsOf(best.report)
+  review.contrastIncomplete = Number.isInteger(best.report.contrastIncomplete) && best.report.contrastIncomplete > 0 ? best.report.contrastIncomplete : 0
+  if (best.advisory > 0) review.advisory = best.advisory
   if (best.fit) review.fit = best.fit
   review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '', path: f.path })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
   // any finding left, warnings included, or a high vision issue left: the slide is an issue
@@ -761,7 +911,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   } else review.outcome = best.html !== original ? 'fixed' : 'passed'
   // a bound or a cancel that stopped work the slide still wanted is recorded whatever the outcome (a clean slide stays `passed`; the summary still says it stopped)
   if (blocked || signal.aborted) review.reason = stoppedReason()
-  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after) })
+  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after), vision: review.vision, contrastIncomplete: review.contrastIncomplete, ...(review.rejected ? { rejected: review.rejected } : {}) })
   return { html: best.html, review }
 }
 
@@ -804,8 +954,12 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   let budgetStop = false
   let cancelStop = false
   let fitted = 0
+  let advisory = 0
+  const rejected = new Map<string, number>()
+  const vision: VisionCounts = { ok: 0, issues: 0, skipped: 0, failed: 0 }
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
+    for (const [k, n] of Object.entries(cleanRejected(r.rejected) ?? {})) rejected.set(k, (rejected.get(k) ?? 0) + (n ?? 0))
     if (r.reason === 'budget') budgetStop = true
     else if (r.reason === 'cancelled') cancelStop = true
     if (r.outcome === 'skipped') {
@@ -813,6 +967,8 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
       continue
     }
     s.checked++
+    if ((VISION_VERDICTS as readonly string[]).includes(r.vision)) vision[r.vision]++
+    if (Number.isInteger(r.advisory) && (r.advisory as number) > 0) advisory += r.advisory as number
     if (r.fit && (r.fit.outcome === 'fitted' || (r.fit.outcome === 'over_capacity' && r.fit.scale < 1))) fitted++
     if (r.outcome === 'fixed') s.fixed++
     if (r.outcome === 'issues') s.issues++
@@ -820,7 +976,12 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(advisory ? { advisory } : {}), ...(mode !== 'off' ? { rejected: rejectedCounts(rejected), vision } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+}
+
+/** DECK_REVIEW_DS_ADVISORY (default on): DS-native findings are advisory (D-T1). `0`/`false`/`off` is strict AA, as before. */
+export function dsAdvisoryOn(env: Record<string, string | undefined> = process.env): boolean {
+  return !/^(0|false|off|no)$/i.test((env.DECK_REVIEW_DS_ADVISORY ?? '').trim())
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -880,6 +1041,9 @@ export function reviewEventOf(index: number, state: string, extra?: Record<strin
     attempt: Number(extra?.attempt) || 0,
     ...(extra?.counts ? { counts: extra.counts } : {}),
     ...(typeof extra?.reason === 'string' ? { reason: extra.reason } : {}),
+    ...(cleanRejected(extra?.rejected) ? { rejected: cleanRejected(extra?.rejected) } : {}),
+    ...(VISION_VERDICTS.includes(extra?.vision as VisionVerdict) ? { vision: extra?.vision } : {}),
+    ...(typeof extra?.contrastIncomplete === 'number' && Number.isInteger(extra.contrastIncomplete) && extra.contrastIncomplete >= 0 ? { contrastIncomplete: extra.contrastIncomplete } : {}),
   }
 }
 
@@ -933,6 +1097,8 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
   if (mode === 'off') return null
   const limits = budgetFromEnv(env)
   const fitOpts = fitOptionsOf(env)
+  const advisoryOn = dsAdvisoryOn(env)
+  const lintOpts: Partial<LintOptions> | undefined = advisoryOn ? { dsBaseline: dsBaselineOf(opts.template as never) } : undefined
   const budget = createBudget(limits, opts.now)
   const own = new AbortController()
   const signal = opts.signal ? AbortSignal.any([opts.signal, own.signal]) : own.signal
@@ -986,15 +1152,15 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
       let out: { html: string; review: SlideReview }
       if (!host) {
         const review: SlideReview = { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'renderer_unavailable' }
-        emit('skipped', { reason: 'renderer_unavailable' })
+        emit('skipped', { reason: 'renderer_unavailable', vision: 'skipped' })
         out = { html, review }
       } else {
         try {
-          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens, ...(fitOpts ? { fit: fitOpts } : {}) })
+          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens, ...(fitOpts ? { fit: fitOpts } : {}), ...(lintOpts ? { lint: lintOpts } : {}), advisory: advisoryOn })
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
           logger.warn(`deck review: the slide review failed (${errTag(e)})`)
-          emit('skipped', { reason: 'render_failed' })
+          emit('skipped', { reason: 'render_failed', vision: 'skipped' })
           out = { html, review: { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'render_failed' } }
         }
       }
@@ -1040,7 +1206,7 @@ function reportTelemetry(reviews: SlideReview[], s: DeckReviewSummary, x: { fixC
       attrs.fit_scale_p50 = pct(fits.map((r) => r.fit!.scale), 50)
       attrs.fit_steps_sum = reviews.reduce((a, r) => a + (r.fitSteps ?? 0), 0)
     }
-    for (const r of reviews) for (const [k, n] of Object.entries(r.rejected ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
+    for (const r of reviews) for (const [k, n] of Object.entries(cleanRejected(r.rejected) ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
     for (const r of reviews) {
       for (const [k, n] of Object.entries(r.before)) attrs[`before_${k}`] = ((attrs[`before_${k}`] as number) ?? 0) + (n ?? 0)
       for (const [k, n] of Object.entries(r.after)) attrs[`after_${k}`] = ((attrs[`after_${k}`] as number) ?? 0) + (n ?? 0)

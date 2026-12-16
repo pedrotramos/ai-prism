@@ -183,3 +183,23 @@ test('F4: summaryView carries the fitted count (a whole positive number, else no
   assert.equal(summaryView(sum({ fitted: 'x' } as never))?.fitted, undefined)
   assert.equal(summaryView(sum())?.fitted, undefined)
 })
+
+test('S2: summaryView carries the advisory count; advisory alone is not incomplete; bad values are ignored', () => {
+  const clean = { checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'lint' }
+  assert.equal(summaryView({ ...clean, advisory: 4 } as never)?.advisory, 4)
+  assert.equal(summaryView({ ...clean, advisory: 4 } as never)?.kind, 'passed')
+  assert.equal(summaryView({ ...clean, advisory: -1 } as never)?.advisory, undefined)
+  assert.equal(summaryView({ ...clean, advisory: 'x' } as never)?.advisory, undefined)
+  assert.equal(summaryView(clean as never)?.advisory, undefined)
+  assert.equal(reviewBadgeOf({ ...clean, advisory: 4 } as never), null, 'no badge for advisory alone')
+})
+
+test('S11/S7b: the vision counts and the zero-filled refusal counters never change what the Studio says', () => {
+  const zero = { budget: 0, empty: 0, identical: 0, not_better: 0 }
+  const plain = summaryView(sum({ checked: 3 }))
+  assert.deepEqual(summaryView(sum({ checked: 3, vision: { ok: 3, issues: 0, skipped: 0, failed: 0 }, rejected: zero })), plain)
+  assert.equal(plain?.kind, 'passed')
+  // a failed vision call is not a finding: in 2.0.0 it neither passes nor fails the label, it is only counted
+  assert.equal(summaryView(sum({ checked: 3, vision: { ok: 2, issues: 0, skipped: 0, failed: 1 } }))?.kind, 'passed')
+  assert.equal(summaryView(sum({ checked: 3, issues: 1, remaining: { contrast: 1 }, vision: { ok: 2, issues: 1, skipped: 0, failed: 0 } }))?.kind, 'incomplete')
+})

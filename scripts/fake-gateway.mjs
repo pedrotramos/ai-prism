@@ -45,6 +45,7 @@
 //       the per-slide materialization calls then get one <section> each, and
 //       the intent router reports deck:true for presentation-like prompts
 //       (and spreadsheet:true for "planilha"/"spreadsheet"/"excel"/"xlsx")
+//   - "[fake:made-up-asset]" in a slide's brief → that slide names an asset by its label ("Illustration Network") and one by an id nothing matches;
 //   - "[fake:slide-overflow]" in a slide's brief → that slide is first written with a box its text overflows (data-fake="overflow");
 //       the visual review's fix call ("Você corrige problemas VISUAIS…") then returns the same text without the overflow (data-fake="fixed"), and a fix of any
 //       other slide returns it as it was. "[fake:vision-issue]" in a slide's brief arms ONE high `contrast` issue for the next vision call ("Você revisa o
@@ -222,6 +223,8 @@ export function planReply(body) {
       return { text: `<section class="slide" data-fake="vision"><h2>Fake slide ${slide[1]}</h2><p>Logo claro sobre fundo claro</p></section>` }
     }
     if (/\[fake:slide-overflow\]/.test(own)) return { text: overflowSlide(slide[1], false) }
+    // a slide that names an asset by its LABEL (not its opaque id) and one with an id that matches nothing
+    if (/\[fake:made-up-asset\]/.test(own)) return { text: `<section class="slide"><h2>Fake slide ${slide[1]}</h2><img data-ds-asset-id="Illustration Network" alt=""><img data-ds-asset-id="rocket-launch" alt=""></section>` }
     return { text: `<section class="slide"><h2>Fake slide ${slide[1]}</h2></section>` }
   }
   if (/\[fake:deck\]/.test(prompt)) return { text: deckOutlineAnswer() }

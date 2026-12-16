@@ -16,8 +16,8 @@ import { existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildSlideDocument, SLIDE_STAGE_H, SLIDE_STAGE_W } from '../../shared/slideDocument.ts'
-import { lintInPage, type LintReport } from '../../shared/slideLint/index.ts'
-import { fitInPage, stampForFit, applyFitPatch, type FitOptions, type FitResult } from '../../shared/slideFit/index.ts'
+import { dsBaselineOf, lintInPage, type LintReport } from '../../shared/slideLint/index.ts'
+import { fitInPage, stampForFit, applyFitPatch, setsChartBox, type FitOptions, type FitResult } from '../../shared/slideFit/index.ts'
 import { logger } from '../log.ts'
 import { resolveSlideCharts } from './charts.ts'
 import { RenderError, type RenderOptions, type RenderResult, type SlideRenderHost } from './host.ts'
@@ -206,7 +206,7 @@ async function fitLoop(html: string, fitOpts: FitOptions, paint: (src: string) =
     const stamped = stampForFit(cur)
     await paint(stamped)
     const r = await fitInPage(evaluator, fitOpts)
-    settled = !r.patch.some((e) => e.attrs?.['data-h'])
+    settled = !setsChartBox(r.patch)
     let merged: FitResult = r
     if (acc) {
       const scale = Math.round(acc.scale * r.scale * 1000) / 1000
@@ -427,7 +427,7 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
       let painted = false
       if (fitOpts) {
         try {
-          const done = await fitLoop(html, fitOpts, paint, evaluator)
+          const done = await fitLoop(html, { dsFloorPx: dsBaselineOf(opts.template as never).floorPx, ...fitOpts }, paint, evaluator) // the DS's own smallest text bounds the floor lift (D-T2)
           fit = done.fit
           fittedHtml = done.html
           painted = true

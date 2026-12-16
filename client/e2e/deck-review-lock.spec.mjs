@@ -309,3 +309,20 @@ test('a snippet with markup renders as text in the studio: nothing is injected, 
   expect(dialogs).toEqual([])
   await ctx.close()
 })
+
+for (const theme of ['light', 'dark']) {
+  test(`S2: advisory DS-native items are one line in the studio review, in pt, and the review still reads as success (${theme})`, async ({ browser, baseURL }) => {
+    const { ctx, page, errors } = await open(browser, { theme, locale: 'pt-BR', review: { ...REVIEW_PASSED, advisory: 4 } })
+    await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+    const card = page.locator('[data-artifact-card="deck"]').first()
+    await card.waitFor()
+    await expect(card.locator('[data-deck-review-badge]')).toHaveCount(0) // advisory alone is no alert in the chat card
+    const root = await openDeckStudio(page, baseURL)
+    await expect(root.locator('[data-deck-review="passed"]')).toBeVisible()
+    await expect(root.locator('[data-review-advisory="4"]')).toContainText('4 itens herdados do design system abaixo do AA')
+    await shot(page, `studio-advisory-pt-${theme}`)
+    await axeClean(page)
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+}

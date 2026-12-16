@@ -6,10 +6,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, reviewDeps, reviewSlide, summarizeReviews } from './deckReview.ts'
+import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, REJECT_REASONS, reviewDeps, reviewEventOf, reviewSlide, sealReview, summarizeReviews } from './deckReview.ts'
 import { logger, setLogWriter } from './log.ts'
 
 type Loose = any
+
+// S7b: a review that ran zero-fills every reason of the summary's `rejected`
+const ZERO = Object.fromEntries(REJECT_REASONS.map((r) => [r, 0]))
 
 const slide = (body: string) => `<section class="slide">${body}</section>`
 const BASE = slide('<h2>Receita cresceu 12%</h2><p>Meta de 2026: R$ 4,5 mi em 3 regiões</p><p>Margem estável e caixa saudável no trimestre</p>')
@@ -274,7 +277,7 @@ test('the slide chip count is grouped too, while the lint report and review.afte
   d.emit = (s: string, x?: Record<string, unknown>) => events.push({ s, x })
   const out = await reviewSlide({ html: BASE, brief, index: 0 }, d)
   assert.equal(out.review.after.out_of_bounds, 3, 'the lint truth is per node')
-  assert.deepEqual(events.at(-1)!.x, { counts: { out_of_bounds: 1 } })
+  assert.deepEqual(events.at(-1)!.x?.counts, { out_of_bounds: 1 })
 })
 
 // ---- error paths never log provider text ------------------------------------------------------------------------------------------------------------------
@@ -395,4 +398,76 @@ test('vision-provider errors do not log slide text from identifier-shaped names'
   }
   assert.ok(lines.some((line) => line.includes('vision call failed')))
   assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
+})
+
+// ---- S7: the counts leave the server ----------------------------------------------------------------------------------------------------------------------
+// The terminal `deck_slide_review` event carries `rejected` (counts by reason), `summarizeReviews` sums it into `DeckReviewSummary.rejected`, and `sealReview`
+// keeps it. Counts only: never slide or model text.
+
+test('S7: the terminal slide event carries the per-reason counts of refused fixes', async () => {
+  const events: Array<[string, Loose]> = []
+  const d = depsOf({ host: bad(), fix: async () => ({ html: '', usage: null }) })
+  d.emit = (state: string, extra?: Loose) => events.push([state, extra])
+  await reviewSlide({ html: BASE, brief, index: 0 }, d)
+  const terminal = events.find(([s]) => s === 'issues')
+  assert.deepEqual(terminal?.[1].rejected, { empty: 1 })
+  assert.ok(!events.some(([s, x]) => s !== 'issues' && x?.rejected), 'only the terminal event carries it')
+})
+
+test('S7: a slide with no refusals carries no `rejected` key on its event', async () => {
+  const events: Array<[string, Loose]> = []
+  const d = depsOf({ host: hostOf(() => report()) })
+  d.emit = (state: string, extra?: Loose) => events.push([state, extra])
+  await reviewSlide({ html: BASE, brief, index: 0 }, d)
+  assert.ok(events.every(([, x]) => !x || !('rejected' in x)))
+})
+
+test('S7: reviewEventOf passes `rejected` through as counts, and only counts', () => {
+  const ev = reviewEventOf(2, 'issues', { rejected: { empty: 2, not_better: 1, evil: 'SECRET text', neg: -1 } }) as Loose
+  assert.deepEqual(ev.rejected, { empty: 2, not_better: 1 })
+  assert.doesNotMatch(JSON.stringify(ev), /SECRET/)
+  assert.ok(!('rejected' in (reviewEventOf(0, 'passed') as Loose)))
+})
+
+test('S7: rejected counts drop non-reason and prototype keys plus invalid numbers', () => {
+  const rejected = JSON.parse('{"empty":1,"bad-key":2,"constructor":3,"prototype":4,"__proto__":5}') as Loose
+  rejected.nan = Number.NaN
+  rejected.negative = -1
+  const ev = reviewEventOf(2, 'issues', { rejected }) as Loose
+  assert.deepEqual(ev.rejected, { empty: 1 })
+})
+
+test('S7: summarizeReviews sums the refusals of every slide into `rejected`', () => {
+  const mk = (index: number, rejected?: Loose) => ({ index, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, ...(rejected ? { rejected } : {}) }) as Loose
+  const s = summarizeReviews([mk(0, { empty: 1, not_better: 2 }), mk(1), mk(2, { empty: 2 })], 'lint')
+  assert.deepEqual(s.rejected, { ...ZERO, empty: 3, not_better: 2 })
+  assert.deepEqual(sealReview(s).rejected, { ...ZERO, empty: 3, not_better: 2 })
+  assert.deepEqual(summarizeReviews([mk(0)], 'lint').rejected, ZERO, 'a review that ran and refused nothing says 0, not nothing')
+  assert.equal(summarizeReviews([], 'off').rejected, undefined, 'no review ran: absent')
+})
+
+test('S7: the summary and its seal carry counts, never text', () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_s7'
+  const r = { index: 0, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, rejected: { empty: 1, [sentinel]: 4 } } as Loose
+  const sealed = sealReview(summarizeReviews([r], 'lint')) as Loose
+  assert.deepEqual(sealed.rejected, { ...ZERO, empty: 1 })
+  assert.doesNotMatch(JSON.stringify(sealed), new RegExp(sentinel))
+})
+
+test('S7: the reviewer summary carries the counts of budget refusals, and no text', async () => {
+  const SECRET = 'SENSITIVE_SLIDE_SENTINEL_s7b'
+  const saved = reviewDeps.getHost
+  reviewDeps.getHost = async () => hostOf(() => report(finding('text_overflow', 'error', 'section>p', SECRET))) as Loose
+  try {
+    const r = await createDeckReviewer({ token: 't', model: 'm', env: { DECK_VISUAL_REVIEW: 'check', DECK_REVIEW_LINT_FIXES: '1', DECK_REVIEW_MAX_TOKENS: '1' } })
+    assert.ok(r)
+    const events: Loose[] = []
+    for (let i = 0; i < 2; i++) await r.reviewSlide(slide(`<h2>${SECRET} ${i}</h2><p>corpo ${i}</p>`), { kind: 'content' } as Loose, i, (state, extra) => events.push({ state, extra }))
+    const s = r.summary() as Loose
+    assert.deepEqual(s.rejected, { ...ZERO, budget: 2 })
+    assert.deepEqual(events.filter((e) => e.state === 'issues').map((e) => e.extra.rejected), [{ budget: 1 }, { budget: 1 }])
+    assert.ok(!JSON.stringify(s.rejected).includes(SECRET))
+  } finally {
+    reviewDeps.getHost = saved
+  }
 })

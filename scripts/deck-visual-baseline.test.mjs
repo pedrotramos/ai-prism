@@ -565,9 +565,9 @@ test('reviewIncompleteCauses is always on: geometry / contrast / asset / skipped
     sl({ f: [finding('contrast')] }), sl({ f: [finding('broken_asset')] }), sl({ f: [finding('empty_slide')] }),
   ]
   const none = reviewIncompleteCauses(slides, {})
-  assert.deepEqual(none, { geometry: 3, contrast: 2, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count')
+  assert.deepEqual(none, { geometry: 3, contrast: 1, contrast_by_vision: 0, contrast_unverified: 1, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count, incomplete contrast is unverified')
   const withSkip = reviewIncompleteCauses([sl({ f: [] })], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 2, remaining: {}, mode: 'full' }, slides: {} } })
-  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, asset: 0, skipped: 2, total: 2 })
+  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, contrast_by_vision: 0, contrast_unverified: 0, asset: 0, skipped: 2, total: 2 })
   const m = deckMetrics(slides, {})
   assert.equal(m.reviewIncompleteDeck, true)
   assert.deepEqual(m.reviewIncomplete, none)
@@ -765,6 +765,18 @@ test('--budget: finite positive numbers only; TurnMeter cuts a turn the moment i
   assert.equal(g.canStart(TURN_BOUND_USD), false, 'a second bound (US$ 14.55) no longer fits under 20')
   // the bound is computed from the app's own limits, never a fixed number: it follows MODEL_LIMITS, and those mirror the source
   assert.ok(Math.abs(TURN_BOUND_USD - MODEL_LIMITS.maxRounds * ((MODEL_LIMITS.contextTokens * 2 + MODEL_LIMITS.maxOutTokens * 10) / 1e6)) < 1e-9)
+})
+
+test('the harness guard classifier is derived from the server reason lists: it cannot drift (S7 QA r2)', async () => {
+  const { GUARD_REASONS, REJECT_REASONS } = await import('../server/deckReviewReasons.ts')
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  const count = (reason) => deckMetrics(slides, { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', rejected: { [reason]: 1 } }, slides: {} } }).reviewGuardViolations
+  for (const r of REJECT_REASONS) {
+    const guard = GUARD_REASONS.includes(r) && r !== 'no_section'
+    assert.equal(count(r), guard ? 1 : 0, `${r}: ${guard ? 'a guard violation' : 'not a guard violation'}`)
+  }
+  for (const r of ['figure_dropped', 'figure_changed', 'asset_dropped']) assert.equal(count(r), 1, r)
+  for (const r of ['empty', 'fix_failed', 'cancelled', 'no_section']) assert.equal(count(r), 0, r)
 })
 
 test('the §6 rows come from the review events: fix calls per slide, content-guard violations, condensed, rejected by reason', () => {
@@ -1009,6 +1021,21 @@ test('fitLoop paints the chart replay before the second fit, and the final resul
   assert.match(result.html, /chart-height/)
 })
 
+test('offline fitLoop replays a width-only chart patch before the second fit (F4 parity)', async () => {
+  const paints = []
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => html,
+    applyFitPatch: (html, result) => result.patch.length ? `${html}|chart-width` : html,
+    fitInPage: async () => pass++ === 0
+      ? { scale: 1, outcome: 'fitted', steps: 1, before: 1, after: 0, patch: [{ pf: 'chart', attrs: { 'data-w': '680' }, style: {} }] }
+      : { scale: 1, outcome: 'clean', steps: 1, before: 0, after: 0, patch: [] },
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  await hook.fitLoop('raw', { fontAssets: [{}] }, async (html) => paints.push(html), {}, async () => {})
+  assert.deepEqual(paints, ['raw', 'raw|chart-width'], 'width-only sizing follows the same redraw pass as height sizing')
+})
+
 test('a finding the chart redraw leaves is the last pass\'s verdict: over_capacity, counted as residual, never clean (QA r2)', async () => {
   let pass = 0
   const fitModule = {
@@ -1028,4 +1055,161 @@ test('a finding the chart redraw leaves is the last pass\'s verdict: over_capaci
   // and the Tier 1 count: the final lint still sees the overlap, so the slide is a residual that is over_capacity, not a clean one
   const m = deckMetrics([{ html: 'x', m: slideMetrics(report([finding('text_overlap')])), fit: { outcome: fit.outcome, scale: fit.scale, before: fit.before, after: fit.after, pre: 1 } }], {})
   assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 1, cleaned: 0, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 })
+})
+
+// ---- S1: blocking and advisory (DS-native) findings are reported apart (design-deck-generation §14.2 D-T1)
+
+const adv = (rule, severity = 'warn') => ({ ...finding(rule, severity), detail: { advisory: 'ds_native' } })
+
+test('slideMetrics counts DS-native findings apart: advisory ones leave the blocking buckets, errors and warns', () => {
+  const m = slideMetrics(report([finding('text_too_small', 'warn'), adv('text_too_small'), adv('text_too_small'), finding('contrast'), adv('contrast', 'error')]))
+  assert.equal(m.textTooSmall, 1, 'blocking only')
+  assert.equal(m.advisoryTextTooSmall, 2)
+  assert.equal(m.contrast, 1)
+  assert.equal(m.advisoryContrast, 1)
+  assert.equal(m.errors, 1)
+  assert.equal(m.warns, 1)
+  for (const k of ['advisoryContrast', 'advisoryTextTooSmall']) assert.ok(METRIC_KEYS.includes(k), k)
+})
+
+test('a slide with only advisory findings has no blocking geometry, no contrast cause and a clean error count', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), adv('contrast', 'error')])) }
+  const d = deckMetrics([s])
+  assert.equal(d.geometryFindings, 0)
+  assert.equal(d.geometrySlides, 0)
+  assert.equal(d.zeroErrors, true)
+  assert.equal(d.reviewIncomplete.total, 0)
+  assert.equal(d.advisoryTextTooSmall, 1)
+  assert.equal(d.advisoryContrast, 1)
+})
+
+test('the report carries the advisory rows beside the blocking ones, never hidden', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), finding('text_too_small', 'warn')])) }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [{ id: 'p', run: 1, ...deckMetrics([s]) }] } } })
+  assert.match(md, /Text too small \(blocking\)/)
+  assert.match(md, /Text too small, DS-native \(advisory\)/)
+  assert.match(md, /Contrast, DS-native \(advisory\)/)
+})
+
+test('rejected counts are read from the review summary when the slides carry none', () => {
+  const rev = { tailMs: 1, summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, rejected: { not_better: 1, numbers_changed: 2 } }, slides: { 0: { state: 'passed', fixes: 0 }, 1: { state: 'passed', fixes: 0 } } }
+  const m = deckMetrics([{ html: 'x', m: slideMetrics(report([])) }], { review: rev })
+  assert.deepEqual(m.reviewRejected, { not_better: 1, numbers_changed: 2 })
+  assert.equal(m.reviewGuardViolations, 2)
+})
+
+test('measure wires the DS baseline into the lint (and --no-ds-baseline turns it off)', () => {
+  const src = readFileSync(join(root, 'deck-visual-baseline.mjs'), 'utf8')
+  assert.match(src, /dsBaselineOf\(tpl\)/)
+  assert.match(src, /dsBaseline/)
+  assert.match(src, /--no-ds-baseline/)
+})
+
+// ---- S2: the review's advisory count is reported per deck (design-deck-generation §14.4)
+
+test('S2: reviewAdvisory is read from the review summary (null: no review ran, never a fake 0); advisory is not a remaining finding', () => {
+  const rev = (extra) => ({ tailMs: 1, summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, ...extra }, slides: { 0: { state: 'passed', fixes: 0 }, 1: { state: 'passed', fixes: 0 } } })
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  assert.equal(deckMetrics(slides, { review: rev({ advisory: 5 }) }).reviewAdvisory, 5)
+  assert.equal(deckMetrics(slides, { review: rev({}) }).reviewAdvisory, 0)
+  assert.equal(deckMetrics(slides, {}).reviewAdvisory, null)
+  assert.equal(deckMetrics(slides, { review: rev({ advisory: 5 }) }).reviewOutcome, 'passed')
+})
+
+test('S2: the per-deck table has an advisory column (lint-measured DS-native items + the review summary)', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), adv('contrast')])) }
+  const rev = { tailMs: 1, summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, advisory: 2 }, slides: { 0: { state: 'passed', fixes: 0 } } }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [{ id: 'p', run: 1, ...deckMetrics([s], { review: rev }) }] } } })
+  const header = md.split('\n').find((l) => l.startsWith('| DS | prompt | run'))
+  assert.match(header, /\| advisory \|/)
+  const row = md.split('\n').find((l) => l.startsWith('| ctl | p | 1 |'))
+  assert.match(row, /\| 2 \/ 2 \|/, 'measured 2 / review 2')
+})
+
+// ---- S11 + S7b + H1 (deck Stage 1.5): the harness reads the server's vision verdicts and zero-filled counters --------------------------------------------
+
+const slOf = (inc, f = []) => ({ html: '<section>x</section>', m: slideMetrics(report(f, {}, inc)) })
+const reviewOf = (verdicts, summary = { checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full' }) => ({
+  summary,
+  slides: Object.fromEntries(verdicts.map((v, i) => [i, { state: 'passed', fixes: 0, ...(v ? { vision: v } : {}) }])),
+})
+
+test('H1: axe-incomplete contrast is `contrast_by_vision` when the slide vision verdict is ok, `contrast_unverified` otherwise', () => {
+  const slides = [slOf(11), slOf(11), slOf(11), slOf(11), slOf(0)]
+  const c = reviewIncompleteCauses(slides, { review: reviewOf(['ok', 'failed', 'skipped', undefined, 'ok']) })
+  assert.equal(c.contrast_by_vision, 1, 'only the ok slide is resolved by the vision pass')
+  assert.equal(c.contrast_unverified, 3, 'failed, skipped and absent verdicts are unverified')
+  assert.equal(c.contrast, 0, 'violations stay `contrast`')
+  assert.equal(c.total, 3, 'only contrast_unverified feeds the review-incomplete total')
+})
+
+test('H1: violations still count as `contrast` whatever vision said', () => {
+  const c = reviewIncompleteCauses([slOf(0, [finding('contrast')])], { review: reviewOf(['ok']) })
+  assert.equal(c.contrast, 1)
+  assert.equal(c.total, 1)
+})
+
+test('H1: incomplete contrast is classified independently when the same slide also has a contrast violation', () => {
+  const c = reviewIncompleteCauses([slOf(3, [finding('contrast')])], { review: reviewOf(['ok']) })
+  assert.equal(c.contrast, 1)
+  assert.equal(c.contrast_by_vision, 1)
+  assert.equal(c.contrast_unverified, 0)
+  assert.equal(c.total, 1)
+  const u = reviewIncompleteCauses([slOf(3, [finding('contrast')])], { review: reviewOf(['failed']) })
+  assert.equal(u.contrast_unverified, 1)
+  assert.equal(u.total, 2, 'a violation and an unverified incomplete node are two causes')
+})
+
+test('H1: no review at all (offline measure) leaves incomplete contrast unverified, never resolved', () => {
+  const c = reviewIncompleteCauses([slOf(5)], {})
+  assert.equal(c.contrast_unverified, 1)
+  assert.equal(c.contrast_by_vision, 0)
+  assert.equal(c.total, 1)
+})
+
+test('H1: a deck whose every incomplete slide was seen by vision is not review-incomplete', () => {
+  const m = deckMetrics([slOf(11), slOf(13)], { review: reviewOf(['ok', 'ok']) })
+  assert.equal(m.reviewIncompleteDeck, false)
+  assert.equal(m.reviewIncomplete.contrast_by_vision, 2)
+  const bad = deckMetrics([slOf(11), slOf(13)], { review: reviewOf(['ok', 'failed']) })
+  assert.equal(bad.reviewIncompleteDeck, true)
+})
+
+test('collectTurn keeps the per-slide vision verdict and axe-incomplete count of the terminal event', () => {
+  const turn = collectTurn([
+    { t: 1, event: { type: 'deck_slide_review', index: 0, state: 'checking' } },
+    { t: 2, event: { type: 'deck_slide_review', index: 0, state: 'passed', vision: 'failed', contrastIncomplete: 6 } },
+    { t: 3, event: { type: 'deck_slide_review', index: 1, state: 'passed' } },
+  ])
+  assert.equal(turn.review.slides[0].vision, 'failed')
+  assert.equal(turn.review.slides[0].contrastIncomplete, 6)
+  assert.equal('vision' in turn.review.slides[1], false, 'an event with no verdict leaves it absent')
+})
+
+test('H1: vision `failed` is reported per deck from the events, else the summary; null when the run has no data', () => {
+  assert.equal(deckMetrics([slOf(0)], { review: reviewOf(['ok', 'failed', 'failed']) }).reviewVisionFailed, 2)
+  const fromSummary = deckMetrics([slOf(0)], { review: { summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', vision: { ok: 1, issues: 0, skipped: 0, failed: 1 } }, slides: {} } })
+  assert.equal(fromSummary.reviewVisionFailed, 1)
+  assert.equal(deckMetrics([slOf(0)], {}).reviewVisionFailed, null, 'no review: not measured, never 0')
+  assert.equal(deckMetrics([slOf(0)], { review: reviewOf([undefined]) }).reviewVisionFailed, null, 'a review with no verdict anywhere: not measured')
+})
+
+test('S7b: a zero-filled summary.rejected is a measured 0; an absent one stays "not measured"', async () => {
+  const { REJECT_REASONS } = await import('../server/deckReviewReasons.ts')
+  const zero = Object.fromEntries(REJECT_REASONS.map((r) => [r, 0]))
+  const m = deckMetrics([slOf(0)], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', rejected: zero }, slides: {} } })
+  assert.deepEqual(m.reviewRejected, zero)
+  assert.equal(m.reviewGuardViolations, 0)
+  const none = deckMetrics([slOf(0)], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full' }, slides: {} } })
+  assert.equal(none.reviewRejected, null)
+  assert.equal(none.reviewGuardViolations, null)
+})
+
+test('H1: the report shows the new causes and the failed vision count, and "not measured" where absent', () => {
+  const inc = { geometry: 0, contrast: 0, contrast_by_vision: 4, contrast_unverified: 1, asset: 0, skipped: 0, total: 1 }
+  const sets = { ctl: { dsHash: 'abc', decks: [deckOf({ reviewIncomplete: inc, reviewIncompleteDeck: true, reviewVisionFailed: 2 }), deckOf({ reviewVisionFailed: null })] } }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets })
+  assert.match(md, /contrast by vision/i)
+  assert.match(md, /contrast unverified/i)
+  assert.match(md, /Vision failed[^\n]*\b2\b/)
 })
