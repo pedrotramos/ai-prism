@@ -72,7 +72,7 @@ export async function startFakeOidc(opts = {}) {
   async function handleToken(req, res, raw) {
     const form = new URLSearchParams(raw)
     const auth = req.headers.authorization ?? ''
-    const authOk = auth === `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}` && !form.has('client_secret')
+    const authOk = auth === `Basic ${Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`).toString('base64')}` && !form.has('client_secret')
     state.tokenCalls.push({ grant: form.get('grant_type'), refresh: form.get('refresh_token'), authOk, body: raw, inUrl: req.url })
     state.inflight++
     state.maxInflight = Math.max(state.maxInflight, state.inflight)

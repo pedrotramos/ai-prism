@@ -20,7 +20,7 @@ import { parseTokenKeys } from '../tokenKeys.ts'
 import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
 import { OFFLINE_SCOPES, BASE_SCOPES } from '../../shared/schedulesOauth.ts'
-import type { OfflineGrant, OfflineGrantConfig } from './offlineGrant.ts'
+import type { OfflineGrant, OfflineGrantConfig, OfflineGrantDeps } from './offlineGrant.ts'
 import type { DbClient } from '../db/pool.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -123,9 +123,9 @@ const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
 const events: Array<object> = []
 const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, clientSecret: fake.state.clientSecret, redirectBase: 'http://127.0.0.1:9' })
-function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number } = {}): OfflineGrant {
+function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx'] } = {}): OfflineGrant {
   return OG.createOfflineGrant({
-    tx: asOwner,
+    tx: over.tx ?? asOwner,
     ring: () => over.ring ?? RING1,
     config: over.config ?? baseCfg,
     now: () => clock,
@@ -185,6 +185,20 @@ test('complete: the whole flow stores one active grant sealed under the primary 
   assert.ok(!Buffer.from(r.enc_refresh).includes(Buffer.from(refresh!)), 'the refresh token is not in the row in the clear')
   for (const access of fake.state.accessTokens.keys()) assert.ok(!JSON.stringify(r).includes(access), 'no access token is persisted')
   assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), refresh)
+})
+
+test('complete: client_secret_basic form-encodes reserved characters in the secret', { skip }, async () => {
+  const special = await startFakeOidc({ clientId: 'fake-client-id', clientSecret: 'fake+secret/with:punctuation' })
+  try {
+    const o = owner('special')
+    const cfg = () => ({ ...baseCfg(), host: special.host, clientId: special.state.clientId, clientSecret: special.state.clientSecret })
+    const g = make({ config: cfg })
+    const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup', '#/schedules')
+    const { code, state } = special.authorize(authorizeUrl, o)
+    assert.deepEqual(await g.complete({ forwardedEmail: o, code, state, nonceCookie }), { ok: true, mode: 'popup', returnTo: '#/schedules' })
+  } finally {
+    await special.close()
+  }
 })
 
 test('complete: a second authorization replaces the row (version + 1) and revives an invalid grant', { skip }, async () => {
@@ -348,6 +362,33 @@ test('mint: two processes (two instances, two sessions) mint at once: the row lo
   assert.equal(presented[1], issuedOrder[issuedOrder.indexOf(first) + 1], 'the second used the first one’s rotated token')
   assert.equal((await row(o)).state, 'active')
   assert.equal((await row(o)).version, 3)
+})
+
+test('mint: a transaction retry after a successful refresh does not present the single-use refresh token twice', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const first = await seed(o)
+  let replay = true
+  const retryingTx: NonNullable<OfflineGrantDeps['tx']> = async (txOwner, fn) => {
+    if (!replay) return asOwner(txOwner, fn)
+    replay = false
+    try {
+      return await asOwner(txOwner, async (c) => {
+        await fn(c)
+        throw new Error('ECONNREFUSED: simulated SP transaction demotion after refresh')
+      })
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith('ECONNREFUSED:')) throw error
+      return asOwner(txOwner, fn)
+    }
+  }
+  const result = await make({ tx: retryingTx }).mint(o)
+  const presented = fake.state.tokenCalls.map((call) => call.refresh)
+  assert.equal(presented.length, 2, 'one successful refresh is followed by one retried transaction')
+  assert.equal(new Set(presented).size, presented.length, 'the rolled-back refresh token must not be presented again')
+  assert.ok(result.ok, 'a replay must not consume a single-use token twice and invalidate the grant')
+  assert.equal(presented[0], first)
+  assert.equal(presented[1], [...fake.state.refreshTokens.keys()][1], 'retry must use the committed rotated refresh token')
 })
 
 test('mint: invalid_grant -> the grant is invalid (grant_expired), compare-and-set once, no more calls; “revoked” -> grant_revoked; authorizing again revives it', { skip }, async () => {
