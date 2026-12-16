@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url'
 import {
   slideMetrics, deckMetrics, setStats, isFallbackSlide, collectTurn, estimateCostUsd, BudgetGuard,
   precisionOf, pickLabelSample, renderReport, hashDs, METRIC_KEYS, reviewOutcomeOf, compareSets,
-  absoluteTargets, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD, MODEL_LIMITS, CapGate,
+  absoluteTargets, loadFitHook, tier1Of, pptxRasterSample, pptxSampleMissing, benchmarkCapUsd, reviewIncompleteCauses, DEFAULT_CAP_USD, parseBudget, TurnMeter, TURN_BOUND_USD, MODEL_LIMITS, CapGate,
 } from './deck-visual-baseline.mjs'
 
+const root = dirname(fileURLToPath(import.meta.url))
+const spawnSyncNode = (args) => spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 240000 })
 const finding = (rule, severity = 'error') => ({ rule, severity, path: 'section>div', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} })
 const report = (findings, metrics = {}, contrastIncomplete = 0) => ({
   v: 1, stage: { w: 1280, h: 720 }, findings, contrastIncomplete, ms: 1, work: 1,
@@ -810,6 +812,145 @@ test('the default .pptx sample names an unavailable in-repo DS instead of substi
   assert.doesNotMatch(md, /- `ref\//)
 })
 
+// ---------------------------------------------------------------------------------------------------------------
+// F5b: `measure --fit` (offline) and the Tier 1 numbers
+// ---------------------------------------------------------------------------------------------------------------
+
+// `pre` = fit-target findings of the untouched slide (0 slack). The fit's score also counts its slack hits (1 each, a finding is 10 or 1 for a warn), so a score below 10 stands for slack-only here
+const fitSlideOf = (outcome, before, after, findings = [], pre = before >= 10 ? 1 : 0) => ({ html: 'x', m: slideMetrics(report(findings)), fit: { outcome, scale: 1, before, after, pre } })
+
+test('Tier 1 counts the slides with fit-target findings that come out clean, and every residual must be over_capacity', () => {
+  const m = deckMetrics([
+    fitSlideOf('clean', 0, 0),
+    fitSlideOf('fitted', 10, 0),
+    fitSlideOf('fitted', 11, 0),
+    fitSlideOf('over_capacity', 20, 10, [finding('text_overflow')]),
+    fitSlideOf('over_capacity', 1, 1), // slack only: the fit's score is above 0, the final lint is clean
+    fitSlideOf('fitted', 10, 0, [finding('text_overlap')]), // the fit said clean, the final lint disagrees: a residual, and not over_capacity
+  ], {})
+  assert.deepEqual(m.fitTier1, { slides: 6, withFinding: 4, cleaned: 2, residual: 2, residualNotOverCapacity: 1, residualSlackOnly: 1, introduced: 0 })
+  const t = tier1Of([{ id: 'a', ...m }, { id: 'b', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }, { id: 'c', fitTier1: undefined }])
+  assert.equal(t.withFinding, 5)
+  assert.equal(t.cleaned, 3)
+  assert.equal(t.pctClean, 60)
+  assert.deepEqual(t.residualByPrompt, { a: 2 })
+  assert.equal(tier1Of([{ id: 'c' }]), null, 'no --fit run: not measured')
+  const row = absoluteTargets({ d: { decks: [{ id: 'a', ...m }] } }).find((r) => r.id === 'fitTier1')
+  assert.equal(row.met, false, '60% and one residual that is not over_capacity')
+  assert.equal(absoluteTargets({ d: { decks: [{ id: 'a', ...deckMetrics([fitSlideOf('fitted', 10, 0)], {}) }] } }).find((r) => r.id === 'fitTier1').met, true)
+})
+
+test('a finding that appears only after the fit is counted as introduced, not as a residual', () => {
+  const m = deckMetrics([fitSlideOf('fitted', 1, 0, [finding('text_overlap')], 0)], {})
+  assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 0, cleaned: 0, residual: 0, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 1 })
+  assert.equal(absoluteTargets({ d: { decks: [{ id: 'a', ...m }] } }).find((r) => r.id === 'fitTier1').met, false)
+})
+
+test('the report carries the Tier 1 section, and nothing when --fit did not run', () => {
+  const withFit = { ctl: { dsHash: 'h', decks: [deckOf({ id: 'p1', fitMix: { clean: 0, fitted: 1, over_capacity: 1 }, fitTier1: { slides: 2, withFinding: 2, cleaned: 1, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 } })] } }
+  const md = renderReport({ doc: 'legacy', model: 'm', generatedAt: 't', sets: withFit })
+  assert.match(md, /## Tier 1: the fit alone, offline/)
+  assert.match(md, /clean after: \*\*1\*\* \(\*\*50\.0%\*\*/)
+  assert.match(md, /Residual by prompt: p1 1/)
+  assert.doesNotMatch(renderReport({ doc: 'legacy', model: 'm', generatedAt: 't', sets: { ctl: { dsHash: 'h', decks: [deckOf({})] } } }), /Tier 1: the fit alone/)
+})
+
+test('loadFitHook fails closed when shared/slideFit is absent or incomplete', async () => {
+  await assert.rejects(loadFitHook(async () => { throw new Error('Cannot find module') }), /needs shared\/slideFit.*could not be loaded.*Cannot find module/)
+  await assert.rejects(loadFitHook(async () => ({ fitInPage() {}, stampForFit() {} })), /`applyFitPatch` is missing/)
+  const hook = await loadFitHook()
+  assert.equal(typeof hook.fitLoop, 'function', 'the real module loads')
+})
+
+test('`measure --fit` re-measures a frozen deck offline: the overflowing slide is fitted, the report has Tier 1, no model is called', async () => {
+  const { chromium } = await import('@playwright/test')
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch {
+    browser = await chromium.launch({ channel: 'chrome' }) // no silent infra-skip: if neither exists this test fails
+  }
+  assert.ok(browser, 'Chromium is present')
+  await browser.close()
+  const dir = mkdtempSync(join(tmpdir(), 'f5b-measure-'))
+  try {
+    const dsDir = join(dir, 'in', 'ctl')
+    mkdirSync(dsDir, { recursive: true })
+    writeFileSync(join(dsDir, 'ds.json'), JSON.stringify({ ds: 'ctl', dsHash: 'h', source: 'x', name: 'x' }))
+    writeFileSync(join(dsDir, 'template.json'), JSON.stringify({ id: 1, name: 'x', primaryColor: '#123456', secondaryColor: '#345678', accentColor: '#c05a1e', backgroundColor: '#ffffff', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
+    const para = (n) => Array.from({ length: n }, (_, i) => `<p style="margin:0 0 8px">Item ${i} of the plan: a sentence long enough to wrap onto a second line of the card when the box is narrow.</p>`).join('')
+    const over = `<section style="padding:48px 64px"><h1 style="margin:0 0 16px">Plan</h1><div style="font-size:26px;line-height:1.35">${para(9)}</div></section>`
+    const fine = '<section style="padding:48px 64px"><h1>Hello</h1><p>One short line.</p></section>'
+    writeFileSync(join(dsDir, 'p-r1.json'), JSON.stringify({ id: 'p', run: 1, ds: 'ctl', lang: 'en', expectedSlides: 2, kind: 'deck', slides: [over, fine] }))
+    const out = join(dir, 'out')
+    const r = spawnSyncNode([join(root, 'deck-visual-baseline.mjs'), 'measure', '--in', join(dir, 'in'), '--doc', 'v2', '--out', out, '--fit'])
+    assert.equal(r.status, 0, r.stderr)
+    const rep = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).sets.ctl.decks[0]
+    assert.ok(rep.fitMix, 'the fit mix is filled')
+    assert.equal(rep.fitMix.clean + rep.fitMix.fitted + rep.fitMix.over_capacity, 2)
+    assert.ok(rep.perSlide.every((s) => s.fit && typeof s.fit.outcome === 'string'), 'every slide has its fit outcome')
+    assert.equal(rep.perSlide[1].fit.outcome, 'clean')
+    assert.equal(rep.perSlide[0].fit.outcome, 'fitted', 'the overflowing card is fixed by the fit alone')
+    assert.ok(readFileSync(join(out, 'slides', 'ctl', 'p-r1', '1.fitted.html'), 'utf8').includes('data-prism-fit'), 'the patched html is kept')
+    assert.ok(rep.fitTier1.slides === 2)
+    // every residual is marked over_capacity
+    assert.equal(rep.fitTier1.residualNotOverCapacity, 0)
+    assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /## Tier 1: the fit alone, offline/)
+    // without --fit the same deck reports no fit at all
+    const plain = join(dir, 'plain')
+    const r2 = spawnSyncNode([join(root, 'deck-visual-baseline.mjs'), 'measure', '--in', join(dir, 'in'), '--doc', 'v2', '--out', plain])
+    assert.equal(r2.status, 0, r2.stderr)
+    assert.equal(JSON.parse(readFileSync(join(plain, 'report.json'), 'utf8')).sets.ctl.decks[0].fitMix, null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Tier 1 excludes slack-only scores from the geometry denominator', () => {
+  const m = deckMetrics([
+    fitSlideOf('over_capacity', 1, 1),
+    fitSlideOf('fitted', 10, 0),
+  ], {})
+  assert.deepEqual(m.fitTier1, {
+    slides: 2,
+    withFinding: 1,
+    cleaned: 1,
+    residual: 0,
+    residualNotOverCapacity: 0,
+    residualSlackOnly: 1,
+    introduced: 0,
+  })
+})
+
+test('measure --fit re-fits after replaying a chart at its patched size', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'f5b-chart-replay-'))
+  try {
+    const dsDir = join(dir, 'in', 'ctl')
+    mkdirSync(dsDir, { recursive: true })
+    writeFileSync(join(dsDir, 'ds.json'), JSON.stringify({ ds: 'ctl', dsHash: 'h', source: 'x', name: 'x' }))
+    writeFileSync(join(dsDir, 'template.json'), JSON.stringify({ id: 1, name: 'x', primaryColor: '#123456', secondaryColor: '#345678', accentColor: '#c05a1e', backgroundColor: '#ffffff', headingFont: 'Georgia', bodyFont: 'Georgia', fontAssets: [] }))
+    const fixture = JSON.parse(readFileSync(join(root, 'fixtures/deck-baseline/golden/pt-bar-chart-r1.json'), 'utf8'))
+    writeFileSync(join(dsDir, 'pt-bar-chart-r1.json'), JSON.stringify({ id: fixture.id, run: 1, ds: 'ctl', lang: fixture.lang, expectedSlides: fixture.expectedSlides, kind: fixture.kind, slides: fixture.slides }))
+    const out = join(dir, 'out')
+    const r = spawnSyncNode([join(root, 'deck-visual-baseline.mjs'), 'measure', '--in', join(dir, 'in'), '--doc', 'v2', '--out', out, '--fit'])
+    assert.equal(r.status, 0, r.stderr)
+    const deck = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).sets.ctl.decks[0]
+    const targetRules = new Set(['text_overflow', 'out_of_bounds', 'text_overlap'])
+    // every slide that still has a target finding AFTER the last pass, whatever its outcome (an over_capacity slide is not exempt: a stale first-pass verdict must not hide it)
+    const dirty = deck.perSlide.filter((slide) => slide.findings.some((finding) => targetRules.has(finding.rule)))
+    // a final finding is a residual only when the LAST pass saw it too: its fit score is above 0 and the outcome is over_capacity (never 'fitted'/'clean')
+    const stale = dirty
+      .filter((slide) => !(slide.fit.outcome === 'over_capacity' && slide.fit.after > 0))
+      .map((slide) => ({ index: slide.index, outcome: slide.fit.outcome, before: slide.fit.before, after: slide.fit.after, findings: slide.findings.filter((finding) => targetRules.has(finding.rule)).map((finding) => finding.rule) }))
+    assert.deepEqual(stale, [], 'a finding left by the chart redraw must come from a last pass that saw it (over_capacity with after > 0)')
+    // and the Tier 1 counts must carry them: every dirty slide is a residual or introduced, never counted clean
+    assert.equal(deck.fitTier1.residual + deck.fitTier1.introduced, dirty.length, 'dirty slides are residual or introduced in the Tier 1 counts')
+    assert.equal(deck.fitTier1.cleaned, deck.perSlide.filter((slide) => slide.fit.pre > 0).length - deck.fitTier1.residual, 'cleaned = slides with a pre-fit finding minus the residual')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('MODEL_LIMITS mirror the app: max_tokens of the benchmark model (server/llm.ts) and MAX_ROUNDS of the tool loop (server/modelToolLoop.ts)', () => {
   const root = dirname(dirname(fileURLToPath(import.meta.url)))
   const llm = readFileSync(join(root, 'server/llm.ts'), 'utf8')
@@ -833,4 +974,58 @@ test('CapGate: cumulative spend across ALL in-flight decks plus the settled spen
   const late = mk()
   gate.open(late.meter, late.ac)
   assert.equal(late.ac.signal.aborted, true, 'a deck that opens after the cap was hit is aborted at once')
+})
+
+test('fitLoop paints the chart replay before the second fit, and the final result is the last pass (QA r2)', async () => {
+  const events = []
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => {
+      events.push(`stamp:${html}`)
+      return `stamped(${html})`
+    },
+    applyFitPatch: (html, result) => {
+      events.push(`patch:${result.patch.length}`)
+      return result.patch.length ? `${html}|chart-height` : html
+    },
+    fitInPage: async () => {
+      events.push(`fit:${pass + 1}`)
+      const current = pass++
+      return current === 0
+        ? { scale: 0.94, outcome: 'over_capacity', steps: 3, before: 60, after: 0, patch: [{ pf: 'chart', attrs: { 'data-h': '360' }, style: {} }] }
+        : { scale: 1, outcome: 'clean', steps: 1, before: 0, after: 0, patch: [] }
+    },
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  const result = await hook.fitLoop('raw', { fontAssets: [{}] }, async (html) => events.push(`paint:${html}`), {}, async () => events.push('pre'))
+  assert.deepEqual(events, [
+    'stamp:raw', 'paint:stamped(raw)', 'pre', 'fit:1', 'patch:1',
+    'stamp:stamped(raw)|chart-height', 'paint:stamped(stamped(raw)|chart-height)', 'fit:2', 'patch:0',
+  ])
+  assert.equal(result.fit.steps, 4)
+  assert.equal(result.fit.before, 60)
+  assert.equal(result.fit.after, 0)
+  assert.equal(result.fit.outcome, 'fitted')
+  assert.match(result.html, /chart-height/)
+})
+
+test('a finding the chart redraw leaves is the last pass\'s verdict: over_capacity, counted as residual, never clean (QA r2)', async () => {
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => html,
+    applyFitPatch: (html, result) => (result.patch.length ? `${html}|h` : html),
+    fitInPage: async () => (pass++ === 0
+      // pass 1 measured the chart box only approximately and called the slide fitted and clean
+      ? { scale: 1, outcome: 'fitted', steps: 2, before: 60, after: 0, patch: [{ pf: 'chart', attrs: { 'data-h': '300' }, style: {} }] }
+      // pass 2 sees the REAL redraw at that size: the overlap is still there and nothing more can be done
+      : { scale: 0.64, outcome: 'over_capacity', steps: 5, before: 60, after: 20, patch: [] }),
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  const { fit } = await hook.fitLoop('raw', { fontAssets: [{}] }, async () => {}, {}, async () => {})
+  assert.equal(fit.outcome, 'over_capacity', 'the outcome is the last pass, not the first pass\'s "fitted"')
+  assert.equal(fit.after, 20)
+  assert.equal(fit.before, 60, 'before stays the first pass\'s')
+  // and the Tier 1 count: the final lint still sees the overlap, so the slide is a residual that is over_capacity, not a clean one
+  const m = deckMetrics([{ html: 'x', m: slideMetrics(report([finding('text_overlap')])), fit: { outcome: fit.outcome, scale: fit.scale, before: fit.before, after: fit.after, pre: 1 } }], {})
+  assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 1, cleaned: 0, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 })
 })

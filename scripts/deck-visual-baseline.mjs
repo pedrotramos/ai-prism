@@ -12,7 +12,7 @@
 //      seen here). Any excess is recorded as overCapUsd, never hidden.
 //      the two in-repo design systems: --ds-dir scripts/fixtures/deck-baseline/control-ds --ds ctl, and
 //      --ds-dir scripts/fixtures/ds-specimens/neutral --ds neutral (synthetic, no fonts); any other bundle is local-only evidence
-//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]   # `--fit` (geometry after the fit) is F5b, after F3
+//   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]   # `--fit` re-measures with shared/slideFit applied (offline, 0 tokens)
 //   node scripts/deck-visual-baseline.mjs sample   --in <dir> [--n 30] [--seed 7]     # writes labels.json to fill in
 //   node scripts/deck-visual-baseline.mjs report   --in <dir> [--notes <file>] [--before <dir>] [--pptx-ds a,b]   # report.md (the .pptx sample is 5 decks each of the in-repo DS ctl and neutral; --pptx-ds overrides) from report.json (+ labels.json); with --before (an AFTER run) it carries the §7.2 BEFORE/AFTER targets table
 //
@@ -95,6 +95,33 @@ export function reviewIncompleteCauses(slides, meta = {}) {
   return { ...c, total: c.geometry + c.contrast + c.asset + c.skipped }
 }
 
+/** The rules the fit targets (FitOptions.targets): its Tier 1 numbers count these, not empty_slide / text_too_small, which it never tries to clear. */
+const fitTargetsOf = (m) => (m.textOverflow || 0) + (m.outOfBounds || 0) + (m.overlap || 0)
+
+/**
+ * Tier 1 (design-deck-generation §6) for one measured slide. A slide "had a finding" when the lint of the UNTOUCHED slide (0 slack) found a fit-target
+ * rule (`fit.pre`); the fit's own score also counts its no-font-files slack hits, so it is not evidence of a geometry finding. It "comes out clean"
+ * when the lint of the final (last-pass) slide finds none; every other one is a residual, which must carry `over_capacity` (another outcome is a bug of
+ * the fit, counted apart). A slide with no pre-fit finding that the fit still does not call clean is slack-only (its own row, not in the denominator),
+ * and one that has a finding only after the fit is `introduced`.
+ */
+function tier1Count(acc, s) {
+  const out = { ...acc, slides: acc.slides + 1 }
+  const final = fitTargetsOf(s.m)
+  if (!(s.fit.pre > 0)) {
+    if (final > 0) out.introduced++
+    else if (s.fit.outcome !== 'clean') out.residualSlackOnly++
+    return out
+  }
+  out.withFinding++
+  if (final === 0) out.cleaned++
+  else {
+    out.residual++
+    if (s.fit.outcome !== 'over_capacity') out.residualNotOverCapacity++
+  }
+  return out
+}
+
 /** slides: [{ html, m, fit? }] (m from slideMetrics; fit = { outcome } when `measure --fit` ran) + what the generate step recorded about the deck. */
 export function deckMetrics(slides, meta = {}) {
   const d = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
@@ -104,12 +131,14 @@ export function deckMetrics(slides, meta = {}) {
   let geometrySlides = 0
   let geometryFindings = 0
   let fitMix = null
+  const fit = { slides: 0, withFinding: 0, cleaned: 0, residual: 0, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 }
   for (const s of slides) {
     geometryFindings += geometryOf(s.m)
     if (geometryOf(s.m) > 0) geometrySlides++
     if (s.fit?.outcome) {
       fitMix ||= { clean: 0, fitted: 0, over_capacity: 0 }
       fitMix[s.fit.outcome] = (fitMix[s.fit.outcome] || 0) + 1
+      Object.assign(fit, tier1Count(fit, s))
     }
     for (const k of METRIC_KEYS) d[k] += s.m[k] || 0
     color += s.m.colorDecls || 0
@@ -123,6 +152,7 @@ export function deckMetrics(slides, meta = {}) {
     geometrySlides,
     geometryFindings,
     fitMix,
+    ...(fitMix ? { fitTier1: fit } : {}),
     reviewIncomplete,
     reviewIncompleteDeck: reviewIncomplete.total > 0,
     fallbackSlides,
@@ -227,6 +257,20 @@ const ABS_LABELS = {
   textTooSmall: '`text_too_small` = 0 (the engine introduces none)',
   reviewTail: 'Review tail p95 <= 90 s',
   fitMix: 'Fit outcome mix (clean / fitted / over_capacity); every residual is over_capacity',
+  fitTier1: 'Tier 1: >= 95% of the slides with layout findings come out clean by fit alone; every residual is over_capacity',
+}
+
+/** The Tier 1 roll-up of a set's decks (null when no deck ran with `--fit`): slides with findings, how many came out clean, the residual by prompt. */
+export function tier1Of(decks) {
+  const run = decks.filter((d) => d.fitTier1)
+  if (!run.length) return null
+  const t = { decks: run.length, slides: 0, withFinding: 0, cleaned: 0, residual: 0, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0, residualByPrompt: {} }
+  for (const d of run) {
+    for (const k of ['slides', 'withFinding', 'cleaned', 'residual', 'residualNotOverCapacity', 'residualSlackOnly', 'introduced']) t[k] += d.fitTier1[k]
+    if (d.fitTier1.residual) t.residualByPrompt[d.id] = (t.residualByPrompt[d.id] || 0) + d.fitTier1.residual
+  }
+  t.pctClean = t.withFinding ? (100 * t.cleaned) / t.withFinding : 100
+  return t
 }
 
 /**
@@ -261,6 +305,8 @@ export function absoluteTargets(sets) {
     const mixed = decks.filter((d) => d.fitMix)
     const mix = mixed.length ? mixed.reduce((a, d) => ({ clean: a.clean + (d.fitMix.clean || 0), fitted: a.fitted + (d.fitMix.fitted || 0), over_capacity: a.over_capacity + (d.fitMix.over_capacity || 0) }), { clean: 0, fitted: 0, over_capacity: 0 }) : null
     row('fitMix', { value: mix, met: null })
+    const t1 = tier1Of(decks)
+    row('fitTier1', { value: t1, met: t1 ? t1.pctClean >= 95 && t1.residualNotOverCapacity === 0 && t1.introduced === 0 : null })
   }
   return rows
 }
@@ -620,10 +666,20 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
   if (abs.length) {
     L.push('## Targets (§6)', '', '| DS | Target | measured | met |', '|---|---|---|:-:|')
     for (const r of abs) {
-      const v = r.id === 'geometry' ? `${r.value} of ${r.of} measured slides with a finding; ${r.findings} findings${r.missing ? `; ${r.missing} expected slides NOT measured` : ''}` : r.id === 'fixCalls' ? (r.value === null ? 'not measured (needs a review run: Tier 2)' : `${f2(r.value)} (${r.n} decks)`) : r.id === 'contentGuard' ? (r.value === null ? 'not measured (needs the engine rejected counts: F1, Tier 2)' : `${r.value} (${r.n} decks)`) : r.id === 'fitMix' ? (r.value ? `clean ${r.value.clean}, fitted ${r.value.fitted}, over_capacity ${r.value.over_capacity}` : 'not measured (`measure --fit`, F5b)') : r.id === 'reviewTail' ? (r.n ? `p95 ${sec(r.value)} s (${r.n} decks)` : 'no review tail recorded') : r.of !== undefined ? `${r.value} of ${r.of}` : String(r.value)
+      const v = r.id === 'geometry' ? `${r.value} of ${r.of} measured slides with a finding; ${r.findings} findings${r.missing ? `; ${r.missing} expected slides NOT measured` : ''}` : r.id === 'fixCalls' ? (r.value === null ? 'not measured (needs a review run: Tier 2)' : `${f2(r.value)} (${r.n} decks)`) : r.id === 'contentGuard' ? (r.value === null ? 'not measured (needs the engine rejected counts: F1, Tier 2)' : `${r.value} (${r.n} decks)`) : r.id === 'fitMix' ? (r.value ? `clean ${r.value.clean}, fitted ${r.value.fitted}, over_capacity ${r.value.over_capacity}` : 'not measured (`measure --fit`)') : r.id === 'fitTier1' ? (r.value ? `${r.value.cleaned} of ${r.value.withFinding} slides with fit-target findings (untouched slide, 0 slack) clean after the fit (${r.value.pctClean.toFixed(1)}%); ${r.value.residual} residual, ${r.value.residualNotOverCapacity} of them NOT over_capacity; ${r.value.introduced} introduced; ${r.value.residualSlackOnly} slack-only (apart)` : 'not measured (`measure --fit`)') : r.id === 'reviewTail' ? (r.n ? `p95 ${sec(r.value)} s (${r.n} decks)` : 'no review tail recorded') : r.of !== undefined ? `${r.value} of ${r.of}` : String(r.value)
       L.push(`| ${r.ds} | ${r.label} | ${v} | ${r.met === null ? 'not measured' : r.incomplete ? 'NOT MET (incomplete)' : r.met ? 'MET' : 'MISSED'} |`)
     }
     L.push('')
+  }
+  for (const [ds, set] of Object.entries(sets)) {
+    const t1 = tier1Of(set.decks || [])
+    if (!t1) continue
+    L.push(`## Tier 1: the fit alone, offline (DS \`${ds}\`)`, '', `- ${t1.decks} decks, ${t1.slides} slides re-measured with the fit applied (no model call).`)
+    L.push(`- Slides with fit-target findings (text_overflow, out_of_bounds, text_overlap) before the fit: **${t1.withFinding}**; clean after: **${t1.cleaned}** (**${t1.pctClean.toFixed(1)}%**, target >= 95%).`)
+    L.push(`- Residual: ${t1.residual}; of those NOT marked \`over_capacity\`: ${t1.residualNotOverCapacity} (must be 0). Findings that appear only after the fit: ${t1.introduced} (must be 0).`)
+    L.push(`- Slack-only (no geometry finding on the untouched slide, 0 slack, but the fit does not call it clean because of the no-font-files slack; NOT in the denominator): ${t1.residualSlackOnly}.`)
+    const byPrompt = Object.entries(t1.residualByPrompt).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    L.push(`- Residual by prompt: ${byPrompt.length ? byPrompt.map(([id, n]) => `${id} ${n}`).join(', ') : 'none'}.`, '')
   }
   const keys = [...REPORT_ROWS, ...TIME_ROWS, ...TOKEN_ROWS].map((r) => r[0]).concat('adherence', 'slides')
   const stats = Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, setStats(s.decks, keys)]))
@@ -978,17 +1034,63 @@ function loadDecks(inDir) {
   return sets
 }
 
-/** `measure --fit` (F5b, after F3's shared/slideFit): until then it refuses instead of silently measuring without the fit. */
-async function loadFitHook() {
-  throw new Error('measure --fit needs shared/slideFit (F3); this harness has the hook (the per-slide `fit` outcome and the fit mix in the report) but not the fit itself yet')
+/**
+ * `measure --fit` (F5b): the deterministic fit of `shared/slideFit` run on every mounted slide BEFORE the final lint and PNG, so the report
+ * measures the same frozen HTML after the fit (the A/B design). 0 tokens, offline. Fails closed: when `shared/slideFit` cannot be loaded the
+ * flag throws, it never silently measures without the fit. `importer` is injectable for the test.
+ * Returns { fitLoop(raw, tpl, paint, page, onFirstPaint) → { fit: FitResult, html? } }: `html` is the slide with the fit's patch applied (`applyFitPatch`), undefined when nothing changed.
+ */
+export async function loadFitHook(importer = (p) => import(p)) {
+  let mod
+  try {
+    mod = await importer('../shared/slideFit/index.ts')
+  } catch (e) {
+    throw new Error(`measure --fit needs shared/slideFit (F3) and it could not be loaded: ${e?.message || e}`)
+  }
+  for (const k of ['fitInPage', 'applyFitPatch', 'stampForFit']) {
+    if (typeof mod?.[k] !== 'function') throw new Error(`measure --fit needs shared/slideFit (F3): \`${k}\` is missing`)
+  }
+  const MAX_FIT_PASSES = 2
+  return {
+    /**
+     * MIRRORS `fitLoop` of server/slideRender/chromiumHost.ts (F4), in the same order: stamp, paint (charts resolved, then mounted), fit in the page, merge the patch;
+     * when the fit set a chart box (`data-h`) the in-page measurement only approximated the redraw, so the FITTED html is painted again through the real chart
+     * resolver and the fit runs once more on it (at most 2 passes). The outcome is the last pass's, with `before` kept from the first. Not imported: that module
+     * needs the server (logger, pool) and F4 is not merged. `onFirstPaint` runs once, on the untouched slide, before any fit (the pre-fit lint).
+     */
+    fitLoop: async (raw, tpl, paint, page, onFirstPaint) => {
+      // the DS ships no font files: the page measures in a fallback font, so the fit keeps the slack the host would (FitOptions.slackPx)
+      const fitOpts = { slackPx: (tpl.fontAssets || []).length ? 0 : 24 }
+      let cur = raw
+      let acc = null
+      let changed = false
+      let settled = false
+      for (let pass = 0; pass < MAX_FIT_PASSES && !settled; pass++) {
+        const stamped = mod.stampForFit(cur)
+        await paint(stamped)
+        if (pass === 0 && onFirstPaint) await onFirstPaint()
+        const r = await mod.fitInPage(page, fitOpts)
+        settled = !r.patch.some((e) => e.attrs?.['data-h'])
+        let merged = r
+        if (acc) {
+          const scale = Math.round(acc.scale * r.scale * 1000) / 1000
+          const outcome = r.outcome === 'over_capacity' ? 'over_capacity' : changed || r.patch.length ? 'fitted' : 'clean'
+          merged = { scale, outcome, steps: acc.steps + r.steps, before: acc.before, after: r.after, patch: r.patch.length ? r.patch : acc.patch }
+        }
+        cur = mod.applyFitPatch(stamped, r.patch.length ? merged : { ...r, patch: [] })
+        if (r.patch.length) changed = true
+        acc = merged
+      }
+      if (!settled) await paint(cur)
+      return { fit: acc, html: changed ? cur : undefined }
+    },
+  }
 }
 
 async function measure(argv) {
   const inDir = resolve(arg(argv, 'in'))
   const doc = arg(argv, 'doc', 'legacy')
   if (doc !== 'legacy' && doc !== 'v2') throw new Error('--doc legacy|v2')
-  // F5b plugs the fit in here: a function (page, tpl) → { fit: FitResult, html?: string } run on the mounted slide BEFORE the lint, so the
-  // report measures the same HTML after the fit (the A/B design). Until F3 lands there is nothing to plug, so the flag fails closed.
   const fitHook = argv.includes('--fit') ? await loadFitHook() : null
   const outDir = resolve(arg(argv, 'out', inDir))
   const { chromium } = await import('@playwright/test')
@@ -1020,16 +1122,25 @@ async function measure(argv) {
         const per = []
         for (let i = 0; i < deck.slides.length; i++) {
           const raw = deck.slides[i]
-          const html = resolveDeckCharts(raw, theme, { render: (s, c) => renderChartSvg(s, c), strings: DEFAULT_CHART_STRINGS, locale: deck.lang || 'pt' })
           const page = await ctx.newPage()
-          try {
+          const paint = async (src) => {
+            const html = resolveDeckCharts(src, theme, { render: (s, c) => renderChartSvg(s, c), strings: DEFAULT_CHART_STRINGS, locale: deck.lang || 'pt' })
             await page.setContent(buildSlideDocument(html, tpl, { version: doc === 'v2' ? 2 : 1, mode: 'check' }), { waitUntil: 'load' })
             await page.evaluate('document.fonts.ready.then(() => true)')
-            const fitted = fitHook ? await fitHook(page, tpl) : null
+          }
+          try {
+            let pre = null
+            const fitted = fitHook
+              ? await fitHook.fitLoop(raw, tpl, paint, page, async () => {
+                // the untouched slide, measured with 0 slack: the only honest "had a geometry finding" (the fit's own score also counts its slack)
+                pre = fitTargetsOf(slideMetrics(await lintInPage(page, { dsFontFamilies: fonts })))
+              })
+              : (await paint(raw), null)
             const rep = await lintInPage(page, { dsFontFamilies: fonts })
             const png = join(slidesDir, `${i + 1}.png`)
             await page.screenshot({ path: png, clip: { x: 0, y: 0, width: 1280, height: 720 } })
-            per.push({ html: raw, m: slideMetrics(rep), ...(fitted?.fit ? { fit: { outcome: fitted.fit.outcome, scale: fitted.fit.scale } } : {}), findings: rep.findings, png: relative(outDir, png) })
+            if (fitted?.html) writeFileSync(join(slidesDir, `${i + 1}.fitted.html`), fitted.html)
+            per.push({ html: raw, m: slideMetrics(rep), ...(fitted?.fit ? { fit: { outcome: fitted.fit.outcome, scale: fitted.fit.scale, steps: fitted.fit.steps, before: fitted.fit.before, after: fitted.fit.after, pre } } : {}), findings: rep.findings, png: relative(outDir, png) })
           } finally {
             await page.close()
           }
