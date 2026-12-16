@@ -483,6 +483,7 @@ export default {
   'admin.oauthConnection.rotateCancel': 'Cancel',
   'admin.oauthConnection.rotateOk': 'New key created. The authorizations are moving to it.',
   'admin.oauthConnection.rotateFailed': 'Could not rotate the key ({code}).',
+  'admin.oauthConnection.rotateAuditFailed': 'The key WAS rotated, but its audit record could not be written. Check the database and note this rotation by hand.',
   'admin.oauthConnection.ucUnavailable': 'UC secrets are unavailable for the app, so schedules are disabled. Give the app\'s service principal CREATE SECRET on its schema (run the deploy again with the account profile), or use a metastore that has UC secrets.',
 
   // white-label UI branding admin

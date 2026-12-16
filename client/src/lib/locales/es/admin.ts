@@ -486,6 +486,7 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.rotateCancel': 'Cancelar',
   'admin.oauthConnection.rotateOk': 'Clave nueva creada. Las autorizaciones se están moviendo a ella.',
   'admin.oauthConnection.rotateFailed': 'No se pudo rotar la clave ({code}).',
+  'admin.oauthConnection.rotateAuditFailed': 'La clave SE rotó, pero no se pudo escribir su registro de auditoría. Revisa la base de datos y anota esta rotación a mano.',
   'admin.oauthConnection.ucUnavailable': 'UC secrets no está disponible para la app, así que las programaciones están desactivadas. Dale al service principal de la app el privilegio CREATE SECRET en su schema (ejecuta el deploy de nuevo con el perfil de la cuenta) o usa un metastore con UC secrets.',
 
   // white-label UI branding admin

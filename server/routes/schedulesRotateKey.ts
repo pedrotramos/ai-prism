@@ -4,7 +4,8 @@
 //
 // Admin only (requireAdmin), behind the CSRF guard of /api (server/middleware/index.ts), a small JSON class (JSON_ROUTE_LIMITS), audited as
 // `schedules.rotate_key`. The answer is {primary, createdAt} and nothing else: never a key, a token or an upstream message. A failure answers a fixed
-// code; the error text is neither returned nor logged.
+// code; the error text is neither returned nor logged. The audit row cannot share the rotation's transaction (the key lives in Unity Catalog), so if the
+// row cannot be written the route answers 500 `audit_failed` with `rotated: true`: the key is rotated, no audit row exists, and nothing is retried.
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
@@ -48,7 +49,11 @@ export default function registerSchedulesRotateKeyRoutes(app: Express, deps: Sch
       const audit = deps.audit ?? (await import('../scheduler/rotateKeyAdmin.ts')).realRotateKeyAudit
       await audit(who, { primary: result.primary })
     } catch {
-      logger.warn('schedules rotate-key audit failed') // the key already rotated: the answer still goes out
+      // The rotation and the audit row cannot share one transaction (the new key is created in Unity Catalog, outside the database), so the rotation is
+      // ALREADY DONE here: the new key is primary and is never rolled back or repeated. Never answer 200 for an unaudited rotation: a fixed error that says
+      // exactly that, so the admin records it by hand.
+      logger.warn('schedules rotate-key audit failed code=audit_failed')
+      return res.status(500).json({ error: 'audit_failed', code: 'audit_failed', rotated: true, primary: result.primary, createdAt: result.createdAt })
     }
     return res.json({ primary: result.primary, createdAt: result.createdAt })
   })

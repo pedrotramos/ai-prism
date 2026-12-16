@@ -88,7 +88,9 @@ export default function OauthConnectionAdminCard() {
     setRotate({ step: 'running' })
     try {
       const r = await fetch('/api/admin/schedules/rotate-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      const v = (await r.json().catch(() => ({}))) as { primary?: string; createdAt?: number; code?: string }
+      const v = (await r.json().catch(() => ({}))) as { primary?: string; createdAt?: number; code?: string; rotated?: boolean }
+      // audit_failed: the key IS rotated (the answer says so) but its audit row is missing: show the new key and say so
+      if (!r.ok && v.rotated === true && v.primary) setRingNow({ primary: v.primary, createdAt: Number(v.createdAt) || Date.now() })
       if (!r.ok || !v.primary) return setRotate({ step: 'idle', result: { ok: false, code: String(v.code || 'rotation_failed').slice(0, 40) } })
       setRingNow({ primary: v.primary, createdAt: Number(v.createdAt) || Date.now() })
       setRotate({ step: 'idle', result: { ok: true } })
@@ -225,7 +227,7 @@ export default function OauthConnectionAdminCard() {
                   )}
                   <p role="status" data-testid="oauth-rotate-result">
                     {rotate.result?.ok === true && t('admin.oauthConnection.rotateOk')}
-                    {rotate.result?.ok === false && t('admin.oauthConnection.rotateFailed', { code: rotate.result.code ?? 'rotation_failed' })}
+                    {rotate.result?.ok === false && (rotate.result.code === 'audit_failed' ? t('admin.oauthConnection.rotateAuditFailed') : t('admin.oauthConnection.rotateFailed', { code: rotate.result.code ?? 'rotation_failed' }))}
                   </p>
                 </div>
               )}
