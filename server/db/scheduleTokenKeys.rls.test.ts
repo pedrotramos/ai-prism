@@ -152,9 +152,61 @@ test('schedule_token_keys has ENABLE + FORCE RLS, is owned by the table owner, h
   assert.deepEqual(r[0].cols, ['key_id', 'created_at', 'retired_at'], 'no key material in the table')
 })
 
-test('schedule_grants keeps its single owner policy (the rotation does not widen it)', { skip }, async () => {
-  const r = await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants'`)
-  assert.equal(r[0].n, 1)
+test('schedule_grants has its owner policy and ONE more: a read that only a definer function inside the scheduler identity passes (r2/1); no plain statement of anyone sees a row', { skip }, async () => {
+  const r = await q(`SELECT polname, polcmd FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants' ORDER BY polname`)
+  assert.deepEqual(r.map((x) => [x.polname, x.polcmd]), [['aisg_definer_sched', 'r'], ['aisg_owner', '*']])
+  await clean()
+  const ana = owner('ana')
+  await q(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, granted_at) VALUES ($1, $2, 'k1', $3, '{sql}', $2, 'active', now())`, [ana, 'c'.repeat(64), Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])])
+  for (const who of [{ scheduler: true }, { scheduler: true, admin: true }, { email: owner('adm'), admin: true }, { email: owner('bob') }, {}]) {
+    assert.equal(await asApp(who, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_grants`)).rows[0].n as number), 0, JSON.stringify(who))
+  }
+})
+
+test('r2/1 aip_sched_key_carriers: the scheduler identity gets owner e-mails (no ciphertext) for ACTIVE grants of the key, schedules or not; every other caller gets an error, never an empty answer', { skip }, async () => {
+  await clean()
+  const [ana, bob, cleo, dan] = [owner('ana'), owner('bob'), owner('cleo'), owner('dan')]
+  const env = Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])
+  const ins = (o: string, key: string, state: string) =>
+    q(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now())`, [o, 'c'.repeat(64), key, env, state])
+  await ins(ana, 'k1', 'active')
+  await ins(bob, 'k2', 'active')
+  await ins(cleo, 'k1', 'active') // no schedule at all
+  await ins(dan, 'k1', 'invalid') // never decrypted: does not hold the key in use
+  await q(`INSERT INTO schedules (owner_email, cadence, next_run_at) VALUES ($1, '{"freq":"hourly","minute":0,"tz":"UTC"}'::jsonb, now())`, [ana])
+  const rows = await asApp({ scheduler: true }, async (c) => (await c.query(`SELECT * FROM aip_sched_key_carriers('k1')`)).rows)
+  assert.deepEqual(rows.map((x) => x.owner_email).sort(), [ana, cleo].sort())
+  assert.deepEqual(Object.keys(rows[0]), ['owner_email'], 'an e-mail and nothing else')
+  assert.deepEqual((await asApp({ scheduler: true }, async (c) => (await c.query(`SELECT * FROM aip_sched_key_carriers('k9')`)).rows)), [])
+  for (const who of [{ email: ana }, { email: owner('adm'), admin: true }, { admin: true }, {}, { scheduler: true, email: ana }]) {
+    await assert.rejects(asApp(who, (c) => c.query(`SELECT * FROM aip_sched_key_carriers('k1')`)), /scheduler identity|not allowed|permission/i, JSON.stringify(who))
+  }
+  await assert.rejects(asApp({ scheduler: true }, (c) => c.query(`SELECT * FROM aip_sched_key_carriers('not a key')`)), /key id|violates|invalid/i)
+})
+
+test('r2/1 REPRO: an owner with a grant on k1 and NO schedule keeps k1 alive; at 97 days it is expired first, then k1 is deleted', { skip }, async () => {
+  await clean()
+  const cleo = owner('cleo')
+  const c = clock()
+  const fake = createFakeUcSecrets({ now: c.now })
+  const provider = S.createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  const rot = R.createKeyRotation({ api: fake.api, store: K.createPgKeyRotationStore(), catalog: 'cat', schema: 'sch', now: c.now, log: nolog, onChange: () => provider.invalidate() })
+  await rot.tick()
+  const ring1 = await provider.ring()
+  await P.withTx(cleo, null, (cl) => G.saveGrant(cl, cleo, { refreshToken: 'refresh-cleo', clientIdHash: 'f'.repeat(64), scopes: ['sql'], subject: cleo }, ring1))
+  c.advance(90 * DAY)
+  await rot.tick()
+  c.advance(31 * MIN)
+  const early = await rot.tick()
+  assert.deepEqual(early.retired, [], 'cleo still carries k1, and has no schedule for the rotation to find her by')
+  assert.equal(fake.store.has(name('k1')), true)
+  assert.equal((await q(`SELECT state FROM schedule_grants WHERE owner_email = $1`, [cleo]))[0].state, 'active')
+  c.advance(97 * DAY)
+  const late = await rot.tick()
+  assert.deepEqual(late.retired, ['k1'])
+  assert.equal(late.expiredGrants, 1)
+  assert.deepEqual((await q(`SELECT state, code FROM schedule_grants WHERE owner_email = $1`, [cleo]))[0], { state: 'invalid', code: 'grant_expired' })
+  assert.equal(fake.store.has(name('k1')), false)
 })
 
 test('RLS: the scheduler identity reads and writes; an admin reads only; an owner, another user and no identity see nothing and write nothing', { skip }, async () => {
@@ -219,7 +271,7 @@ test('FLOW: k1 -> k2 at 90 days -> k1 retired at 97 days; the re-encrypted row s
   await clean()
   const ana = owner('ana')
   const bob = owner('bob')
-  const cleo = owner('cleo') // a grant but no schedule: not reachable by the rotation, and not its business
+  const cleo = owner('cleo') // a grant but NO schedule: found through the key it carries (r2/1)
   for (const o of [ana, bob]) await q(`INSERT INTO schedules (owner_email, cadence, next_run_at) VALUES ($1, '{"freq":"hourly","minute":0,"tz":"UTC"}'::jsonb, now())`, [o])
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
@@ -244,16 +296,16 @@ test('FLOW: k1 -> k2 at 90 days -> k1 retired at 97 days; the re-encrypted row s
     assert.equal(cur.needsReencrypt, true)
     assert.ok(await G.rotateRefreshToken(cl, ana, HASH, cur.meta.version, 'rotated-ana', ring2))
   })
-  assert.equal((await rot.tick()).retired.length, 0, 'bob still carries k1 and k2 is not 97 days old')
+  assert.equal((await rot.tick()).retired.length, 0, 'bob and cleo still carry k1 and k2 is not 97 days old')
 
   c.advance(97 * DAY)
   const r = await rot.tick()
   assert.deepEqual(r.retired, ['k1'])
-  assert.equal(r.expiredGrants, 1, 'only bob')
+  assert.equal(r.expiredGrants, 2, 'bob, and cleo: a grant with no schedule is found by the key it carries, not by a schedule')
   const rows = Object.fromEntries((await q(`SELECT owner_email, key_id, state, code FROM schedule_grants`)).map((x) => [x.owner_email, x]))
   assert.deepEqual([rows[ana].key_id, rows[ana].state], ['k2', 'active'])
   assert.deepEqual([rows[bob].state, rows[bob].code], ['invalid', 'grant_expired'])
-  assert.deepEqual([rows[cleo].key_id, rows[cleo].state], ['k1', 'active'], 'no schedule, so the rotation never looked at it; its envelope is undecryptable once k1 goes and mint invalidates it lazily')
+  assert.deepEqual([rows[cleo].state, rows[cleo].code], ['invalid', 'grant_expired'])
   // k2 is 97 days old by now, so the 90-day rotation created k3 in the same tick: the real timeline is k1@0 k2@90 k3@187
   assert.deepEqual([...fake.store.keys()].sort(), [name('k2'), name('k3')])
   const order = fake.calls.filter((x) => x.op === 'create' || x.op === 'remove').map((x) => `${x.op}:${x.name}`)

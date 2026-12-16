@@ -5,7 +5,7 @@
 import { UcSecretsError } from '../../server/ucSecrets.ts'
 
 /**
- * @param {{ now?: () => Date, initial?: { name: string, value: string, createdAt?: Date }[] }} [cfg]
+ * @param {{ now?: () => Date, initial?: { name: string, value: string, createdAt?: Date | null }[] }} [cfg]
  */
 export function createFakeUcSecrets(cfg = {}) {
   const now = cfg.now ?? (() => new Date())
@@ -15,7 +15,8 @@ export function createFakeUcSecrets(cfg = {}) {
   const calls = []
   /** @type {{ op: string, code: string, times: number }[]} */
   const failures = []
-  for (const s of cfg.initial ?? []) store.set(s.name, { value: s.value, createdAt: s.createdAt ?? now(), comment: null, expireTime: null })
+  // createdAt: null = a list entry with no create_time (T0 Q-n: the field may be absent); undefined = now
+  for (const s of cfg.initial ?? []) store.set(s.name, { value: s.value, createdAt: s.createdAt === undefined ? now() : s.createdAt, comment: null, expireTime: null })
 
   const check = (op) => {
     const f = failures.find((x) => x.op === op && x.times > 0)

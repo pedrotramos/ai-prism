@@ -1,11 +1,11 @@
 // The database side of the token key ring's rotation (sched-g-t1, design-schedules-jobs.md §15.15.4; migration 0056_schedule_token_keys): the key METADATA (ids and times,
 // never key material), and the KeyRotationStore the leader runs in. Inside the leader's transaction (server/db/agentScheduler.ts withKeyRotationLeader) the
-// identity is the scheduler's: it reads and writes schedule_token_keys and reads schedules (to know which owners to look at). A grant row is reached
-// per owner, in its own transaction as that owner (the pattern of mint), so schedule_grants keeps its single owner-only policy.
+// identity is the scheduler's: it reads and writes schedule_token_keys and asks aip_sched_key_carriers which owners still carry a key. A grant row is changed
+// per owner, in its own transaction as that owner (the pattern of mint); no ordinary statement of the scheduler reads schedule_grants.
 import type { DbClient } from './pool.ts'
 import { withTx } from './pool.ts'
 import { withKeyRotationLeader } from './agentScheduler.ts'
-import { expireGrantOfKey, ownerCarriesKey } from './scheduleGrants.ts'
+import { expireGrantOfKey } from './scheduleGrants.ts'
 import type { KeyRotationStore, KeyRotationTx } from '../scheduler/keyRotation.ts'
 
 export interface KeyMeta {
@@ -28,9 +28,12 @@ export async function recordKeyRetired(c: DbClient, id: string, at: Date): Promi
   await c.query(`UPDATE schedule_token_keys SET retired_at = GREATEST($2::timestamptz, created_at) WHERE key_id = $1 AND retired_at IS NULL`, [id, at.toISOString()])
 }
 
-/** Every owner that has a schedule, in any status (the scheduler identity's read policy on schedules): the owners whose grants the rotation looks at. */
-export async function listScheduleOwners(c: DbClient): Promise<string[]> {
-  const r = await c.query(`SELECT DISTINCT owner_email FROM schedules ORDER BY owner_email`)
+/**
+ * The owners whose ACTIVE grant is sealed with this key: aip_sched_key_carriers, a definer function under the scheduler identity that returns e-mails only. It finds
+ * a grant whether or not its owner has a schedule, and it RAISES for any other identity, so a failure here is an error and a key is never deleted on an empty guess.
+ */
+export async function listKeyCarriers(c: DbClient, keyId: string): Promise<string[]> {
+  const r = await c.query(`SELECT owner_email FROM aip_sched_key_carriers($1)`, [keyId])
   return r.rows.map((x: { owner_email: string }) => x.owner_email)
 }
 
@@ -42,11 +45,7 @@ export function createPgKeyRotationStore(): KeyRotationStore {
           keys: () => listKeyMeta(c),
           recordCreated: (id, at) => recordKeyCreated(c, id, at),
           recordRetired: (id, at) => recordKeyRetired(c, id, at),
-          async ownersCarrying(id) {
-            const out: string[] = []
-            for (const owner of await listScheduleOwners(c)) if (await withTx(owner, null, (oc) => ownerCarriesKey(oc, owner, id))) out.push(owner)
-            return out
-          },
+          ownersCarrying: (id) => listKeyCarriers(c, id),
           async expireGrants(owners, id) {
             let n = 0
             for (const owner of owners) if (await withTx(owner, null, (oc) => expireGrantOfKey(oc, owner, id))) n++

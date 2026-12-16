@@ -77,3 +77,8 @@ test('the configuration of a PUBLIC client has no secret: host, client id and th
   assert.equal(configFromEnv({ ...env, OAUTH_CONNECTION_CLIENT_SECRET: 'ignored' })?.clientId, 'client-abc')
   assert.ok(!('clientSecret' in (configFromEnv({ ...env, OAUTH_CONNECTION_CLIENT_SECRET: 'ignored' }) ?? {})), 'a leftover secret in the environment is never read')
 })
+
+test('begin with a decrypt-only ring (a stale key cache) refuses with key_unavailable, not a raw error', async () => {
+  const g = createOfflineGrant({ tx: noDb, ring: () => RING.decryptOnly(), config: () => cfg })
+  await assert.rejects(g.begin('ana@test.invalid', 'popup'), (e: unknown) => e instanceof OfflineGrantError && e.code === 'key_unavailable')
+})

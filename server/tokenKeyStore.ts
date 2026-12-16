@@ -79,8 +79,11 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
   const clock = o.now ?? (() => new Date())
   const ttl = o.ttlMs ?? KEY_CACHE_TTL_MS
   const log = o.log ?? defaultLog
-  let cached: TokenKeyRing | null = null
+  let cached: TokenKeyRing | null = null // the ring of the latest SUCCESSFUL read
+  let current: TokenKeyRing | null = null // what callers get inside the window: `cached`, or its decrypt-only view after a failed refresh
   let validUntil = 0
+  // when THIS process first listed a key, for a key whose list entry carries no usable create_time (T0 Q-n): the adoption delay then counts from here
+  const firstSeen = new Map<string, number>()
   let inflight: Promise<TokenKeyRing> | null = null
 
   async function fetchRing(): Promise<TokenKeyRing> {
@@ -104,10 +107,15 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
     }
     if (loaded.length === 0) throw new TokenKeysError('key_unavailable', 'the token key ring is empty')
     const t = clock().getTime()
+    for (const id of [...firstSeen.keys()]) if (!loaded.some((k) => k.id === id)) firstSeen.delete(id)
+    for (const k of loaded) if (!firstSeen.has(k.id)) firstSeen.set(k.id, t)
     const byNumber = [...loaded].sort((a, b) => keyNumber(b.id) - keyNumber(a.id))
-    const adopted = byNumber.filter((k) => !k.createdAt || t - k.createdAt.getTime() >= ADOPT_DELAY_MS)
-    // nothing old enough (the bootstrap): the oldest key, the only one every replica can be assumed to share
-    const primary = adopted[0] ?? byNumber[byNumber.length - 1]!
+    // adoptable = old enough by the secret's own clock when it has a usable one, else by when this process first saw it; a future date (clock skew) is not old
+    const since = (k: { id: string; createdAt: Date | null }) => (k.createdAt && Number.isFinite(k.createdAt.getTime()) ? k.createdAt.getTime() : firstSeen.get(k.id)!)
+    const adopted = byNumber.filter((k) => t - since(k) >= ADOPT_DELAY_MS)
+    // nothing adoptable (the bootstrap, or a boot that sees only untimed keys): the highest. A key that is too new is recoverable (a replica that does not know
+    // it reloads on needId); a key about to be retired is not.
+    const primary = adopted[0] ?? byNumber[0]!
     return buildTokenKeyRing(loaded.map((k) => ({ id: k.id, key: k.key })), primary.id)
   }
 
@@ -118,14 +126,17 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
         const ring = await fetchRing()
         if (cached && cached.primaryId !== ring.primaryId) log.info(`token key ring: the primary key is now ${ring.primaryId}`)
         cached = ring
+        current = ring
         validUntil = clock().getTime() + ttl
         return ring
       } catch (e) {
         const err = toTokenKeysError(e)
         if (cached) {
-          log.warn(`token key ring: refresh failed (${err.code}); serving the cached ring`)
+          // r2/2: the cached ring may hold a key the leader has retired since: it still DECRYPTS (rows sealed by it open), it never encrypts
+          log.warn(`token key ring: refresh failed (${err.code}); serving the cached ring for decrypting only`)
           validUntil = clock().getTime() + STALE_RETRY_MS
-          return cached
+          current = cached.decryptOnly()
+          return current
         }
         log.warn(`token key ring: load failed (${err.code})`)
         throw err
@@ -139,7 +150,7 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
   return {
     kind: 'uc',
     async ring(opts) {
-      if (cached && clock().getTime() < validUntil && !(opts?.needId && !cached.get(opts.needId))) return cached
+      if (current && clock().getTime() < validUntil && !(opts?.needId && !current.get(opts.needId))) return current
       return load()
     },
     invalidate() {

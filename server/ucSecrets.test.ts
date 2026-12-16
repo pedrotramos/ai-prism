@@ -131,3 +131,9 @@ test('catalog, schema and name are checked before any call: no path injection', 
   }
   assert.equal(f.calls.length, 0)
 })
+
+test('r2/3 a create_time that is absent, empty, not a date or not finite is null (never "now", never "old")', async () => {
+  const f = fakeFetch(() => ({ status: 200, json: { secrets: [{ name: 'a' }, { name: 'b', create_time: '' }, { name: 'c', create_time: 'garbage' }, { name: 'd', create_time: null }, { name: 'e', create_time: {} }, { name: 'f', create_time: 1e400 }] } }))
+  const out = await api(f).list('cat', 'sch')
+  assert.deepEqual(out.map((e) => e.createdAt), [null, null, null, null, null, null])
+})

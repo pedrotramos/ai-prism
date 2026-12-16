@@ -59,7 +59,8 @@ export function hashOf(value: string): string {
 export function sealRefreshToken(ring: TokenKeyRing, owner: string, clientIdHash: string, refreshToken: string): { keyId: string; envelope: Buffer } {
   if (typeof refreshToken !== 'string' || refreshToken.length === 0) throw new Error('a grant needs a refresh token')
   const aad = grantAad(owner, checkHash(clientIdHash))
-  return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, ring.primary, aad) }
+  const key = ring.primary // throws key_unavailable on a decrypt-only ring (a stale key cache)
+  return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, key, aad) }
 }
 
 /** Opens an envelope with the key the row names. A wrong owner, hash, key id, key or tampering all fail the same generic way. */
@@ -186,12 +187,6 @@ export async function invalidateGrant(c: DbClient, owner: string, expectedVersio
 export async function deleteGrant(c: DbClient, owner: string): Promise<boolean> {
   const r = await c.query(`DELETE FROM schedule_grants WHERE owner_email = $1`, [normOwner(owner)])
   return (r.rowCount ?? 0) > 0
-}
-
-/** Whether the owner has an ACTIVE grant sealed with this key (an invalid grant is never decrypted, so it does not hold a key in use). */
-export async function ownerCarriesKey(c: DbClient, owner: string, keyId: string): Promise<boolean> {
-  const r = await c.query(`SELECT 1 FROM schedule_grants WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
-  return r.rows.length > 0
 }
 
 /**
