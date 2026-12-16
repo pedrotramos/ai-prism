@@ -50,7 +50,7 @@ for (const locale of ['en-US', 'pt-BR', 'es-ES']) {
       try {
         const title = files.locator('h2')
         const hint = files.locator('h2 + p')
-        const buttons = files.locator('h2').locator('xpath=ancestor::div[1]/following-sibling::div[1]/button')
+        const buttons = files.getByRole('button') // the empty project has no row buttons, so these are exactly the two actions
         const n = await buttons.count()
         expect(n, 'both actions (upload, attach folder)').toBe(2)
         const t = await title.boundingBox()
