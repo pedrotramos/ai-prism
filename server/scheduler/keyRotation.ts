@@ -155,6 +155,12 @@ export function createKeyRotation(o: KeyRotationOptions): KeyRotation {
       if (carriers.length > 0) {
         if (succAge < RETIRE_AFTER_MS) continue
         r.expiredGrants += await tx.expireGrants(carriers, id)
+        // asked again, now that they are expired: a grant written under kN meanwhile (or one that could not be expired) keeps the key alive
+        if ((await tx.ownersCarrying(id)).length > 0) {
+          r.error = 'key_still_carried'
+          log.warn(`key rotation: ${id} is still carried after the expiry (key_still_carried)`)
+          continue
+        }
       }
       await api.remove(catalog, schema, keySecretName(id))
       await tx.recordRetired(id, now)
