@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, reviewDeps, reviewSlide, summarizeReviews } from './deckReview.ts'
+import { createBudget, createDeckReviewer, errTag, DEFAULT_LIMITS, reviewDeps, reviewEventOf, reviewSlide, sealReview, summarizeReviews } from './deckReview.ts'
 import { logger, setLogWriter } from './log.ts'
 
 type Loose = any
@@ -395,4 +395,67 @@ test('vision-provider errors do not log slide text from identifier-shaped names'
   }
   assert.ok(lines.some((line) => line.includes('vision call failed')))
   assert.doesNotMatch(lines.join('\n'), new RegExp(sentinel))
+})
+
+// ---- S7: the counts leave the server ----------------------------------------------------------------------------------------------------------------------
+// The terminal `deck_slide_review` event carries `rejected` (counts by reason), `summarizeReviews` sums it into `DeckReviewSummary.rejected`, and `sealReview`
+// keeps it. Counts only: never slide or model text.
+
+test('S7: the terminal slide event carries the per-reason counts of refused fixes', async () => {
+  const events: Array<[string, Loose]> = []
+  const d = depsOf({ host: bad(), fix: async () => ({ html: '', usage: null }) })
+  d.emit = (state: string, extra?: Loose) => events.push([state, extra])
+  await reviewSlide({ html: BASE, brief, index: 0 }, d)
+  const terminal = events.find(([s]) => s === 'issues')
+  assert.deepEqual(terminal?.[1].rejected, { empty: 1 })
+  assert.ok(!events.some(([s, x]) => s !== 'issues' && x?.rejected), 'only the terminal event carries it')
+})
+
+test('S7: a slide with no refusals carries no `rejected` key on its event', async () => {
+  const events: Array<[string, Loose]> = []
+  const d = depsOf({ host: hostOf(() => report()) })
+  d.emit = (state: string, extra?: Loose) => events.push([state, extra])
+  await reviewSlide({ html: BASE, brief, index: 0 }, d)
+  assert.ok(events.every(([, x]) => !x || !('rejected' in x)))
+})
+
+test('S7: reviewEventOf passes `rejected` through as counts, and only counts', () => {
+  const ev = reviewEventOf(2, 'issues', { rejected: { empty: 2, not_better: 1, evil: 'SECRET text', neg: -1 } }) as Loose
+  assert.deepEqual(ev.rejected, { empty: 2, not_better: 1 })
+  assert.doesNotMatch(JSON.stringify(ev), /SECRET/)
+  assert.ok(!('rejected' in (reviewEventOf(0, 'passed') as Loose)))
+})
+
+test('S7: summarizeReviews sums the refusals of every slide into `rejected`', () => {
+  const mk = (index: number, rejected?: Loose) => ({ index, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, ...(rejected ? { rejected } : {}) }) as Loose
+  const s = summarizeReviews([mk(0, { empty: 1, not_better: 2 }), mk(1), mk(2, { empty: 2 })], 'lint')
+  assert.deepEqual(s.rejected, { empty: 3, not_better: 2 })
+  assert.deepEqual(sealReview(s).rejected, { empty: 3, not_better: 2 })
+  assert.equal(summarizeReviews([mk(0)], 'lint').rejected, undefined)
+})
+
+test('S7: the summary and its seal carry counts, never text', () => {
+  const sentinel = 'SENSITIVE_SLIDE_SENTINEL_s7'
+  const r = { index: 0, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, rejected: { empty: 1, [sentinel]: 4 } } as Loose
+  const sealed = sealReview(summarizeReviews([r], 'lint')) as Loose
+  assert.deepEqual(sealed.rejected, { empty: 1 })
+  assert.doesNotMatch(JSON.stringify(sealed), new RegExp(sentinel))
+})
+
+test('S7: the reviewer summary carries the counts of budget refusals, and no text', async () => {
+  const SECRET = 'SENSITIVE_SLIDE_SENTINEL_s7b'
+  const saved = reviewDeps.getHost
+  reviewDeps.getHost = async () => hostOf(() => report(finding('text_overflow', 'error', 'section>p', SECRET))) as Loose
+  try {
+    const r = await createDeckReviewer({ token: 't', model: 'm', env: { DECK_VISUAL_REVIEW: 'check', DECK_REVIEW_LINT_FIXES: '1', DECK_REVIEW_MAX_TOKENS: '1' } })
+    assert.ok(r)
+    const events: Loose[] = []
+    for (let i = 0; i < 2; i++) await r.reviewSlide(slide(`<h2>${SECRET} ${i}</h2><p>corpo ${i}</p>`), { kind: 'content' } as Loose, i, (state, extra) => events.push({ state, extra }))
+    const s = r.summary() as Loose
+    assert.deepEqual(s.rejected, { budget: 2 })
+    assert.deepEqual(events.filter((e) => e.state === 'issues').map((e) => e.extra.rejected), [{ budget: 1 }, { budget: 1 }])
+    assert.ok(!JSON.stringify(s.rejected).includes(SECRET))
+  } finally {
+    reviewDeps.getHost = saved
+  }
 })
