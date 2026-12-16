@@ -1,0 +1,3 @@
+### Changed
+
+- **Slide checker: design-system baseline**: the checker now knows the design system's own smallest text size and palette (`dsBaselineOf`). A contrast finding between two of the DS's own colours at 3:1 or better, and a `text_too_small` finding at or above the DS's own smallest size, are tagged `advisory: 'ds_native'` instead of blocking. Findings below 3:1, in a colour that is not a DS token, or below the DS's own minimum stay blocking. The deck benchmark harness passes the baseline and reports blocking and advisory counts apart (`--no-ds-baseline` is strict). The review still treats every finding as blocking until the follow-up task S2 wires the advisory split.

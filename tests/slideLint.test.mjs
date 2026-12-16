@@ -361,7 +361,7 @@ async function runDs(fx, withBaseline = true) {
   }
 }
 
-test('dsBaselineOf: the floor is the smallest declared px size at or above 9, capped at 13; colours are the palette plus the brand tokens, as #rrggbb', () => {
+test('dsBaselineOf: the floor is the smallest declared px size at or above 9, capped at 13; colours are the palette plus the brand tokens, as #rrggbb (plus white and black)', () => {
   assert.equal(dsBaselineOf({ dsCss: '.a{font-size:12px}.b{font-size:9.5px}.c{font-size:20px}' }).floorPx, 9.5)
   assert.equal(dsBaselineOf({ dsCss: '.a{font-size:8px}.b{font-size:12px}' }).floorPx, 12, 'sizes under 9 px are ignored (icons, hairlines)')
   assert.equal(dsBaselineOf({ dsCss: '.a{font-size:15px}.b{font-size:19px}' }).floorPx, 13, 'capped at the engine floor')
@@ -370,7 +370,7 @@ test('dsBaselineOf: the floor is the smallest declared px size at or above 9, ca
   assert.equal(dsBaselineOf({}).floorPx, 13)
   assert.equal(dsBaselineOf(null).floorPx, 13)
   const b = dsBaselineOf({ palette: [{ varName: '--x', value: '#ABC' }, { varName: '--y', value: 'rgb(10, 20, 30)' }, { varName: '--z', value: 'not-a-colour' }], primaryColor: '#2A5BD7', secondaryColor: null, accentColor: '#112233', backgroundColor: '#ffffff' })
-  assert.deepEqual([...b.colors].sort(), ['#0a141e', '#112233', '#2a5bd7', '#aabbcc', '#ffffff'])
+  assert.deepEqual([...b.colors].sort(), ['#000000', '#0a141e', '#112233', '#2a5bd7', '#aabbcc', '#ffffff'])
 })
 
 test('without a baseline nothing is advisory: today\'s findings are unchanged', async () => {
@@ -417,26 +417,14 @@ test('anti-overfit: every specimen of control-ds and neutral gives 0 blocking fi
       const html = String(card.html || '')
       if (!['slides', 'templates'].includes(String(card.group || '').toLowerCase())) continue
       if (/<deck-stage\b/i.test(html) || (html.match(/<section\b/gi) || []).length > 1) continue
+      // the specimen as the DS authored it (its own stylesheet, body-based or <section>): the checker reads the page, not a re-wrapped copy
       const base = await ctx.newPage()
       try {
         await base.setContent(html.replace(/<head[^>]*>/i, (m) => `${m}<style>${tokens}</style>`), { waitUntil: 'load' })
-        const section = await base.evaluate(() => {
-          const secs = document.querySelectorAll('section')
-          if (secs.length === 1) return secs[0].outerHTML
-          if (secs.length || !document.body) return ''
-          const c = document.body.cloneNode(true)
-          c.querySelectorAll('script,style,link,deck-stage').forEach((n) => n.remove())
-          return c.innerHTML.trim() ? `<section class="slide">${c.innerHTML}</section>` : ''
-        })
-        if (!section) continue
-        const cand = await ctx.newPage()
-        try {
-          await cand.setContent(buildSlideDocument(section, template, { version: 2, mode: 'check' }), { waitUntil: 'load' })
-          await cand.evaluate('document.fonts.ready')
-          const rep = await lintInPage(cand, { dsFontFamilies: [], only: ['contrast', 'text_too_small'], dsBaseline: baseline })
-          measured++
-          assert.deepEqual(blocking(rep).map((x) => [card.title, x.rule, x.path, x.detail]), [], rel)
-        } finally { await cand.close() }
+        await base.evaluate('document.fonts.ready.then(() => true)')
+        const rep = await lintInPage(base, { dsFontFamilies: [], only: ['contrast', 'text_too_small'], dsBaseline: baseline })
+        measured++
+        assert.deepEqual(blocking(rep).map((x) => [card.title, x.rule, x.path, x.detail]), [], rel)
       } finally { await base.close() }
     }
     assert.ok(measured >= 1, `${rel}: a specimen was measured`)

@@ -330,8 +330,14 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
         const el = doc.querySelector(n.target?.[0])
         if (!el) continue
         const data = n.any?.[0]?.data || {}
+        const ratio = Number(data.contrastRatio) || 0
+        const fg = String(data.fgColor || '')
+        const bg = String(data.bgColor || '')
+        // DS-native: both colours are the design system's own tokens (opaque #rrggbb: a blended colour is not a token) and the text is still legible (3:1, the large-text AA level)
+        const dsColors = opts.dsBaseline?.colors
+        const native = !!dsColors && ratio >= 3 && dsColors.includes(fg.toLowerCase()) && dsColors.includes(bg.toLowerCase())
         add('contrast', 'error', el, rectOf(el.getBoundingClientRect()), {
-          ratio: Number(data.contrastRatio) || 0, expected: String(data.expectedContrastRatio || ''), fg: String(data.fgColor || ''), bg: String(data.bgColor || ''),
+          ratio, expected: String(data.expectedContrastRatio || ''), fg, bg, ...(native ? { advisory: 'ds_native' } : {}),
         })
       }
     }
@@ -462,7 +468,9 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
       work++
       const px = parseFloat(styleOf.get(it.el)!.fontSize)
       if (!(px < floor - 0.05) || it.el === root || isChrome(it.el)) continue
-      add('text_too_small', 'warn', it.el, rectOf({ left: it.rect.x, top: it.rect.y, width: it.rect.w, height: it.rect.h }), { fontPx: r1(px), minPx: floor })
+      // DS-native: the design system itself declares text this small (a size below its own smallest one stays blocking)
+      const native = opts.dsBaseline && px >= opts.dsBaseline.floorPx - 0.05
+      add('text_too_small', 'warn', it.el, rectOf({ left: it.rect.x, top: it.rect.y, width: it.rect.w, height: it.rect.h }), { fontPx: r1(px), minPx: floor, ...(native ? { advisory: 'ds_native' } : {}) })
     }
   }
 
