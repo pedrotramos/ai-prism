@@ -23,7 +23,7 @@ import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
 import { deleteGrant, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
-import { tokenKeysFromEnv } from '../tokenKeys.ts'
+import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
 import {
   ASSUME_REQUESTED_SCOPES_WHEN_NOT_ECHOED,
@@ -177,7 +177,7 @@ function idTokenEmail(idToken: unknown): string | null {
 
 export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
   const now = deps.now ?? Date.now
-  const ringOf = deps.ring ?? (() => tokenKeysFromEnv())
+  const ringOf = deps.ring ?? (() => sharedTokenKeyProvider().ring())
   const configOf = deps.config ?? (() => configFromEnv())
   const doFetch = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const tokenTimeout = deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS
@@ -284,7 +284,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
     if (res.status === 401 || res.status === 403) return fail('owner_inactive') // a deactivated user's fresh token is refused
     if (res.status !== 200 || !isObj(json) || typeof json.userName !== 'string') return fail('token_endpoint_unavailable', true)
-    if (json.active === false) return fail('owner_inactive')
+    if (json.active !== true) return fail('owner_inactive') // fail CLOSED: only an explicit `active: true` proves the owner is active (absent, null, a string... are not proof)
     if (lower(json.userName) !== owner) return fail('grant_identity_mismatch')
     return { ok: true, userName: owner }
   }
@@ -327,6 +327,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const r = await ring()
     if (r === 'key_unavailable') throw new OfflineGrantError('key_unavailable')
     if (!cfg || !r) throw new OfflineGrantError('oauth_not_configured')
+    if (!r.canEncrypt) throw new OfflineGrantError('key_unavailable') // a stale key cache only decrypts: nothing new may be sealed under it
     const pkce = newPkce()
     const nonce = randomBytes(16).toString('base64url')
     const state = sealState(r, { email: owner, nonce, verifier: pkce.verifier, mode, returnTo: returnTo ?? null })
@@ -351,6 +352,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const r = await ring()
     if (r === 'key_unavailable') return done('key_unavailable')
     if (!cfg || !r) return done('oauth_not_configured')
+    if (!r.canEncrypt) return done('key_unavailable') // before the state is consumed and before the code reaches the platform: the user can simply try again
     if (typeof i?.code !== 'string' || !i.code || i.code.length > CODE_MAX) return done('invalid_state')
     const st = readState(r, i.state)
     if (!st) return done('invalid_state')
@@ -490,6 +492,9 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const r = await ring()
     if (r === 'key_unavailable') return finish(fail('key_unavailable', true))
     if (!cfg || !r) return finish(fail('oauth_not_configured'))
+    // Every mint ends in a fenced write that seals the refresh token under the PRIMARY key. A decrypt-only ring (a stale key cache) cannot, so the refresh token
+    // is not presented at all: a spent token with nowhere to save its successor would cost the user the grant. Transient, nothing changes.
+    if (!r.canEncrypt) return finish(fail('key_unavailable', true))
     let release: OwnerLease
     try {
       release = await lock(owner)

@@ -287,6 +287,75 @@ test('complete: SCIM Me inactive -> owner_inactive; a SCIM that is down -> token
   assert.equal(await row(o), undefined)
 })
 
+test('mint: SCIM Me without active=true refuses the access token', { skip }, async () => {
+  reset()
+  const o = owner('missing-active')
+  await seed(o)
+  fake.user(o).active = undefined
+  const result = await make().mint(o)
+  assert.equal(result.ok, false, 'SCIM Me without active=true must never return an access token')
+  if (result.ok === false) assert.equal(result.code, 'owner_inactive')
+  assert.equal(fake.state.scimCalls, 1)
+})
+
+test('SCIM Me fails CLOSED: only `active === true` passes; absent, null, a string, a number or an object is owner_inactive at mint and at complete, and no token is in the output', { skip }, async () => {
+  for (const bad of [undefined, null, 'true', 'yes', 1, 0, {}, []]) {
+    reset()
+    const o = owner('closed')
+    await seed(o)
+    fake.user(o).active = bad as never
+    const r = await make().mint(o)
+    assert.deepEqual(r, { ok: false, code: 'owner_inactive', transient: false }, JSON.stringify(bad))
+    for (const t of fake.state.issued) assert.ok(!JSON.stringify(r).includes(t), 'no token in the failure output')
+    const c = owner('closed-complete')
+    const g = make()
+    const { authorizeUrl, nonceCookie } = await g.begin(c, 'popup')
+    const f = fake.authorize(authorizeUrl, c)
+    fake.user(c).active = bad as never
+    assert.deepEqual(await g.complete({ forwardedEmail: c, code: f.code, state: f.state, nonceCookie }), { ok: false, code: 'owner_inactive' }, `complete ${JSON.stringify(bad)}`)
+    assert.equal(await row(c), undefined, 'nothing stored')
+    fake.user(o).active = true
+    fake.user(c).active = true
+  }
+  reset()
+  const ok = owner('active-true')
+  await seed(ok)
+  assert.equal((await make().mint(ok)).ok, true, 'a real `active: true` still passes')
+})
+
+test('a decrypt-only ring (a stale key cache: .primary throws key_unavailable): mint, keepAlive, begin and complete return the transient key_unavailable, change nothing and spend nothing', { skip }, async () => {
+  reset()
+  const stale = RING1.decryptOnly()
+  assert.equal(stale.canEncrypt, false)
+  const g = make({ ring: stale })
+  const o = owner('stale-ring')
+  await seed(o)
+  const before = await row(o)
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'key_unavailable', transient: true })
+  await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '8 days' WHERE owner_email = $1`, [o])
+  const staleRow = await row(o)
+  assert.deepEqual(await g.keepAlive(o), { ok: false, code: 'key_unavailable', transient: true })
+  assert.equal(fake.state.tokenCalls.length, 0, 'the refresh token is not presented when its successor could not be saved')
+  const after = await row(o)
+  assert.equal(after.state, 'active')
+  assert.equal(after.version, before.version, 'no state change')
+  assert.ok(Buffer.from(after.enc_refresh).equals(Buffer.from(staleRow.enc_refresh)))
+  await assert.rejects(g.begin(o, 'popup'), (e: unknown) => e instanceof OG.OfflineGrantError && e.code === 'key_unavailable')
+  // complete: refused BEFORE the state is consumed and before the code reaches the platform; the same input works once the ring is healthy
+  const good = make()
+  const c = owner('stale-complete')
+  const { authorizeUrl, nonceCookie } = await good.begin(c, 'popup')
+  const f = fake.authorize(authorizeUrl, c)
+  const input = { forwardedEmail: c, code: f.code, state: f.state, nonceCookie }
+  assert.deepEqual(await g.complete(input), { ok: false, code: 'key_unavailable' })
+  assert.equal(fake.state.tokenCalls.length, 0)
+  assert.equal(await row(c), undefined)
+  assert.equal(((await good.complete(input)) as { ok: boolean }).ok, true, 'the state was not burnt')
+  assert.equal(await grantLocksOf([o]), 0, 'no lock left behind')
+  // a decrypt-only ring still DECRYPTS (state() never needed it; reading is fine)
+  assert.deepEqual(await g.state(o), { state: 'active', capability: 'ok' })
+})
+
 test('complete: the scope allowlist and the forbidden set; a missing refresh token; the token endpoint down', { skip }, async () => {
   reset()
   const g = make()

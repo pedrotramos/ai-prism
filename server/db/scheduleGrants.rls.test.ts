@@ -116,7 +116,7 @@ const REFRESH = ['refresh', 'secret', randomBytes(12).toString('hex')].join('-')
 const grant = (over: Record<string, unknown> = {}) => ({ refreshToken: REFRESH, clientIdHash: HASH, scopes: ['sql', 'model-serving'], subject: 'ana@test.invalid', ...over })
 const denied = (p: Promise<unknown>) => assert.rejects(p, /row-level security|permission denied|violates|schedule_grants/i)
 
-test('schedule_grants has ENABLE + FORCE row-level security, is owned by the table owner and has exactly one policy', { skip }, async () => {
+test('schedule_grants has ENABLE + FORCE row-level security, is owned by the table owner and has exactly two policies: the owner’s and a definer-only read (0056, r2/1)', { skip }, async () => {
   const r = await q(
     `SELECT c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner) AS owner, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies
        FROM pg_class c WHERE c.relnamespace = 'ai_prism'::regnamespace AND c.relname = 'schedule_grants'`
@@ -125,7 +125,7 @@ test('schedule_grants has ENABLE + FORCE row-level security, is owned by the tab
   assert.equal(r[0].relrowsecurity, true)
   assert.equal(r[0].relforcerowsecurity, true)
   assert.notEqual(r[0].owner, APP_ROLE)
-  assert.equal(r[0].policies, 1, 'one owner-only policy: no admin and no scheduler policy')
+  assert.equal(r[0].policies, 2, 'the owner policy, and aisg_definer_sched (a read only a SECURITY DEFINER function under the scheduler identity passes): no admin policy, no plain scheduler policy')
 })
 
 test('RLS: the owner reads and writes; another user, an admin, the scheduler flag alone and no identity see 0 rows', { skip }, async () => {
@@ -318,15 +318,15 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   const exists = async () => (await q(`SELECT relname FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedule_grants'`)).length
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants'`))[0].n
   assert.equal(await exists(), 1)
-  assert.equal(await policies(), 1)
+  assert.equal(await policies(), 2)
   const down = await migrateDown(raw, { log: quiet, to: 54 })
-  assert.deepEqual(down.reverted, [55])
+  assert.deepEqual(down.reverted, [56, 55], '0056 (schedule_token_keys) sits above 0055 and goes first')
   assert.equal(await exists(), 0)
   assert.equal((await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedules'`)).length, 1, '0054’s tables are untouched')
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
   assert.equal(await exists(), 1)
-  assert.equal(await policies(), 1)
+  assert.equal(await policies(), 2)
   const up = fs.readFileSync(path.join(HERE, '..', 'migrations', '0055_schedule_grants.up.sql'), 'utf8')
   const dn = fs.readFileSync(path.join(HERE, '..', 'migrations', '0055_schedule_grants.down.sql'), 'utf8')
   await raw.query(up)
@@ -335,6 +335,6 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   await raw.query(dn)
   await raw.query(up)
   assert.equal(await exists(), 1)
-  assert.equal(await policies(), 1)
+  assert.equal(await policies(), 1, '0055 alone: the owner policy (0056’s definer-only read goes with the table and comes back with 0056)')
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
 })
