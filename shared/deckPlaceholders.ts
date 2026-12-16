@@ -87,17 +87,18 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
   }
   // Logos the admin marked among the uploaded assets (variant per logo); `data-ds-logo` picks one by slide background.
   // Without marks (never curated) the importer's guess keeps the legacy ids `logo` / `logo-light`.
+  // The slide-background context the logo variant is picked against (curated or not).
+  if (template.backgroundColor) map.set(LOGO_BG_KEY, template.backgroundColor)
+  // same declaration order as buildDeckTokenStyle: palette tokens first, then the raw brand colors
+  for (const t of template.palette || []) if (t?.varName && typeof t.value === 'string') map.set(TOKEN_KEY + t.varName, t.value)
+  const raw: [string, string | null | undefined][] = [['--primary', template.primaryColor], ['--secondary', template.secondaryColor], ['--accent', template.accentColor], ['--background', template.backgroundColor]]
+  for (const [k, v] of raw) if (v) map.set(TOKEN_KEY + k, v)
   if (Array.isArray(template.logoMarks)) {
     for (const m of template.logoMarks) {
       if (!m?.id || !m.dataUrl) continue
       map.set(m.id, m.dataUrl)
       map.set(`${LOGO_VARIANT_KEY}${m.variant}:${m.id}`, m.dataUrl)
     }
-    if (template.backgroundColor) map.set(LOGO_BG_KEY, template.backgroundColor)
-    // same declaration order as buildDeckTokenStyle: palette tokens first, then the raw brand colors
-    for (const t of template.palette || []) if (t?.varName && typeof t.value === 'string') map.set(TOKEN_KEY + t.varName, t.value)
-    const raw: [string, string | null | undefined][] = [['--primary', template.primaryColor], ['--secondary', template.secondaryColor], ['--accent', template.accentColor], ['--background', template.backgroundColor]]
-    for (const [k, v] of raw) if (v) map.set(TOKEN_KEY + k, v)
     // slides stored before the marks reference the legacy ids: keep them resolving, now to the marked art
     const legacy = legacyLogosFromMarks(template.logoMarks)
     if (legacy.logoDataUrl) map.set('logo', legacy.logoDataUrl)
@@ -120,8 +121,9 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
 // attribute alongside the resolved src, so the editable DOM can be serialized
 // back to the SYMBOLIC id (see stripResolvedDeckAssets) instead of baking the
 // data URI into stored HTML. Preview/export drop the marker (throwaway render).
+// `dropMissingLogo` (default: !keepMarker): remove a `data-ds-logo` <img> when the DS has no logo.
 // `bgHex`: the slide background to pick the logo variant against when the HTML declares none (the template background).
-export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean } = {}): string {
+export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false, dropMissingLogo = !keepMarker }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean; dropMissingLogo?: boolean } = {}): string {
   if (typeof html !== 'string' || !html) return html || ''
   const noAssets = !assetMap || assetMap.size === 0
   // resolve data-ds-asset-id="ID"
@@ -134,6 +136,9 @@ export function resolveDeckAssets(html: string | null | undefined, assetMap: Map
   out = out.replace(/<img\b([^>]*?)\bdata-ds-logo(?:=(?:"[^"]*"|'[^']*'))?([^>]*?)>/gi, (_m: string, pre: string, post: string) => {
     const marker = keepMarker ? ' data-ds-logo' : ''
     const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html, tokenMap(assetMap)) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
+    // A DS with no logo at all: drop the <img> (nothing to resolve, so no broken_asset). Only the editor keeps it
+    // (`dropMissingLogo: false`) so the stored `data-ds-logo` survives a round trip; the review render drops it too.
+    if (!url && dropMissingLogo) return ''
     return buildResolvedImg(pre + post, url, marker, resolvedMark)
   })
   return out
@@ -154,7 +159,15 @@ function pickLogoUrl(assetMap: Map<string, string>, bgHex: string | null): strin
     const i = rest.indexOf(':')
     marks.push({ id: rest.slice(i + 1), variant: rest.slice(0, i) as LogoMark['variant'], label: '', dataUrl })
   }
-  return marks.length ? pickLogoMark(marks, bgHex)?.dataUrl : assetMap.get('logo') || assetMap.get('logo-light')
+  if (marks.length) return pickLogoMark(marks, bgHex)?.dataUrl
+  // Never curated: the importer's pair. `logo` is the white lockup (for dark slides), `logo-light` the colour one
+  // (for light slides); the same luminance convention as the curated variants, so a light slide gets the colour art.
+  const light = assetMap.get('logo')
+  const color = assetMap.get('logo-light')
+  if (light && color && light !== color) {
+    return pickLogoMark([{ id: 'logo', variant: 'light', label: '', dataUrl: light }, { id: 'logo-light', variant: 'color', label: '', dataUrl: color }], bgHex)?.dataUrl
+  }
+  return light || color
 }
 
 // Rebuild an <img> tag with the resolved src (dropping any model-written src so
