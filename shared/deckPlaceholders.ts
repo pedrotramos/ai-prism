@@ -121,8 +121,9 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
 // attribute alongside the resolved src, so the editable DOM can be serialized
 // back to the SYMBOLIC id (see stripResolvedDeckAssets) instead of baking the
 // data URI into stored HTML. Preview/export drop the marker (throwaway render).
+// `dropMissingLogo` (default: !keepMarker): remove a `data-ds-logo` <img> when the DS has no logo.
 // `bgHex`: the slide background to pick the logo variant against when the HTML declares none (the template background).
-export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean } = {}): string {
+export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false, dropMissingLogo = !keepMarker }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean; dropMissingLogo?: boolean } = {}): string {
   if (typeof html !== 'string' || !html) return html || ''
   const noAssets = !assetMap || assetMap.size === 0
   // resolve data-ds-asset-id="ID"
@@ -135,9 +136,9 @@ export function resolveDeckAssets(html: string | null | undefined, assetMap: Map
   out = out.replace(/<img\b([^>]*?)\bdata-ds-logo(?:=(?:"[^"]*"|'[^']*'))?([^>]*?)>/gi, (_m: string, pre: string, post: string) => {
     const marker = keepMarker ? ' data-ds-logo' : ''
     const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html, tokenMap(assetMap)) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
-    // A DS with no logo at all: drop the <img> (nothing to resolve, so no broken_asset). The editor keeps it so the
-    // stored `data-ds-logo` survives a round trip.
-    if (!url && !keepMarker) return ''
+    // A DS with no logo at all: drop the <img> (nothing to resolve, so no broken_asset). Only the editor keeps it
+    // (`dropMissingLogo: false`) so the stored `data-ds-logo` survives a round trip; the review render drops it too.
+    if (!url && dropMissingLogo) return ''
     return buildResolvedImg(pre + post, url, marker, resolvedMark)
   })
   return out
