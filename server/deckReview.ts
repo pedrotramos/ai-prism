@@ -68,12 +68,28 @@ export function cleanFindings(list: unknown): ReviewFinding[] {
   return out
 }
 
-/** Refusal counts as they may leave the server: reason keys (`[a-z_]`) with positive integer counts, nothing else (absent when none). */
+export const GUARD_REASONS = ['no_section', 'unsafe', 'remote_image', 'asset_invented', 'asset_dropped', 'numbers_dropped', 'numbers_invented', 'text_drift'] as const
+/** Every reason a fix candidate can be refused for: the one allowlist the counts that leave the server are keyed by. */
+export const REJECT_REASONS = [...GUARD_REASONS, 'budget', 'empty', 'identical', 'fix_failed', 'render_failed', 'not_better', 'vision_not_better'] as const
+export type RejectReason = (typeof REJECT_REASONS)[number]
+
+/**
+ * Refusal counts as they may leave the server: only the keys of REJECT_REASONS (an allowlist, never the input's own keys, so `constructor`, `__proto__` and
+ * any text are never read as a key) with positive integer counts. Absent when there is none.
+ */
 export function cleanRejected(r: unknown): Partial<Record<RejectReason, number>> | undefined {
   if (!r || typeof r !== 'object') return undefined
-  const out: Record<string, number> = {}
-  for (const [k, n] of Object.entries(r as Record<string, unknown>)) if (/^[a-z_]{1,40}$/.test(k) && Number.isInteger(n) && (n as number) > 0) out[k] = n as number
-  return Object.keys(out).length ? (out as Partial<Record<RejectReason, number>>) : undefined
+  const counts = r instanceof Map ? r : new Map(Object.entries(r))
+  const out: Partial<Record<RejectReason, number>> = {}
+  let any = false
+  for (const reason of REJECT_REASONS) {
+    const n = counts.get(reason)
+    if (typeof n === 'number' && Number.isInteger(n) && n > 0) {
+      out[reason] = n
+      any = true
+    }
+  }
+  return any ? out : undefined
 }
 
 /** The summary as it may be stored or attached: a copy whose findings are cleaned and capped (the one place the cap lives). */
@@ -128,7 +144,6 @@ export interface SlideReview {
   fitSteps?: number
 }
 /** Why a fix candidate was not used: a content-guard reason, or one of the loop's own refusals. */
-export type RejectReason = GuardReason | 'budget' | 'empty' | 'identical' | 'fix_failed' | 'render_failed' | 'not_better' | 'vision_not_better'
 
 // ---------------------------------------------------------------- budget
 
@@ -425,7 +440,7 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
 }
 export const MIN_TEXT_SIMILARITY = 0.85
 
-export type GuardReason = 'no_section' | 'unsafe' | 'remote_image' | 'asset_invented' | 'asset_dropped' | 'numbers_dropped' | 'numbers_invented' | 'text_drift'
+export type GuardReason = (typeof GUARD_REASONS)[number]
 export type GuardResult = { ok: true } | { ok: false; reason: GuardReason }
 
 const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b.has(x))
@@ -816,10 +831,10 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   let budgetStop = false
   let cancelStop = false
   let fitted = 0
-  const rejected: Record<string, number> = {}
+  const rejected = new Map<string, number>()
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
-    for (const [k, n] of Object.entries(r.rejected ?? {})) if (n) rejected[k] = (rejected[k] ?? 0) + n
+    for (const [k, n] of Object.entries(cleanRejected(r.rejected) ?? {})) rejected.set(k, (rejected.get(k) ?? 0) + (n ?? 0))
     if (r.reason === 'budget') budgetStop = true
     else if (r.reason === 'cancelled') cancelStop = true
     if (r.outcome === 'skipped') {
@@ -834,7 +849,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(Object.keys(rejected).length ? { rejected } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(rejected.size ? { rejected: cleanRejected(rejected) } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -1055,7 +1070,7 @@ function reportTelemetry(reviews: SlideReview[], s: DeckReviewSummary, x: { fixC
       attrs.fit_scale_p50 = pct(fits.map((r) => r.fit!.scale), 50)
       attrs.fit_steps_sum = reviews.reduce((a, r) => a + (r.fitSteps ?? 0), 0)
     }
-    for (const r of reviews) for (const [k, n] of Object.entries(r.rejected ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
+    for (const r of reviews) for (const [k, n] of Object.entries(cleanRejected(r.rejected) ?? {})) attrs[`rejected_${k}`] = ((attrs[`rejected_${k}`] as number) ?? 0) + (n ?? 0)
     for (const r of reviews) {
       for (const [k, n] of Object.entries(r.before)) attrs[`before_${k}`] = ((attrs[`before_${k}`] as number) ?? 0) + (n ?? 0)
       for (const [k, n] of Object.entries(r.after)) attrs[`after_${k}`] = ((attrs[`after_${k}`] as number) ?? 0) + (n ?? 0)
