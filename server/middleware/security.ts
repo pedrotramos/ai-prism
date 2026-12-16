@@ -198,6 +198,7 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/mcp-apps/settings', 'default'),
   route('PUT', '/api/admin/egress/settings', 'default'),
   route('PUT', '/api/admin/oauth-connection', 'default'),
+  route('POST', '/api/admin/schedules/rotate-key', 'default'), // no body that matters ({}), the small JSON class
   route('POST', '/api/admin/oauth-connection/verify', 'default'),
   route('PUT', '/api/admin/model-routing', 'default'),
   route('PUT', '/api/admin/uc-skills/sources', 'default'),

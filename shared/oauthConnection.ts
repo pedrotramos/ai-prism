@@ -46,6 +46,12 @@ export type FeatureFlags = { offlineSchedules: boolean; budgetUsage: boolean }
  */
 export const OAUTH_CONNECTION_SUPPORTED: FeatureFlags = Object.freeze({ offlineSchedules: false, budgetUsage: false })
 
+/**
+ * sched-g-t6 (design §15.7): the ADMIN card (one-time account setup status and verify) is back for offline schedules only. The per-user UI
+ * and the requests it makes still follow OAUTH_CONNECTION_SUPPORTED above; budget usage stays out of the card.
+ */
+export const OAUTH_ADMIN_CARD_FEATURES: FeatureFlags = Object.freeze({ offlineSchedules: true, budgetUsage: false })
+
 /** The settings key of the Feature enum (the admin payload uses camelCase, the view snake_case). */
 export const FEATURE_FLAG: Record<Feature, keyof FeatureFlags> = { offline_schedules: 'offlineSchedules', budget_usage: 'budgetUsage' }
 

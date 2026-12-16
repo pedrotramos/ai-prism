@@ -6,7 +6,7 @@ import { getJSON, postJSON, del } from '../api.ts'
 import { SaveStatus } from './SettingsControls.tsx'
 import ExternalAssetOriginsAdminCard from './ExternalAssetOriginsAdminCard.tsx'
 import OauthConnectionAdminCard from './OauthConnectionAdminCard.tsx'
-import { oauthConnectionUiEnabled } from '../lib/oauthConnectionUi.ts'
+import { oauthAdminCardEnabled } from '../lib/oauthConnectionUi.ts'
 import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // Where the policies this page points to are configured. Plain documentation links: the client does not know
@@ -345,7 +345,7 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
 
       <ExternalAssetOriginsAdminCard />
 
-      {oauthConnectionUiEnabled() && <OauthConnectionAdminCard />}
+      {oauthAdminCardEnabled() && <OauthConnectionAdminCard />}
     </div>
   )
 }
