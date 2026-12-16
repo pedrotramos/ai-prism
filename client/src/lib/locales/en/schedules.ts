@@ -143,4 +143,5 @@ export default {
   'schedules.grant.adminNote': "For administrators: the schedules setup has to be redone by the account administrator. Users' schedules were not paused and resume on their own afterwards.",
   'schedules.grant.disabled': 'Schedules turned off. No task will run.',
   'schedules.grant.turnOffButton': 'Turn off schedules',
+  'schedules.grant.pausedNote': 'Waiting for your authorization. Authorize to run again.',
 }

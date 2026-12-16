@@ -1,0 +1,3 @@
+### Fixed
+
+- **A schedule accepted from the chat now follows the user's offline authorization** (`POST /api/schedules/proposals/accept`): with `SCHEDULES_IDENTITY` unset or `grant` the schedule is created active only when her authorization is active; otherwise it is saved `paused_system` / `not_authorized` (`needsActivation: true`), and the sign-in window's callback resumes it from now, with no back-fill. `SCHEDULES_IDENTITY=bridge` keeps the previous bridge-based decision. On "Meus agendamentos" a system-paused row with no active authorization offers [Autorizar] instead of "Retomar" and says it is waiting for the authorization.

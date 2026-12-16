@@ -13,6 +13,7 @@ import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import { schedulesLockName } from '../lockKeys.ts'
 import { frequencyTooHigh } from '../scheduler/frequency.ts'
 import { assertFrequencyAllowed, assertWithinEnvelope } from './schedulesAdmin.ts'
+import { getGrantMeta } from './scheduleGrants.ts'
 import type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 export type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 
@@ -177,7 +178,8 @@ export type AcceptOutcome =
 export async function acceptScheduleProposal(
   ownerEmail: string,
   proposalId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  identity: 'grant' | 'bridge' = 'bridge'
 ): Promise<AcceptOutcome> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proposalId)) return { kind: 'not_found' }
   const id = proposalId.toLowerCase()
@@ -216,8 +218,17 @@ export async function acceptScheduleProposal(
       if (e instanceof ScheduleError && e.code === 'schedules_limit') return { kind: 'refused', code: 'schedule_limit' }
       throw e
     }
-    const bridge = (await c.query(`SELECT state, code FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
-    const active = bridge?.state === 'active'
+    // under the offline grant (sched-g-t5) the status follows HER grant: active only with an active one, else paused for lack of it (the grant callback resumes it)
+    let active: boolean
+    let reason: string
+    if (identity === 'grant') {
+      active = (await getGrantMeta(c, ownerEmail))?.state === 'active'
+      reason = 'not_authorized'
+    } else {
+      const bridge = (await c.query(`SELECT state, code FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
+      active = bridge?.state === 'active'
+      reason = bridge?.state === 'broken' && bridge.code ? bridge.code : 'not_activated'
+    }
     const language = block.language === 'pt' || block.language === 'en' || block.language === 'es' ? block.language : null
     const schedule = await insertSchedule(c, ownerEmail, {
       name: String(block.name ?? ''),
@@ -225,7 +236,7 @@ export async function acceptScheduleProposal(
       cadence,
       language,
       status: active ? 'active' : 'paused_system',
-      ...(active ? {} : { disabledReason: bridge?.state === 'broken' && bridge.code ? bridge.code : 'not_activated' }),
+      ...(active ? {} : { disabledReason: reason }),
     })
     // single use: the staged block remembers the schedule it became
     await c.query(

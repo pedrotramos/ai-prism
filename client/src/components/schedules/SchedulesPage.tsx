@@ -176,6 +176,8 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                 const st = scheduleState(it.status)
                 const tz = it.cadence.tz
                 const busy = busyId === it.id
+                // paused by the system with no usable authorization: Resume would not run anything, so she is offered the authorization instead (her own pause stays hers to undo)
+                const needsAuth = it.status === 'paused_system' && grantKind !== 'active'
                 return (
                   <li key={it.id} data-testid="schedule-row" className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -201,16 +203,21 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                       </div>
                     </dl>
                     {st.readOnly && <p className="text-label text-[var(--muted)]">{t('schedules.adminPaused.note')}</p>}
-                    {it.status === 'paused_system' && it.disabledReason && <p className="text-label text-[var(--muted)]">{t('schedules.systemPaused.note')}</p>}
+                    {it.status === 'paused_system' && (it.disabledReason || needsAuth) && <p className="text-label text-[var(--muted)]">{t(needsAuth ? 'schedules.grant.pausedNote' : 'schedules.systemPaused.note')}</p>}
                     <div className="flex flex-wrap gap-2 pt-1">
                       {st.canPause && (
                         <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.pause(it.id))} className={`${ghostBtn} ${small}`}>
                           {t('schedules.action.pause')}
                         </button>
                       )}
-                      {st.canResume && (
+                      {st.canResume && !needsAuth && (
                         <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.resume(it.id))} className={`${ghostBtn} ${small}`}>
                           {t('schedules.action.resume')}
+                        </button>
+                      )}
+                      {st.canResume && needsAuth && (
+                        <button type="button" disabled={auth.kind === 'waiting'} onClick={authorize} className={`${ghostBtn} ${small}`}>
+                          {t('schedules.grant.authorize')}
                         </button>
                       )}
                       {canRunNow(it.status, grantKind) && (

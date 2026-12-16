@@ -6,9 +6,10 @@
 // CONSENT BINDING: the body carries the proposal's server id and nothing else. The prompt, the cadence and the zone are read from the staged record in the
 // caller's own answers (acceptScheduleProposal), so what runs is exactly what the card showed; any other field of the body is ignored. A proposal is single
 // use and expires (PROPOSAL_TTL_MS); another user's id is the same 404 as an unknown one.
-//     201 { id, status, needsActivation, nextRunAt }   created. `status` is the SERVER's call: 'active' only when the caller's bridge is active, else
-//                                                      'paused_system' with disabled_reason not_activated (or the broken bridge's code) and needsActivation=true:
-//                                                      the card then opens the activation dialog, and the user resumes the schedule on her page once it is on.
+//     201 { id, status, needsActivation, nextRunAt }   created. `status` is the SERVER's call: 'active' only when the caller's offline grant is
+//                                                      active (SCHEDULES_IDENTITY=bridge: her bridge), else 'paused_system' with disabled_reason not_authorized
+//                                                      (bridge: not_activated or its code) and needsActivation=true: the card then asks her to authorize, and the
+//                                                      grant callback resumes the schedule from now, with no back-fill.
 //     200 { id, status, needsActivation, alreadyCreated: true }   this proposal was already accepted: the same schedule, never a second
 //     404 proposal_not_found (unknown, malformed, another user's, or a copy not staged for the caller)   400 schedule_invalid | timezone_invalid
 //     410 proposal_expired | proposal_used
@@ -22,9 +23,9 @@ import type { AcceptOutcome } from '../db/schedules.ts'
 import { logger } from '../log.ts'
 
 export interface ProposalStore {
-  accept(owner: string, proposalId: string): Promise<AcceptOutcome>
+  accept(owner: string, proposalId: string, identity?: 'grant' | 'bridge'): Promise<AcceptOutcome>
 }
-export const pgProposalStore: ProposalStore = { accept: (owner, id) => acceptScheduleProposal(owner, id) }
+export const pgProposalStore: ProposalStore = { accept: (owner, id, identity) => acceptScheduleProposal(owner, id, new Date(), identity) }
 
 export interface ProposalRouteDeps {
   auth?: RequestHandler
@@ -48,7 +49,8 @@ export default function registerScheduleProposalRoutes(app: Express, deps: Propo
     try {
       const owner = authed(req).email
       res.setHeader('Cache-Control', 'private, no-store')
-      const r = await store.accept(owner, proposalId)
+      // SCHEDULES_IDENTITY=bridge keeps the shipped path; anything else (and the default) is the offline grant
+      const r = await store.accept(owner, proposalId, env.SCHEDULES_IDENTITY === 'bridge' ? 'bridge' : 'grant')
       const say = (status: number, code: string) => void res.status(status).json({ error: code, code })
       switch (r.kind) {
         case 'not_found':

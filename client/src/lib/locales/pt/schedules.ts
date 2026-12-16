@@ -143,4 +143,5 @@ export default {
   'schedules.grant.adminNote': 'Para administradores: a configuração dos agendamentos precisa ser refeita pelo administrador da conta. Os agendamentos dos usuários não foram pausados e voltam sozinhos depois disso.',
   'schedules.grant.disabled': 'Agendamentos desativados. Nenhuma tarefa será executada.',
   'schedules.grant.turnOffButton': 'Desativar agendamentos',
+  'schedules.grant.pausedNote': 'Aguardando a sua autorização. Autorize para voltar a rodar.',
 }

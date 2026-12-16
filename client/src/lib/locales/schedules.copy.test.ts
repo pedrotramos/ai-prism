@@ -37,7 +37,7 @@ const GRANT_KEYS = [
   'schedules.grant.consent', 'schedules.grant.authorizing', 'schedules.grant.confirmWindow', 'schedules.grant.blocked', 'schedules.grant.closed', 'schedules.grant.failed',
   'schedules.grant.mismatch', 'schedules.grant.authorize', 'schedules.grant.done', 'schedules.grant.doneNoNext', 'schedules.grant.viewSchedules', 'schedules.grant.scopeNote',
   'schedules.grant.expiring', 'schedules.grant.renewNow', 'schedules.grant.expired', 'schedules.grant.renew', 'schedules.grant.off', 'schedules.grant.adminNote',
-  'schedules.grant.disabled',
+  'schedules.grant.disabled', 'schedules.grant.pausedNote',
 ]
 
 test('no schedules string says job, notebook, workflow, workspace, token or OAuth (pt, en, es)', async () => {

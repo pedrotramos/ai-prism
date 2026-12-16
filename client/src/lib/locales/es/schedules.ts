@@ -143,4 +143,5 @@ export default {
   'schedules.grant.adminNote': 'Para administradores: la configuración de las tareas programadas debe rehacerla el administrador de la cuenta. Las tareas de los usuarios no se pausaron y se reanudan solas después.',
   'schedules.grant.disabled': 'Tareas programadas desactivadas. Ninguna tarea se ejecutará.',
   'schedules.grant.turnOffButton': 'Desactivar tareas programadas',
+  'schedules.grant.pausedNote': 'Esperando tu autorización. Autoriza para que vuelva a ejecutarse.',
 }

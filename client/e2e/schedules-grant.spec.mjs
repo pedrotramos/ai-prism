@@ -266,6 +266,8 @@ test('a system-paused row while the authorization is not active offers [Authoriz
     const rows = page.getByTestId('schedule-row')
     await expect(rows.nth(0).getByRole('button', { name: 'Resume' })).toHaveCount(0)
     await expect(rows.nth(0).getByRole('button', { name: 'Authorize' })).toBeVisible()
+    await expect(rows.nth(0)).toContainText('Waiting for your authorization')
+    await expect(rows.nth(0)).not.toContainText('Resume it')
     await expect(rows.nth(1).getByRole('button', { name: 'Resume' })).toBeVisible() // her own pause is hers to undo
     const popup = page.waitForEvent('popup')
     await rows.nth(0).getByRole('button', { name: 'Authorize' }).click()
@@ -378,6 +380,10 @@ test('banners, light and dark, are accessible; pt screenshots when SCHED_G_T5_SH
       await shot(page, `banner-${name}-${theme}-pt`)
       await ctx.close()
     }
+    const pr = await openPage(browser, { theme, uiLang: 'pt', grant: GRANT({ state: 'invalid', code: 'grant_expired' }), schedules: [sched('1', { status: 'paused_system', disabledReason: 'not_authorized', nextRunAt: null })] })
+    await expect(pr.page.getByTestId('schedule-row').getByRole('button', { name: 'Autorizar' })).toBeVisible()
+    await shot(pr.page, `row-authorize-${theme}-pt`)
+    await pr.ctx.close()
     const c = await openCard(browser, { theme, uiLang: 'pt' })
     await shot(c.page, `card-before-${theme}-pt`)
     await c.card.getByRole('button', { name: 'Agendar', exact: true }).click()
