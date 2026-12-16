@@ -32,18 +32,18 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 
 const ID = '11111111-1111-4111-8111-111111111111'
 
-async function serve(o: { enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome) } = {}) {
-  const calls: Array<{ owner: string; id: string }> = []
+async function serve(o: { identity?: string; enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome) } = {}) {
+  const calls: Array<{ owner: string; id: string; identity?: string }> = []
   const store: ProposalStore = {
-    async accept(owner, id) {
-      calls.push({ owner, id })
+    async accept(owner, id, identity) {
+      calls.push({ owner, id, identity })
       const out = o.outcome ?? { kind: 'not_found' }
       return typeof out === 'function' ? out(owner, id) : out
     },
   }
   const app = express()
   app.use(express.json())
-  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: o.enabled === false ? '' : '1' } })
+  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: o.enabled === false ? '' : '1', ...(o.identity ? { SCHEDULES_IDENTITY: o.identity } : {}) } })
   const server = await new Promise<import('node:http').Server>((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s))
   })
@@ -136,4 +136,15 @@ test('feature off: 404 schedules_disabled and no store call at all; no identity:
 
 test('the route has a JSON body class', () => {
   assert.ok(JSON_ROUTE_LIMITS.some((r) => r.method === 'POST' && r.path === '/api/schedules/proposals/accept'))
+})
+
+// sched-g-t5: under the offline grant the status of the new schedule follows HER GRANT, not the bridge; the route only names which identity is in force.
+test('SCHEDULES_IDENTITY: the grant decides by default and when set to grant; "bridge" keeps the shipped path; anything else is the grant', async () => {
+  for (const [identity, want] of [[undefined, 'grant'], ['grant', 'grant'], ['bridge', 'bridge'], ['nonsense', 'grant']] as const) {
+    const s = await serve({ identity, outcome: created('paused_system', true) })
+    const r = await s.post({ proposalId: ID })
+    assert.equal(r.status, 201)
+    assert.equal(s.calls[0]!.identity, want, String(identity))
+    await s.close()
+  }
 })

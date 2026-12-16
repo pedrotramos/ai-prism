@@ -20,6 +20,8 @@ export interface ProposalBlock {
   cadenceLabel: string
   nextRunAt: string | null
   language?: 'pt' | 'en' | 'es'
+  /** the tools the proposal's turn used (optional; the card says "Usa busca na web." only when `web_search` is among them) */
+  tools?: string[]
   refusal?: string
   /** a copy of someone else's proposal (a forked share): shown, never schedulable */
   readOnly?: boolean

@@ -1,6 +1,6 @@
 // Scheduled tasks, the proposal card in the chat (sched-t6, design-schedules-jobs.md 14.3 T6): the card shows the cadence label, the next run and the prompt,
 // carries the financial notice (R12-4) and has "Schedule" and "Dismiss". NOTHING is written until the click (counted as requests). While the owner is not
-// activated the click saves the schedule paused and opens the activation dialog (T4). The block is served from a persisted message with page.route, which is
+// authorized the click opens the sign-in window and saves the schedule (sched-g-t5; the window, the banners and "Turn off" are proven in schedules-grant.spec.mjs). The block is served from a persisted message with page.route, which is
 // the same render path a streamed, a continued and a regenerated answer reach (the three server routes are proven in server/turnScheduleProposal.test.ts).
 //
 //   E2E_PORT=<free port> CI=1 npx playwright test client/e2e/schedule-proposal.spec.mjs
@@ -15,8 +15,7 @@ const sessionBody = (id) => JSON.parse(fx.routes[`GET /api/sessions/${id}/messag
 const MODEL = sessionBody(ids.s1).messages[1].model
 const SHOTS = process.env.SCHED_T6_SHOTS || ''
 
-const URL_ACTIVATE = 'https://adb-1.example.net/#workspace/Workspace/Users/dep@example.com/.bundle/ai-prism/dev/files/schedules/activate'
-const BRIDGE = (over = {}) => ({ state: 'none', capability: 'ok', degraded: false, activateUrl: URL_ACTIVATE, jobTags: {}, minVersion: 1, appName: 'ai-prism', ...over })
+const GRANT = (over = {}) => ({ state: 'active', capability: 'ok', ...over })
 const PROPOSAL = (over = {}) => ({
   type: 'schedule-proposal',
   proposalId: '11111111-1111-4111-8111-111111111111',
@@ -33,16 +32,16 @@ const assistant = (id, content, more = {}) => ({
   created_at: '2026-11-17T07:09:00.000Z', media_processing: null, intent_classify: null, reasoning: null, ...more,
 })
 
-async function open(browser, { block = PROPOSAL(), bridge = BRIDGE({ state: 'active' }), accept = { status: 201, body: { id: '5', status: 'active', needsActivation: false } }, theme = 'dark', uiLang = 'en' } = {}) {
+async function open(browser, { block = PROPOSAL(), grant = GRANT(), accept = { status: 201, body: { id: '5', status: 'active', needsActivation: false } }, theme = 'dark', uiLang = 'en' } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
-  const s = { accepts: [], bridgeGets: 0, writes: 0, bridge }
-  await page.route('**/api/schedules/bridge', (r) => {
-    s.bridgeGets++
-    return r.fulfill({ json: s.bridge })
+  const s = { accepts: [], grantGets: 0, writes: 0, grant }
+  await page.route('**/api/schedules/grant', (r) => {
+    s.grantGets++
+    return r.fulfill({ json: s.grant })
   })
   await page.route('**/api/schedules/proposals/accept', async (r) => {
     s.accepts.push(JSON.parse(r.request().postData() || '{}'))
@@ -76,8 +75,8 @@ test('the card shows the label, the next run, the prompt and the financial notic
   await expect(card).toContainText('Every Monday at 08:00 (America/Sao_Paulo)')
   await expect(card).toContainText('Next run')
   await expect(card).toContainText('Summarise last week sales by region')
-  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/own access/i)
-  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/cost/i)
+  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/uses AI/i)
+  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/your name/i)
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
   noJobWords(await card.innerText())
@@ -110,31 +109,42 @@ test('light theme and Portuguese copy render the same card', async ({ browser })
   await ctx.close()
 })
 
-test('the click with an active bridge saves it once and the card says it is scheduled', async ({ browser }) => {
+test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA)', async ({ browser }) => {
+  const { ctx, card } = await open(browser, {
+    uiLang: 'pt-BR',
+    block: PROPOSAL({
+      name: 'Preço do bitcoin',
+      prompt: 'Qual o preço do bitcoin agora? Devo comprar ou vender?',
+      cadenceLabel: 'A cada hora',
+      language: 'pt',
+      tools: ['web_search'], // §15.5's example question uses web search; the line is said only then (the cost line is always said)
+    }),
+  })
+  expect.soft(await card.getByText('Agendamento', { exact: true }).count()).toBe(1)
+  expect.soft(await card.getByText('Pergunta:', { exact: true }).count()).toBe(1)
+  expect.soft(await card.getByText('Frequência:', { exact: true }).count()).toBe(1)
+  await expect.soft(card.getByTestId('schedule-proposal-notice')).toHaveText('Usa busca na web. Cada execução consome IA no seu nome.')
+  await ctx.close()
+})
+
+test('the notice names web search only when the turn used it; the cost line is always there', async ({ browser }) => {
+  const a = await open(browser, { uiLang: 'pt-BR', block: PROPOSAL({ language: 'pt' }) })
+  await expect(a.card.getByTestId('schedule-proposal-notice')).toHaveText('Cada execução consome IA no seu nome.')
+  await a.ctx.close()
+  const b = await open(browser, { uiLang: 'en', block: PROPOSAL({ tools: ['web_search'] }) })
+  await expect(b.card.getByTestId('schedule-proposal-notice')).toHaveText('Uses web search. Each run uses AI in your name.')
+  await b.ctx.close()
+})
+
+test('the click with an active authorization saves it once and the card says it is scheduled', async ({ browser }) => {
   const { ctx, page, card, s } = await open(browser)
   await card.getByRole('button', { name: 'Schedule', exact: true }).click()
   await expect(card.getByRole('status')).toContainText(/scheduled/i)
   expect(s.accepts).toHaveLength(1)
   expect(s.accepts[0]).toEqual({ proposalId: '11111111-1111-4111-8111-111111111111' }) // only the server's id: no text, no cadence
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0) // no activation dialog in the flow any more
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toHaveCount(0) // no second click
   await shot(page, 'card-scheduled-dark')
-  await ctx.close()
-})
-
-test('not activated: the click saves it paused and opens the activation dialog', async ({ browser }) => {
-  const { ctx, page, card, s } = await open(browser, { bridge: BRIDGE(), accept: { status: 201, body: { id: '5', status: 'paused_system', needsActivation: true } } })
-  await card.getByRole('button', { name: 'Schedule', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Activate scheduled tasks' })
-  await expect(dialog).toBeVisible()
-  expect(s.accepts).toHaveLength(1)
-  await expect(card.getByRole('status')).toContainText(/paused/i)
-  noJobWords(await dialog.innerText())
-  await shot(page, 'card-activation-dialog-dark')
-  // the dialog's link opens the activation page in a new tab (T4); "Not now" leaves the schedule saved and paused
-  await dialog.getByRole('button', { name: 'Not now' }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect(card.getByRole('status')).toContainText(/paused/i)
   await ctx.close()
 })
 

@@ -8,6 +8,7 @@ import SpreadsheetBlock from './SpreadsheetBlock.tsx'
 import ImageBlock from './ImageBlock.tsx'
 import DocumentBlock from './DocumentBlock.tsx'
 import ScheduleProposalCard from '../schedules/ScheduleProposalCard.tsx'
+import ScheduleRunNotice from '../schedules/ScheduleRunNotice.tsx'
 
 // `any`: each renderer declares only the props it reads; the block shape itself is
 // validated server-side, so the table cannot be typed by one props interface.
@@ -22,6 +23,7 @@ const RENDERERS: Record<string, ComponentType<any>> = {
   image: ImageBlock,
   document: DocumentBlock,
   'schedule-proposal': ScheduleProposalCard,
+  'schedule-run-notice': ScheduleRunNotice,
 }
 
 interface BlockRendererProps {
