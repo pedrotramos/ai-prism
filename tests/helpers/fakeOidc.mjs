@@ -31,20 +31,20 @@ export async function startFakeOidc(opts = {}) {
     refreshTokens: new Map(),
     accessTokens: new Map(),
     /** { grant, refresh?, authOk, body } of every request to the token endpoint */
-    tokenCalls: [],
+    tokenCalls: /** @type {any[]} */ ([]),
     scimCalls: 0,
     inflight: 0,
     maxInflight: 0,
     issued: new Set([clientSecret]),
     /** next token-endpoint behavior: 'ok' | '503' | 'invalid_grant' | 'revoked' | 'invalid_client' | 'hang' | 'garbage' */
-    nextToken: [],
+    nextToken: /** @type {string[]} */ ([]),
     delayMs: 0,
     /** next SCIM behavior: 'ok' | '503' | '401' */
-    nextScim: [],
+    nextScim: /** @type {string[]} */ ([]),
     /** called when SCIM is hit, before it answers: lets a test look at the database at that moment */
-    onScim: null,
+    onScim: /** @type {(() => Promise<void> | void) | null} */ (null),
     /** called once the token endpoint is about to answer 200 */
-    onTokenOk: null
+    onTokenOk: /** @type {(() => void) | null} */ (null)
   }
 
   function user(email) {
@@ -168,7 +168,7 @@ export async function startFakeOidc(opts = {}) {
       const scope = scopeOverride === undefined ? u.searchParams.get('scope') : scopeOverride
       state.codes.set(code, { email, challenge: u.searchParams.get('code_challenge'), scope })
       user(email)
-      return { code, state: u.searchParams.get('state') }
+      return { code, state: u.searchParams.get('state') ?? '' }
     },
     /** a grant the platform issued earlier: the refresh token to seal in a row */
     issueRefresh(email, scope) {

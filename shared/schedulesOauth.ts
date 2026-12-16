@@ -1,0 +1,70 @@
+// The offline grant's constants and shared types (sched-g-t2, design-schedules-jobs.md §15.4, §15.12 ADR-e).
+//
+// CONSTANTS ONLY. Every assumption about how Databricks' OIDC endpoints behave lives in this file, so the T0 live probe (which has NOT run) has ONE place to
+// confirm or correct; each is listed under "Checked by T0" in the PR that introduced it. Nothing here touches the network, the clock or the database.
+
+/** The exact set of scopes a scheduled turn needs, in the integration's scope vocabulary. T0 Q-d pins the strings: change them here and nowhere else. */
+export const OFFLINE_SCOPES: readonly string[] = Object.freeze(['model-serving', 'sql', 'genie', 'dashboards.genie', 'vector-search', 'ai-gateway', 'iam.current-user:read'])
+
+/** What the OIDC flow itself needs: the identity token (`openid email`) and the refresh token (`offline_access`). */
+export const BASE_SCOPES: readonly string[] = Object.freeze(['openid', 'email', 'offline_access'])
+
+/**
+ * Scopes that can write or run code as the user (D-3, ADR-e). A grant that carries one of these, or a scope under one of them (`jobs.jobs`, `files.files`),
+ * is refused at the callback. `files` stays here until T0 Q-i proves it cannot write `/Workspace`.
+ */
+export const FORBIDDEN_SCOPES: readonly string[] = Object.freeze(['all-apis', 'jobs', 'workspace', 'sandbox', 'files', 'apps', 'clusters', 'pipelines', 'postgres'])
+
+// ---- the endpoints: paths on the workspace host (the host itself comes from the deployment) ----------------------------------------------------
+export const AUTHORIZE_ENDPOINT_PATH = '/oidc/v1/authorize'
+export const TOKEN_ENDPOINT_PATH = '/oidc/v1/token'
+export const SCIM_ME_PATH = '/api/2.0/preview/scim/v2/Me'
+/** the app's own callback, registered as the integration's redirect URL */
+export const GRANT_CALLBACK_PATH = '/api/schedules/grant/callback'
+
+// ---- assumptions about the platform's behavior (each one is a T0 question) -------------------------------------------------------------------------
+/**
+ * T0 Q-c: a refresh token is SINGLE USE and every refresh returns a new one (rotation). If it were reusable the row lock would still be correct, merely
+ * unnecessary; if it rotated WITHOUT a grace window, the "persist the rotated token before using the access token" rule is what keeps a crash from
+ * losing the grant.
+ */
+export const REFRESH_TOKEN_ROTATES = true
+/** T0 Q-c/Q-f: the OAuth error that means "this grant is over" (expired, revoked, already used, user deactivated). */
+export const INVALID_GRANT_ERROR = 'invalid_grant'
+/** T0 Q-c: the error that means the client (integration) credentials are no longer accepted (secret rotated, integration deleted). */
+export const INVALID_CLIENT_ERROR = 'invalid_client'
+/** T0 Q-c: an `invalid_grant` whose `error_description` matches this is classed `grant_revoked`, any other `grant_expired`. The description is never stored or logged. */
+export const REVOKED_HINT = /revok/i
+/** T0 Q-d: a token reply that carries no `scope` is taken to have granted exactly the scopes requested. */
+export const ASSUME_REQUESTED_SCOPES_WHEN_NOT_ECHOED = true
+/** T0 Q-d: the access token's lifetime when the reply carries no `expires_in` (the platform documents one hour). */
+export const DEFAULT_ACCESS_TTL_SECONDS = 3600
+/** The Beta field that tells the absolute cap of a grant is not relied on (T0): `schedule_grants.session_expires_at` stays null until it is confirmed. */
+export const SESSION_CAP_FIELD: string | null = null
+/** D-2: the grant is shown as `expiring` this long before its absolute cap. */
+export const EXPIRING_WINDOW_DAYS = 14
+
+export const TOKEN_TIMEOUT_MS = 10_000
+export const SCIM_TIMEOUT_MS = 10_000
+
+// ---- the view the client reads -------------------------------------------------------------------------------------------------------------------
+export type GrantCode =
+  | 'not_authorized'
+  | 'grant_expired'
+  | 'grant_revoked'
+  | 'owner_inactive'
+  | 'app_access_revoked'
+  | 'grant_identity_mismatch'
+  | 'grant_scope_invalid'
+  | 'grant_undecryptable'
+  | 'oauth_not_configured'
+  | 'token_endpoint_unavailable' // the only transient code
+
+export interface GrantView {
+  state: 'none' | 'active' | 'expiring' | 'invalid'
+  code?: GrantCode
+  /** the absolute cap (Beta field), when known */
+  sessionExpiresAt?: string
+  /** not_configured = no integration secrets (D63 hover) */
+  capability: 'ok' | 'feature_off' | 'admin_off' | 'not_configured'
+}

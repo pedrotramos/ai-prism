@@ -121,7 +121,7 @@ async function asOwner<T>(owner: string, fn: (c: DbClient) => Promise<T>): Promi
 let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
-const events: Array<Record<string, unknown>> = []
+const events: Array<object> = []
 const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, clientSecret: fake.state.clientSecret, redirectBase: 'http://127.0.0.1:9' })
 function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number } = {}): OfflineGrant {
   return OG.createOfflineGrant({
@@ -344,7 +344,8 @@ test('mint: two processes (two instances, two sessions) mint at once: the row lo
   const presented = fake.state.tokenCalls.map((c) => c.refresh)
   assert.equal(new Set(presented).size, presented.length, 'no refresh token presented twice')
   assert.equal(presented[0], first)
-  assert.equal(presented[1], [...fake.state.refreshTokens.keys()][1], 'the second used the first one’s rotated token')
+  const issuedOrder = [...fake.state.refreshTokens.keys()]
+  assert.equal(presented[1], issuedOrder[issuedOrder.indexOf(first) + 1], 'the second used the first one’s rotated token')
   assert.equal((await row(o)).state, 'active')
   assert.equal((await row(o)).version, 3)
 })
@@ -541,7 +542,8 @@ test('no token, secret, code, verifier or state reaches any log, event or error 
     returned.push(begin.authorizeUrl.replace(/(state|code_challenge)=[^&]+/g, ''))
     returned.push(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie: begin.nonceCookie }))
     returned.push(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie: begin.nonceCookie })) // replay
-    returned.push(await g.mint(o))
+    const ok = await g.mint(o)
+    returned.push({ ok: ok.ok }) // a successful mint returns the access token to its caller, by design: it is the one thing that may carry it
     for (const mode of ['503', 'garbage', 'hang', 'invalid_client'] as const) {
       fake.state.nextToken.push(mode)
       returned.push(await g.mint(o))
