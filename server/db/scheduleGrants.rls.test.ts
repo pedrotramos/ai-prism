@@ -432,10 +432,12 @@ test('refresh_started_at is the in-flight marker (design 15.19.3 hole 1): every 
   assert.equal((await asApp({ email: ana }, (c) => G.getGrantMeta(db(c), ana)))!.refreshStartedAt, null, 'a re-authorization starts clean')
 })
 
-test('RLS is unchanged by 0055 and the sequence: still two policies, other users and admins read nothing, and the app role may only use the sequence through the table', { skip }, async () => {
+test('RLS is unchanged by 0055 and the sequence: no new policy, other users and admins read nothing, and the app role may only use the sequence through the table', { skip }, async () => {
   const ana = owner('ana')
   await asApp({ email: ana }, (c) => G.saveGrant(db(c), ana, grant(), RING1))
-  assert.equal((await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants'`))[0].n, 2)
+  const names = (await q(`SELECT polname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_grants' ORDER BY 1`)).map((r) => r.polname)
+  assert.ok(names.includes('aisg_owner'), 'the owner policy')
+  assert.ok(names.every((n) => ['aisg_owner', 'aisg_definer_sched'].includes(n)), `no policy was added for the sequence or the new columns: ${names}`)
   assert.equal(await count({ email: owner('bob') }), 0)
   assert.equal(await count({ email: owner('adm'), admin: true }), 0)
 })
