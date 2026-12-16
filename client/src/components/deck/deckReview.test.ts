@@ -183,3 +183,13 @@ test('F4: summaryView carries the fitted count (a whole positive number, else no
   assert.equal(summaryView(sum({ fitted: 'x' } as never))?.fitted, undefined)
   assert.equal(summaryView(sum())?.fitted, undefined)
 })
+
+test('S2: summaryView carries the advisory count; advisory alone is not incomplete; bad values are ignored', () => {
+  const clean = { checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'lint' }
+  assert.equal(summaryView({ ...clean, advisory: 4 } as never)?.advisory, 4)
+  assert.equal(summaryView({ ...clean, advisory: 4 } as never)?.kind, 'passed')
+  assert.equal(summaryView({ ...clean, advisory: -1 } as never)?.advisory, undefined)
+  assert.equal(summaryView({ ...clean, advisory: 'x' } as never)?.advisory, undefined)
+  assert.equal(summaryView(clean as never)?.advisory, undefined)
+  assert.equal(reviewBadgeOf({ ...clean, advisory: 4 } as never), null, 'no badge for advisory alone')
+})

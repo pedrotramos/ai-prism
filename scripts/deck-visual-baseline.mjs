@@ -213,6 +213,8 @@ function reviewMetrics(meta) {
     reviewFixed: r?.summary?.fixed ?? 0,
     reviewSkipped: r?.summary?.skipped ?? 0,
     reviewIssues: r?.summary?.issues ?? 0,
+    // DS-native items the review left alone (D-T1): null = no review ran, never a fake 0
+    reviewAdvisory: r?.summary ? (Number.isInteger(r.summary.advisory) && r.summary.advisory > 0 ? r.summary.advisory : 0) : null,
     reviewTokens: ru ? (ru.prompt_tokens || 0) + (ru.completion_tokens || 0) : 0,
     reviewUsd: ru?.usd ?? 0,
   }
@@ -725,10 +727,10 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push('Review incomplete by cause (always on, counted from the measured slides; `skipped` from the review summary):', '', '| Review incomplete: geometry | contrast | asset | skipped | decks incomplete |', '|---:|---:|---:|---:|---:|')
     L.push(`| ${tot('geometry')} | ${tot('contrast')} | ${tot('asset')} | ${tot('skipped')} | ${sets[k].decks.filter((d) => d.reviewIncompleteDeck).length} of ${sets[k].decks.length} |`, '')
   }
-  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | advisory | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
   for (const [k, s] of Object.entries(sets)) {
     for (const d of s.decks) {
-      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.outOfBounds ?? 0} | ${d.emptySlide ?? 0} | ${d.textTooSmall ?? 0} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${d.reviewIncomplete?.total ?? 0} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
+      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.outOfBounds ?? 0} | ${d.emptySlide ?? 0} | ${d.textTooSmall ?? 0} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${d.reviewIncomplete?.total ?? 0} | ${(d.advisoryContrast ?? 0) + (d.advisoryTextTooSmall ?? 0)} / ${d.reviewAdvisory ?? 'n/m'} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
     }
   }
   L.push('')

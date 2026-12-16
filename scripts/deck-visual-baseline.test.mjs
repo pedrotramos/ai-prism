@@ -1104,3 +1104,24 @@ test('measure wires the DS baseline into the lint (and --no-ds-baseline turns it
   assert.match(src, /dsBaseline/)
   assert.match(src, /--no-ds-baseline/)
 })
+
+// ---- S2: the review's advisory count is reported per deck (design-deck-generation §14.4)
+
+test('S2: reviewAdvisory is read from the review summary (null: no review ran, never a fake 0); advisory is not a remaining finding', () => {
+  const rev = (extra) => ({ tailMs: 1, summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, ...extra }, slides: { 0: { state: 'passed', fixes: 0 }, 1: { state: 'passed', fixes: 0 } } })
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  assert.equal(deckMetrics(slides, { review: rev({ advisory: 5 }) }).reviewAdvisory, 5)
+  assert.equal(deckMetrics(slides, { review: rev({}) }).reviewAdvisory, 0)
+  assert.equal(deckMetrics(slides, {}).reviewAdvisory, null)
+  assert.equal(deckMetrics(slides, { review: rev({ advisory: 5 }) }).reviewOutcome, 'passed')
+})
+
+test('S2: the per-deck table has an advisory column (lint-measured DS-native items + the review summary)', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), adv('contrast')])) }
+  const rev = { tailMs: 1, summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, advisory: 2 }, slides: { 0: { state: 'passed', fixes: 0 } } }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [{ id: 'p', run: 1, ...deckMetrics([s], { review: rev }) }] } } })
+  const header = md.split('\n').find((l) => l.startsWith('| DS | prompt | run'))
+  assert.match(header, /\| advisory \|/)
+  const row = md.split('\n').find((l) => l.startsWith('| ctl | p | 1 |'))
+  assert.match(row, /\| 2 \/ 2 \|/, 'measured 2 / review 2')
+})
