@@ -128,9 +128,8 @@ for (const flavor of ['sh', 'ps1']) {
   })
 
   t('D-7 also disables a previously enabled schedules client id when the grants fail', (b, go) => {
-    const app = appYaml(b)
-      .replace('  # - name: OAUTH_CONNECTION_CLIENT_ID', '  - name: OAUTH_CONNECTION_CLIENT_ID')
-      .replace("  #   value: ''", "    value: 'cid-existing'")
+    // enable the block exactly as an earlier run would have left it (only the schedules-oauth block, not the other commented env entries)
+    const app = appYaml(b).replace(/(# BEGIN schedules-oauth[\s\S]*?)  # - name: OAUTH_CONNECTION_CLIENT_ID\n  #   value: ''/, "$1  - name: OAUTH_CONNECTION_CLIENT_ID\n    value: 'cid-existing'")
     writeFileSync(path.join(b.work, 'app.yaml'), app)
     assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
     const res = go(ARGS, { FAKE_FAIL: 'grants' })

@@ -158,9 +158,10 @@ def list_integrations():
 
 
 def create():
+    """Returns the new client id. A failing CLI call is a SystemExit (nothing was created); an answer without a client id is a ValueError (it WAS created)."""
     d = cli_json(['account', 'custom-app-integration', 'create', '--json', json.dumps(desired), '-p', account, '-o', 'json'], 'databricks account custom-app-integration create', quiet=True)
     if not d.get('client_id'):
-        die('the integration was created but the CLI returned no client id; look it up in the account console and rerun.')
+        raise ValueError('no client id')
     return d['client_id']
 
 
@@ -189,6 +190,9 @@ if not existing:
         if deleted:
             print(f'The old integration is already deleted and the new one was NOT created. Recover with: {recover}', file=sys.stderr)
         raise
+    except ValueError:
+        # the create call succeeded: the integration exists, so the rerun finds it by name and reads its client id
+        die(f'the integration was created but the CLI answer had no client id; rerun to look it up by name: {recover}')
     print(f'==> integration created (public client): {name}')
 else:
     cur = existing[0]
@@ -222,22 +226,32 @@ def ensure_grant(kind, full_name, wanted):
     return rc == 0
 
 
+def set_env(enabled, cid=''):
+    """Enables (with the client id) or disables the schedules-oauth env block of app.yaml. Idempotent; rewrites the file only on a change."""
+    text = open('app.yaml', encoding='utf-8').read()
+    m = ENV_RE.search(text)
+    if not m:
+        die('app.yaml has no "# BEGIN schedules-oauth" block.')
+    if enabled:
+        block = re.sub(r'(?m)^(\s*)# (- name: )', r'\1\2', m.group(2))
+        block = re.sub(r"(?m)^(\s*)(?:# )?(  value: )'[^']*'$", lambda x: f"{x.group(1)}{x.group(2)}'{cid}'", block)
+    else:
+        block = re.sub(r'(?m)^(\s*)(- name: )', r'\1# \2', m.group(2))
+        block = re.sub(r"(?m)^(\s*)(  value: )'[^']*'$", lambda x: f"{x.group(1)}# {x.group(2)}''", block)
+    if block != m.group(2):
+        open('app.yaml', 'w', encoding='utf-8').write(text[:m.start(2)] + block + text[m.end(2):])
+        print('==> app.yaml: the schedules client id is ' + ('set' if enabled else 'removed (schedules disabled)'))
+
+
 # the app owns its key ring in Unity Catalog; without the grant (or without UC secrets) the schedules stay off (D-7)
 granted = bool(sp) and ensure_grant('catalog', catalog, ['USE_CATALOG']) and ensure_grant('schema', f'{catalog}.{schema}', ['USE_SCHEMA', 'CREATE_SECRET'])
 if not granted:
+    set_env(False)  # D-7: disabled means disabled, also when an earlier run had enabled it, and BEFORE any early exit
     print(f'WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in {catalog}.{schema} '
           '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. '
           f'Fix the grant and rerun: {recover}', file=sys.stderr)
     sys.exit(0)
 
-text = open('app.yaml', encoding='utf-8').read()
-m = ENV_RE.search(text)
-if not m:
-    die('app.yaml has no "# BEGIN schedules-oauth" block.')
-block = re.sub(r'(?m)^(\s*)# (- name: )', r'\1\2', m.group(2))
-block = re.sub(r"(?m)^(\s*)(?:# )?(  value: )'[^']*'$", lambda x: f"{x.group(1)}{x.group(2)}'{client_id}'", block)
-if block != m.group(2):
-    open('app.yaml', 'w', encoding='utf-8').write(text[:m.start(2)] + block + text[m.end(2):])
-    print('==> app.yaml: the schedules client id is set')
+set_env(True, client_id)
 print('==> schedules: account setup done')
 PY

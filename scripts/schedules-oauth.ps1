@@ -143,7 +143,11 @@ function New-Integration {
   $f = Json-Arg $desired
   try { $d = Cli-Json @('account', 'custom-app-integration', 'create', '--json', "@$f", '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration create' -Quiet }
   finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
-  if (-not $d -or -not $d.client_id) { Fail 'the integration was created but the CLI returned no client id; look it up in the account console and rerun.' }
+  if (-not $d -or -not $d.client_id) {
+    # the create call succeeded: the integration exists, so the rerun finds it by name and reads its client id
+    $script:RecoverHint = ''
+    Fail "the integration was created but the CLI answer had no client id; rerun to look it up by name: $recover"
+  }
   [string]$d.client_id
 }
 
@@ -190,25 +194,35 @@ function Set-Grant([string]$kind, [string]$fullName, [string[]]$wanted) {
   try { $u = Invoke-Cli @('grants', 'update', $kind, $fullName, '--json', "@$f", '-p', $Perfil) } finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
   $u.Code -eq 0
 }
+# Enables (with the client id) or disables the schedules-oauth env block of app.yaml. Idempotent; rewrites the file only on a change.
+function Set-SchedulesEnv([bool]$enabled, [string]$cid) {
+  $appPath = Join-Path (Get-Location) 'app.yaml'
+  $text = [System.IO.File]::ReadAllText($appPath, $Utf8)
+  $m = [regex]::Match($text, '(?s)(# BEGIN schedules-oauth\r?\n)(.*?)(\r?\n\s*# END schedules-oauth)')
+  if (-not $m.Success) { Fail 'app.yaml has no "# BEGIN schedules-oauth" block.' }
+  $inner = $m.Groups[2].Value
+  if ($enabled) {
+    $block = [regex]::Replace($inner, '(?m)^(\s*)# (- name: )', '$1$2')
+    $block = [regex]::Replace($block, "(?m)^(\s*)(?:# )?(  value: )'[^']*'", { param($x) "$($x.Groups[1].Value)$($x.Groups[2].Value)'$cid'" })
+  } else {
+    $block = [regex]::Replace($inner, '(?m)^(\s*)(- name: )', '$1# $2')
+    $block = [regex]::Replace($block, "(?m)^(\s*)(  value: )'[^']*'", { param($x) "$($x.Groups[1].Value)# $($x.Groups[2].Value)''" })
+  }
+  if ($block -ne $inner) {
+    $text = $text.Substring(0, $m.Groups[2].Index) + $block + $text.Substring($m.Groups[2].Index + $m.Groups[2].Length)
+    [System.IO.File]::WriteAllText($appPath, $text, $Utf8)
+    Write-Host ('==> app.yaml: the schedules client id is ' + $(if ($enabled) { 'set' } else { 'removed (schedules disabled)' }))
+  }
+}
 # the app owns its key ring in Unity Catalog; without the grant (or without UC secrets) the schedules stay off (D-7)
 $granted = [bool]$sp -and (Set-Grant 'catalog' $Catalog @('USE_CATALOG')) -and (Set-Grant 'schema' "$Catalog.$Schema" @('USE_SCHEMA', 'CREATE_SECRET'))
 if (-not $granted) {
+  Set-SchedulesEnv $false ''  # D-7: disabled means disabled, also when an earlier run had enabled it, and BEFORE any early exit
   [Console]::Error.WriteLine("WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in $Catalog.$Schema " +
     '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. ' +
     "Fix the grant and rerun: $recover")
   exit 0
 }
 
-$appPath = Join-Path (Get-Location) 'app.yaml'
-$text = [System.IO.File]::ReadAllText($appPath, $Utf8)
-$m = [regex]::Match($text, '(?s)(# BEGIN schedules-oauth\r?\n)(.*?)(\r?\n\s*# END schedules-oauth)')
-if (-not $m.Success) { Fail 'app.yaml has no "# BEGIN schedules-oauth" block.' }
-$inner = $m.Groups[2].Value
-$block = [regex]::Replace($inner, '(?m)^(\s*)# (- name: )', '$1$2')
-$block = [regex]::Replace($block, "(?m)^(\s*)(?:# )?(  value: )'[^']*'", { param($x) "$($x.Groups[1].Value)$($x.Groups[2].Value)'$clientId'" })
-if ($block -ne $inner) {
-  $text = $text.Substring(0, $m.Groups[2].Index) + $block + $text.Substring($m.Groups[2].Index + $m.Groups[2].Length)
-  [System.IO.File]::WriteAllText($appPath, $text, $Utf8)
-  Write-Host '==> app.yaml: the schedules client id is set'
-}
+Set-SchedulesEnv $true $clientId
 Write-Host '==> schedules: account setup done'
