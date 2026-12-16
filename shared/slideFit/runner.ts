@@ -24,7 +24,8 @@ export function sanitizeScales(s: unknown): number[] {
 
 const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d)
 
-interface Measured { idx: number; charts: boolean; score: number }
+type Charts = boolean | 'width'
+interface Measured { idx: number; charts: Charts; score: number }
 
 export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Promise<FitResult> {
   const scales = sanitizeScales(opts.scales)
@@ -41,7 +42,7 @@ export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Pr
 
   let steps = 0
   const cands: Measured[] = []
-  const measure = async (idx: number, charts: boolean): Promise<{ m: Measured; probe: FitProbe }> => {
+  const measure = async (idx: number, charts: Charts): Promise<{ m: Measured; probe: FitProbe }> => {
     const probe = await call({ mode: 'apply', scale: scales[idx], charts })
     const s = await lint()
     steps++
@@ -55,6 +56,17 @@ export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Pr
   const raw = (await measure(0, false)).m
   cands.push(raw)
   let chosen: Measured | null = raw.score === 0 ? raw : null
+
+  // 1b. a clean slide still gets its oversized figures sized to their cell (a drawing wider than its cell is a defect even when nothing spills yet): one in-page
+  // probe, no lint; only when a figure is oversized is the width-sized slide measured, and it is kept only if it stays clean
+  if (chosen && hasCharts && steps < n) {
+    const probe = await call({ mode: 'apply', scale: 1, charts: 'width' })
+    if (probe.charts > 0) {
+      const m = (await measure(0, 'width')).m
+      cands.push(m)
+      if (m.score === 0) chosen = m
+    }
+  }
 
   // 2. chart figures sized to their cell, text untouched
   if (!chosen && hasCharts && steps < n) {
@@ -97,7 +109,7 @@ export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Pr
   const before = raw.score
   if (!chosen) {
     // nothing clean: the minimum score, ties to the larger scale (then to the untouched slide)
-    chosen = [...cands].sort((a, b) => a.score - b.score || a.idx - b.idx || Number(a.charts) - Number(b.charts))[0]!
+    chosen = [...cands].sort((a, b) => a.score - b.score || a.idx - b.idx || Number(!!a.charts) - Number(!!b.charts))[0]!
   }
 
   // leave the page painted with the choice and collect its patch

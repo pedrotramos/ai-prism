@@ -1009,6 +1009,21 @@ test('fitLoop paints the chart replay before the second fit, and the final resul
   assert.match(result.html, /chart-height/)
 })
 
+test('offline fitLoop replays a width-only chart patch before the second fit (F4 parity)', async () => {
+  const paints = []
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => html,
+    applyFitPatch: (html, result) => result.patch.length ? `${html}|chart-width` : html,
+    fitInPage: async () => pass++ === 0
+      ? { scale: 1, outcome: 'fitted', steps: 1, before: 1, after: 0, patch: [{ pf: 'chart', attrs: { 'data-w': '680' }, style: {} }] }
+      : { scale: 1, outcome: 'clean', steps: 1, before: 0, after: 0, patch: [] },
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  await hook.fitLoop('raw', { fontAssets: [{}] }, async (html) => paints.push(html), {}, async () => {})
+  assert.deepEqual(paints, ['raw', 'raw|chart-width'], 'width-only sizing follows the same redraw pass as height sizing')
+})
+
 test('a finding the chart redraw leaves is the last pass\'s verdict: over_capacity, counted as residual, never clean (QA r2)', async () => {
   let pass = 0
   const fitModule = {

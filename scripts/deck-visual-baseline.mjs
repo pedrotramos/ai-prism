@@ -28,6 +28,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setsChartBox } from '../shared/slideFit/chartBox.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // pure: per-slide and per-deck metrics
@@ -1070,7 +1071,7 @@ export async function loadFitHook(importer = (p) => import(p)) {
         await paint(stamped)
         if (pass === 0 && onFirstPaint) await onFirstPaint()
         const r = await mod.fitInPage(page, fitOpts)
-        settled = !r.patch.some((e) => e.attrs?.['data-h'])
+        settled = !setsChartBox(r.patch)
         let merged = r
         if (acc) {
           const scale = Math.round(acc.scale * r.scale * 1000) / 1000
