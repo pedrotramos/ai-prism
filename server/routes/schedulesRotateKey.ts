@@ -4,8 +4,11 @@
 //
 // Admin only (requireAdmin), behind the CSRF guard of /api (server/middleware/index.ts), a small JSON class (JSON_ROUTE_LIMITS), audited as
 // `schedules.rotate_key`. The answer is {primary, createdAt} and nothing else: never a key, a token or an upstream message. A failure answers a fixed
-// code; the error text is neither returned nor logged. The audit row cannot share the rotation's transaction (the key lives in Unity Catalog), so if the
-// row cannot be written the route answers 500 `audit_failed` with `rotated: true`: the key is rotated, no audit row exists, and nothing is retried.
+// code; the error text is neither returned nor logged.
+//
+// AUDIT BEFORE ACTING (the key is created in Unity Catalog, so the row cannot share the rotation's transaction): a 'started' row is written first, and if that
+// fails nothing is rotated and the answer is 503 `audit_failed`. After the rotation a SECOND row records the outcome ('completed' with the new primary, or
+// 'failed' with a fixed code); if that write fails the 'started' row still proves the action, so the answer stays 200 with the result.
 import type { Express, RequestHandler } from 'express'
 import { authed } from './authed.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
@@ -35,6 +38,14 @@ export default function registerSchedulesRotateKeyRoutes(app: Express, deps: Sch
 
   app.post('/api/admin/schedules/rotate-key', auth, requireAdmin, async (req, res) => {
     const who: Who = { email: authed(req).email, token: authed(req).token ?? null }
+    const audit = deps.audit ?? (await import('../scheduler/rotateKeyAdmin.ts')).realRotateKeyAudit
+    // AUDIT BEFORE ACTING: the 'started' row proves the admin's action. If it cannot be written nothing is rotated, so an unaudited rotation cannot happen.
+    try {
+      await audit(who, { outcome: 'started' })
+    } catch {
+      logger.warn('schedules rotate-key audit failed code=audit_failed')
+      return res.status(503).json({ error: 'audit_failed', code: 'audit_failed' })
+    }
     let result: RotateKeyResult
     try {
       const rotate = deps.rotate ?? (await import('../scheduler/rotateKeyAdmin.ts')).realRotateKey
@@ -43,18 +54,19 @@ export default function registerSchedulesRotateKeyRoutes(app: Express, deps: Sch
       const raw = (e as { code?: unknown } | null)?.code
       const code = typeof raw === 'string' && SAFE_CODE.test(raw) ? raw : 'rotation_failed'
       logger.warn(`schedules rotate-key failed code=${code}`)
+      await outcome(audit, who, { outcome: 'failed', code })
       return res.status(code === 'rotation_busy' ? 409 : 503).json({ error: 'rotation_failed', code })
     }
-    try {
-      const audit = deps.audit ?? (await import('../scheduler/rotateKeyAdmin.ts')).realRotateKeyAudit
-      await audit(who, { primary: result.primary })
-    } catch {
-      // The rotation and the audit row cannot share one transaction (the new key is created in Unity Catalog, outside the database), so the rotation is
-      // ALREADY DONE here: the new key is primary and is never rolled back or repeated. Never answer 200 for an unaudited rotation: a fixed error that says
-      // exactly that, so the admin records it by hand.
-      logger.warn('schedules rotate-key audit failed code=audit_failed')
-      return res.status(500).json({ error: 'audit_failed', code: 'audit_failed', rotated: true, primary: result.primary, createdAt: result.createdAt })
-    }
+    await outcome(audit, who, { outcome: 'completed', primary: result.primary })
     return res.json({ primary: result.primary, createdAt: result.createdAt })
   })
+}
+
+/** The second row: how it ended. The 'started' row already proves the action, so a failure here is logged (a fixed code) and never changes the answer. */
+async function outcome(audit: NonNullable<SchedulesRotateKeyDeps['audit']>, who: Who, details: Record<string, unknown>): Promise<void> {
+  try {
+    await audit(who, details)
+  } catch {
+    logger.warn('schedules rotate-key outcome audit failed code=audit_failed')
+  }
 }
