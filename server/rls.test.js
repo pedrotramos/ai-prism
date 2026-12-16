@@ -243,7 +243,8 @@ test('the RLS table lists cover every app table except schema_migrations, and 00
   assert.deepEqual([...rls.RLS_0052_TABLES], ['a2a_oauth_states'])
   assert.deepEqual([...rls.RLS_0054_TABLES], ['schedules', 'schedule_contents', 'schedule_runs', 'schedule_dispatches', 'schedule_bridges'])
   assert.deepEqual([...rls.RLS_0055_TABLES], ['schedule_grants'])
-  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES, ...rls.RLS_0045_TABLES, ...rls.RLS_0052_TABLES, ...rls.RLS_0054_TABLES, ...rls.RLS_0055_TABLES]
+  assert.deepEqual([...rls.RLS_0056_TABLES], ['schedule_token_keys'])
+  const later = [...rls.RLS_0007_TABLES, ...rls.RLS_0005_TABLES, ...rls.RLS_0006_TABLES, ...rls.RLS_0015_TABLES, ...rls.RLS_0025_TABLES, ...rls.RLS_0027_TABLES, ...rls.RLS_0028_TABLES, ...rls.RLS_0033_TABLES, ...rls.RLS_0034_TABLES, ...rls.RLS_0036_TABLES, ...rls.RLS_0039_TABLES, ...rls.RLS_0042_TABLES, ...rls.RLS_0043_TABLES, ...rls.RLS_0044_TABLES, ...rls.RLS_0045_TABLES, ...rls.RLS_0052_TABLES, ...rls.RLS_0054_TABLES, ...rls.RLS_0055_TABLES, ...rls.RLS_0056_TABLES]
   assert.deepEqual(
     rls.RLS_TABLES.filter((t) => !later.includes(t)).sort(),
     APP_TABLES.filter((t) => t !== 'schema_migrations').sort(),
@@ -514,12 +515,13 @@ test('a fresh deployment: 0003 is applied, every app table has ENABLE + FORCE RL
     // 0054 (sched-t1): schedules 5 (owner, admin read + pause, scheduler read + update), schedule_contents 1 (owner only), schedule_runs 5, schedule_dispatches 5,
     // schedule_bridges 2 (owner, scheduler read) = 18 (the last term).
     // 0055 (sched-g-t1): schedule_grants 1 (owner only: no admin and no scheduler policy) = 1.
+    // 0056 (sched-g-t1, zero-ops): schedule_token_keys 2 (the scheduler identity reads and writes, an admin reads) = 2.
     // 0047 (obs-o2): aipo_definer_read on chat_sessions, chat_messages, chat_tool_calls, artifact_versions and share_versions = 5 (the last term; the definer-only
     // admin read of 0046 on admin_audit and usage_ledger was a swap, not an addition).
-    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7 + 5 + 3 + 18 + 1, 'exactly 247 policies')
+    assert.equal(policyTotal, 14 + 2 * 4 + 4 * 4 + 16 + 33 + 2 + 1 + 1 + 4 + 13 + 1 + 4 + 9 + 46 + 1 + 2 + 2 + 1 + 9 + 1 + 4 + 5 + 1 + 11 + 8 + 7 + 5 + 3 + 18 + 1 + 2, 'exactly 249 policies')
     assert.equal(
       (await c.query(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid WHERE k.relnamespace = 'ai_prism'::regnamespace`)).rows[0].n,
-      247,
+      249,
       'and none on any other ai_prism table'
     )
     // the membership function reads project_members (not FORCE) as its owner: it

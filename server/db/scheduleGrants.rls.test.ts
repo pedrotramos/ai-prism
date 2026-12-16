@@ -320,7 +320,7 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   assert.equal(await exists(), 1)
   assert.equal(await policies(), 1)
   const down = await migrateDown(raw, { log: quiet, to: 54 })
-  assert.deepEqual(down.reverted, [55])
+  assert.deepEqual(down.reverted, [56, 55], '0056 (schedule_token_keys) sits above 0055 and goes first')
   assert.equal(await exists(), 0)
   assert.equal((await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedules'`)).length, 1, '0054’s tables are untouched')
   await migrateUp(raw, { log: quiet })

@@ -187,3 +187,18 @@ export async function deleteGrant(c: DbClient, owner: string): Promise<boolean> 
   const r = await c.query(`DELETE FROM schedule_grants WHERE owner_email = $1`, [normOwner(owner)])
   return (r.rowCount ?? 0) > 0
 }
+
+/** Whether the owner has an ACTIVE grant sealed with this key (an invalid grant is never decrypted, so it does not hold a key in use). */
+export async function ownerCarriesKey(c: DbClient, owner: string, keyId: string): Promise<boolean> {
+  const r = await c.query(`SELECT 1 FROM schedule_grants WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
+  return r.rows.length > 0
+}
+
+/**
+ * The key is being retired and this owner's active grant still carries it: its refresh TTL has passed (the rotation retires a key 97 days after its successor,
+ * and every mint rewrites the row), so the grant is invalid(grant_expired) and the user renews with one click. Compare-and-set is the state itself.
+ */
+export async function expireGrantOfKey(c: DbClient, owner: string, keyId: string): Promise<boolean> {
+  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired', version = version + 1 WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
+  return (r.rowCount ?? 0) > 0
+}
