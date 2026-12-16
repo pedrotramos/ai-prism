@@ -32,16 +32,21 @@ interface SectionProps {
 
 export function Section({ title, hint, action, children }: SectionProps) {
   const id = useId()
+  // container-type: the header lays out by the CARD's width (a side panel is narrow on a wide screen), not the viewport's.
+  // Narrow: title, full-width hint, then the action pair together (stacked full-width when even the pair does not fit).
+  // Wide (>= 640px of content: a 320px hint beside the widest pair): text on the left taking the free space, the pair on the right, kept together.
   return (
-    <section aria-labelledby={id} className="rounded-card border border-[var(--border)] bg-raised p-4 md:p-5 space-y-3">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+    <section aria-labelledby={id} className="[container-type:inline-size] rounded-card border border-[var(--border)] bg-raised p-4 md:p-5 space-y-3">
+      <div className="flex flex-col gap-3 [@container(min-width:640px)]:flex-row [@container(min-width:640px)]:items-start [@container(min-width:640px)]:gap-4">
         <div className="min-w-0 flex-1">
           <h2 id={id} className="text-body font-semibold text-[var(--text)]">
             {title}
           </h2>
           {hint && <p className="text-label text-[var(--muted)]">{hint}</p>}
         </div>
-        {action}
+        {action && (
+          <div className="flex shrink-0 items-start gap-2 [@container(max-width:19rem)]:flex-col [@container(max-width:19rem)]:items-stretch">{action}</div>
+        )}
       </div>
       {children}
     </section>

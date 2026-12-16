@@ -339,7 +339,7 @@ interface FieldProps {
 function Field({ label, children, dot, onUnset, column = false }: FieldProps) {
   return (
     <div className={`flex gap-2 min-h-8 ${column ? 'flex-col !gap-1' : 'items-start'}`}>
-      <label className={`text-caption text-[var(--muted)] flex items-center gap-1 pt-1.5 ${column ? '' : 'w-[4.5rem] shrink-0'}`}>
+      <label className={`text-caption text-[var(--muted)] flex items-center gap-1 pt-1.5 ${column ? '' : 'min-w-[4.5rem] max-w-28 shrink-0'}`}>
         <Marker dot={dot} onUnset={onUnset} />
         {label}
       </label>

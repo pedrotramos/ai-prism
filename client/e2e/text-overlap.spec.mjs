@@ -6,6 +6,7 @@
 // TEXT_OVERLAP_SHOTS=<dir> saves screenshots.
 import { test, expect } from '@playwright/test'
 import { contextOptions, loadFixtures, FETCH_SHIM } from './lib.mjs'
+import { ARCHIVE_POLICY } from './archive-fixtures.mjs'
 
 const { ids } = loadFixtures()
 const NOW = new Date().toISOString()
@@ -20,6 +21,8 @@ async function openProject(browser, baseURL, { width, theme, locale }) {
   await ctx.addInitScript(FETCH_SHIM)
   const page = await ctx.newPage()
   const project = { id: '10', name: 'Alpha', description: '', instructions: '', created_by: ME, created_at: NOW, updated_at: NOW, role: 'owner' }
+  // the folder action only exists when the server accepts archives (the user's screenshot has both buttons)
+  await page.route('**/api/models', (r) => r.fulfill({ json: { ...JSON.parse(loadFixtures().routes['GET /api/models'].body), archive_extensions: ['zip'], archive_policy: ARCHIVE_POLICY } }))
   await page.route(/\/api\/projects(\/[^?]*)?(\?.*)?$/, (route) => {
     const seg = new URL(route.request().url()).pathname.split('/').slice(3).filter(Boolean)
     if (seg.length === 0)
@@ -37,36 +40,50 @@ async function openProject(browser, baseURL, { width, theme, locale }) {
   return { ctx, page, files }
 }
 
+// The header lays out by the card's own width (container query at 640px of content): narrow = title, full-width
+// hint, then the button pair together under it (stacked full-width if even the pair does not fit); wide = text on
+// the left, the pair on the right.
 for (const locale of ['en-US', 'pt-BR', 'es-ES']) {
-  for (const width of [360, 480, 900, 1280]) {
+  for (const width of [360, 480, 640, 900, 1280]) {
     test(`Files header never overlaps or collapses at ${width}px (${locale})`, async ({ browser, baseURL }) => {
       const { ctx, page, files } = await openProject(browser, baseURL, { width, theme: 'dark', locale })
       try {
         const title = files.locator('h2')
         const hint = files.locator('h2 + p')
-        const buttons = files.locator('div.flex-wrap > button')
+        const buttons = files.locator('h2').locator('xpath=ancestor::div[1]/following-sibling::div[1]/button')
         const n = await buttons.count()
-        expect(n).toBeGreaterThan(0)
+        expect(n, 'both actions (upload, attach folder)').toBe(2)
         const t = await title.boundingBox()
         const h = await hint.boundingBox()
         const card = await files.boundingBox()
         const contentW = card.width - 2 * 16 // p-4 (md:p-5 only widens the padding)
-        for (let i = 0; i < n; i++) {
-          const b = await buttons.nth(i).boundingBox()
+        const bs = [await buttons.nth(0).boundingBox(), await buttons.nth(1).boundingBox()]
+        for (const [i, b] of bs.entries()) {
           expect(intersects(t, b), `title vs button ${i}`).toBe(false)
           expect(intersects(h, b), `hint vs button ${i}`).toBe(false)
         }
-        // wrapped (actions below the text) or beside it: either way the text stays readable
-        const wrapped = (await buttons.nth(0).boundingBox()).y >= h.y + h.height - 0.5
-        if (wrapped) {
-          expect(h.width, 'hint width when wrapped').toBeGreaterThanOrEqual(contentW * 0.6)
-          for (let i = 0; i < n; i++) expect((await buttons.nth(i).boundingBox()).y, `button ${i} below hint`).toBeGreaterThanOrEqual(h.y + h.height - 0.5)
+        expect(intersects(bs[0], bs[1]), 'buttons do not overlap each other').toBe(false)
+        const sameRow = Math.abs(bs[0].y - bs[1].y) <= 1
+        const stacked = Math.abs(bs[0].x - bs[1].x) <= 1 && Math.abs(bs[0].width - bs[1].width) <= 1 && bs[1].y >= bs[0].y + bs[0].height - 0.5
+        expect(sameRow || stacked, 'the pair is never split: one row or a stacked block').toBe(true)
+        if (contentW < 640) {
+          expect(Math.abs(bs[0].x - h.x), 'the pair starts at the hint left edge').toBeLessThanOrEqual(1)
+          expect(h.width, 'hint spans the card').toBeGreaterThanOrEqual(contentW * 0.9)
+          for (const [i, b] of bs.entries()) {
+            expect(b.y, `button ${i} below hint`).toBeGreaterThanOrEqual(h.y + h.height - 0.5)
+          }
         } else {
-          expect(h.width, 'hint width when beside the actions').toBeGreaterThanOrEqual(240)
-          for (let i = 0; i < n; i++) expect((await buttons.nth(i).boundingBox()).x, `button ${i} right of hint`).toBeGreaterThanOrEqual(h.x + h.width - 0.5)
+          expect(h.width, 'hint width beside the actions').toBeGreaterThanOrEqual(320)
+          for (const [i, b] of bs.entries()) {
+            expect(b.x, `button ${i} right of hint`).toBeGreaterThanOrEqual(h.x + h.width - 0.5)
+            expect(Math.abs(b.y - h.y), `button ${i} top-aligned with the text`).toBeLessThanOrEqual(t.height + 4)
+          }
         }
-        if (width <= 480) expect(wrapped, 'actions wrap below the text on a narrow card').toBe(true)
-        if (width === 900) expect(wrapped, 'a wide card keeps the actions beside the text').toBe(false)
+        if (width <= 480) expect(contentW, 'the narrow layout applies').toBeLessThan(640)
+        if (width >= 900 && width < 1280) expect(contentW, 'the wide layout applies').toBeGreaterThanOrEqual(640)
+        // the meta lines below keep the hint's left edge
+        const meta = files.locator(':scope > p').first()
+        if (await meta.count()) expect(Math.abs((await meta.boundingBox()).x - h.x)).toBeLessThanOrEqual(1)
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
       } finally {
         await ctx.close()
@@ -77,9 +94,9 @@ for (const locale of ['en-US', 'pt-BR', 'es-ES']) {
 
 if (SHOTS) {
   for (const theme of ['light', 'dark'])
-    for (const width of [360, 1280])
+    for (const width of [360, 480, 640, 900, 1280])
       test(`shot: files header ${width} ${theme}`, async ({ browser, baseURL }) => {
-        const { ctx, files } = await openProject(browser, baseURL, { width, theme, locale: 'en-US' })
+        const { ctx, files } = await openProject(browser, baseURL, { width, theme, locale: 'pt-BR' })
         await files.screenshot({ path: `${SHOTS}/files-header-${SHOTS_TAG()}-${width}-${theme}.png` })
         await ctx.close()
       })
