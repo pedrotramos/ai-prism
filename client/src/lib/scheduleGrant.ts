@@ -16,6 +16,8 @@ const CODE_RE = /^[a-z_]{1,48}$/
 export const RENEW_CODES: ReadonlySet<string> = new Set(['grant_expired', 'grant_revoked', 'grant_undecryptable', 'grant_scope_invalid', 'grant_identity_mismatch', 'not_authorized'])
 /** Codes about the person, not the grant: she cannot see the app (or is gone), so there is no banner for her. The administrator's list shows them. */
 const QUIET_CODES: ReadonlySet<string> = new Set(['owner_inactive', 'app_access_revoked'])
+/** Codes of a moment, not of her grant: the next slot tries again, so she is told nothing. */
+const TRANSIENT_CODES: ReadonlySet<string> = new Set(['token_endpoint_unavailable', 'key_unavailable', 'lease_lost'])
 
 export type GrantUi =
   | { kind: 'feature_off' }
@@ -47,6 +49,7 @@ export function classifyGrant(view: GrantView | null, failure?: FetchFailure, no
   if (view.state === 'invalid') {
     const code = typeof view.code === 'string' ? view.code : 'grant_expired'
     if (code === 'oauth_not_configured') return { kind: 'not_configured' }
+    if (TRANSIENT_CODES.has(code)) return { kind: 'active' }
     if (QUIET_CODES.has(code)) return { kind: 'quiet', code }
     return { kind: 'invalid', code: RENEW_CODES.has(code) ? code : 'grant_expired' }
   }

@@ -33,6 +33,8 @@ test('classify: an expired, revoked or changed grant asks for a renewal; the qui
   assert.deepEqual(classifyGrant(view({ state: 'invalid', code: 'oauth_not_configured' })), { kind: 'not_configured' })
   // a transient code is not a state of the user's grant
   assert.deepEqual(classifyGrant(view({ state: 'active', code: 'token_endpoint_unavailable' })), { kind: 'active' })
+  // a transient code is never her problem, whatever state carries it (key ring or token endpoint down, a lost lease)
+  for (const code of ['token_endpoint_unavailable', 'key_unavailable', 'lease_lost'] as const) assert.deepEqual(classifyGrant(view({ state: 'invalid', code })), { kind: 'active' }, code)
   // an invalid grant with a code we do not know still asks to renew (fail toward the one-click fix)
   assert.deepEqual(classifyGrant(view({ state: 'invalid' })), { kind: 'invalid', code: 'grant_expired' })
 })
