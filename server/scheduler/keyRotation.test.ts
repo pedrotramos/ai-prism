@@ -147,7 +147,8 @@ test('retire waits while a row still carries the key, then at 97 days after the 
   await rot.tick() // k2 created at day 90
   c.advance(RETIRE_AFTER_MS - MIN)
   const early = await rot.tick()
-  assert.deepEqual([early.retired, early.expiredGrants, [...fake.store.keys()].sort()], [[], 0, [name('k1'), name('k2')]])
+  // (k2 is 97 days old at the end of this window, so the 90-day rotation has already created k3: that is the real timeline, k1@0 k2@90 k3@180+)
+  assert.deepEqual([early.retired, early.expiredGrants, fake.store.has(name('k1')), fake.store.has(name('k2'))], [[], 0, true, true])
   assert.equal(RETIRE_AFTER_MS, 97 * DAY)
   c.advance(MIN)
   const r = await rot.tick()
@@ -155,7 +156,7 @@ test('retire waits while a row still carries the key, then at 97 days after the 
   assert.equal(r.expiredGrants, 2)
   assert.deepEqual(mem.expired.map((e) => e.owner).sort(), ['ana@test.invalid', 'bob@test.invalid'])
   assert.ok(mem.expired.every((e) => e.keyId === 'k1'))
-  assert.deepEqual([...fake.store.keys()], [name('k2')])
+  assert.deepEqual([fake.store.has(name('k1')), fake.store.has(name('k2'))], [false, true])
 })
 
 test('a row that moved to k2 before the deadline is not touched: only the owners that still carry k1 are expired', async () => {
