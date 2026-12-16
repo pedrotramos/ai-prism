@@ -936,10 +936,16 @@ test('measure --fit re-fits after replaying a chart at its patched size', async 
     assert.equal(r.status, 0, r.stderr)
     const deck = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).sets.ctl.decks[0]
     const targetRules = new Set(['text_overflow', 'out_of_bounds', 'text_overlap'])
-    const unclassified = deck.perSlide
-      .filter((slide) => slide.findings.some((finding) => targetRules.has(finding.rule)) && slide.fit.outcome !== 'over_capacity')
+    // every slide that still has a target finding AFTER the last pass, whatever its outcome (an over_capacity slide is not exempt: a stale first-pass verdict must not hide it)
+    const dirty = deck.perSlide.filter((slide) => slide.findings.some((finding) => targetRules.has(finding.rule)))
+    // a final finding is a residual only when the LAST pass saw it too: its fit score is above 0 and the outcome is over_capacity (never 'fitted'/'clean')
+    const stale = dirty
+      .filter((slide) => !(slide.fit.outcome === 'over_capacity' && slide.fit.after > 0))
       .map((slide) => ({ index: slide.index, outcome: slide.fit.outcome, before: slide.fit.before, after: slide.fit.after, findings: slide.findings.filter((finding) => targetRules.has(finding.rule)).map((finding) => finding.rule) }))
-    assert.deepEqual(unclassified, [], 'the final chart redraw must be re-fitted or leave an over_capacity residual')
+    assert.deepEqual(stale, [], 'a finding left by the chart redraw must come from a last pass that saw it (over_capacity with after > 0)')
+    // and the Tier 1 counts must carry them: every dirty slide is a residual or introduced, never counted clean
+    assert.equal(deck.fitTier1.residual + deck.fitTier1.introduced, dirty.length, 'dirty slides are residual or introduced in the Tier 1 counts')
+    assert.equal(deck.fitTier1.cleaned, deck.perSlide.filter((slide) => slide.fit.pre > 0).length - deck.fitTier1.residual, 'cleaned = slides with a pre-fit finding minus the residual')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -968,4 +974,58 @@ test('CapGate: cumulative spend across ALL in-flight decks plus the settled spen
   const late = mk()
   gate.open(late.meter, late.ac)
   assert.equal(late.ac.signal.aborted, true, 'a deck that opens after the cap was hit is aborted at once')
+})
+
+test('fitLoop paints the chart replay before the second fit, and the final result is the last pass (QA r2)', async () => {
+  const events = []
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => {
+      events.push(`stamp:${html}`)
+      return `stamped(${html})`
+    },
+    applyFitPatch: (html, result) => {
+      events.push(`patch:${result.patch.length}`)
+      return result.patch.length ? `${html}|chart-height` : html
+    },
+    fitInPage: async () => {
+      events.push(`fit:${pass + 1}`)
+      const current = pass++
+      return current === 0
+        ? { scale: 0.94, outcome: 'over_capacity', steps: 3, before: 60, after: 0, patch: [{ pf: 'chart', attrs: { 'data-h': '360' }, style: {} }] }
+        : { scale: 1, outcome: 'clean', steps: 1, before: 0, after: 0, patch: [] }
+    },
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  const result = await hook.fitLoop('raw', { fontAssets: [{}] }, async (html) => events.push(`paint:${html}`), {}, async () => events.push('pre'))
+  assert.deepEqual(events, [
+    'stamp:raw', 'paint:stamped(raw)', 'pre', 'fit:1', 'patch:1',
+    'stamp:stamped(raw)|chart-height', 'paint:stamped(stamped(raw)|chart-height)', 'fit:2', 'patch:0',
+  ])
+  assert.equal(result.fit.steps, 4)
+  assert.equal(result.fit.before, 60)
+  assert.equal(result.fit.after, 0)
+  assert.equal(result.fit.outcome, 'fitted')
+  assert.match(result.html, /chart-height/)
+})
+
+test('a finding the chart redraw leaves is the last pass\'s verdict: over_capacity, counted as residual, never clean (QA r2)', async () => {
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => html,
+    applyFitPatch: (html, result) => (result.patch.length ? `${html}|h` : html),
+    fitInPage: async () => (pass++ === 0
+      // pass 1 measured the chart box only approximately and called the slide fitted and clean
+      ? { scale: 1, outcome: 'fitted', steps: 2, before: 60, after: 0, patch: [{ pf: 'chart', attrs: { 'data-h': '300' }, style: {} }] }
+      // pass 2 sees the REAL redraw at that size: the overlap is still there and nothing more can be done
+      : { scale: 0.64, outcome: 'over_capacity', steps: 5, before: 60, after: 20, patch: [] }),
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  const { fit } = await hook.fitLoop('raw', { fontAssets: [{}] }, async () => {}, {}, async () => {})
+  assert.equal(fit.outcome, 'over_capacity', 'the outcome is the last pass, not the first pass\'s "fitted"')
+  assert.equal(fit.after, 20)
+  assert.equal(fit.before, 60, 'before stays the first pass\'s')
+  // and the Tier 1 count: the final lint still sees the overlap, so the slide is a residual that is over_capacity, not a clean one
+  const m = deckMetrics([{ html: 'x', m: slideMetrics(report([finding('text_overlap')])), fit: { outcome: fit.outcome, scale: fit.scale, before: fit.before, after: fit.after, pre: 1 } }], {})
+  assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 1, cleaned: 0, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 })
 })
