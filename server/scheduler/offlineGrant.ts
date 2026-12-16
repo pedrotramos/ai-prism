@@ -21,7 +21,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
-import { deleteGrant, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
+import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
 import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
@@ -105,6 +105,11 @@ export interface OfflineGrantDeps {
    * Resolves with the release function once the lock is held.
    */
   lock?: (owner: string) => Promise<OwnerLease>
+  /**
+   * A fresh ring, for a seal whose key the database fence refused (the leader retired it after this ring was read). Default (when `ring` is not injected):
+   * the shared provider's `ring({ fresh: true })`. Without one a fenced seal is the transient key_unavailable.
+   */
+  reloadRing?: () => Promise<TokenKeyRing>
   scimTimeoutMs?: number
 }
 
@@ -224,6 +229,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
   }
   let possibleReuse = 0
+  const reloadOf: (() => Promise<TokenKeyRing>) | undefined = deps.reloadRing ?? (deps.ring ? undefined : () => sharedTokenKeyProvider().ring({ fresh: true }))
 
   async function post(cfg: OfflineGrantConfig, form: Record<string, string>, lease?: AbortSignal): Promise<TokenOutcome> {
     let res: Response
@@ -383,8 +389,10 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const scopes = [...new Set(granted)]
     if (scopes.length > 32 || scopes.some(isForbiddenScope) || ![...OFFLINE_SCOPES, 'offline_access'].every((s) => scopes.includes(s)) || !t.refreshToken) return done('grant_scope_invalid')
     try {
-      await tx(owner, (c) => saveGrant(c, owner, { refreshToken: t.refreshToken!, clientIdHash: hashOf(cfg.clientId), scopes, subject: who.userName }, r))
+      // the seal takes the key fence INSIDE this write transaction (a retired key reloads the ring once, then key_unavailable)
+      await tx(owner, (c) => saveGrant(c, owner, { refreshToken: t.refreshToken!, clientIdHash: hashOf(cfg.clientId), scopes, subject: who.userName }, r, { reload: reloadOf }))
     } catch (e) {
+      if ((e as { code?: unknown })?.code === 'key_unavailable') return done('key_unavailable')
       storageFailure(e)
       return done('token_endpoint_unavailable')
     }
@@ -436,6 +444,21 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
     if (g.meta.clientIdHash !== clientHash) return invalidate('grant_revoked') // a new integration: the user authorizes again
     if (g.meta.sessionExpiresAt && Date.parse(g.meta.sessionExpiresAt) <= now()) return invalidate('grant_expired')
+    // The key the write will seal under must be live BEFORE the refresh token is presented: a spent token with nowhere to save its successor costs the user the
+    // grant. The fence is asked in a transaction of its own here (the write below asks again in ITS transaction, which is what holds the key until commit); a
+    // retired key reloads the ring once, and if no live key results nothing was presented and nothing changed.
+    let sealRing = r
+    try {
+      if (sealRing.fenced && !(await tx(owner, (c) => fenceKey(c, sealRing.primaryId)))) {
+        if (!reloadOf) return fail('key_unavailable', true)
+        sealRing = await reloadOf()
+        if (!sealRing.canEncrypt || (sealRing.fenced && !(await tx(owner, (c) => fenceKey(c, sealRing.primaryId))))) return fail('key_unavailable', true)
+      }
+    } catch (e) {
+      if ((e as { code?: unknown })?.code === 'key_unavailable') return fail('key_unavailable', true)
+      storageFailure(e)
+      return fail('token_endpoint_unavailable', true)
+    }
     if (leaseLost()) return fail('lease_lost', true) // checked immediately before the call: a lost lock means another holder may be refreshing this very token
     const out = await post(cfg, { grant_type: 'refresh_token', refresh_token: g.refreshToken! }, lease) // the one and only call; the lock's loss aborts it
     if (out.kind === 'aborted') return fail('lease_lost', true)
@@ -464,16 +487,18 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const rotated = out.reply.refreshToken !== null
     const next = out.reply.refreshToken ?? g.refreshToken!
     let saved: number | null | undefined
+    let keyGone = false // the persist failed because no live key could seal (the key store is down or the key was retired), not because the database is down
     for (let attempt = 1; attempt <= PERSIST_ATTEMPTS && saved === undefined; attempt++) {
       try {
-        saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, r))
+        saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, sealRing, { reload: reloadOf }))
       } catch (e) {
+        if ((e as { code?: unknown })?.code === 'key_unavailable') keyGone = true
         storageFailure(e)
         if (attempt < PERSIST_ATTEMPTS && persistRetryDelay > 0) await new Promise((res) => setTimeout(res, persistRetryDelay * attempt))
       }
     }
     if (saved === undefined) {
-      if (!rotated) return fail('token_endpoint_unavailable', true) // nothing was spent: the stored token still works, and this holder is unfenced, so it hands nothing out
+      if (!rotated) return fail(keyGone ? 'key_unavailable' : 'token_endpoint_unavailable', true) // nothing was spent: the stored token still works, and this holder is unfenced, so it hands nothing out
       // definitively failed: the platform has consumed the stored refresh token and we cannot keep the new one. The grant is over; say so if the database lets us
       emit({ event: 'storage_error', code: 'rotation_lost' })
       return invalidate('grant_expired')

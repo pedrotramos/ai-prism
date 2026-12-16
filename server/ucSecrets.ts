@@ -18,7 +18,7 @@ export const UC_SECRETS = Object.freeze({
   checkedByT0: Object.freeze([
     'Q-n: list / get(include_value=true -> effective_value) / create / delete exist at /api/2.1/unity-catalog/secrets with these field names',
     'Q-n: the creator (the app SP, with only USE CATALOG + USE SCHEMA + CREATE SECRET) owns what it creates, so it can read, update and delete it',
-    'Q-n: a list entry carries `name` and `create_time` (epoch ms or ISO); an absent create_time is tolerated',
+    'Q-n: a list entry carries `name`; `create_time` (epoch ms or ISO) is read but NOT relied on: it never decides which key encrypts or when one is retired (the database fence does)',
     'Q-n: a second create of a name answers 409 (RESOURCE_ALREADY_EXISTS); a delete of an absent name answers 404',
     'Q-o: system.access.audit records getSecret with the secret named in request_params (the key is pinned by the audit query in the docs)'
   ])
