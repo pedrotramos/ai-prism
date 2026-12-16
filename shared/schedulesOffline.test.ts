@@ -2,7 +2,7 @@
 //   node --test shared/schedulesOffline.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { offlineToolClass, offlineToolReason, splitOfflineTools, offlineDirective, offlineNotice, OFFLINE_GENIE_ONE_SERVICE, OFFLINE_WEB_SEARCH_SERVICE, usedToolIds, proposalOffline, runNoticeBlock } from './schedulesOffline.ts'
+import { toTurnRef, offlineToolClass, offlineToolReason, splitOfflineTools, offlineDirective, offlineNotice, OFFLINE_GENIE_ONE_SERVICE, OFFLINE_WEB_SEARCH_SERVICE, usedToolIds, proposalOffline, runNoticeBlock } from './schedulesOffline.ts'
 
 test('Q-r: Genie One and web search (the gateway MCP services T0 proved with the offline token) are offline_ok; Genie spaces, Vector Search, UC functions and artifacts too', () => {
   for (const ref of [{ kind: 'genie-one' }, { kind: 'web-search' }, { kind: 'genie', spaceId: 's1' }, { kind: 'vector-search', indexName: 'a.b.c' }, { kind: 'uc', catalog: 'a', schema: 'b', name: 'f' }, 'artifact:document']) {
@@ -63,7 +63,7 @@ test('the directive and the run-chat notice: empty when nothing is missing; othe
 })
 
 test('the turn tool REFS a schedule records are strings (admission.ts FIXED_TOOL_REFS): they are classified by the same rules', () => {
-  for (const ref of ['genie-one', 'web-search', 'artifact:deck', 'agent:k1', `mcp-external:${OFFLINE_WEB_SEARCH_SERVICE}`]) assert.equal(offlineToolClass(ref), 'offline_ok', ref)
+  for (const ref of ['genie-one', 'web-search', 'artifact:deck', `mcp-external:${OFFLINE_WEB_SEARCH_SERVICE}`]) assert.equal(offlineToolClass(ref), 'offline_ok', ref)
   assert.equal(offlineToolClass('image-gen'), 'interactive_only')
   assert.equal(offlineToolReason('image-gen'), 'files')
   assert.equal(offlineToolClass('mcp-external:some_conn'), 'interactive_only')
@@ -91,4 +91,24 @@ test('runNoticeBlock: { type: schedule-run-notice, tools } of the withheld tools
   assert.equal(runNoticeBlock([]), null)
   const dropped = splitOfflineTools([{ kind: 'genie-one' }, { kind: 'image-gen' }, { kind: 'mcp-external', connectionName: 'c' }], 'denied').dropped
   assert.deepEqual(runNoticeBlock(dropped), { type: 'schedule-run-notice', tools: ['genie_one', 'image_generation', 'external_mcp'] })
+})
+
+test('an agent ref is interactive_only (unproven): no agent run was shown to work under the offline grant; it is named in the notice as "agents"', () => {
+  for (const ref of ['agent:k1', { kind: 'agent', key: 'k1' }]) {
+    assert.equal(offlineToolClass(ref), 'interactive_only', JSON.stringify(ref))
+    assert.equal(offlineToolReason(ref), 'unproven')
+  }
+  const dropped = splitOfflineTools(['agent:k1', { kind: 'agent', key: 'k2' }]).dropped
+  assert.deepEqual(dropped, [{ tool: 'agents', reason: 'unproven' }])
+  assert.match(offlineNotice(dropped, 'pt'), /agentes/)
+  assert.match(offlineNotice(dropped, 'en'), /agents/)
+})
+
+test('toTurnRef: ONE mapping of the recorded string refs to the objects buildToolDefs reads; an artifact id stays as it is; an unknown string or a bad value is ignored', () => {
+  assert.deepEqual(toTurnRef('genie-one'), { kind: 'genie-one' })
+  assert.deepEqual(toTurnRef('mcp-external:svc_a'), { kind: 'mcp-external', connectionName: 'svc_a' })
+  assert.deepEqual(toTurnRef({ kind: 'genie', spaceId: 's1' }), { kind: 'genie', spaceId: 's1' })
+  assert.equal(toTurnRef('artifact:deck'), 'artifact:deck')
+  // web search and image generation are not refs of buildToolDefs (the turn decides them): nothing to hand over
+  for (const r of ['web-search', 'image-gen', 'not-a-tool', 'mcp-external:', '', 7, null, undefined, {}, { kind: 5 }]) assert.equal(toTurnRef(r as never), null, String(r))
 })

@@ -209,4 +209,31 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
     assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'))
     assert.ok(!/Nesta execução/.test(String(rows[0]!.content)))
   })
+
+  test('sched-g-t4: a schedule recorded with web-search and genie-one OFFERS both tools and calls each gateway MCP service exactly once, with the OFFLINE bearer (never the SP token)', async () => {
+    const before = gw.requests.length
+    const prompt = `Pesquise e consulte [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}] [fake:tool:ask_genie_one][fake:args:${Buffer.from('{"question":"vendas"}').toString('base64url')}]`
+    const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('tools', { prompt, tools: ['web-search', 'genie-one'], language: 'pt' }) })).done
+    assert.equal(r.status, 'succeeded', JSON.stringify(r))
+    const reqs = gw.requests.slice(before)
+    const names = (modelCalls(before)[0].body.tools ?? []).map((t: Loose) => t.function?.name)
+    assert.ok(names.includes('web_search') && names.includes('ask_genie_one'), `both tool defs are offered: ${names}`)
+    const calls = (path: string) => reqs.filter((x: Loose) => x.path === `/ai-gateway/mcp-services/${path}` && x.body?.method === 'tools/call')
+    assert.equal(calls('system.ai.web_search').length, 1, 'one web search call')
+    assert.equal(calls('system.ai.genie_one_mcp').length, 1, 'one Genie One call')
+    for (const x of [...calls('system.ai.web_search'), ...calls('system.ai.genie_one_mcp')]) assert.equal(x.authorization, `Bearer ${USER_TOKEN}`, 'the offline bearer, whoever else holds a token')
+    const rows = await query(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
+    assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'), 'nothing was withheld: no notice')
+  })
+
+  test('sched-g-t4: image-gen is STRIPPED with the notice, an agent grant too (unproven), and an unknown string is ignored without failing the run', async () => {
+    const before = gw.requests.length
+    const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('strip', { tools: ['image-gen', 'agent:k1', 'definitely-not-a-tool'], language: 'pt' }) })).done
+    assert.equal(r.status, 'succeeded', JSON.stringify(r))
+    const names = (modelCalls(before)[0].body.tools ?? []).map((t: Loose) => t.function?.name)
+    assert.ok(!names.includes('generate_image'), 'no image tool')
+    const rows = await query(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
+    const notice = (rows[0]!.blocks ?? []).find((b: Loose) => b?.type === 'schedule-run-notice')
+    assert.deepEqual(notice?.tools, ['image_generation', 'agents'])
+  })
 })
