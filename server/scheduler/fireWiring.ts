@@ -7,8 +7,8 @@ import type { ClaimedDispatch } from '../db/agentScheduler.ts'
 import { createDispatcher, createWatchdog, defaultSpRunner, WATCHDOG_MS } from './dispatch.ts'
 import { schedulesDegraded } from './degraded.ts'
 import { schedulesEnvelopeEnabled } from './envelope.ts'
-import { createGrantDispatcher, createScheduleDispatchRouter, schedulesIdentity } from './grantDispatch.ts'
-import { sharedOfflineGrant } from './offlineGrant.ts'
+import { createGrantDispatcher, createScheduleDispatchRouter, grantClaimGate, schedulesIdentity } from './grantDispatch.ts'
+import { configFromEnv, sharedOfflineGrant } from './offlineGrant.ts'
 import { runFiredRuns, scheduledTurnStarter, setFireDeps } from './fireRuns.ts'
 import type { ScheduleRunOutcome } from './fireRuns.ts'
 import { logger } from '../log.ts'
@@ -55,6 +55,8 @@ const grantDispatcher = createGrantDispatcher({
 })
 
 /** The engine's `onDispatch`: the grant path by default, the bridge's run-now while `SCHEDULES_IDENTITY=bridge` (the rollback until T8). */
+/** The engine's `claimGate`: under the grant, no claim while the integration's secrets are missing. */
+export const scheduleClaimGate = grantClaimGate({ identity: () => schedulesIdentity(), configured: () => configFromEnv() !== null })
 const router = createScheduleDispatchRouter({ identity: () => schedulesIdentity(), bridge: dispatcher, grant: grantDispatcher })
 export const onScheduleDispatch = (d: ClaimedDispatch) => router.onDispatch(d)
 

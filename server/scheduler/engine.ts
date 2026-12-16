@@ -47,6 +47,8 @@ export interface ScheduleEngineOptions {
   log?: Logger
   /** what to do with a claimed dispatch (sched-t3: run-now of the owner's bridge). Errors are logged; the claim's stale watchdog fails what never fires. */
   onDispatch: (d: ClaimedDispatch) => unknown
+  /** false = claim nothing this tick (memory only; re-checked every minute). The offline grant's "integration not configured" (sched-g-t4, §15.8). */
+  claimGate?: () => boolean
   db?: Partial<ScheduleDb>
 }
 export interface ScheduleEngine {
@@ -173,6 +175,10 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
   function tick(): Promise<void> {
     if (stopped) return Promise.resolve()
     if (ticking) return ticking // one claim at a time in this process
+    if (o.claimGate && !o.claimGate()) {
+      arm(RETRY_MS) // a gate that is closed costs no database call; look again soon
+      return Promise.resolve()
+    }
     beginBusy()
     ticking = (async () => {
       let retry: number | undefined

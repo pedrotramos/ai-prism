@@ -30,7 +30,8 @@ export type GrantMint = { ok: true; token: string; expiresAt: number } | { ok: f
 /**
  * What each GrantCode does to a due slot. EVERY code is listed (the type makes the compiler refuse a new one that is not): a permanent one fails the dispatch
  * and pauses the owner's schedules; only the token endpoint being down is retried, and it then fails the runs WITHOUT pausing anything.
- * `lease_lost` is transient in the grant (another holder was refreshing) but pauses here, as the design's task row requires: see the PR's concerns.
+ * `lease_lost` is transient (another holder was refreshing the grant): it retries like the outage and never pauses.
+ * `oauth_not_configured` is listed for completeness: the engine claims nothing while the integration is missing (`grantClaimGate`), so it is not expected here.
  */
 export const grantDisposition: Record<GrantCode, 'pause' | 'retry'> = {
   not_authorized: 'pause',
@@ -43,12 +44,20 @@ export const grantDisposition: Record<GrantCode, 'pause' | 'retry'> = {
   grant_undecryptable: 'pause',
   oauth_not_configured: 'pause',
   token_endpoint_unavailable: 'retry',
-  lease_lost: 'pause',
+  lease_lost: 'retry',
 }
 
 /** `SCHEDULES_IDENTITY`: `grant` (the default) or `bridge` (the shipped path, kept until T8). Any other value is the default, never a third identity. */
 export function schedulesIdentity(env: Record<string, string | undefined> = process.env): 'grant' | 'bridge' {
   return String(env.SCHEDULES_IDENTITY ?? '').trim().toLowerCase() === 'bridge' ? 'bridge' : 'grant'
+}
+
+/**
+ * The engine's claim gate (design §15.8): under the grant the engine claims NOTHING while the integration is not configured (no claim, no mint, no pause: the
+ * schedules wait, and the tab is disabled by the capability). The bridge path is never gated by it.
+ */
+export function grantClaimGate(o: { identity: () => 'grant' | 'bridge'; configured: () => boolean }): () => boolean {
+  return () => o.identity() === 'bridge' || o.configured()
 }
 
 /** The engine's `onDispatch`: the path the flag names, read at dispatch time (so a rollback needs a restart only to change the env). */
