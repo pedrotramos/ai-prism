@@ -507,6 +507,49 @@ test('proposal accept: an active bridge makes it active; a broken one keeps its 
   assert.ok(b.kind === 'created' && b.schedule.status === 'paused_system' && b.schedule.disabledReason === 'bridge_missing')
 })
 
+/** A grant row as the callback leaves it (envelope bytes are opaque here: the accept only reads the state). */
+async function seedGrant(email: string, state: 'active' | 'invalid' = 'active') {
+  const h = 'a'.repeat(64)
+  await q(
+    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at, session_expires_at)
+     VALUES ($1, $2, 'k1', decode('01' || repeat('ab', 40), 'hex'), ARRAY['sql'], $2, $3, $4, now(), now() + interval '365 days')`,
+    [email, h, state, state === 'invalid' ? 'grant_expired' : null]
+  )
+}
+
+test('proposal accept, identity=grant (sched-g-t5): active only with an active grant; otherwise paused as not_authorized, which the grant callback resumes', { skip }, async () => {
+  await clean()
+  await q(`DELETE FROM schedule_grants`)
+  const ana = owner('ana')
+  const none = await S.acceptScheduleProposal(ana, await stageProposal(ana), new Date(), 'grant')
+  assert.ok(none.kind === 'created' && none.schedule.status === 'paused_system' && none.schedule.disabledReason === 'not_authorized' && none.needsActivation === true)
+  assert.equal(none.kind === 'created' && none.schedule.nextRunAt, null, 'no slot, so the engine never claims it')
+  const bob = owner('bob')
+  await seedGrant(bob)
+  const ok = await S.acceptScheduleProposal(bob, await stageProposal(bob), new Date(), 'grant')
+  assert.ok(ok.kind === 'created' && ok.schedule.status === 'active' && ok.needsActivation === false && ok.schedule.nextRunAt instanceof Date)
+  const cy = owner('cy')
+  await seedGrant(cy, 'invalid')
+  const bad = await S.acceptScheduleProposal(cy, await stageProposal(cy), new Date(), 'grant')
+  assert.ok(bad.kind === 'created' && bad.schedule.status === 'paused_system' && bad.schedule.disabledReason === 'not_authorized' && bad.needsActivation === true)
+  // another user's grant is not hers (RLS and the owner in every statement)
+  const dee = owner('dee')
+  const other = await S.acceptScheduleProposal(dee, await stageProposal(dee), new Date(), 'grant')
+  assert.ok(other.kind === 'created' && other.schedule.status === 'paused_system')
+  // what the callback does next: the paused schedule resumes from now, with no back-fill
+  await seedGrant(ana)
+  assert.equal(await S.resumeSchedulesAfterGrant(ana), 1)
+  assert.equal((await q(`SELECT status FROM schedules WHERE id = $1`, [none.kind === 'created' ? none.schedule.id : '0']))[0].status, 'active')
+})
+
+test('proposal accept, identity=bridge: the grant is ignored and the bridge decides as before', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  await seedGrant(ana)
+  const r = await S.acceptScheduleProposal(ana, await stageProposal(ana), new Date(), 'bridge')
+  assert.ok(r.kind === 'created' && r.schedule.status === 'paused_system' && r.schedule.disabledReason === 'not_activated')
+})
+
 test('proposal accept: another user\'s id, an unknown id and a malformed id are all not_found, and nothing is written', { skip }, async () => {
   await clean()
   const ana = owner('ana')
@@ -658,7 +701,7 @@ test('AC7 the down migration round-trips: 0054 down drops all five tables and th
   assert.deepEqual(await exists(), [...TABLES].sort())
   assert.equal(await guard(), 1)
   const down = await migrateDown(raw, { log: grantsLog, to: 53 })
-  assert.deepEqual(down.reverted, [54])
+  assert.deepEqual(down.reverted, [56, 55, 54], '0056 and 0055 sit above 0054 and go first')
   assert.deepEqual(await exists(), [])
   assert.equal(await guard(), 0)
   await migrateUp(raw, { log: grantsLog })

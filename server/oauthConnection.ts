@@ -43,32 +43,24 @@ export interface OauthConnectionDeps {
 
 const present = (v: string | undefined): boolean => typeof v === 'string' && v.trim() !== ''
 
-/** `k2:<b64>,k1:<b64>`: an id and a 32-byte key each (AES-256-GCM); the first encrypts, all decrypt. */
-function tokenKeysValid(raw: string): boolean {
-  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean)
-  if (!parts.length) return false
-  const ids = new Set<string>()
-  for (const p of parts) {
-    const m = /^([A-Za-z0-9_-]{1,32}):([A-Za-z0-9+/_-]+={0,2})$/.exec(p)
-    if (!m || ids.has(m[1]!)) return false
-    ids.add(m[1]!)
-    if (Buffer.from(m[2]!.replace(/-/g, '+').replace(/_/g, '/'), 'base64').length !== 32) return false
-  }
-  return true
-}
+/** The app's own public origin: A2A_OAUTH_REDIRECT_BASE when the operator overrides it, else the platform's DATABRICKS_APP_URL. */
+const hasOrigin = (env: Env): boolean => present(env.A2A_OAUTH_REDIRECT_BASE) || present(env.DATABRICKS_APP_URL)
 
-/** The deploy config alone (no setting, no health): not_configured with the first missing piece, else ready. */
+/**
+ * The deploy config alone (no setting, no health): not_configured with the first missing piece, else ready. The integration is a PUBLIC client (§15.15, D-5),
+ * so there is no client secret and no key env var to require: the client id, the workspace host and the app's origin are the whole of it. (The token key ring
+ * is read at runtime from Unity Catalog secrets; whether it is available is the `schedules` block of the admin view, not a deploy-config question.)
+ */
 export function orgFromConfig(env: Env): { state: 'not_configured' | 'ready'; code: string | undefined } {
   if (!present(env.OAUTH_CONNECTION_CLIENT_ID)) return { state: 'not_configured', code: 'missing_client_id' }
-  if (!present(env.OAUTH_CONNECTION_CLIENT_SECRET)) return { state: 'not_configured', code: 'missing_client_secret' }
-  if (!present(env.AI_PRISM_TOKEN_KEYS)) return { state: 'not_configured', code: 'missing_token_keys' }
-  if (!tokenKeysValid(String(env.AI_PRISM_TOKEN_KEYS))) return { state: 'not_configured', code: 'bad_token_keys' }
+  if (!present(env.DATABRICKS_HOST)) return { state: 'not_configured', code: 'missing_host' }
+  if (!hasOrigin(env)) return { state: 'not_configured', code: 'missing_origin' }
   return { state: 'ready', code: undefined }
 }
 
 /** Presence only, for the admin card: never the value. */
-export function configPresence(env: Env): { clientId: boolean; clientSecret: boolean; tokenKeys: boolean } {
-  return { clientId: present(env.OAUTH_CONNECTION_CLIENT_ID), clientSecret: present(env.OAUTH_CONNECTION_CLIENT_SECRET), tokenKeys: present(env.AI_PRISM_TOKEN_KEYS) && tokenKeysValid(String(env.AI_PRISM_TOKEN_KEYS)) }
+export function configPresence(env: Env): { clientId: boolean; host: boolean; origin: boolean } {
+  return { clientId: present(env.OAUTH_CONNECTION_CLIENT_ID), host: present(env.DATABRICKS_HOST), origin: hasOrigin(env) }
 }
 
 const safeCode = (code: unknown): string => (typeof code === 'string' && /^[a-z_0-9]{1,48}$/.test(code) && HEALTH_ERROR_CODES.includes(code) ? code : 'internal')
@@ -189,7 +181,7 @@ export function createOauthConnection(deps: OauthConnectionDeps) {
 
   /**
    * One token-endpoint call with the client credentials and a deliberately invalid authorization code (RFC 6749 §5.2): `invalid_grant`
-   * means the client authenticated, `invalid_client` means the id or secret is wrong. Records the outcome as health and returns a fixed
+   * means the client id is known, `invalid_client` means it is not (the integration was deleted or the id is wrong). Records the outcome as health and returns a fixed
    * code; the response body and the credentials are never returned or logged.
    */
   async function verify(redirectUri: string): Promise<VerifyResult> {
@@ -198,11 +190,10 @@ export function createOauthConnection(deps: OauthConnectionDeps) {
     const base = /^https?:\/\//i.test(host) ? host : `https://${host}`
     let result: VerifyResult
     try {
-      const basic = Buffer.from(`${deps.env.OAUTH_CONNECTION_CLIENT_ID}:${deps.env.OAUTH_CONNECTION_CLIENT_SECRET}`).toString('base64')
       const res = await deps.fetch(`${base}/oidc/v1/token`, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basic}` },
-        body: new URLSearchParams({ grant_type: 'authorization_code', code: 'ai-prism-verify-invalid-code', redirect_uri: redirectUri }).toString(),
+        headers: { 'content-type': 'application/x-www-form-urlencoded' }, // a public client: no Authorization header
+        body: new URLSearchParams({ client_id: String(deps.env.OAUTH_CONNECTION_CLIENT_ID).trim(), grant_type: 'authorization_code', code: 'ai-prism-verify-invalid-code', redirect_uri: redirectUri }).toString(),
         signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
       })
       const body = (await res.json().catch(() => ({}))) as { error?: unknown }

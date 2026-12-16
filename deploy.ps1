@@ -28,6 +28,15 @@ Workspace WITHOUT serverless: -ClusterClassico <id> (or CLASSIC_CLUSTER_ID) of a
 Dedicated/Single user classic cluster. The SQL Warehouse becomes classic Pro and the
 auto-config runs on that cluster.
 
+Scheduled runs as the user while offline (optional): -AccountProfile <profile of an ACCOUNT ADMIN>
+(or AI_PRISM_ACCOUNT_PROFILE) runs scripts\schedules-oauth.ps1 after `bundle deploy`: it finds or
+creates the PUBLIC OAuth app integration (no client secret, nothing to rotate), gives the app's service
+principal the one-time UC grants to own its key ring in Unity Catalog secrets, and sets the client id in
+app.yaml. Idempotent; if the grant cannot be made the deploy still succeeds and the schedules stay
+disabled, with the reason. -RecreateIntegration is for incidents only (every user authorizes again).
+-SchedulesOauthOnly runs only that step plus the publish. Without -AccountProfile the deploy completes, schedules stay `not_configured`
+and the one command for the account admin is printed.
+
 Build and smoke (on by default): the script runs `npm run bundle` before deploying and
 `npm run smoke` against the app URL at the end, with your OAuth token; either failing
 makes the script fail. -SkipBuild (or AI_PRISM_SKIP_BUILD=1) deploys client/dist and
@@ -59,6 +68,14 @@ param(
   [string]$LakebaseSuspendMinutes = $env:LAKEBASE_SUSPEND_MINUTES,
   # Deploy client/dist + server-dist as they are on disk (no `npm run bundle`).
   [switch]$SkipBuild,
+  # Scheduled runs as the user while offline (design 15.7): profile of an ACCOUNT ADMIN. After `bundle deploy` it runs
+  # scripts\schedules-oauth.ps1 (find or create the public OAuth app integration, UC grants for the app, client id in app.yaml).
+  # Idempotent. Without it the deploy completes, schedules stay `not_configured` and the command for the account admin is printed.
+  [string]$AccountProfile = $env:AI_PRISM_ACCOUNT_PROFILE,
+  # Only that account step plus the publish (no build, auto-config, database or smoke). Needs -AccountProfile.
+  [switch]$SchedulesOauthOnly,
+  # With -AccountProfile, incidents only (the integration was deleted): create it again; every user then authorizes again.
+  [switch]$RecreateIntegration,
   # No `npm run smoke` against the deployed app at the end.
   [switch]$SkipSmoke
 )
@@ -167,7 +184,9 @@ if ($cliMajor -lt 1 -or ($cliMajor -eq 1 -and $cliMinor -lt 20)) {
   throw "Databricks CLI $($cliVersion.Matches[0].Value) is too old: this release needs >= 1.20. Upgrade it and run again; nothing was deployed."
 }
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
-if ((-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+if ($SchedulesOauthOnly -and -not $AccountProfile) { throw '-SchedulesOauthOnly needs -AccountProfile <account admin profile>' }
+if ($RecreateIntegration -and -not $AccountProfile) { throw '-RecreateIntegration needs -AccountProfile <account admin profile>' }
+if (-not $SchedulesOauthOnly -and (-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
   throw ('npm not found: install Node 22 and run `npm ci` so the deploy can build the app and smoke it, ' +
     'or pass -SkipBuild -SkipSmoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy client/dist + ' +
     'server-dist exactly as they are on disk, without the post-deploy smoke.')
@@ -208,13 +227,17 @@ function Test-LakebaseProject($projectId, $perfil) {
     "See docs/onboarding-deployment.md (troubleshooting) for more context.`n"
   )
 }
-Write-Host "==> Lakebase: checking that project $App is not soft-deleted by an earlier destroy"
-Test-LakebaseProject $App $Perfil
+if (-not $SchedulesOauthOnly) {
+  Write-Host "==> Lakebase: checking that project $App is not soft-deleted by an earlier destroy"
+  Test-LakebaseProject $App $Perfil
+}
 
 # Build: client/dist + server-dist are what the App runs. Feature branches do not
 # commit them (their file names carry a content hash), so the copy on disk can be
 # older than the code. Built here, before anything is deployed; a failed build stops.
-if ($SkipBuild) {
+if ($SchedulesOauthOnly) {
+  # nothing to build
+} elseif ($SkipBuild) {
   Write-Host '==> build skipped (-SkipBuild): deploying client/dist + server-dist as they are on disk'
 } else {
   Write-Host '==> npm run bundle (client/dist + server-dist)'
@@ -323,8 +346,41 @@ try {
 } catch { Write-Host 'WARNING: could not resolve the bundle files path: the scheduled-tasks activation link will be missing.' }
 Write-Text (Join-Path $PSScriptRoot 'bundle\schedules\_app.json') ($AppJson | ConvertTo-Json -Compress)
 
+# Scheduled runs as the user (design 15.7): the one-time account step, right after the app exists and BEFORE `apps deploy`, so the
+# app.yaml it edits (the client id, a plain value) is what gets published. No secrets and no bundle resources, so no second `bundle deploy`.
+function Invoke-SchedulesOauthSetup {
+  $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $Catalogo }
+  if ($AccountProfile) { $oauthArgs.AccountProfile = $AccountProfile }
+  if ($RecreateIntegration) { $oauthArgs.RecreateIntegration = $true }
+  & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') @oauthArgs
+  if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "scripts/schedules-oauth.ps1 failed (exit code $LASTEXITCODE)" }
+}
+function Invoke-SchedulesOauthVerify {
+  & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') -Perfil $Perfil -App $App -VerifyOnly
+}
+
 Write-Host '==> bundle deploy'
 Invoke-Db bundle deploy -p $Perfil -t $Target @Vars
+
+if ($SchedulesOauthOnly) {
+  Write-Host '==> schedules: one-time account setup'
+  Invoke-SchedulesOauthSetup
+  $Src = (Get-BundleSummary @()).workspace.file_path
+  Wait-IdleDeployment
+  Write-Host "==> apps deploy ($Src)"
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  & databricks apps deploy $App --source-code-path $Src -p $Perfil > $null
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  if ($code -ne 0) { throw "databricks apps deploy failed (exit code $code)" }
+  try { Invoke-SchedulesOauthVerify } catch { Write-Warning "verify did not complete: $($_.Exception.Message)" }
+  Write-Host ''
+  Write-Host 'Done: schedules account setup applied.'
+  exit 0
+}
+
+Write-Host '==> schedules: one-time account setup'
+Invoke-SchedulesOauthSetup
 
 Write-Host '==> start the app (ignored if it is already running)'
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -468,6 +524,7 @@ try {
   $script:Published = $true
 
   $Url = (Get-DbJson apps get $App -p $Perfil -o json).url
+  if ($AccountProfile) { try { Invoke-SchedulesOauthVerify } catch { Write-Warning "verify did not complete: $($_.Exception.Message)" } }
 
   # Post-deploy smoke: the real user path against the deployed app. scripts/smoke.mjs
   # signs in with your OAuth token (the Apps proxy forwards your identity), runs one chat

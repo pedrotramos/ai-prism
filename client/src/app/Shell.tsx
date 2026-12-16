@@ -398,7 +398,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           <AgentStudio key={s.agentStudioId} id={s.agentStudioId} onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} leaveRef={s.viewLeaveRef} />
         </Suspense>
       ) : s.view === 'schedules' ? (
-        <SchedulesPage onOpenChat={(id) => void s.openSession(id)} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} />
+        <SchedulesPage onOpenChat={(id) => void s.openSession(id)} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} isAdmin={Boolean(cfg.isAdmin)} />
       ) : s.view === 'agentSchedules' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}

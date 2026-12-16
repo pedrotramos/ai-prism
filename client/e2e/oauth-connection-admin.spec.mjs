@@ -47,11 +47,11 @@ for (const theme of ['light', 'dark']) {
     await expect(card.getByTestId('oauth-connection-header')).toContainText('requires an OAuth integration')
     await expect(card.getByTestId('oauth-connection-header')).toContainText('/api/oauth-connection/callback')
     await expect(card.getByTestId('oauth-connection-header')).toContainText('offline_access')
-    for (const f of ['offlineSchedules', 'budgetUsage']) {
-      await expect(card.getByTestId(`oauth-feature-${f}`)).toBeDisabled()
-      await expect(card.getByTestId(`oauth-feature-${f}`)).not.toBeChecked()
-    }
-    await expect(card.getByText('Not available in this version yet.')).toHaveCount(2)
+    // sched-g-t6: the card is back for offline schedules only; the budget row is not offered
+    await expect(card.getByTestId('oauth-feature-offlineSchedules')).toBeDisabled()
+    await expect(card.getByTestId('oauth-feature-offlineSchedules')).not.toBeChecked()
+    await expect(card.getByTestId('oauth-feature-budgetUsage')).toHaveCount(0)
+    await expect(card.getByText('Not available in this version yet.')).toHaveCount(1)
     await expect(card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'disabled')
     await expect(card.getByTestId('oauth-connection-status')).toContainText('Off.')
     await shot(card, `admin-card-${theme}-shipped`)
@@ -71,7 +71,7 @@ test('a supported feature can be chosen and is saved with the switch state', asy
   const body = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'ready', orgCode: 'unverified' })
   const { ctx, card, puts } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
   await expect(card.getByTestId('oauth-feature-offlineSchedules')).toBeEnabled()
-  await expect(card.getByTestId('oauth-feature-budgetUsage')).toBeDisabled()
+  await expect(card.getByTestId('oauth-feature-budgetUsage')).toHaveCount(0)
   await card.getByTestId('oauth-feature-offlineSchedules').click()
   await expect.poll(() => puts.length).toBe(1)
   expect(puts[0]).toEqual({ enabled: true, features: { offlineSchedules: true, budgetUsage: false } })
@@ -90,10 +90,12 @@ test('Verify makes one call and shows its fixed code', async ({ browser }) => {
 
 for (const theme of ['light', 'dark']) {
   test(`status lines (${theme}): not configured names what is missing; unreachable shows the code`, async ({ browser }) => {
-    const nc = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'not_configured', orgCode: 'missing_client_secret', config: { clientId: true, clientSecret: false, tokenKeys: false } })
+    const nc = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'not_configured', orgCode: 'missing_client_secret', config: { clientId: false, clientSecret: false, tokenKeys: false } })
     const a = await open(browser, theme, nc)
     await expect(a.card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'not_configured')
-    await expect(a.card.getByTestId('oauth-connection-status')).toContainText('the client secret, the token encryption key is missing')
+    // zero-ops (design 15.15): the integration is public and the keys are app-owned, so only the client ID can be missing
+    await expect(a.card.getByTestId('oauth-connection-status')).toContainText('the client ID is missing')
+    await expect(a.card.getByTestId('oauth-connection-status')).not.toContainText(/secret|encryption key/i)
     await shot(a.card, `admin-card-${theme}-not-configured`)
     await a.ctx.close()
     const un = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'unreachable', orgCode: 'http_5xx', health: { lastOkAt: null, lastErrorAt: Date.UTC(2026, 11, 6, 12, 0, 0), lastErrorCode: 'http_5xx' } })
@@ -103,6 +105,63 @@ for (const theme of ['light', 'dark']) {
     await b.ctx.close()
   })
 }
+
+test('zero-ops card: the public integration, the key ring and the audit link; nothing to rotate', async ({ browser }) => {
+  const keyRing = { primary: 'k2', createdAt: Date.UTC(2026, 11, 1), nextRotationAt: Date.UTC(2027, 2, 1), lastResult: 'ok' }
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: true, keyRing } })
+  const { ctx, card } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(card.getByTestId('oauth-integration')).toContainText('cid-abc')
+  await expect(card.getByTestId('oauth-integration')).toContainText(/public/i)
+  await expect(card.getByTestId('oauth-key-ring')).toContainText('k2')
+  await expect(card.getByTestId('oauth-audit-link')).toHaveAttribute('href', /schedules/)
+  await expect(card.getByTestId('oauth-uc-secrets-unavailable')).toHaveCount(0)
+  await expect(card).not.toContainText(/client secret|rotate the secret/i)
+  await ctx.close()
+})
+
+test('"Rotacionar chave agora": a confirm step, then ONE POST, and the card shows the new primary; a failure says so', async ({ browser }) => {
+  const keyRing = { primary: 'k2', createdAt: Date.UTC(2026, 11, 1), nextRotationAt: Date.UTC(2027, 2, 1), lastResult: 'ok' }
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: true, keyRing } })
+  const posts = []
+  let fail = false
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true })
+  await page.route('**/api/admin/oauth-connection', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...body, supported: { offlineSchedules: true, budgetUsage: false } }) }))
+  await page.route('**/api/admin/schedules/rotate-key', (r) => {
+    posts.push(r.request().method())
+    if (fail) return r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'rotation_failed', code: 'uc_unavailable' }) })
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ primary: 'k3', createdAt: Date.UTC(2026, 11, 16) }) })
+  })
+  await page.route('**/api/admins', (r) => r.fulfill({ json: { owner: 'owner@example.com', admins: [] } }))
+  await page.route('**/api/admins/candidates', (r) => r.fulfill({ json: { candidates: [] } }))
+  await page.goto(`/#/chat/${ids.s1}`)
+  await clickSettings(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
+  const card = dialog.getByTestId('oauth-connection-card')
+  await card.getByTestId('oauth-rotate-key').click()
+  expect(posts).toHaveLength(0) // a click alone never rotates
+  await card.getByTestId('oauth-rotate-cancel').click()
+  expect(posts).toHaveLength(0)
+  await card.getByTestId('oauth-rotate-key').click()
+  await card.getByTestId('oauth-rotate-confirm').click()
+  await expect(card.getByTestId('oauth-key-ring')).toContainText('k3')
+  expect(posts).toEqual(['POST'])
+  fail = true
+  await card.getByTestId('oauth-rotate-key').click()
+  await card.getByTestId('oauth-rotate-confirm').click()
+  await expect(card.getByTestId('oauth-rotate-result')).toContainText('uc_unavailable')
+  expect(posts).toHaveLength(2)
+  await ctx.close()
+})
+
+test('D-7: without UC secrets the card says schedules are disabled and why', async ({ browser }) => {
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: false } })
+  const { ctx, card } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(card.getByTestId('oauth-uc-secrets-unavailable')).toContainText('UC secrets')
+  await ctx.close()
+})
 
 for (const theme of ['light', 'dark']) {
   test(`menu notices (${theme}): the shipped notice and the admin line`, async ({ browser }) => {

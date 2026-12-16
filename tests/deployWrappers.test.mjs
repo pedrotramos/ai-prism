@@ -25,6 +25,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const APP_URL = 'https://ai-prism-1234.aws.databricksapps.com'
 const FAKE_TOKEN = 'fake-oauth-token-never-printed'
 const FAKE_PG_TOKEN = 'fake-pg-credential-never-printed'
+const PT_LINE = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
 const FAKE_SP = '00000000-1111-2222-3333-444444444444'
 
 function which(bin) {
@@ -74,7 +75,15 @@ if [ "$1 $2" = "bundle deploy" ]; then
 fi
 dep='"active_deployment":{"status":{"state":"SUCCEEDED"}}'
 if [ "$busy" = 1 ]; then dep='"pending_deployment":{"status":{"state":"IN_PROGRESS"}}'; fi
+if [ "$1 $2" = "secrets put-secret" ]; then cat > /dev/null; fi
 case "$1 $2" in
+  "account custom-app-integration")
+    case "$3" in
+      list) echo '[]' ;;
+      create) echo '{"integration_id":"int-1","client_id":"cid-fake","client_secret":"secret-fake-never-printed"}' ;;
+      *) echo '{}' ;;
+    esac ;;
+  "grants get") echo '{"privilege_assignments":[]}' ;;
   "--version ") echo "Databricks CLI v\${FAKE_DB_VERSION:-1.20.0}" ;;
   "postgres get-project") exit 1 ;;
   "bundle summary") echo '{"workspace":{"file_path":"/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files"},"resources":{"jobs":{"ai_prism_auto_config":{"id":"42"}}}}' ;;
@@ -215,8 +224,8 @@ function assertBuildDeploySmokeOrder(res) {
 }
 
 const SHELLS = [
-  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], skip: false },
-  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
+  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], account: ['--account-profile'], only: ['--schedules-oauth-only'], skip: false },
+  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], account: ['-AccountProfile'], only: ['-SchedulesOauthOnly'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
 ]
 
 for (const sh of SHELLS) {
@@ -224,6 +233,43 @@ for (const sh of SHELLS) {
 
   t('builds before bundle deploy and runs the smoke against the app URL after the auto-config', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
+  })
+
+  t('without an account profile the deploy completes, prints the one pt line and makes no account call', () => {
+    const res = sh.run(['DEV'])
+    assert.equal(res.code, 0, res.out)
+    assert.ok(res.out.includes(PT_LINE), res.out)
+    assert.equal(res.out.split(PT_LINE).length - 1, 1)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks account') || c.startsWith('databricks secrets')).length, 0)
+  })
+
+  t('with an account profile the one-time account setup runs after bundle deploy and before publishing; no secret, no second bundle deploy', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(!res.out.includes(PT_LINE))
+    const firstDeploy = at(res.calls, 'databricks bundle deploy')
+    const list = at(res.calls, 'databricks account custom-app-integration list')
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.ai_prism')
+    const appsDeploy = at(res.calls, 'databricks apps deploy')
+    assert.ok(firstDeploy >= 0 && list > firstDeploy && grant > list && grant < appsDeploy, res.calls.join('\n'))
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1, 'zero-ops: there are no new bundle resources, so no second bundle deploy')
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks secrets')).length, 0)
+    assert.ok(!res.out.includes('secret-fake-never-printed'))
+  })
+
+  t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {
+    const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks account custom-app-integration list') >= 0)
+    assert.ok(at(res.calls, 'databricks apps deploy') > at(res.calls, 'databricks account custom-app-integration list'))
+    for (const never of ['npm run bundle', 'npm run smoke', 'databricks bundle run', 'node scripts/migrate.mjs']) assert.equal(at(res.calls, never), -1, never)
+  })
+
+  t('--schedules-oauth-only without an account profile is a usage error', () => {
+    const res = sh.run([...sh.only, 'DEV'])
+    assert.notEqual(res.code, 0)
+    assert.match(res.out, /account/i)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
   })
 
   t('writes the activation path into _app.json before bundle deploy', () => {

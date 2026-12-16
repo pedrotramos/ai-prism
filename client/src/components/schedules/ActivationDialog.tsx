@@ -1,14 +1,12 @@
 import { useId, useRef } from 'react'
-import type { ReactNode } from 'react'
 import { useT } from '../../lib/i18n.tsx'
 import { useAssistantName } from '../../lib/branding.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
 import type { ActivationUi, BridgeView } from '../../lib/scheduleBridge.ts'
 
-/** "**x**" in a catalog string is bold; nothing else is markup. */
-export function renderBold(s: string): ReactNode {
-  return s.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part))
-}
+import { renderBold } from './renderBold.tsx'
+
+export { renderBold }
 
 const btn = 'rounded-control min-h-10 max-md:min-h-11 px-4 text-body font-semibold inline-flex items-center justify-center'
 

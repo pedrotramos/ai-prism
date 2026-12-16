@@ -29,6 +29,19 @@
 #   --skip-build                 do not run `npm run bundle` first; deploy client/dist and
 #                                server-dist exactly as they are on disk (for example a release
 #                                zip, or a machine without Node). Same as AI_PRISM_SKIP_BUILD=1.
+#   --account-profile P          profile of an ACCOUNT ADMIN (databricks auth login --host <accounts host>
+#                                --account-id <id> --profile P). Turns on scheduled runs as the user while they
+#                                are offline: after `bundle deploy` it runs scripts/schedules-oauth.sh, which
+#                                finds or creates the PUBLIC OAuth app integration (no client secret, nothing to
+#                                rotate), gives the app's service principal the one-time UC grants to own its key
+#                                ring in Unity Catalog secrets, and sets the client id in app.yaml. Idempotent.
+#                                Same as AI_PRISM_ACCOUNT_PROFILE=P. If the grant cannot be made (no UC secrets)
+#                                the deploy still succeeds and the schedules stay disabled, with the reason.
+#                                Without it the deploy completes, schedules stay `not_configured`, and it prints
+#                                the command an account admin runs later.
+#   --schedules-oauth-only       run only that account step plus the publish (no build, auto-config, database or
+#                                smoke). Needs --account-profile. Add --recreate-integration only for an incident
+#                                (the integration was deleted): every user then authorizes again.
 #   --skip-smoke                 do not run `npm run smoke` against the deployed app at the end.
 #                                Same as AI_PRISM_SKIP_SMOKE=1.
 #
@@ -72,6 +85,9 @@ TAG_ARGS=()
 POSITIONAL=()
 SKIP_BUILD="${AI_PRISM_SKIP_BUILD:-0}"
 SKIP_SMOKE="${AI_PRISM_SKIP_SMOKE:-0}"
+ACCOUNT_PROFILE="${AI_PRISM_ACCOUNT_PROFILE:-}"
+OAUTH_ONLY=0
+RECREATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag)                    TAG_ARGS+=("${2:?--tag needs a key=value}"); shift 2 ;;
@@ -82,6 +98,10 @@ while [ $# -gt 0 ]; do
     --usage-policy-id=*)      SERVERLESS_USAGE_POLICY_ID="${1#*=}"; shift ;;
     --classic-cluster-id)     CLASSIC_CLUSTER_ID="${2:?--classic-cluster-id needs an id}"; shift 2 ;;
     --classic-cluster-id=*)   CLASSIC_CLUSTER_ID="${1#*=}"; shift ;;
+    --account-profile)        ACCOUNT_PROFILE="${2:?--account-profile needs a profile name}"; shift 2 ;;
+    --account-profile=*)      ACCOUNT_PROFILE="${1#*=}"; shift ;;
+    --schedules-oauth-only)   OAUTH_ONLY=1; shift ;;
+    --recreate-integration)   RECREATE=1; shift ;;
     --skip-build)             SKIP_BUILD=1; shift ;;
     --skip-smoke)             SKIP_SMOKE=1; shift ;;
     -h|--help)                usage; exit 0 ;;
@@ -95,6 +115,14 @@ set -- "${POSITIONAL[@]+"${POSITIONAL[@]}"}"
 PROFILE="${1:?usage: ./deploy.sh [options] <PROFILE> [CATALOG]  (see ./deploy.sh --help)}"
 CATALOG="${2:-ai_prism}"
 cd "$(dirname "$0")"
+if [ "$OAUTH_ONLY" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--schedules-oauth-only needs --account-profile <account admin profile> (see ./deploy.sh --help)" >&2
+  exit 2
+fi
+if [ "$RECREATE" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--recreate-integration needs --account-profile <account admin profile>" >&2
+  exit 2
+fi
 
 # --- cheap checks, before touching any resource ---
 if [ -n "${LAKEBASE_SUSPEND_MINUTES:-}" ]; then
@@ -116,7 +144,7 @@ if [ "$CLI_MAJOR" -lt 1 ] || { [ "$CLI_MAJOR" -eq 1 ] && [ "$CLI_MINOR" -lt 20 ]
   exit 1
 fi
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
-if { [ "$SKIP_BUILD" = 0 ] || [ "$SKIP_SMOKE" = 0 ]; } && ! command -v npm >/dev/null 2>&1; then
+if [ "$OAUTH_ONLY" = 0 ] && { [ "$SKIP_BUILD" = 0 ] || [ "$SKIP_SMOKE" = 0 ]; } && ! command -v npm >/dev/null 2>&1; then
   echo "npm not found: install Node 22 and run \`npm ci\` so the deploy can build the app and smoke it," >&2
   echo "or pass --skip-build --skip-smoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy" >&2
   echo "client/dist + server-dist exactly as they are on disk, without the post-deploy smoke." >&2
@@ -172,14 +200,18 @@ sys.exit(
 )
 PY
 }
-echo "==> Lakebase: checking that project $APP is not soft-deleted by an earlier destroy"
-check_lakebase_project "$APP"
+if [ "$OAUTH_ONLY" = 0 ]; then
+  echo "==> Lakebase: checking that project $APP is not soft-deleted by an earlier destroy"
+  check_lakebase_project "$APP"
+fi
 
 # --- build: client/dist + server-dist are what the App runs ---
 # Feature branches do not commit these artifacts (their file names carry a content
 # hash), so the copy on disk can be older than the code. Build them here, before
 # anything is deployed; a failed build stops the run.
-if [ "$SKIP_BUILD" = 1 ]; then
+if [ "$OAUTH_ONLY" = 1 ]; then
+  :
+elif [ "$SKIP_BUILD" = 1 ]; then
   echo "==> build skipped (--skip-build): deploying client/dist + server-dist as they are on disk"
 else
   echo "==> npm run bundle (client/dist + server-dist)"
@@ -383,8 +415,34 @@ if sys.argv[2]:
 json.dump(data, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
 PY
 
+# Scheduled runs as the user (design §15.7): the one-time account step. It runs right after the app exists and BEFORE `apps deploy`,
+# so the app.yaml it edits (the client id, a plain value) is what gets published. There are no secrets and no bundle resources to add, so no
+# second `bundle deploy`. Without an account profile it only prints the one line for the account admin and succeeds.
+schedules_oauth_setup() {
+  local args=()
+  [ -z "$ACCOUNT_PROFILE" ] || args+=(--account-profile "$ACCOUNT_PROFILE")
+  [ "$RECREATE" != 1 ] || args+=(--recreate-integration)
+  scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --catalog "$CATALOG" --app "$APP" "$PROFILE" || return 1
+}
+
 echo "==> bundle deploy"
 databricks bundle deploy -p "$PROFILE" -t "$TARGET" "${VARS[@]}"
+
+if [ "$OAUTH_ONLY" = 1 ]; then
+  echo "==> schedules: one-time account setup"
+  schedules_oauth_setup || exit 1
+  SRC=$(bundle_summary | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])") || exit 1
+  wait_for_idle_deployment || exit 1
+  echo "==> apps deploy ($SRC)"
+  databricks apps deploy "$APP" --source-code-path "$SRC" -p "$PROFILE" >/dev/null
+  scripts/schedules-oauth.sh --verify-only --app "$APP" "$PROFILE" || true
+  echo
+  echo "Done: schedules account setup applied."
+  exit 0
+fi
+
+echo "==> schedules: one-time account setup"
+schedules_oauth_setup || exit 1
 
 echo "==> start the app (ignored if it is already running)"
 databricks apps start "$APP" -p "$PROFILE" >/dev/null 2>&1 || true
@@ -540,6 +598,7 @@ databricks apps deploy "$APP" --source-code-path "$SRC" -p "$PROFILE" >/dev/null
 PUBLISHED=1
 
 URL=$(databricks apps get "$APP" -p "$PROFILE" -o json | python3 -c "import sys,json; print(json.load(sys.stdin).get('url',''))")
+if [ -n "$ACCOUNT_PROFILE" ]; then scripts/schedules-oauth.sh --verify-only --app "$APP" "$PROFILE" || true; fi
 
 # --- post-deploy smoke: the real user path against the deployed app ---
 # scripts/smoke.mjs signs in with your OAuth token (the Apps proxy forwards your

@@ -4,9 +4,8 @@ import { Switch } from '../SettingsControls.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import { useAssistantName } from '../../lib/branding.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
-import { forgetBridge, useBridgeState } from '../../lib/useBridgeState.ts'
-import ActivationDialog from './ActivationDialog.tsx'
-import BridgeBanners from './BridgeBanners.tsx'
+import { revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
+import { authorizeMessageKey } from './GrantBanner.tsx'
 
 const btn = 'rounded-control min-h-10 max-md:min-h-11 px-4 text-body font-semibold inline-flex items-center justify-center'
 
@@ -40,35 +39,31 @@ function TurnOffDialog({ busy, failed, onConfirm, onClose }: { busy: boolean; fa
   )
 }
 
-// The "Scheduled tasks" row of Settings → Preferences: the toggle that opens the activation, and the D60 states around it
-// (design-schedules-jobs.md 7.1): off by the env flag or the admin (disabled, D63 hover), not activated, active, broken, degraded.
+// The "Scheduled tasks" row of Settings → Preferences (sched-g-t5): the switch authorizes in one click (the same small window as the proposal card) and turning it off deletes
+// the authorization. Off by the env flag, the admin or a missing setup (disabled, D63 hover); a renewal is offered while the authorization is over.
 export default function SchedulesRow() {
   const t = useT()
   const app = useAssistantName()
   const titleId = useId()
-  const [dialog, setDialog] = useState<'activate' | 'turnoff' | null>(null)
-  const [watchKey, setWatchKey] = useState<number | null>(null)
+  const [turnOff, setTurnOff] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const { view, ui, timedOut, reload } = useBridgeState(dialog === 'activate' ? watchKey : null)
+  const { ui, reload, setView } = useScheduleGrant()
+  const { state: auth, authorize } = useGrantAuthorize(() => void reload())
 
-  const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off'
-  const active = ui?.kind === 'active'
-  const disabled = !ui || off || ui.kind === 'unavailable'
-  const hint = !ui ? t('schedules.row.checking') : off ? t('schedules.off.hover') : ui.kind === 'unavailable' ? t('schedules.row.unavailable') : t('schedules.row.hint', { app })
+  const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off' || ui?.kind === 'not_configured'
+  const active = ui?.kind === 'active' || ui?.kind === 'expiring'
+  const renew = ui?.kind === 'invalid'
+  const disabled = !ui || off || ui.kind === 'unavailable' || auth.kind === 'waiting'
+  const problem = authorizeMessageKey(auth)
+  const hint = !ui ? t('schedules.row.checking') : off ? t('schedules.off.hover') : ui.kind === 'unavailable' ? t('schedules.row.unavailable') : renew ? t('schedules.grant.expired') : auth.kind === 'waiting' ? t(auth.slow ? 'schedules.grant.confirmWindow' : 'schedules.grant.authorizing') : problem ? t(problem, { app }) : t('schedules.row.hint', { app })
 
-  const closeDialog = () => {
-    setDialog(null)
-    setWatchKey(null)
-    setFailed(false)
-  }
-  const turnOff = async () => {
+  const doTurnOff = async () => {
     setBusy(true)
     setFailed(false)
     try {
-      await forgetBridge()
-      closeDialog()
-      await reload()
+      setView(await revokeGrant())
+      setTurnOff(false)
     } catch {
       setFailed(true)
     } finally {
@@ -89,14 +84,10 @@ export default function SchedulesRow() {
           </p>
         </div>
         <span title={off ? t('schedules.off.hover') : undefined}>
-          <Switch checked={active} disabled={disabled} onChange={() => setDialog(active ? 'turnoff' : 'activate')} labelledBy={titleId} describedBy={`${titleId}-hint`} />
+          <Switch checked={active} disabled={disabled} onChange={() => (active ? setTurnOff(true) : authorize())} labelledBy={titleId} describedBy={`${titleId}-hint`} />
         </span>
       </div>
-      <BridgeBanners ui={ui} onActivate={() => setDialog('activate')} />
-      {dialog === 'activate' && (
-        <ActivationDialog view={view} ui={ui} watching={watchKey !== null} timedOut={timedOut} onOpened={() => setWatchKey((k) => (k ?? 0) + 1)} onRetry={() => setWatchKey((k) => (k ?? 0) + 1)} onClose={closeDialog} />
-      )}
-      {dialog === 'turnoff' && <TurnOffDialog busy={busy} failed={failed} onConfirm={() => void turnOff()} onClose={closeDialog} />}
+      {turnOff && <TurnOffDialog busy={busy} failed={failed} onConfirm={() => void doTurnOff()} onClose={() => (setTurnOff(false), setFailed(false))} />}
     </div>
   )
 }

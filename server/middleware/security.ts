@@ -198,6 +198,7 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/admin/mcp-apps/settings', 'default'),
   route('PUT', '/api/admin/egress/settings', 'default'),
   route('PUT', '/api/admin/oauth-connection', 'default'),
+  route('POST', '/api/admin/schedules/rotate-key', 'default'), // no body that matters ({}), the small JSON class
   route('POST', '/api/admin/oauth-connection/verify', 'default'),
   route('PUT', '/api/admin/model-routing', 'default'),
   route('PUT', '/api/admin/uc-skills/sources', 'default'),
@@ -248,6 +249,8 @@ export const JSON_ROUTE_LIMITS = [
   // scheduled tasks: the activation page registers the caller's bridge, and deactivation forgets it (a few ids and a small ACL report)
   route('POST', '/api/schedules/bridge', 'default'),
   route('DELETE', '/api/schedules/bridge', 'default'),
+  // the offline grant (sched-g-t3): "Desativar" deletes the caller's own grant (no body; classified like every write route)
+  route('DELETE', '/api/schedules/grant', 'default'),
   // the bridge job (as the user) starts a dispatch: one UUID
   route('POST', '/api/schedules/fire', 'default'),
   // "Meus agendamentos" (sched-t5): the owner's edit (a name, up to 4,000 characters of prompt and a cadence), pause, resume, run now, delete, and the opened chat's id

@@ -7,14 +7,14 @@ import { newVariantContext, loadFixtures } from './lib.mjs'
 
 const FX = loadFixtures()
 const SESSION = FX.ids.s1 // an existing chat of the fixtures: the chat a run opens
-const BRIDGE = (over = {}) => ({ state: 'active', capability: 'ok', degraded: false, activateUrl: 'https://adb-1.example.net/#workspace/x', jobTags: {}, minVersion: 1, appName: 'ai-prism', jobId: 1, scriptVersion: 1, verifiedAt: '2026-12-14T10:00:00.000Z', ...over })
+const GRANT = (over = {}) => ({ state: 'active', capability: 'ok', ...over }) // the user's offline grant (sched-g-t5); the grant banners are proven in schedules-grant.spec.mjs
 const sched = (id, over = {}) => ({
   id, name: `Resumo ${id}`, prompt: 'Resuma as vendas de ontem', language: null, cadence: { freq: 'daily', hour: 8, minute: 0, tz: 'America/Sao_Paulo' }, status: 'active', disabledReason: null,
   nextRunAt: '2026-12-15T11:00:00.000Z', lastRunAt: '2026-12-14T11:00:00.000Z', lastRunStatus: 'succeeded', runCount: 2, unread: 0, ...over,
 })
 const run = (id, over = {}) => ({ id, slotAt: '2026-12-14T11:00:00.000Z', trigger: 'schedule', status: 'succeeded', errorCode: null, sessionId: null, finishedAt: '2026-12-14T11:02:00.000Z', unread: false, ...over })
 
-async function open(browser, { bridge = BRIDGE(), schedules = [sched('1')], runs = {}, unread = [], runNow = 'queued', theme = 'dark', uiLang = 'en', mobile = false, hash = '#/schedules' } = {}) {
+async function open(browser, { grant = GRANT(), schedules = [sched('1')], runs = {}, unread = [], runNow = 'queued', theme = 'dark', uiLang = 'en', mobile = false, hash = '#/schedules' } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   const page = await ctx.newPage()
@@ -22,11 +22,11 @@ async function open(browser, { bridge = BRIDGE(), schedules = [sched('1')], runs
   page.on('pageerror', (e) => errors.push(String(e)))
   const s = { schedules: structuredClone(schedules), runs: structuredClone(runs), unread: [...unread], calls: [], bodies: [], runNow }
   const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
-  await page.route('**/api/schedules/bridge', (r) => json(r, bridge))
+  await page.route('**/api/schedules/grant', (r) => json(r, grant))
   await page.route(/\/api\/schedules(\/.*)?$/, (r) => {
     const req = r.request()
     const path = new URL(req.url()).pathname
-    if (path === '/api/schedules/bridge') return r.fallback()
+    if (path === '/api/schedules/grant') return r.fallback()
     const m = req.method()
     s.calls.push(`${m} ${path.replace('/api/schedules', '') || '/'}`)
     if (m === 'GET' && path === '/api/schedules') return json(r, { schedules: s.schedules })
@@ -187,31 +187,25 @@ test('admin_paused is read-only: the state is shown, there is no edit, resume or
   await ctx.close()
 })
 
-test('D60 states: feature_off and admin_off (the D63 hover), not_activated (activation card), broken, degraded', async ({ browser }) => {
+test('grant states: feature_off, admin_off and not_configured (the D63 hover), none (empty state, no activation card), invalid (renew banner)', async ({ browser }) => {
   const OFF = "Scheduled tasks haven't been set up by your administrator."
-  for (const capability of ['feature_off', 'admin_off']) {
-    const { ctx, page, rows } = await open(browser, { bridge: BRIDGE({ capability, state: 'none' }) })
+  for (const over of [{ capability: 'feature_off', state: 'none' }, { capability: 'admin_off', state: 'none' }, { capability: 'not_configured', state: 'none' }]) {
+    const { ctx, page, rows } = await open(browser, { grant: GRANT(over) })
     await expect(page.getByRole('heading', { level: 1, name: 'My scheduled tasks' })).toBeVisible()
     await expect(page.getByTestId('schedules-off')).toContainText(OFF)
     await expect(rows).toHaveCount(0)
     await ctx.close()
   }
   {
-    const { ctx, page, rows } = await open(browser, { bridge: BRIDGE({ state: 'none' }), schedules: [] })
-    await expect(page.getByTestId('schedules-activate')).toBeVisible()
-    await page.getByTestId('schedules-activate').getByRole('button', { name: 'Activate scheduled tasks' }).click()
-    await expect(page.getByRole('dialog', { name: 'Activate scheduled tasks' })).toBeVisible()
+    const { ctx, page, rows } = await open(browser, { grant: GRANT({ state: 'none' }), schedules: [] })
+    await expect(page.getByText('No scheduled tasks yet')).toBeVisible()
+    await expect(page.getByTestId('schedules-activate')).toHaveCount(0)
     await expect(rows).toHaveCount(0)
     await ctx.close()
   }
   {
-    const { ctx, page } = await open(browser, { bridge: BRIDGE({ state: 'broken', code: 'bridge_missing' }) })
-    await expect(page.getByRole('alert').filter({ hasText: 'authorization was removed' })).toBeVisible()
-    await ctx.close()
-  }
-  {
-    const { ctx, page } = await open(browser, { bridge: BRIDGE({ degraded: true }) })
-    await expect(page.getByRole('status').filter({ hasText: 'Scheduled tasks are unstable' })).toBeVisible()
+    const { ctx, page } = await open(browser, { grant: GRANT({ state: 'invalid', code: 'grant_expired' }) })
+    await expect(page.getByRole('alert').filter({ hasText: 'the authorization expired' })).toBeVisible()
     await ctx.close()
   }
 })
