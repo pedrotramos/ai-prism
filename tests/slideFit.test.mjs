@@ -445,3 +445,19 @@ for (const dir of SPECIMEN_DIRS) {
     })
   }
 }
+
+test('a clean slide whose figure fits its cell stays byte-identical, with one measurement (the width probe costs no lint)', async () => {
+  const html = stampForFit('<section style="position:relative;box-sizing:border-box;padding:48px 64px;width:1280px;height:720px;font:22px/1.4 Helvetica,Arial,sans-serif"><h1 style="margin:0 0 16px;font-size:40px">Revenue</h1><div style="width:900px"><figure class="prism-chart" data-prism-chart=\'{"v":2}\' data-size="half" style="margin:0"><svg width="540" height="300" viewBox="0 0 540 300" style="display:block" xmlns="http://www.w3.org/2000/svg" data-prism-chart-svg><rect x="40" y="20" width="60" height="200" fill="#0b5fff"/></svg></figure></div></section>')
+  const page = await open(html)
+  let lints = 0
+  const counting = { evaluate: (s) => { if (s.startsWith(LINT_SCRIPT)) lints++; return page.evaluate(s) } }
+  try {
+    const r = await fitInPage(counting)
+    assert.equal(r.outcome, 'clean')
+    assert.deepEqual(r.patch, [])
+    assert.equal(lints, 1)
+    assert.equal(applyFitPatch(html, r), html.replace(/ data-pf="\d+"/g, ''))
+  } finally {
+    await page.close()
+  }
+})

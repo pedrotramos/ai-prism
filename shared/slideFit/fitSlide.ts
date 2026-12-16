@@ -15,8 +15,8 @@ import type { FitPatchEntry, FitProbe } from './types.ts'
 export interface FitSlideArgs {
   mode: 'capture' | 'apply' | 'reset'
   scale?: number
-  /** size the chart figures that spill past their cell */
-  charts?: boolean
+  /** size the chart figures that spill past their cell; `'width'` sizes only the figures wider than their cell (the probe a clean slide gets) */
+  charts?: boolean | 'width'
   /** with `charts`: leave the page as the patch renders it (figure `data-h`, svg untouched). Without it the svg is boxed to the height for the length of ONE measurement only. */
   final?: boolean
   minBodyPx?: number
@@ -145,7 +145,7 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       else entries.push({ pf: f.pf, style: {}, attrs: { 'data-w': String(w) } })
       resized++
     }
-    for (const f of st.figs) {
+    for (const f of a.charts === 'width' ? [] : st.figs) {
       const sr = f.svg.getBoundingClientRect()
       if (sr.height <= 0) continue
       // the tightest bottom edge among the figure's ancestors that the drawing spills past
