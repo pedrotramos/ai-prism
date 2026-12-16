@@ -57,7 +57,11 @@ async function wire(ctx, page, { grant = GRANT(), window: how = 'ok', accept = {
         s.grant = GRANT({ state: 'active' })
         return r.fulfill({ status: 302, headers: { location: `/?schedules_grant=ok${u.searchParams.get('return') ?? ''}` }, body: '' })
       }
-      if (s.window === 'ok') s.grant = GRANT({ state: 'active' })
+      if (s.window === 'ok') {
+        s.grant = GRANT({ state: 'active' })
+        // what the real callback does: the schedules the lack of a grant paused resume
+        for (const x of s.schedules) if (x.status === 'paused_system' && x.disabledReason === 'not_authorized') Object.assign(x, { status: 'active', disabledReason: null, nextRunAt: '2026-12-21T18:00:00.000Z' })
+      }
       return r.fulfill({ status: 200, contentType: 'text/html', body: windowPage(u.searchParams.get('tab') ?? '', s.window) })
     }
     if (req.method() === 'DELETE') {
@@ -72,6 +76,8 @@ async function wire(ctx, page, { grant = GRANT(), window: how = 'ok', accept = {
   })
   await page.route('**/api/schedules/proposals/accept', (r) => {
     s.accepts.push(JSON.parse(r.request().postData() || '{}'))
+    // what the server saves: active with a grant, else paused for lack of one
+    if (accept.status === 201) s.schedules.push(sched('9', s.grant.state === 'active' ? {} : { status: 'paused_system', disabledReason: 'not_authorized', nextRunAt: null }))
     return json(r, accept.body, accept.status)
   })
   await page.route('**/api/me', (r) => json(r, me))
@@ -240,6 +246,42 @@ async function openPage(browser, { theme = 'dark', uiLang = 'en', schedules = [s
   return { ctx, page, s, errors, banner: page.getByTestId('grant-banner') }
 }
 const PAUSED = [sched('1', { status: 'paused_system', disabledReason: 'grant_expired', nextRunAt: null })]
+
+test('first confirm ends with the schedule ACTIVE: saved paused for lack of a grant, resumed by the window\'s callback, listed as active', async ({ browser }) => {
+  const { ctx, page, card, s } = await openCard(browser)
+  const popup = page.waitForEvent('popup')
+  await card.getByRole('button', { name: SCHEDULE }).click()
+  await popup
+  await expect(card.getByRole('status')).toContainText(/Scheduled\./)
+  expect(s.schedules.map((x) => x.status)).toEqual(['active'])
+  await card.getByRole('button', { name: 'View schedules' }).click()
+  await expect(page.getByTestId('schedule-row')).toHaveCount(1)
+  await expect(page.getByTestId('schedule-state')).toContainText('Active')
+  await ctx.close()
+})
+
+test('a system-paused row while the authorization is not active offers [Authorize], not Resume', async ({ browser }) => {
+  for (const grant of [GRANT(), GRANT({ state: 'invalid', code: 'grant_expired' })]) {
+    const { ctx, page, s } = await openPage(browser, { grant, schedules: [sched('1', { status: 'paused_system', disabledReason: 'not_authorized', nextRunAt: null }), sched('2', { status: 'paused_user', nextRunAt: null })] })
+    const rows = page.getByTestId('schedule-row')
+    await expect(rows.nth(0).getByRole('button', { name: 'Resume' })).toHaveCount(0)
+    await expect(rows.nth(0).getByRole('button', { name: 'Authorize' })).toBeVisible()
+    await expect(rows.nth(1).getByRole('button', { name: 'Resume' })).toBeVisible() // her own pause is hers to undo
+    const popup = page.waitForEvent('popup')
+    await rows.nth(0).getByRole('button', { name: 'Authorize' }).click()
+    await popup
+    await expect(rows.nth(0).getByTestId('schedule-state')).toContainText('Active')
+    expect(s.starts).toHaveLength(1)
+    await ctx.close()
+  }
+})
+
+test('with an active grant a system-paused row (the failure threshold) can still be resumed', async ({ browser }) => {
+  const { ctx, page } = await openPage(browser, { grant: GRANT({ state: 'active' }), schedules: [sched('1', { status: 'paused_system', disabledReason: 'consecutive_failures', nextRunAt: null })] })
+  await expect(page.getByTestId('schedule-row').getByRole('button', { name: 'Resume' })).toBeVisible()
+  await expect(page.getByTestId('schedule-row').getByRole('button', { name: 'Authorize' })).toHaveCount(0)
+  await ctx.close()
+})
 
 test('banner: expired, revoked, or a changed integration pauses the schedules and offers [Renew], which opens the window', async ({ browser }) => {
   for (const code of ['grant_expired', 'grant_revoked', 'grant_undecryptable', 'grant_identity_mismatch']) {
