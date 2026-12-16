@@ -284,7 +284,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
     if (res.status === 401 || res.status === 403) return fail('owner_inactive') // a deactivated user's fresh token is refused
     if (res.status !== 200 || !isObj(json) || typeof json.userName !== 'string') return fail('token_endpoint_unavailable', true)
-    if (json.active === false) return fail('owner_inactive')
+    if (json.active !== true) return fail('owner_inactive') // fail CLOSED: only an explicit `active: true` proves the owner is active (absent, null, a string... are not proof)
     if (lower(json.userName) !== owner) return fail('grant_identity_mismatch')
     return { ok: true, userName: owner }
   }
