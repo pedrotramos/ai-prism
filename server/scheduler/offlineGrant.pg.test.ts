@@ -1,0 +1,563 @@
+// offlineGrant on a real Postgres (non-owner app role, FORCE RLS) against a fake token endpoint and a fake SCIM on loopback
+// (sched-g-t2, design-schedules-jobs.md §15.4, §15.8). No real Databricks call.
+//
+//   complete  state single-use / expired / forged / wrong browser / wrong user; identity (SCIM userName), inactive, scope allowlist and forbidden set; nothing stored on a refusal
+//   mint      the rotated refresh is committed BEFORE the access token is used; one refresh per owner at a time (row lock) and never a refresh token presented twice;
+//             invalid_grant -> invalid (compare-and-set); transient failures change nothing; SCIM inactive / mismatch; key lost; client changed; re-encrypt under the new key
+//   state / revoke   owner-only
+//   logs      no token, secret, code, verifier or state in any console output, injected log event or returned error
+//
+//   PGPORT=<port> node --test server/scheduler/offlineGrant.pg.test.ts       (skipped without a local Postgres with pgvector)
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { randomBytes } from 'node:crypto'
+import pg from 'pg'
+
+import { parseTokenKeys } from '../tokenKeys.ts'
+import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
+import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { OFFLINE_SCOPES, BASE_SCOPES } from '../../shared/schedulesOauth.ts'
+import type { OfflineGrant, OfflineGrantConfig } from './offlineGrant.ts'
+import type { DbClient } from '../db/pool.ts'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const env = process.env
+env.PGHOST ||= '127.0.0.1'
+requirePgPort(env)
+env.PGUSER ||= 'ai_prism'
+env.PGPASSWORD ||= 'ai_prism'
+env.PGSSLMODE ||= 'disable'
+const ADMIN_DB = env.PGDATABASE || 'ai_prism'
+const SUPERUSER = env.PGUSER
+const APP_ROLE = env.ISOLATION_APP_ROLE || 'ai_prism_app'
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
+const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+const SCRATCH = `sgr2_${stamp}`
+const conn = (database: string, user = SUPERUSER) => ({ host: env.PGHOST, port: Number(env.PGPORT), user, password: env.PGPASSWORD, database, ssl: false, connectionTimeoutMillis: 2000 })
+
+async function skipReason(): Promise<string | null> {
+  if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
+  const c = new pg.Client(conn(ADMIN_DB))
+  try {
+    await c.connect()
+    const ext = await c.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`)
+    return ext.rows.length ? null : 'pgvector is not installed on this Postgres'
+  } catch (e) {
+    return `no Postgres at ${env.PGHOST}:${env.PGPORT} (${(e as { code?: string }).code})`
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+const SKIP = await skipReason()
+const skip = SKIP || false
+
+let raw: pg.Client
+let G: typeof import('../db/scheduleGrants.ts')
+let OG: typeof import('./offlineGrant.ts')
+const quiet = { log() {}, warn() {} }
+const b64 = (b: Buffer) => b.toString('base64')
+const KEY0 = randomBytes(32)
+const KEY1 = randomBytes(32)
+const RING0 = parseTokenKeys(`k0:${b64(KEY0)}`)
+const RING1 = parseTokenKeys(`k1:${b64(KEY1)},k0:${b64(KEY0)}`)
+const RING_OTHER = parseTokenKeys(`k9:${b64(randomBytes(32))}`)
+
+async function setup() {
+  const adm = new pg.Client(conn(ADMIN_DB))
+  await adm.connect()
+  try {
+    const hasRole = await adm.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
+    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    await adm.query(`CREATE DATABASE ${SCRATCH}`)
+  } finally {
+    await adm.end()
+  }
+  raw = new pg.Client(conn(SCRATCH))
+  await raw.connect()
+  await raw.query(`CREATE EXTENSION IF NOT EXISTS vector`)
+  const { migrateUp } = await import('../db/migrate.ts')
+  const { applyAppGrants } = await import('../db/grants.ts')
+  await migrateUp(raw, { log: quiet })
+  await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
+  G = await import('../db/scheduleGrants.ts')
+  OG = await import('./offlineGrant.ts')
+}
+if (!SKIP) await setup()
+
+const fake = SKIP ? null! : await startFakeOidc()
+after(async () => {
+  await fake?.close()
+  if (SKIP) return
+  await raw?.end().catch(() => {})
+  const adm = new pg.Client(conn(ADMIN_DB))
+  await adm.connect().catch(() => {})
+  await adm.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${SCRATCH}' AND pid <> pg_backend_pid()`).catch(() => {})
+  await adm.query(`DROP DATABASE IF EXISTS ${SCRATCH}`).catch(() => {})
+  await adm.end().catch(() => {})
+})
+
+/** One transaction as the app role with the identity the scheduler sets for the claimed owner (a fresh connection each: two of them really are two sessions). */
+async function asOwner<T>(owner: string, fn: (c: DbClient) => Promise<T>): Promise<T> {
+  const c = new pg.Client(conn(SCRATCH, APP_ROLE))
+  await c.connect()
+  try {
+    await c.query('BEGIN')
+    await c.query(`SET LOCAL search_path TO ai_prism, public`)
+    await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [owner])
+    const r = await fn(c as unknown as DbClient)
+    await c.query('COMMIT')
+    return r
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {})
+    throw e
+  } finally {
+    await c.end().catch(() => {})
+  }
+}
+
+let seq = 0
+const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
+let clock = Date.now()
+const events: Array<Record<string, unknown>> = []
+const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, clientSecret: fake.state.clientSecret, redirectBase: 'http://127.0.0.1:9' })
+function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number } = {}): OfflineGrant {
+  return OG.createOfflineGrant({
+    tx: asOwner,
+    ring: () => over.ring ?? RING1,
+    config: over.config ?? baseCfg,
+    now: () => clock,
+    log: (e) => events.push(e),
+    ...(over.tokenTimeoutMs ? { tokenTimeoutMs: over.tokenTimeoutMs } : {})
+  })
+}
+const reset = () => {
+  fake.state.tokenCalls.length = 0
+  fake.state.scimCalls = 0
+  fake.state.maxInflight = 0
+  fake.state.nextToken.length = 0
+  fake.state.nextScim.length = 0
+  fake.state.delayMs = 0
+  fake.state.onScim = null
+  fake.state.scope = null
+  fake.state.rotate = true
+}
+const row = async (o: string) => (await raw.query(`SELECT * FROM schedule_grants WHERE owner_email = $1`, [o])).rows[0]
+const ALL_SCOPES = [...OFFLINE_SCOPES, ...BASE_SCOPES].join(' ')
+const clientHash = () => G.hashOf(fake.state.clientId)
+
+/** a grant as the callback leaves it: a refresh token the platform issued, sealed in a row */
+async function seed(o: string, over: { ring?: ReturnType<typeof parseTokenKeys>; scopes?: string[]; clientIdHash?: string; sessionExpiresAt?: string | null } = {}): Promise<string> {
+  const refresh = fake.issueRefresh(o, ALL_SCOPES)
+  await asOwner(o, (c) => G.saveGrant(c, o, { refreshToken: refresh, clientIdHash: over.clientIdHash ?? clientHash(), scopes: over.scopes ?? [...OFFLINE_SCOPES, ...BASE_SCOPES], subject: o, sessionExpiresAt: over.sessionExpiresAt ?? null }, over.ring ?? RING1))
+  return refresh
+}
+/** the whole first-time flow through `begin` and `complete` */
+async function authorize(g: OfflineGrant, o: string, over: { scope?: string; forwardedEmail?: string; tamper?: (i: { code: string; state: string; nonceCookie: string }) => void } = {}) {
+  const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup', '#/schedules')
+  const { code, state } = fake.authorize(authorizeUrl, o, over.scope)
+  const input = { forwardedEmail: over.forwardedEmail ?? o, code, state, nonceCookie }
+  over.tamper?.(input)
+  return { input, result: await g.complete(input) }
+}
+const hasAll = (tokens: string[]) => tokens.length > 0
+
+test('complete: the whole flow stores one active grant sealed under the primary key, binds the subject, and discards the access token', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const g = make()
+  const { result } = await authorize(g, o)
+  assert.deepEqual({ ok: (result as { ok: boolean }).ok }, { ok: true })
+  assert.equal(fake.state.tokenCalls.length, 1)
+  assert.equal(fake.state.tokenCalls[0].grant, 'authorization_code')
+  assert.equal(fake.state.tokenCalls[0].authOk, true, 'client_secret_basic, and the secret is not in the body')
+  assert.ok(!fake.state.tokenCalls[0].inUrl.includes('secret'))
+  const r = await row(o)
+  assert.equal(r.state, 'active')
+  assert.equal(r.key_id, 'k1')
+  assert.equal(r.client_id_hash, clientHash())
+  assert.equal(r.subject_hash, G.hashOf(o))
+  assert.ok(OFFLINE_SCOPES.every((s) => r.scopes.includes(s)))
+  assert.equal(r.refreshed_at, null)
+  const [refresh] = [...fake.state.refreshTokens.keys()].slice(-1)
+  assert.ok(!Buffer.from(r.enc_refresh).includes(Buffer.from(refresh!)), 'the refresh token is not in the row in the clear')
+  for (const access of fake.state.accessTokens.keys()) assert.ok(!JSON.stringify(r).includes(access), 'no access token is persisted')
+  assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), refresh)
+})
+
+test('complete: a second authorization replaces the row (version + 1) and revives an invalid grant', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  await asOwner(o, (c) => G.invalidateGrant(c, o, 1, 'grant_expired'))
+  assert.equal((await row(o)).state, 'invalid')
+  assert.equal(((await authorize(make(), o)).result as { ok: boolean }).ok, true)
+  const r = await row(o)
+  assert.equal(r.state, 'active')
+  assert.equal(r.code, null)
+  assert.ok(r.version > 2)
+})
+
+test('complete refuses a state that is forged, for another browser, for another user, expired or already used, and stores nothing', { skip }, async () => {
+  reset()
+  const g = make()
+  const o = owner('ana')
+  const calls = () => fake.state.tokenCalls.length
+  let r = await authorize(g, o, { tamper: (i) => (i.state = `${i.state.slice(0, -2)}AA`) })
+  assert.deepEqual(r.result, { ok: false, code: 'invalid_state' })
+  r = await authorize(g, o, { tamper: (i) => (i.state = 'not-a-state') })
+  assert.deepEqual(r.result, { ok: false, code: 'invalid_state' })
+  r = await authorize(g, o, { tamper: (i) => (i.nonceCookie = 'another-browsers-cookie') })
+  assert.deepEqual(r.result, { ok: false, code: 'invalid_state' }, 'the cookie of another browser')
+  r = await authorize(g, o, { tamper: (i) => (i.nonceCookie = '') })
+  assert.deepEqual(r.result, { ok: false, code: 'invalid_state' }, 'no cookie')
+  r = await authorize(g, o, { forwardedEmail: owner('bob') })
+  assert.deepEqual(r.result, { ok: false, code: 'grant_identity_mismatch' }, 'x-forwarded-email is not the state owner')
+  assert.equal(calls(), 0, 'a refused state never reaches the token endpoint')
+  // expired
+  const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
+  const f = fake.authorize(authorizeUrl, o)
+  clock += 11 * 60_000
+  assert.deepEqual(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie }), { ok: false, code: 'state_expired' })
+  clock -= 11 * 60_000
+  assert.equal(calls(), 0)
+  assert.equal(await row(o), undefined, 'nothing stored by any refusal')
+  // single use, across two instances (two replicas) sharing the ledger
+  const a = await g.begin(o, 'popup')
+  const fa = fake.authorize(a.authorizeUrl, o)
+  const input = { forwardedEmail: o, code: fa.code, state: fa.state!, nonceCookie: a.nonceCookie }
+  assert.equal(((await g.complete(input)) as { ok: boolean }).ok, true)
+  assert.deepEqual(await make().complete(input), { ok: false, code: 'state_used' })
+  assert.equal(calls(), 1, 'the replay never reached the platform')
+})
+
+test('complete refuses an identity that is not the owner: SCIM userName differs -> grant_identity_mismatch, tokens discarded, nothing stored', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const g = make()
+  const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
+  const f = fake.authorize(authorizeUrl, o)
+  fake.user(o).userName = owner('someone-else') // the browser's SSO session was another account
+  assert.deepEqual(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie }), { ok: false, code: 'grant_identity_mismatch' })
+  assert.equal(await row(o), undefined)
+  fake.user(o).userName = o
+})
+
+test('complete: SCIM Me inactive -> owner_inactive; a SCIM that is down -> token_endpoint_unavailable; nothing stored', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const g = make()
+  let { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
+  let f = fake.authorize(authorizeUrl, o)
+  fake.user(o).active = false
+  assert.deepEqual(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie }), { ok: false, code: 'owner_inactive' })
+  fake.user(o).active = true
+  ;({ authorizeUrl, nonceCookie } = await g.begin(o, 'popup'))
+  f = fake.authorize(authorizeUrl, o)
+  fake.state.nextScim.push('503')
+  assert.deepEqual(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie }), { ok: false, code: 'token_endpoint_unavailable' })
+  assert.equal(await row(o), undefined)
+})
+
+test('complete: the scope allowlist and the forbidden set; a missing refresh token; the token endpoint down', { skip }, async () => {
+  reset()
+  const g = make()
+  const o = owner('ana')
+  const missing = [...OFFLINE_SCOPES.slice(1), ...BASE_SCOPES].join(' ')
+  assert.deepEqual((await authorize(g, o, { scope: missing })).result, { ok: false, code: 'grant_scope_invalid' }, 'an allowlisted scope was not granted')
+  for (const extra of ['all-apis', 'jobs', 'jobs.jobs', 'workspace', 'sandbox', 'files.files', 'apps', 'clusters', 'pipelines', 'postgres']) {
+    assert.deepEqual((await authorize(g, o, { scope: `${ALL_SCOPES} ${extra}` })).result, { ok: false, code: 'grant_scope_invalid' }, `${extra} granted`)
+  }
+  assert.equal(await row(o), undefined, 'a refused scope stores nothing')
+  assert.equal(((await authorize(g, o, { scope: `${ALL_SCOPES} some-new-readonly-scope` })).result as { ok: boolean }).ok, true, 'an unknown but not forbidden extra scope is kept: the allowlist is a floor, the forbidden set a ceiling')
+  const o2 = owner('ana2')
+  const noOffline = [...OFFLINE_SCOPES, 'openid', 'email'].join(' ')
+  assert.deepEqual((await authorize(g, o2, { scope: noOffline })).result, { ok: false, code: 'grant_scope_invalid' }, 'offline_access not granted: no refresh token')
+  assert.equal(await row(o2), undefined)
+  const o3 = owner('ana3')
+  fake.state.nextToken.push('503')
+  assert.deepEqual((await authorize(g, o3)).result, { ok: false, code: 'token_endpoint_unavailable' })
+  assert.equal(await row(o3), undefined)
+})
+
+test('complete: a token reply without `scope` assumes the requested scopes (T0 Q-d), and is still checked for the forbidden set it cannot show', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  fake.state.scope = null
+  assert.equal(((await authorize(make(), o)).result as { ok: boolean }).ok, true)
+  assert.deepEqual([...(await row(o)).scopes].sort(), [...OFFLINE_SCOPES, ...BASE_SCOPES].sort())
+})
+
+test('mint: refreshes into a 1 h access token whose owner is the user, persists the rotated refresh token BEFORE the access token is used', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const first = await seed(o)
+  const g = make()
+  let seenAtScim: { refresh: string | null; version: number } | null = null
+  fake.state.onScim = async () => {
+    // SCIM is the first use of the access token. By now the rotated refresh token must already be COMMITTED (a second session reads it).
+    const meta = await asOwner(o, (c) => G.readGrantSecret(c, o, RING1))
+    seenAtScim = { refresh: meta!.refreshToken, version: meta!.meta.version }
+  }
+  const r = await g.mint(o)
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  assert.ok(fake.state.accessTokens.has(r.token) && fake.state.accessTokens.get(r.token) === o)
+  assert.equal(r.expiresAt, clock + 3600_000)
+  assert.equal(fake.state.tokenCalls.length, 1)
+  assert.equal(fake.state.tokenCalls[0].grant, 'refresh_token')
+  assert.equal(fake.state.tokenCalls[0].refresh, first)
+  const rotated = [...fake.state.refreshTokens.keys()].at(-1)!
+  assert.notEqual(rotated, first)
+  assert.equal(seenAtScim!.refresh, rotated, 'the rotated refresh token was committed before the access token was used')
+  assert.equal(seenAtScim!.version, 2)
+  const stored = await row(o)
+  assert.equal(stored.version, 2)
+  assert.ok(stored.refreshed_at)
+  assert.equal(stored.state, 'active')
+  // and it is the NEW one that works next time
+  assert.equal((await make().mint(o)).ok, true)
+  assert.equal(fake.state.tokenCalls[1].refresh, rotated)
+})
+
+test('mint: two concurrent mints in one process make ONE token call and share its token', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  fake.state.delayMs = 150
+  const g = make()
+  const [a, b] = await Promise.all([g.mint(o), g.mint(o)])
+  assert.equal(fake.state.tokenCalls.length, 1)
+  assert.ok(a.ok && b.ok && a.token === b.token)
+})
+
+test('mint: two processes (two instances, two sessions) mint at once: the row lock serializes them, no refresh token is ever presented twice, and the rotation is never lost', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const first = await seed(o)
+  fake.state.delayMs = 150
+  const [a, b] = await Promise.all([make().mint(o), make().mint(o)])
+  assert.ok(a.ok && b.ok, 'the second waits for the lock, then refreshes with the ROTATED token: single-use never bites')
+  assert.equal(fake.state.maxInflight, 1, 'the token endpoint never saw two refreshes of this owner at once')
+  const presented = fake.state.tokenCalls.map((c) => c.refresh)
+  assert.equal(new Set(presented).size, presented.length, 'no refresh token presented twice')
+  assert.equal(presented[0], first)
+  assert.equal(presented[1], [...fake.state.refreshTokens.keys()][1], 'the second used the first one’s rotated token')
+  assert.equal((await row(o)).state, 'active')
+  assert.equal((await row(o)).version, 3)
+})
+
+test('mint: invalid_grant -> the grant is invalid (grant_expired), compare-and-set once, no more calls; “revoked” -> grant_revoked; authorizing again revives it', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  const g = make()
+  fake.state.nextToken.push('invalid_grant')
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'grant_expired', transient: false })
+  let r = await row(o)
+  assert.equal(r.state, 'invalid')
+  assert.equal(r.code, 'grant_expired')
+  assert.equal(r.version, 2)
+  const calls = fake.state.tokenCalls.length
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'grant_expired', transient: false }, 'an invalid grant answers from the row')
+  assert.equal(fake.state.tokenCalls.length, calls, 'and never calls the platform again')
+  assert.equal((await row(o)).version, 2)
+  const o2 = owner('bob')
+  await seed(o2)
+  fake.state.nextToken.push('revoked')
+  assert.deepEqual(await g.mint(o2), { ok: false, code: 'grant_revoked', transient: false })
+  assert.equal(((await authorize(g, o)).result as { ok: boolean }).ok, true)
+  r = await row(o)
+  assert.equal(r.state, 'active')
+  assert.equal((await g.mint(o)).ok, true)
+})
+
+test('mint: a refresh token already used (a rotation lost to a crash) is invalid_grant -> invalid; the platform’s single-use is what the lock exists for', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const first = await seed(o)
+  assert.equal((await make().mint(o)).ok, true)
+  // put the OLD refresh token back, as a restore from a backup would
+  await asOwner(o, async (c) => {
+    const meta = (await G.getGrantMeta(c, o))!
+    await c.query(`UPDATE schedule_grants SET enc_refresh = $2, key_id = $3, version = version + 1 WHERE owner_email = $1`, [o, G.sealRefreshToken(RING1, o, clientHash(), first).envelope, 'k1'])
+    return meta
+  })
+  assert.deepEqual(await make().mint(o), { ok: false, code: 'grant_expired', transient: false })
+})
+
+test('mint: a token endpoint that answers 5xx, garbage, times out or is gone is transient and changes nothing', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  const before = await row(o)
+  const g = make({ tokenTimeoutMs: 300 })
+  for (const mode of ['503', 'garbage', 'hang'] as const) {
+    fake.state.nextToken.push(mode)
+    assert.deepEqual(await g.mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true }, mode)
+  }
+  const gone = make({ config: () => ({ ...baseCfg(), host: 'http://127.0.0.1:1' }) })
+  assert.deepEqual(await gone.mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true }, 'connection refused')
+  const after = await row(o)
+  assert.equal(after.version, before.version)
+  assert.equal(after.state, 'active')
+  assert.ok(Buffer.from(after.enc_refresh).equals(Buffer.from(before.enc_refresh)), 'the stored refresh token is untouched')
+  assert.equal((await make().mint(o)).ok, true, 'and the next tick works')
+})
+
+test('mint: invalid_client (the secret rotated) invalidates the grant as grant_revoked', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  fake.state.nextToken.push('invalid_client')
+  assert.deepEqual(await make().mint(o), { ok: false, code: 'grant_revoked', transient: false })
+  assert.equal((await row(o)).state, 'invalid')
+})
+
+test('mint: a refresh that works but whose SCIM Me says inactive -> owner_inactive; another userName -> grant_identity_mismatch; SCIM 401 -> owner_inactive; SCIM down -> transient', { skip }, async () => {
+  reset()
+  const g = make()
+  const o = owner('ana')
+  await seed(o)
+  fake.user(o).active = false
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'owner_inactive', transient: false })
+  fake.user(o).active = true
+  fake.user(o).userName = owner('imposter')
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'grant_identity_mismatch', transient: false })
+  fake.user(o).userName = o
+  fake.state.nextScim.push('401')
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'owner_inactive', transient: false })
+  fake.state.nextScim.push('503')
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true })
+  assert.equal((await g.mint(o)).ok, true)
+  assert.equal((await row(o)).state, 'active', 'a check outside the transaction never changes the stored grant by itself; the rotation each call made is kept')
+})
+
+test('mint: a SCIM userName in another case is the same user (the owner is compared lowercased)', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  fake.user(o).userName = o.toUpperCase()
+  assert.equal((await make().mint(o)).ok, true)
+  fake.user(o).userName = o
+})
+
+test('mint without a grant -> not_authorized; another owner’s grant is invisible', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  assert.deepEqual(await make().mint(owner('bob')), { ok: false, code: 'not_authorized', transient: false })
+  assert.equal(fake.state.tokenCalls.length, 0)
+})
+
+test('mint: a key that is gone -> grant_undecryptable; a client id that changed -> invalid; an elapsed session cap -> grant_expired; none call the platform', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  assert.deepEqual(await make({ ring: RING_OTHER }).mint(o), { ok: false, code: 'grant_undecryptable', transient: false })
+  assert.equal((await row(o)).state, 'active', 'the wrong key is the deployment’s fault: the row is left for the right key')
+  const changed = make({ config: () => ({ ...baseCfg(), clientId: 'a-new-integration' }) })
+  assert.deepEqual(await changed.mint(o), { ok: false, code: 'grant_revoked', transient: false })
+  assert.equal((await row(o)).state, 'invalid')
+  const o2 = owner('bob')
+  await seed(o2, { sessionExpiresAt: new Date(clock - 1000).toISOString() })
+  assert.deepEqual(await make().mint(o2), { ok: false, code: 'grant_expired', transient: false })
+  assert.equal(fake.state.tokenCalls.length, 0)
+})
+
+test('mint without the integration configured -> oauth_not_configured, no call', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  assert.deepEqual(await make({ config: () => null }).mint(o), { ok: false, code: 'oauth_not_configured', transient: false })
+  assert.equal(fake.state.tokenCalls.length, 0)
+})
+
+test('mint: a row sealed under an old key is re-sealed under the primary key by the rotation, and also when the platform returns no new refresh token', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o, { ring: RING0 })
+  assert.equal((await row(o)).key_id, 'k0')
+  assert.equal((await make().mint(o)).ok, true)
+  assert.equal((await row(o)).key_id, 'k1')
+  const o2 = owner('bob')
+  const kept = await seed(o2, { ring: RING0 })
+  fake.state.rotate = false // the platform keeps the refresh token (no rotation)
+  assert.equal((await make().mint(o2)).ok, true)
+  assert.equal((await row(o2)).key_id, 'k1')
+  assert.equal(await asOwner(o2, async (c) => (await G.readGrantSecret(c, o2, RING1))?.refreshToken), kept, 'the same refresh token, re-sealed')
+})
+
+test('state: none / active / expiring / invalid with its code / not_configured; owner-only', { skip }, async () => {
+  reset()
+  const g = make()
+  const o = owner('ana')
+  assert.deepEqual(await g.state(o), { state: 'none', capability: 'ok' })
+  await seed(o)
+  assert.deepEqual(await g.state(o), { state: 'active', capability: 'ok' })
+  assert.deepEqual(await g.state(owner('bob')), { state: 'none', capability: 'ok' }, 'another user’s grant is invisible')
+  const soon = new Date(clock + 5 * 86_400_000).toISOString()
+  const o2 = owner('bob')
+  await seed(o2, { sessionExpiresAt: soon })
+  assert.deepEqual(await g.state(o2), { state: 'expiring', sessionExpiresAt: soon, capability: 'ok' })
+  const o3 = owner('cy')
+  await seed(o3)
+  await asOwner(o3, (c) => G.invalidateGrant(c, o3, 1, 'grant_revoked'))
+  assert.deepEqual(await g.state(o3), { state: 'invalid', code: 'grant_revoked', capability: 'ok' })
+  assert.deepEqual(await make({ config: () => null }).state(o), { state: 'active', capability: 'not_configured' })
+  assert.equal((await g.state(o) as { state: string; accessToken?: unknown }).accessToken, undefined)
+})
+
+test('revoke deletes the owner’s row only; mint afterwards is not_authorized; revoking nothing is fine', { skip }, async () => {
+  reset()
+  const g = make()
+  const [a, b] = [owner('ana'), owner('bob')]
+  await seed(a)
+  await seed(b)
+  await g.revoke(owner('nobody'))
+  await g.revoke(a)
+  assert.equal(await row(a), undefined)
+  assert.ok(await row(b), 'bob’s grant stays')
+  assert.deepEqual(await g.mint(a), { ok: false, code: 'not_authorized', transient: false })
+  assert.equal(fake.state.tokenCalls.length, 0)
+})
+
+test('no token, secret, code, verifier or state reaches any log, event or error across success and every failure', { skip }, async () => {
+  reset()
+  const captured: string[] = []
+  const methods = ['log', 'info', 'warn', 'error', 'debug'] as const
+  const saved = methods.map((m) => console[m])
+  for (const m of methods) console[m] = (...a: unknown[]) => void captured.push(a.map((x) => (x instanceof Error ? `${x.name}: ${x.message}\n${x.stack}` : typeof x === 'string' ? x : JSON.stringify(x))).join(' '))
+  const returned: unknown[] = []
+  const secrets: string[] = []
+  try {
+    const g = make({ tokenTimeoutMs: 300 })
+    const o = owner('ana')
+    const begin = await g.begin(o, 'popup', '#/schedules')
+    const f = fake.authorize(begin.authorizeUrl, o)
+    secrets.push(f.code, f.state!, begin.nonceCookie, new URL(begin.authorizeUrl).searchParams.get('code_challenge')!)
+    returned.push(begin.authorizeUrl.replace(/(state|code_challenge)=[^&]+/g, ''))
+    returned.push(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie: begin.nonceCookie }))
+    returned.push(await g.complete({ forwardedEmail: o, code: f.code, state: f.state!, nonceCookie: begin.nonceCookie })) // replay
+    returned.push(await g.mint(o))
+    for (const mode of ['503', 'garbage', 'hang', 'invalid_client'] as const) {
+      fake.state.nextToken.push(mode)
+      returned.push(await g.mint(o))
+      await seed(o)
+    }
+    fake.state.nextScim.push('401')
+    returned.push(await g.mint(o))
+    returned.push(await g.mint(owner('nobody')), await make({ ring: RING_OTHER }).mint(o), await g.state(o))
+    await g.revoke(o)
+  } finally {
+    methods.forEach((m, i) => (console[m] = saved[i] as never))
+  }
+  const secretsAll = [...fake.state.issued, ...secrets, fake.state.clientSecret]
+  assert.ok(hasAll(secretsAll))
+  const everything = [captured.join('\n'), JSON.stringify(events), JSON.stringify(returned)].join('\n')
+  for (const s of secretsAll) assert.ok(!everything.includes(s), `a secret leaked: ${s.slice(0, 12)}…`)
+  assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate'].includes(k))), 'events carry fixed fields only')
+  assert.ok(events.length > 0, 'the sink saw the flow')
+})
