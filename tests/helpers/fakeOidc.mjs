@@ -1,7 +1,7 @@
 // A fake Databricks OIDC token endpoint + SCIM `Me` on a loopback HTTP server (sched-g-t2, design-schedules-jobs.md §15.4). No real Databricks call is ever made.
 //
 // It models the documented behavior the offline grant is built on (every line of it is an assumption listed under "Checked by T0" in the PR):
-//   POST /oidc/v1/token   client_secret_basic; grant_type authorization_code (PKCE S256) and refresh_token. A refresh token is SINGLE USE: presenting one again
+//   POST /oidc/v1/token   public client (client_id in the body, no Authorization header); grant_type authorization_code (PKCE S256) and refresh_token. A refresh token is SINGLE USE: presenting one again
 //                         (or an unknown one) is 400 invalid_grant. Each refresh returns a NEW refresh token (rotation) unless `rotate` is off.
 //   GET /api/2.0/preview/scim/v2/Me   Bearer access token -> { userName, active, groups }
 //
@@ -13,14 +13,12 @@ const rnd = (p) => `${p}-${randomBytes(12).toString('hex')}`
 const b64url = (s) => Buffer.from(s).toString('base64url')
 
 /**
- * @param {{ clientId?: string, clientSecret?: string, rotate?: boolean, scope?: string | null, expiresIn?: number }} [opts]
+ * @param {{ clientId?: string, rotate?: boolean, scope?: string | null, expiresIn?: number }} [opts]
  */
 export async function startFakeOidc(opts = {}) {
   const clientId = opts.clientId ?? 'fake-client-id'
-  const clientSecret = opts.clientSecret ?? rnd('fake-client-secret')
   const state = {
     clientId,
-    clientSecret,
     rotate: opts.rotate !== false,
     /** the `scope` the token replies echo; null = omit the field */
     scope: opts.scope === undefined ? null : opts.scope,
@@ -35,7 +33,7 @@ export async function startFakeOidc(opts = {}) {
     scimCalls: 0,
     inflight: 0,
     maxInflight: 0,
-    issued: new Set([clientSecret]),
+    issued: new Set(),
     /** next token-endpoint behavior: 'ok' | '503' | 'invalid_grant' | 'revoked' | 'invalid_client' | 'hang' | 'garbage' */
     nextToken: /** @type {string[]} */ ([]),
     delayMs: 0,
@@ -72,12 +70,8 @@ export async function startFakeOidc(opts = {}) {
   async function handleToken(req, res, raw) {
     const form = new URLSearchParams(raw)
     const auth = req.headers.authorization ?? ''
-    const formDecode = (v) => decodeURIComponent(v.replace(/\+/g, ' '))
-    const basic = /^Basic (.+)$/.exec(auth)
-    const decoded = basic ? Buffer.from(basic[1], 'base64').toString('utf8') : ''
-    const colon = decoded.indexOf(':')
-    // RFC 6749 §2.3.1: each half is form-urlencoded before the join
-    const authOk = colon > 0 && formDecode(decoded.slice(0, colon)) === clientId && formDecode(decoded.slice(colon + 1)) === clientSecret && !form.has('client_secret')
+    // a PUBLIC client (D-5): no client authentication at all. The client id rides in the body, and there is no Authorization header and no client_secret
+    const authOk = !auth && form.get('client_id') === clientId && !form.has('client_secret')
     state.tokenCalls.push({ grant: form.get('grant_type'), refresh: form.get('refresh_token'), authOk, body: raw, inUrl: req.url })
     state.inflight++
     state.maxInflight = Math.max(state.maxInflight, state.inflight)
