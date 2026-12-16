@@ -124,7 +124,7 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 
 const events: object[] = []
 let ringDown = false
-function mount() {
+function mount(schedules?: import('./schedulesGrant.ts').GrantSchedules) {
   const grant = OG.createOfflineGrant({
     ring: () => {
       if (ringDown) throw Object.assign(new Error('uc secrets unreachable'), { code: 'key_unavailable' })
@@ -135,12 +135,12 @@ function mount() {
     log: (e) => events.push(e)
   })
   const app = express()
-  register(app, { auth: fakeAuth, grant, env: { SCHEDULES_ENABLED: '1' }, envelopeEnabled: () => true })
+  register(app, { auth: fakeAuth, grant, ...(schedules ? { schedules } : {}), env: { SCHEDULES_ENABLED: '1' }, envelopeEnabled: () => true })
   return app
 }
-async function serve<T>(fn: (base: string) => Promise<T>): Promise<T> {
+async function serve<T>(fn: (base: string) => Promise<T>, schedules?: import('./schedulesGrant.ts').GrantSchedules): Promise<T> {
   const server: Server = await new Promise((r) => {
-    const s = mount().listen(0, '127.0.0.1', () => r(s))
+    const s = mount(schedules).listen(0, '127.0.0.1', () => r(s))
   })
   try {
     return await fn(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
@@ -493,4 +493,59 @@ test('key_unavailable at start and at the return: 503 both times, nothing stored
   })
   assert.equal((await grantRow(o)).state, 'active')
   assert.equal((await status(s)).status, 'active')
+})
+
+test('a concurrent revoke cannot leave a schedule active after its grant is deleted (the resume of a completed callback runs AFTER the DELETE)', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const id = await sched(o, { status: 'paused_system', reason: 'not_authorized' })
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  let reached!: () => void
+  const atResume = new Promise<void>((r) => (reached = r))
+  const schedules = {
+    async resumeAfterGrant(who: string) {
+      reached() // the grant is stored; the resume has not run yet
+      await gate
+      return S.resumeSchedulesAfterGrant(who)
+    },
+    pauseAfterRevoke: (who: string) => S.pauseSchedulesNotAuthorized(who)
+  }
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    const callback = send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })
+    await atResume
+    assert.equal((await grantRow(o)).state, 'active', 'the callback stored the grant')
+    assert.equal((await send(base, '/api/schedules/grant', o, { method: 'DELETE' })).status, 200)
+    assert.equal(await grantRow(o), undefined)
+    release()
+    assert.equal((await callback).status, 200)
+  }, schedules)
+  assert.equal(await grantRow(o), undefined)
+  const s = await status(id)
+  assert.deepEqual({ st: s.status, next: s.next_run_at }, { st: 'paused_system', next: null }, 'no grant ⇒ no active schedule')
+})
+
+test('revoke first, then a late replay of the same return: refused (state_used), no grant stored, nothing resumes', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const id = await sched(o)
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    assert.equal((await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })).status, 200)
+    assert.equal((await send(base, '/api/schedules/grant', o, { method: 'DELETE' })).status, 200)
+    const late = await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })
+    assert.equal(late.status, 400)
+    assert.ok((await late.text()).includes('"code":"state_used"'))
+  })
+  assert.equal(await grantRow(o), undefined)
+  assert.equal((await status(id)).status, 'paused_system')
+})
+
+test('the resume itself needs an active grant: with none (or an invalid one), a not_authorized schedule stays paused', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const id = await sched(o, { status: 'paused_system', reason: 'not_authorized' })
+  assert.equal(await S.resumeSchedulesAfterGrant(o), 0)
+  assert.equal((await status(id)).status, 'paused_system')
 })
