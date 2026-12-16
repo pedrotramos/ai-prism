@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=ca79ac14577bdc2c7c30475d0c8a4a23ac9a9a2e status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2660ac40a07daf564021ced47e824fc80bc1e812 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -66,12 +66,13 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
   existente que você possa usar como segundo argumento, `./deploy.sh <PROFILE> <CATALOGO>`**
   (com os comandos manuais, `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`).
   Você precisa de `USE CATALOG` e `CREATE SCHEMA` nele.
-- **Tarefas agendadas (só se você ligar `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: jobs serverless e
-  notebooks serverless habilitados no workspace; usuários autorizados a criar jobs (o padrão); usuários com `CAN_USE`
-  no app; e acesso de saída da computação serverless a `*.databricksapps.com` não bloqueado por uma network policy
-  serverless (sem isso, toda execução agendada falha e o recurso aparece como instável). Faça o deploy com
-  `./deploy.sh` ou `deploy.ps1`: um `databricks bundle deploy` puro que pule o job de configuração pós-deploy deixa a
-  pasta `bundle/schedules` apenas com as permissões do deployer, e a ativação fica indisponível (falha fechado).
+- **Tarefas agendadas (só se você ligar `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: segredos do Unity
+  Catalog disponíveis no metastore (sem eles os agendamentos ficam desativados, com um motivo no card do admin);
+  usuários com `CAN_USE` no app; e, **uma única vez**, um **account admin** para criar a integração de app OAuth pública:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. Quem faz o deploy precisa ser dono do schema do app, ou um
+  dono do schema concede uma vez ao service principal do app `USE CATALOG`, `USE SCHEMA` e `CREATE SECRET`. Não há client
+  secret nem chave a rotacionar depois: o app rotaciona o próprio chaveiro nos segredos do Unity Catalog. Não é preciso job,
+  notebook nem acesso de rede serverless.
 - **Node.js 22.18+** e **npm** (`engines` do `package.json`; os testes end-to-end pedem 22.19+), com
   `npm ci --include=dev` feito: o `deploy.sh`/`deploy.ps1` compila os artefatos antes do deploy
   e roda o smoke depois (ver o passo 3).

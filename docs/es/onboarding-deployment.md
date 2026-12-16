@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=ca79ac14577bdc2c7c30475d0c8a4a23ac9a9a2e status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2660ac40a07daf564021ced47e824fc80bc1e812 status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -70,13 +70,13 @@ quien hizo el despliegue como **bootstrap de admin**.
   existente que puedas usar como segundo argumento, `./deploy.sh <PROFILE> <CATALOGO>`**
   (con los comandos manuales, `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`).
   Necesitas `USE CATALOG` y `CREATE SCHEMA` en él.
-- **Tareas programadas (solo si activas `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: jobs serverless y
-  notebooks serverless habilitados en el workspace; usuarios autorizados a crear jobs (el valor por defecto); usuarios
-  con `CAN_USE` en la app; y acceso de salida desde el cómputo serverless a `*.databricksapps.com` no bloqueado por una
-  serverless network policy (sin él, cada ejecución programada falla y la función aparece como inestable). Despliega
-  con `./deploy.sh` o `deploy.ps1`: un `databricks bundle deploy` a secas que omita el job de configuración posterior
-  al despliegue deja la carpeta `bundle/schedules` solo con los permisos de quien despliega, así que la activación no
-  estará disponible (falla de forma cerrada).
+- **Tareas programadas (solo si activas `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: secretos de Unity
+  Catalog disponibles en el metastore (sin ellos las programaciones quedan desactivadas, con un motivo en la tarjeta del
+  admin); usuarios con `CAN_USE` en la app; y, **una sola vez**, un **account admin** para crear la integración de app OAuth
+  pública: `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. Quien despliega debe ser dueño del schema de la
+  app, o un dueño del schema concede una vez al service principal de la app `USE CATALOG`, `USE SCHEMA` y `CREATE SECRET`.
+  No hay client secret ni clave que rotar después: la app rota su propio llavero en los secretos de Unity Catalog. No se
+  necesita job, notebook ni acceso de red serverless.
 - **Node.js 22.18+** y **npm** (`engines` de `package.json`; los tests end-to-end necesitan
   22.19+), con `npm ci --include=dev` hecho: `deploy.sh` / `deploy.ps1` compilan los artefactos
   antes del despliegue y ejecutan el smoke después (ver el paso 3).

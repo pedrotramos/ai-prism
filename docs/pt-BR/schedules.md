@@ -1,250 +1,289 @@
-<!-- i18n: source=docs/schedules.md source-hash=b6746eca893b073123e64116c3a7435af1261eec status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=e1604f2db8aeac6e7bb9a3315f5eff905321609c status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
 
-Uma tarefa agendada é um prompt que o AI Prism executa para você no horário que você escolher (toda segunda-feira às 8h,
-todo dia 1º do mês). A resposta cai em um chat seu, com um ponto de não lido em **Meus agendamentos**. O turno roda
-**como você**: com as suas próprias permissões em cada tabela, ferramenta e modelo, exatamente como se você tivesse
-digitado o prompt com a sessão aberta.
+Uma tarefa agendada é uma pergunta que o AI Prism refaz para você no horário que você escolher (a cada hora, toda segunda
+às 8h). Cada resposta cai em um chat seu, com um ponto de não lido em **Meus agendamentos**, **mesmo quando você não está
+conectado**. O turno roda **como você**: com as suas próprias permissões em cada tabela, ferramenta e modelo, exatamente
+como se você tivesse digitado o prompt.
 
-Esta página explica como isso funciona, o que um administrador precisa saber antes de ligar, o que o app pode e não
-pode fazer, quanto custa, como limpar e como corrigir cada código de erro.
+Esta página explica como isso funciona para o usuário, o passo único do deploy, por que não há nada a rotacionar depois, o
+que fica guardado onde, como desligar, como corrigir cada código de erro, como auditar e o que fazer em um incidente.
 
-> **Status: desligado por padrão.** Defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` (há uma linha comentada),
-> faça o redeploy e peça a um administrador que ligue o envelope em Configurações. Veja
-> [Ligar e desligar](#ligar-e-desligar).
+> **Status: desligado por padrão.** Defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` (há uma linha comentada), faça o
+> redeploy, conclua o [passo único do deploy](#o-passo-único-do-deploy) e peça a um administrador que ligue o envelope em
+> Configurações. Veja [Ligar e desligar](#ligar-e-desligar).
 
-## Como funciona
+## Como funciona (para o usuário)
 
-Os Databricks Apps só recebem a identidade de um usuário enquanto ele está no navegador. Para executar um turno depois,
-como o usuário, sem guardar senha nem refresh token, o AI Prism usa um pequeno auxiliar por pessoa, chamado **bridge**.
+1. **Pergunte no chat.** Você recebe uma resposta e diz "repita isso a cada hora".
+2. **Confirme o card.** O assistente propõe um **card de agendamento** (pergunta, frequência, próxima execução). Selecione
+   **Agendar**.
+3. **Uma janela de autorização, uma vez.** Na primeira vez, uma janela pequena abre, diz "Conectando com a sua conta…" e
+   se fecha sozinha em um ou dois segundos. Você está autorizando o AI Prism a executar seus agendamentos com as suas
+   permissões enquanto você estiver offline. Os agendamentos seguintes não abrem janela. Se o navegador bloquear a
+   janela, o card oferece **Autorizar**, que faz o mesmo na mesma aba e traz você de volta ao chat.
+4. **Roda com você offline.** Nada aparece e nada depende do seu navegador. A cada horário o app executa o turno como você,
+   pelo mesmo caminho do `/api/chat` (suas ferramentas, verificações de admissão e teto de custo).
+5. **Os resultados são chats.** Cada execução é um chat, com a pergunta e a hora no título. **Meus agendamentos** mostra a
+   última execução e a abre.
 
-```mermaid
-sequenceDiagram
-    participant S as AI Prism (scheduler)
-    participant J as Bridge job (runs as the user)
-    participant A as AI Prism (/api/schedules/fire)
-    S->>J: run-now (dispatch id) as the app service principal
-    J->>J: exchange its own run credential for a token (the app's scopes, 1 h)
-    J->>A: fire {dispatchId}, authenticated as the user
-    A->>A: the turn runs as the user, in a new chat per schedule
-```
+**O que um turno agendado não faz.** Ele tem um conjunto de permissões mais estreito que o de um chat: não escreve
+arquivos, não inicia jobs e não toca o workspace (veja [o que fica guardado onde](#o-que-fica-guardado-onde)). Uma
+ferramenta que precisa de uma dessas permissões falha com um motivo explícito; o card avisa antes de você confirmar. Hoje
+isso vale para a geração de imagem no volume do Unity Catalog e para skills lidas de arquivos.
 
-1. **Uma bridge por usuário.** Na primeira vez que alguém liga o agendamento, executa uma vez uma página de ativação
-   (veja [Ativação](#ativação)). Ela cria **um job serverless na própria pasta pessoal da pessoa no workspace**, de
-   propriedade dela, executando como ela, **sem cron**, com uma execução simultânea, uma fila, sem retentativas e sem
-   e-mails de notificação. Um script, `bridge.py`, fica em `/Users/<você>/.ai-prism/`.
-2. **Run-now.** No horário previsto, o service principal do app chama a API de Jobs `run-now` nesse único job, com um
-   só parâmetro, um id de despacho (um UUID). O id é o token de idempotência, então uma retentativa nunca inicia uma
-   segunda execução. Se dois agendamentos da mesma pessoa vencem no mesmo minuto, compartilham **um** despacho (até 5
-   execuções).
-3. **Fire.** O script troca a própria credencial de execução por um token do usuário cujos escopos são exatamente os
-   escopos atuais do app (nunca `all-apis`) e chama `POST /api/schedules/fire` no app com o id de despacho. O app só
-   aceita um despacho do próprio chamador, ainda `dispatched`, com no máximo 30 minutos.
-4. **O turno roda como o usuário.** Cada agendamento vencido inicia o próprio chat pelo mesmo caminho de turno do
-   `/api/chat`, com a identidade, as ferramentas, as verificações de admissão e o teto de custo do usuário. O app nunca
-   executa um turno agendado com a identidade do próprio service principal.
-5. **Falhas ficam visíveis.** Se a bridge nunca dispara, um watchdog em despacho + 30 minutos registra
-   `bridge_run_failed`, e o AI Prism mostra isso na execução (a plataforma não envia e-mail).
+**Desative** quando quiser em **Meus agendamentos**: a autorização é apagada e todos os seus agendamentos pausam.
 
-Sem cron no job, **uma bridge ociosa ou órfã não custa nada.** O próprio scheduler só lê o banco na inicialização, em
-um horário vencido, no watchdog ou aproveitando uma requisição de usuário.
+## O passo único do deploy
 
-## Ativação
+Duas pessoas, uma vez. Nada aqui se repete.
 
-O agendamento é opt-in por pessoa.
+1. **Um account admin cria a integração** (uma integração de app OAuth pública na sua conta Databricks) e quem faz o deploy
+   concede ao service principal do app o que ele precisa no Unity Catalog. Um comando faz as duas coisas:
 
-1. O usuário abre **Meus agendamentos** (ou salva um agendamento a partir de um card do chat) e seleciona **Ativar**. O
-   diálogo abre a página de ativação no workspace (nova aba). O link é montado a partir de `DATABRICKS_HOST` e
-   o caminho de ativação. `deploy.sh` / `deploy.ps1` gravam esse caminho (`<arquivos do bundle>/bundle/schedules/activate`) em
-   `bundle/schedules/_app.json`, que é sincronizado com o app e lido pelo servidor na inicialização; a variável de ambiente
-   `SCHEDULES_ACTIVATE_PATH` o sobrepõe. Se nenhum dos dois existir (por exemplo, após um `bundle deploy` puro), o diálogo
-   não mostra link e exibe a mensagem de estado quebrado (falha fechada).
-2. A pessoa executa a(s) célula(s) da página uma vez. É preciso ter **notebooks serverless** e **permissão para criar
-   jobs**.
-3. A página grava o `bridge.py`, cria o job, concede ao service principal do app `CAN_MANAGE_RUN` (nada além) e
-   registra o job no app. O app lê o job como service principal e o recusa, a menos que seja exatamente o que a
-   ativação cria (veja os códigos abaixo).
-4. O diálogo consulta o estado (a cada 5 segundos, no máximo 5 minutos, só enquanto aberto) e mostra **ativo**.
+   ```bash
+   ./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>
+   ```
 
-Um agendamento salvo antes da ativação fica pausado (`paused_system('not_activated')`) e retoma sozinho quando a bridge
-é verificada.
+   Ele roda `scripts/schedules-oauth.sh`, que é idempotente: encontra a integração pelo nome ou a cria
+   (`confidential: false`, PKCE S256, refresh tokens de uso único, refresh deslizante de 90 dias e nenhum teto absoluto),
+   mantém a URL de redirecionamento (`<app url>/api/schedules/grant/callback`) e os escopos em dia com o app, e grava o
+   **client id** (não é um segredo) como valor simples `OAUTH_CONNECTION_CLIENT_ID` no `app.yaml`.
+2. **Grants do Unity Catalog para o service principal do app**, no schema do app (feitos pelo script quando quem faz o deploy
+   é dono dele; senão um dono do schema os executa uma vez):
 
-**Desativar:** o usuário executa a página de desativação (ela apaga o job e o script) e seleciona **Desativar**; o app
-apaga só o próprio registro e pausa os agendamentos da pessoa. O app não consegue apagar o job (não tem verbo de
-escrita).
+   ```sql
+   GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal application id>`;
+   GRANT USE SCHEMA, CREATE SECRET ON SCHEMA <catalog>.<schema> TO `<app service principal application id>`;
+   ```
 
-## O que o service principal do app pode e não pode fazer
+   Ninguém mais recebe `READ SECRET`. O app é dono do que cria, então pode ler, atualizar e apagar os seus próprios segredos
+   de chave.
 
-| Pode | Não pode |
-|---|---|
-| Iniciar o job de bridge do usuário (`run-now`) e ler seu estado (`CAN_MANAGE_RUN`) | Editar o código, a tarefa, o cronograma, o `run_as`, as tags ou as permissões do job |
-| Ler as configurações do job (`jobs/get`) para verificá-lo a cada 24 h | Gravar o `bridge.py` ou qualquer coisa na pasta pessoal do usuário |
-| Receber a chamada `fire` do usuário | Gravar na pasta `schedules` do bundle (ele **não** tem nenhuma permissão ali) |
+**Sem um account admin**, o `deploy.sh` ainda termina e imprime uma linha com o comando que um account admin executa
+(`./deploy.sh --account-profile <ACCOUNT_PROFILE> --schedules-oauth-only <PROFILE>`). Até lá os agendamentos aparecem como
+*não configurados*: a aba fica desativada, com um hover que diz que o administrador ainda não os configurou.
 
-- **Somente `CAN_MANAGE_RUN`. Nunca amplie essa ACL.** `CAN_MANAGE` (ou a propriedade) permitiria ao app, ou a quem
-  tivesse essa concessão, trocar o código que roda **como o usuário**. Usuários e administradores nunca devem conceder
-  ao service principal do app, nem a qualquer outro principal, mais do que `CAN_MANAGE_RUN` em um job de bridge.
-- A verificação de registro recusa uma bridge em que o service principal tenha mais (`sp_permission_too_broad`).
-- **Nunca `workspace.workspace`, `jobs` ou `all-apis`** em `user_api_scopes` (um teste quebra o build). O app não
-  consegue criar jobs como um usuário nem gravar na pasta pessoal dele.
-- Nada secreto é armazenado: nenhum segredo novo, nada no Lakebase, nada nos parâmetros do job além do id de despacho.
-  Nenhum prompt nem resposta entra no job.
+**Verificação:** Configurações → Administradores mostra a integração (pública, client id, política), o chaveiro e um botão
+**Verificar** (`POST /api/admin/oauth-connection/verify`, uma chamada propositalmente inválida, nunca altera nada).
 
-**Risco residual (registro do design, fatos do T2).** `CAN_MANAGE_RUN` não consegue ler a lista de permissões do job,
-então o app não vê edições de ACL feitas *depois* do registro. Só o dono do job ou um administrador do workspace pode
-fazê-las (o service principal não eleva o próprio nível). Três mitigações limitam o risco: (1) o app relê as
-configurações do job no máximo a cada 24 h e pausa os agendamentos do dono (`bridge_unverified`) se o caminho da tarefa,
-o `run_as`, o cron, o trigger ou as tags mudaram; (2) o `bridge.py` roda como o dono e **lê a ACL do próprio job a cada
-fire**, e se recusa a disparar (a execução termina FAILED) se o service principal tiver mais do que `CAN_MANAGE_RUN` ou
-se outro não administrador puder gerenciar o job; (3) o freio de 1.200 fires / 24 h abaixo. Uma ACL ampliada com o script
-inalterado é pega no próximo fire; um script reescrito é pego pela verificação de configurações em até 24 h.
+## Nada a rotacionar
 
-## Custo por fire
+Depois desse passo ninguém rotaciona nada, nunca.
 
-- **LLM:** recai sobre o usuário (`requester` = o usuário, com o contexto de uso do app), no ledger de uso com o tipo
-  `scheduled`. O teto de custo por execução (`maxRunCostUsd`) e os orçamentos por usuário valem como no chat.
-- **Computação da bridge:** uma execução de job serverless por **despacho** (não por agendamento): cerca de
-  **0,0035 DBU** por execução na sonda do design. *A ser remedido* com a bridge real em um workspace (o valor é
-  substituído após a medição ao vivo). Atribuição: `system.billing.usage`, por `identity_metadata.run_as` e pelas tags
-  do job abaixo.
-- **Ocioso:** zero. Não há cron no job.
+- **Sem client secret.** A integração é um *cliente público*: não há segredo para vencer ou vazar, e nem haveria como
+  rotacioná-lo (a plataforma não tem chamada de rotação; o único caminho para um novo segredo é uma nova integração, o que
+  faria todo usuário autorizar de novo). A RFC 9700 §2.2.2 aceita um cliente público cujos refresh tokens rotacionam, e
+  estes rotacionam.
+- **Refresh tokens de uso único.** Cada uso devolve um novo refresh token e invalida o antigo; o novo é salvo na mesma
+  transação do banco antes de o access token ser usado.
+- **Validade deslizante de 90 dias, sem teto absoluto.** Um refresh token vale 90 dias a partir do último uso. O app o
+  mantém vivo sozinho: no máximo uma vez por hora, uma autorização não renovada há 7 dias é usada uma vez (o access token é
+  descartado), mas só para um dono que ainda tem um agendamento ligado, que continua ativo e que continua com `CAN_USE` no
+  app. Um usuário que nunca volta e não tem agendamento não é mantido vivo: a autorização dele expira e a linha é apagada
+  junto com o último agendamento.
+- **A chave de criptografia se rotaciona sozinha.** Os refresh tokens são criptografados com uma chave que vive nos
+  **segredos do Unity Catalog** (nunca em variável de ambiente, em secret scope ou no banco), chamada
+  `<catalog>.<schema>.schedules_token_key_k<N>`. O app cria a `k1` na primeira vez, cria a `k(N+1)` quando a chave mais nova
+  passa de 90 dias, e cada réplica a adota em minutos (a lista de chaves fica em cache por 10 minutos). As linhas passam
+  para a chave nova na próxima escrita, que o keep-alive garante ao menos toda semana. A `kN` é apagada quando nenhuma linha
+  a usa ou 97 dias depois da sucessora, o que vier primeiro; uma linha que ainda esteja nela nesse ponto ficou 90 dias sem
+  renovar e é marcada como expirada. Uma rotação que falha deixa a chave antiga funcionando. Só uma réplica rotaciona por
+  vez (um advisory lock) e o banco não guarda material de chave, só ids e datas.
+
+**Nada vence**, então não há aviso de vencimento para o administrador nem banner de vencimento para os usuários.
+
+## O que fica guardado onde
+
+| O quê | Onde | Observações |
+|---|---|---|
+| Client id da integração | `app.yaml` (valor simples) | não é um segredo |
+| Refresh token, um por usuário com agendamento | Lakebase, tabela `schedule_grants`, criptografado (AES-256-GCM, preso ao dono e ao cliente) | row-level security: só o dono; um administrador vê contagens, nunca linhas |
+| Access token (uma hora) | memória, durante um único despacho | nunca guardado, nunca registrado em log |
+| Chaveiro de chaves | segredos do Unity Catalog, de propriedade do service principal do app | lido pela API REST do Unity Catalog com a credencial de plataforma do próprio app |
+| Ids e datas das chaves | Lakebase, tabela `schedule_token_keys` | sem material de chave |
+| Agendamentos, execuções, despachos | Lakebase | sem mudança |
+| Prompts e respostas | os chats do próprio usuário | como no chat |
+
+Nenhum token, refresh token, chave ou código é escrito em log, corpo de resposta ou linha de auditoria. Só códigos fixos.
+
+**A lista de escopos permitidos.** Um turno agendado roda exatamente com os escopos de `OFFLINE_SCOPES`
+(`shared/schedulesOauth.ts`): model serving, SQL, Genie, dashboards (Genie), vector search, AI Gateway e leitura do usuário
+atual. Nunca tem `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` ou `postgres`
+(`FORBIDDEN_SCOPES`): nada que possa escrever ou executar código como o usuário. Isso é imposto três vezes: o script de
+deploy, um teste de lint sobre as duas listas e o callback de autorização, que recusa uma autorização com algum deles
+(`grant_scope_invalid`).
 
 ## Limites e o envelope do administrador
 
-- **No máximo um fire por hora por agendamento.** É a regra do produto e um piso rígido: uma cadência (preset, intervalo ou cron) é
-  recusada com `frequency_too_high` quando dois fires consecutivos, nos próximos 7 dias, ficariam a menos de 60 minutos um do outro. A
-  frequência mínima do administrador só pode subir esse piso. **Não há total por usuário**: três agendamentos de hora em hora são aceitos.
-- **1.200 fires por 24 h por bridge** é um freio contra descontrole, não um limite de produto (24 × o teto de 50 agendamentos por
-  usuário): o script conta a partir do histórico de execuções do próprio job, que o app não pode editar (`rate_limited`).
-- **Por usuário:** um número máximo de agendamentos (envelope), uma execução de bridge simultânea (enfileirada), no
-  máximo 5 execuções por despacho.
-- **Envelope (administrador, Configurações):** ligado/desligado, custo máximo por execução, máximo de agendamentos por
-  usuário, piso de uma hora. Desligar o envelope interrompe os despachos e as leituras do banco nos horários; os
-  usuários veem o estado desabilitado. Administradores podem pausar e retomar os agendamentos de um usuário; cada ação
-  grava uma linha de auditoria sem conteúdo. A tela é **Configurações → Agentes → Agendamentos**. Ligue ou desligue os
-  agendamentos **somente ali** (ou por `PUT /api/admin/schedules/settings`): a escrita de ligar/desligar e cada claim e
-  despacho são serializados no banco, então nenhuma execução nova começa depois que o desligar é confirmado (uma
-  execução já iniciada termina). Um `UPDATE` manual em SQL da configuração `schedules_enabled` contorna essa proteção e
-  pode deixar passar mais um despacho de um claim que já estava em andamento.
-- **Degradado:** 3 ou mais `bridge_run_failed` consecutivos no workspace em 24 horas mostram o banner "Agendamentos
-  instáveis". Uma causa provável é o acesso de saída bloqueado (veja os
-  [Pré-requisitos](onboarding-deployment.md#1-pré-requisitos-5-min)).
+- **No máximo uma execução por hora por agendamento.** Uma frequência cujas duas próximas execuções, em 7 dias, ficam a menos
+  de 60 minutos uma da outra é recusada com `frequency_too_high`. O mínimo do administrador só pode aumentá-lo. **Não há
+  total por usuário**: três agendamentos por hora são aceitos.
+- **Por usuário:** um máximo de agendamentos (envelope). **Por execução:** o teto de custo (`maxRunCostUsd`) e os budgets do
+  usuário, como no chat.
+- **Envelope (admin, Configurações → Agentes → Tarefas agendadas):** liga/desliga, custo máximo por execução, máximo de
+  agendamentos por usuário, piso por hora. Desligar para as reivindicações e as emissões de token na hora: **zero chamadas de
+  token enquanto estiver desligado**. Ligue ou desligue os agendamentos só ali (ou por `PUT /api/admin/schedules/settings`):
+  a escrita e cada reivindicação são serializadas no banco, então nenhuma execução nova começa depois que o desligamento é
+  confirmado. Um `UPDATE` manual de `schedules_enabled` em SQL passa por cima dessa cerca.
+- **Custo.** Zero de compute de job: não há job, notebook nem cluster. O custo do LLM cai no usuário (`requester` é o
+  usuário, com o contexto de uso do app) no ledger de uso com o tipo `scheduled`, e os budgets do usuário se aplicam.
 
 ## Ligar e desligar
 
-1. Pré-requisitos no workspace: jobs serverless e notebooks serverless habilitados; usuários autorizados a criar jobs
-   (o padrão); usuários com `CAN_USE` no app; acesso de saída da computação serverless a `*.databricksapps.com` não
-   bloqueado por uma network policy serverless (**não sondado** em todo workspace: sem isso, todo fire falha e o estado
-   vira degradado).
-2. Defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` e faça o redeploy. Faça o deploy com `./deploy.sh` /
-   `deploy.ps1` (eles gravam o arquivo que a página de ativação lê e executam o job de configuração pós-deploy).
-3. Um administrador liga o envelope em **Configurações → Agentes → Agendamentos** (com `SCHEDULES_ENABLED` desligado nada roda, seja qual for o envelope).
-4. **Rollback:** remova a linha e faça o redeploy do mesmo build. O dispatcher para, as tabelas ficam, os jobs de bridge
-   ficam dormentes (sem cron, sem custo).
-
-**Um `databricks bundle deploy` puro que pule o job de configuração pós-deploy** (`ai_prism_auto_config`) deixa a pasta
-`bundle/schedules` apenas com as permissões do deployer. Isso **falha fechado**: os usuários não conseguem abrir a
-página de ativação, então continuam *não ativados*, e o app continua sem acesso de escrita. Execute o job (ou use o
-`deploy.sh`) para dar ao grupo `users` o `CAN_RUN` na pasta. A mesma etapa faz o deploy falhar se o service principal
-do app tiver qualquer permissão nessa pasta. Um deploy que ignora os scripts também deixa de gerar `bundle/schedules/_app.json`, então o link de ativação também falta (a rota devolve `activateUrl: null`) até você implantar com os scripts ou definir `SCHEDULES_ACTIVATE_PATH`.
+1. Pré-requisitos: segredos do Unity Catalog disponíveis no metastore (veja [o plano B](#se-os-segredos-do-unity-catalog-não-estiverem-disponíveis)),
+   usuários com `CAN_USE` no app, e o app alcançando o host do workspace para o endpoint de token.
+2. Faça o [passo único do deploy](#o-passo-único-do-deploy), defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` e faça o redeploy.
+3. Um administrador liga o envelope em **Configurações → Agentes → Tarefas agendadas**.
+4. **Interruptores, do mais suave.**
+   - *Envelope desligado* (imediato): nada é reivindicado, emitido nem executado. Agendamentos e autorizações ficam; ao ligar
+     de novo eles retomam sem recuperar horários perdidos.
+   - *Remover `SCHEDULES_ENABLED` e fazer o redeploy*: as rotas respondem 404 e o motor para. As tabelas ficam.
+   - *Apagar a integração* (um account admin, `databricks account custom-app-integration delete <id>`): todo refresh token
+     morre, em cerca de 30 minutos. Veja o [runbook](#runbook-de-incidente).
+   - Até a bridge por usuário anterior ser removida, `SCHEDULES_IDENTITY=bridge` a restaura. O padrão é `grant`.
 
 ## Desligamento de pessoas
 
-- **Usuário desativado:** o próximo `run-now` é recusado ("not an active member"), o código é `owner_inactive` e, em uma
-  transação, **todos** os agendamentos da pessoa vão para `paused_system('owner_inactive')`. A lista do administrador
-  os mostra em "inativos". Nada roda como o service principal.
-- **Usuário perde o `CAN_USE` no app:** o proxy recusa o `fire` (403); o watchdog registra `app_access_revoked` e
-  pausa da mesma forma.
-- **Usuário perde uma concessão de dados:** a ferramenta falha dentro do turno, como no chat.
-- **Usuário reativado:** o dono retoma os agendamentos (um administrador retoma os `paused_admin`).
-- **App apagado:** o service principal dele desaparece, então nada consegue acionar os jobs. Eles ficam dormentes, sem
-  custo; limpe-os com o trecho abaixo.
+- **Usuário desativado:** o refresh é recusado e o app também verifica `active` a cada emissão: o código é `owner_inactive` e,
+  em uma transação, **todos** os agendamentos da pessoa pausam como `paused_system('owner_inactive')`. A lista do admin os
+  mostra em "inativos". Nada roda como service principal.
+- **Usuário perde `CAN_USE` no app:** `app_access_revoked`, a mesma pausa.
+- **Usuário perde um grant de dados:** a ferramenta falha dentro do turno, como no chat.
+- **Usuário clica em Desativar:** a linha é apagada e os agendamentos pausam como `not_authorized`. A plataforma não tem
+  chamada de revogação, então o último access token (uma hora) simplesmente expira; um refresh token roubado sobreviveria a
+  ele, e por isso o [runbook](#runbook-de-incidente) apaga a integração.
+- **Usuário reativado:** autoriza de novo; os agendamentos retomam sem recuperar horários perdidos.
+- **App apagado:** nada consegue emitir token. Apague a integração para encerrar os refresh tokens.
 
-## Tags e limpeza por tag
+## Se os segredos do Unity Catalog não estiverem disponíveis
 
-Todo job de bridge carrega: `ai_prism_app=<nome do app>`, `ai_prism_kind=schedule_bridge`,
-`ai_prism_bridge_version=<N>`, mais as tags de recurso do bundle ([tags](tags.md)). Nenhum e-mail vai em tag
-(`run_as` já carrega a identidade).
+Em um metastore sem segredos do Unity Catalog, ou quando falta o grant acima, **os agendamentos ficam desativados**: a aba
+fica desligada e o card do admin diz "Segredos do Unity Catalog indisponíveis para o app". É proposital: o AI Prism nunca
+guarda essa chave em um secret scope do workspace. (Um operador que aceite esse custo pode definir
+`SCHEDULES_KEY_STORE=secret_scope` e pôr o chaveiro em `AI_PRISM_TOKEN_KEYS`; nunca é o padrão, o card informa e é a única
+configuração que exige rotação manual de chave.)
 
-Liste e apague as bridges de uma instalação (execute como administrador do workspace; revise a lista antes):
+## Solução de problemas
+
+Cada código abaixo aparece na execução, no card ou na visão do admin. **Renovar** significa: abra **Meus agendamentos** e
+selecione **Renovar** (a mesma janela de um clique da primeira vez).
+
+### Códigos de autorização (`GrantCode`, `shared/schedulesOauth.ts`)
+
+O que acontece com um horário vencido está em `grantDisposition` (`server/scheduler/grantDispatch.ts`): **pausa** (os
+agendamentos do dono pausam como `paused_system` com esse motivo), **nova tentativa** (tentado de novo no próximo tick dentro
+do período de tolerância; depois a execução é `skipped`; nada pausa) ou **pular** (o horário é pulado; nada é contado como
+falha; nada pausa).
+
+| Código | Horário | Significado | Correção |
+|---|---|---|---|
+| `not_authorized` | pausa | Sem autorização (nunca autorizou, ou Desativar) | Agende de novo ou **Renovar** |
+| `grant_expired` | pausa | O refresh expirou (90 dias sem uso, ou a integração foi recriada), ou a linha estava em uma chave aposentada | **Renovar** |
+| `grant_revoked` | pausa | A plataforma respondeu que a autorização foi revogada | **Renovar**; se for inesperado, veja o [runbook](#runbook-de-incidente) |
+| `owner_inactive` | pausa | O dono não é um membro ativo do workspace | Reative a conta e depois retome os agendamentos |
+| `app_access_revoked` | pausa | O dono não tem mais `CAN_USE` no app | Conceda `CAN_USE` e retome |
+| `grant_identity_mismatch` | pausa | A conta que autorizou não é o usuário conectado (um navegador compartilhado) | Entre como o usuário certo e **Renovar** |
+| `grant_scope_invalid` | pausa | A autorização não tem um escopo offline ou traz um proibido | Um admin roda o script de deploy de novo (escopos) e depois **Renovar** |
+| `grant_undecryptable` | pausa | A linha não pode ser descriptografada (a chave dela sumiu) | **Renovar**; se forem muitos usuários, confira o chaveiro no card do admin |
+| `oauth_not_configured` | pular | Nível admin: a integração não existe ou está desativada (`invalid_client`) | Um account admin roda `scripts/schedules-oauth.sh --recreate-integration`; os usuários não são pausados |
+| `token_endpoint_unavailable` | nova tentativa | O endpoint de token respondeu 5xx ou excedeu o tempo | Nada; transitório |
+| `key_unavailable` | nova tentativa | A API de segredos do Unity Catalog está inacessível e não há chaveiro em cache | Nada; transitório, nunca é culpa do usuário |
+| `lease_lost` | nova tentativa | Outro processo estava renovando a mesma autorização | Nada; transitório |
+
+### Rotas e a janela de autorização
+
+| Código (HTTP) | Onde | Significado |
+|---|---|---|
+| `feature_off` (200, campo `capability`) | `GET /api/schedules/grant` | `SCHEDULES_ENABLED` não é `'1'`; a interface mostra o estado desligado |
+| `schedules_disabled` (404) | todas as outras `/api/schedules/grant*` | `SCHEDULES_ENABLED` não é `'1'` |
+| `invalid_state` / `state_expired` / `state_used` (400) | callback | O retorno não é o que este navegador iniciou, passou de 10 minutos ou já foi usado. Comece de novo |
+| `denied` (400) | callback | O usuário recusou na janela |
+| `grant_scope_invalid` / `grant_expired` / `grant_revoked` / `grant_undecryptable` / `not_authorized` (400) | callback | Veja a tabela acima |
+| `app_access_revoked` / `owner_inactive` / `grant_identity_mismatch` (403) | callback | Veja a tabela acima |
+| `oauth_not_configured` / `token_endpoint_unavailable` / `key_unavailable` (503, `Retry-After: 30`) | start, callback | Nível admin ou transitório; tente de novo |
+| `invalid_return` / `invalid_request` (400) | start | A rota de retorno não é uma rota hash permitida |
+| `internal_error` (500) | qualquer | O log do servidor tem um código fixo; tente de novo e depois confira o banco e o log do app |
+
+`token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed` e `no_turn_starter` descrevem o turno em si: o chat mostra o
+erro, `turn_limit` espera um slot livre e, depois do limite de falhas, o agendamento pausa como `failing`. Um access token
+que acaba no meio de um lote é emitido de novo uma vez.
+
+## Auditoria
+
+Toda emissão de token aparece sob a integração no log de auditoria da conta. Toda leitura de uma chave aparece em
+`system.access.audit` com `action_name = 'getSecret'`. Só o service principal do app deveria ler uma chave. Em um SQL
+warehouse (precisa de acesso às system tables):
+
+```sql
+SELECT event_time, user_identity.email, action_name, request_params
+FROM system.access.audit
+WHERE action_name = 'getSecret'
+  AND request_params['full_name'] LIKE '%.schedules_token_key_%'
+  AND user_identity.email <> '<app service principal application id>'
+```
+
+A chave de `request_params` que nomeia o segredo é uma suposição a confirmar no seu workspace. Metastore admins e quem tem
+`MANAGE` não conseguem ler um valor, mas podem conceder a si mesmos `READ SECRET`; esse grant também é auditado, então crie
+um alerta para qualquer linha que esta consulta devolva. O card do admin também conta "possível reutilização de token": um
+`invalid_grant` em uma autorização renovada há menos de uma vida de refresh. Ele não se distingue de uma queda entre a
+renovação e o commit, que a cerca do banco torna rara; o sinal, portanto, é um pico e não um evento isolado.
+
+## Runbook de incidente
+
+Ações pontuais. Nada aqui é rotina.
+
+1. **Suspeita de comprometimento do app ou de leitura da chave** (uma linha inesperada na consulta de auditoria, ou um pico de
+   possível reutilização):
+   1. um administrador **desliga** o envelope;
+   2. um account admin apaga a integração (`databricks account custom-app-integration delete <id>`): todo refresh token
+      morre, em cerca de 30 minutos;
+   3. um administrador roda a ação **Rotacionar chave agora** do card do admin, para que a próxima chave seja nova;
+   4. um account admin roda `scripts/schedules-oauth.sh --recreate-integration <PROFILE>` (a integração nova tem um client
+      id novo, então toda autorização antiga fica inutilizável por construção);
+   5. um administrador **liga** o envelope. Cada usuário seleciona **Renovar** uma vez.
+2. **Suspeita sobre a autorização de um usuário:** um administrador apaga a autorização desse dono (a linha some). O token da
+   plataforma vive até o TTL de uma hora, a menos que o passo 1.2 seja feito para todos ou o provedor de identidade desative
+   o usuário.
+3. **Uma chave lida por outra pessoa:** revogue o acesso dessa entidade e depois faça o passo 1.
+4. **A integração foi apagada por engano:** faça o passo 1.4. Os usuários fazem **Renovar** uma vez.
+
+**Rejeitado de propósito** (registrado no [modelo de ameaças](security-threat-model.md#322-agendamentos-offline-a-aresta-da-autorização-offline)):
+um client secret (não pode ser rotacionado), uma chave em secret scope (texto puro na página Environment do app), um job ou
+notebook por usuário (execução de código como o usuário) e qualquer escopo que escreva arquivos ou execute jobs.
+
+## Limpeza de jobs bridge que sobraram
+
+O desenho anterior criava um job bridge serverless por usuário. Se restar algum de um build antigo, ele carrega as tags
+`ai_prism_app=<app name>` e `ai_prism_kind=schedule_bridge` e pode ser listado e apagado por tag (rode como administrador do
+workspace; revise a lista antes):
 
 ```bash
 APP=ai-prism   # o nome do seu app (a tag ai_prism_app)
 databricks jobs list --output json -p <PROFILE> \
   | jq -r --arg app "$APP" '.[] | select(.settings.tags.ai_prism_kind=="schedule_bridge" and .settings.tags.ai_prism_app==$app) | "\(.job_id)\t\(.creator_user_name)\t\(.settings.name)"'
 
-# Depois de revisar a lista, exclua:
+# Depois de revisar a lista, apague:
 databricks jobs list --output json -p <PROFILE> \
   | jq -r --arg app "$APP" '.[] | select(.settings.tags.ai_prism_kind=="schedule_bridge" and .settings.tags.ai_prism_app==$app) | .job_id' \
   | xargs -I{} databricks jobs delete {} -p <PROFILE>
 ```
 
-Os arquivos de script permanecem em `/Users/<usuário>/.ai-prism/` de cada pessoa; os usuários podem apagá-los.
+Os arquivos de script ficam em `/Users/<user>/.ai-prism/` de cada usuário; eles podem apagá-los.
 
-## Solução de problemas
+## A página da conexão OAuth, incorporada
 
-Todo código abaixo aparece no app (um banner com a correção, ou na execução). "Reativar" significa: abrir **Meus
-agendamentos** → **Ativar** e executar a página de novo.
-
-### Códigos da bridge (o registro e a verificação de 24 h)
-
-| Código | Significado | Correção |
-|---|---|---|
-| `not_run_as_owner` | O job foi criado por, ou executa como, alguém que não é o dono | Desativar e ativar de novo, como o dono |
-| `sp_permission_too_broad` | O service principal do app (ou outro não administrador) tem mais do que `CAN_MANAGE_RUN` | Remover a concessão extra (nunca ampliar) e reativar |
-| `sp_permission_missing` | O service principal do app não consegue iniciar o job (sem `CAN_MANAGE_RUN`) | Reativar; verificar se o service principal do app não foi removido |
-| `script_outside_home` | O script da tarefa não é um arquivo simples em `/Users/<dono>/.ai-prism/` | Reativar; não editar a tarefa do job |
-| `script_outdated` | O `bridge.py` é mais antigo do que o app aceita | Reativar para gravar o script atual |
-| `owner_inactive` | O dono não é um membro ativo do workspace | Reativar a conta e retomar os agendamentos |
-| `bridge_missing` | O job não existe mais | Reativar (o usuário pode tê-lo apagado) |
-| `serverless_unavailable` | A computação serverless não está disponível para este usuário | Um administrador habilita jobs e notebooks serverless |
-| `bridge_unverified` | O job se afastou do que a ativação cria (cron ou trigger adicionado, notificações, concorrência, fila, retentativas, tarefas, tags) ou o autorrelato está ausente ou malformado | Reativar; não editar o job |
-
-### Códigos de despacho (um horário vencido)
-
-| Código | Significado | Tratamento e correção |
-|---|---|---|
-| `bridge_missing` | O `run-now` diz que o job não existe | Os agendamentos pausam; reativar |
-| `bridge_unverified` | A verificação pré-despacho falhou | Os agendamentos pausam; reativar |
-| `owner_inactive` | "not an active member" | Todos os agendamentos do dono pausam |
-| `sp_permission_missing` | 403: o service principal não tem `CAN_MANAGE_RUN` | Reativar |
-| `sp_permission_denied` | 403 em `run_as` ou em uma regra mais estrita | Reativar; verificar as políticas do workspace sobre service principals |
-| `jobs_unavailable` | 5xx de Jobs ou falha de rede (transitório) | Retentado pelo próximo tick dentro do prazo de tolerância; depois a execução é `skipped` |
-| `rate_limited` | 429 de Jobs ou limite de concorrência (transitório) | Igual ao anterior |
-| `bridge_run_failed` | A execução começou, mas nunca disparou o fire em 30 minutos | Verifique a execução na página do job; em geral é acesso de saída bloqueado a `*.databricksapps.com`, um pool serverless indisponível ou um erro do script |
-
-### Códigos de fire e de armazenamento/link
-
-| Código (HTTP) | Onde | Significado |
-|---|---|---|
-| `feature_off` (200, campo `capability`) | `GET /bridge` | `SCHEDULES_ENABLED` não é `'1'`: a leitura responde normalmente e a interface mostra o estado desativado |
-| `schedules_disabled` (404) | `POST` / `DELETE /bridge`, `POST /fire` | `SCHEDULES_ENABLED` não é `'1'` |
-| `internal_error` (500) | qualquer `/api/schedules/*` | Falha inesperada ao ler, registrar, remover ou disparar; o log do servidor tem a causa. Tente de novo e, se persistir, verifique o banco e o log do app |
-| `invalid_bridge` (400) | `POST /bridge` | Corpo de registro malformado |
-| `jobs_unavailable` (503) | `POST /bridge` | O app não conseguiu ler o job (transitório); tente de novo |
-| `invalid_dispatch` (400) | `POST /fire` | O id não é um UUID |
-| `schedules_unavailable` (503) | `POST /fire` | O caminho de fire não está ligado neste processo (banco ou executor indisponível) |
-| `not_found` (404) | `POST /fire` | Não existe esse despacho para o chamador (não é dele, ou é desconhecido) |
-| `not_dispatched` (409) | `POST /fire` | O despacho não está no estado `dispatched` |
-| `dispatch_expired` (410) | `POST /fire` | Mais antigo que 30 minutos; a execução fica `failed` |
-| `activateUrl: null` | `GET /bridge` | Falta `SCHEDULES_ACTIVATE_PATH` ou `DATABRICKS_HOST`: o diálogo não mostra link |
-| `token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed`, `no_turn_starter` | a execução | O turno falhou ou não conseguiu iniciar: o chat mostra o erro; `turn_limit` espera uma vaga livre. Após o limite de falhas, o agendamento pausa como `failing` |
-
-Um segundo `POST /fire` do mesmo despacho não é um erro: responde 200 com `{status: 'already_started'}` e nada roda duas vezes.
-
-Motivos de saída do script da bridge (visíveis na página da execução do job): `bad_dispatch_id`, `bad_args`,
-`exchange_failed_<status>`, `exchange_no_token`, `acl_unreadable`, `acl_too_broad`, `bad_scopes`, `bad_app_name`, `bad_app` (o app respondeu com nome ou formato inesperado: confira se o `_app.json` e o script
-correspondem ao app implantado e ative de novo), `rate_limited` (o
-freio de 1.200 / 24 h). Uma execução que termina FAILED depois de o fire ter sido recebido não é uma falha do agendamento.
-
-Erros da página de ativação: `app_unavailable`, `app_unreachable_<status>`, `script_outdated`, `register_<status>`,
-`unregister_failed`, `unregister_<status>`, ou o código de bridge que o app devolve.
+Esta página substitui a `oauth-connection.md`. A conexão que aquela página descrevia (uma integração para agendamentos
+offline e um aviso de uso de budget) agora é só a integração de agendamentos acima: um cliente público sem nada a rotacionar.
+O aviso de uso de budget não faz parte do 2.0.0 e continua oculto. Sem a integração o app funciona por completo, e os
+agendamentos aparecem como *não configurados* (a aba fica desativada, com um hover que diz que o administrador ainda não os
+configurou).
 
 ## Referências
 
-- [Modelo de ameaças de segurança](security-threat-model.md): a nova aresta e as alternativas rejeitadas.
-- [Tags e atribuição de custo](tags.md): as três tags da bridge.
-- [Deploy](onboarding-deployment.md): os pré-requisitos.
-- [Agentes](agents.md): agentes agendados (outro recurso: o scheduler da plataforma, sem bridge).
+- [Modelo de ameaças](security-threat-model.md#322-agendamentos-offline-a-aresta-da-autorização-offline): a aresta da autorização offline e as alternativas rejeitadas.
+- [Onboarding e implantação](onboarding-deployment.md): os pré-requisitos e o passo único.
+- [Tags e atribuição de custo](tags.md): as tags dos jobs bridge que sobraram.
+- [Agentes](agents.md): agentes agendados (outra funcionalidade: o agendador da plataforma, o service principal do app).

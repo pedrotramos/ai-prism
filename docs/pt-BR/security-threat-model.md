@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=96f442809c0923cd3c644721470375da9f330c12 status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=d2c42d939c6176044db6e2bf34cf28a5fa466b7f status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -216,7 +216,7 @@ Riscos residuais, registrados de propósito: um administrador pode aprovar o pr�
 
 ### 3.2.1 Tarefas agendadas que rodam como o usuário: a aresta da bridge
 
-As [tarefas agendadas](schedules.md) executam um turno **como a pessoa**, por meio de um job de bridge por usuário (`SCHEDULES_ENABLED=1`). Fronteiras de confiança: (1) navegador para o app, inalterada; (2) o service principal do app para o job de bridge do usuário, somente `CAN_MANAGE_RUN`; (3) bridge para o app, um token emitido pela plataforma com o app como audience, os escopos do app, 1 h, `sub` = o usuário; (4) dentro do job, todos os direitos do usuário, e **só o arquivo do próprio usuário roda ali**.
+*Substituída pela [3.2.2](#322-agendamentos-offline-a-aresta-da-autorização-offline); esta é a aresta do desenho anterior, mantida enquanto `SCHEDULES_IDENTITY=bridge` ainda puder selecioná-lo.* As [tarefas agendadas](schedules.md) executam um turno **como a pessoa**, por meio de um job de bridge por usuário (`SCHEDULES_ENABLED=1`). Fronteiras de confiança: (1) navegador para o app, inalterada; (2) o service principal do app para o job de bridge do usuário, somente `CAN_MANAGE_RUN`; (3) bridge para o app, um token emitido pela plataforma com o app como audience, os escopos do app, 1 h, `sub` = o usuário; (4) dentro do job, todos os direitos do usuário, e **só o arquivo do próprio usuário roda ali**.
 
 **A nova aresta, dita sem rodeios.** Um service principal do app comprometido pode iniciar a bridge de um usuário em um horário que ele escolher. Isso dá ao app um token do usuário **enquanto a pessoa está ausente**. Hoje o app só recebe um enquanto a pessoa está ativa. O **escopo** não é maior (os `user_api_scopes` do app, iguais aos de um turno interativo); a **janela** é maior.
 
@@ -235,6 +235,38 @@ As [tarefas agendadas](schedules.md) executam um turno **como a pessoa**, por me
 - **N4, `workspace.workspace` para o app gravar o código de ativação na pasta pessoal do usuário.** Não economiza nenhum clique (o usuário ainda executa a página uma vez), e o app poderia então **reescrever o `bridge.py`** e acioná-lo com todos os direitos do usuário. Rejeitada, com uma regra permanente: **nunca adicionar `workspace.workspace`, `jobs`, `sandbox` ou `all-apis` (nem um escopo de escrita de arquivos em uma pasta pessoal) aos `user_api_scopes`.** Um teste sobre o `databricks.yml` quebra o build se algum aparecer.
 
 ---
+
+### 3.2.2 Agendamentos offline: a aresta da autorização offline
+
+As [tarefas agendadas](schedules.md) executam um turno **como a pessoa** enquanto ela está offline, com um refresh token por usuário de uma integração de app OAuth **pública** (PKCE S256, sem client secret, refresh tokens de uso único, validade deslizante de 90 dias, sem teto absoluto). Não existe job, notebook nem runtime. O único segredo é o chaveiro de chaves de token, nos **segredos do Unity Catalog**, de propriedade do service principal do app, que o cria e o rotaciona a cada 90 dias. Fronteiras de confiança: (1) navegador para o app, inalterada; (2) navegador para a página de autorização da plataforma, uma vez, em uma janela que se fecha sozinha; (3) app para o endpoint de token, só com o refresh token; (4) app para os segredos do Unity Catalog com a própria credencial de plataforma.
+
+**O que mudou em relação à bridge, dito sem rodeios.** O AI Prism agora **guarda um refresh token criptografado** de cada usuário que confirmou um agendamento. A bridge não guardava nada e podia ser desligada apagando um job. Em troca, não há código executando com todos os direitos do usuário, os escopos são mais estreitos que os do app e a jornada funciona sem ninguém presente.
+
+| Propriedade | Bridge (3.2.1) | Autorização offline (esta seção) |
+|---|---|---|
+| Credencial permanente em poder do AI Prism | nenhuma | um refresh token criptografado por usuário com agendamento e um chaveiro nos segredos do Unity Catalog. Não existe client secret |
+| Um dump do banco sozinho | nada | só texto cifrado; a chave não está no banco |
+| Um dump mais a chave | n/a | os refresh tokens passam a ser utilizáveis. Limitado pela lista de escopos (sem execução de código), pela rotação de uso único (o primeiro uso do atacante quebra a cópia do app, percebido em um intervalo de agendamento, e o usuário renova com um clique) e pela recusa a usuário desativado |
+| Um refresh token em texto puro vaza (um bug de log, um heap dump) | n/a | utilizável até ser usado uma vez ou expirar. É o custo real de um cliente público. Mitigações: testes que garantem que nenhum token chega a log, resposta ou linha de auditoria; rotação de uso único (RFC 9700 §2.2.2); renovação a cada hora enquanto existir um agendamento |
+| App totalmente comprometido, atacante dentro | o service principal inicia bridges à vontade (freio de 1.200 por dia) | o atacante emite tokens dos escopos offline para todo titular de autorização. Capacidade equivalente, escopos mais estreitos |
+| Depois que o atacante é expulso | nada persiste além dos tokens de uma hora já emitidos | refresh tokens roubados continuam funcionando até serem apagados na plataforma, porque revogar um consentimento não mata tokens. **Apague a integração (todos morrem em cerca de 30 minutos), rotacione a chave e recrie a integração**: veja o [runbook](schedules.md#runbook-de-incidente) |
+| Execução de código como o usuário | nenhuma para o service principal, mas o `bridge.py` do usuário rodava com todos os direitos dele | nenhuma: sem job, sem runtime e sem escopo que escreva conteúdo executável |
+| Teto de escopo de um turno sem supervisão | o `user_api_scopes` do app | `OFFLINE_SCOPES`, um subconjunto deles, sem escopos de arquivos, MCP externo e catálogo; `FORBIDDEN_SCOPES` recusados no callback, por um teste de lint e pelo script de deploy |
+| Vínculo de identidade | a plataforma emitia por execução | o callback exige que o usuário conectado (`x-forwarded-email`) seja igual ao dono do state e à própria informação da plataforma sobre quem autorizou (`SCIM Me`); cada emissão verifica `active` de novo |
+| Revogação pelo usuário | apagar o job | **Desativar** apaga a linha; o token da plataforma morre em até uma hora |
+| Interruptor do administrador | envelope desligado | envelope desligado (imediato: zero emissões) ou apagar a integração (todos os usuários, cerca de 30 minutos) |
+| Desligamento de pessoas | a chamada run-now era recusada | o refresh é recusado e `Me.active` é verificado a cada emissão; `CAN_USE` no app também é verificado |
+| Quem pode ler a chave | n/a | só o service principal do app (o dono). Metastore admins e quem tem `MANAGE` não leem um valor, mas podem conceder a si mesmos `READ SECRET`, o que é auditado |
+| Auditoria | o histórico de execuções do job | a emissão de token sob a integração no log de auditoria da conta e `getSecret` por entidade em `system.access.audit` (consulta em [schedules.md](schedules.md#auditoria)) |
+
+**Riscos residuais, aceitos e registrados.**
+
+- Sem client secret: um refresh token em texto puro que vaze funciona sozinho até ser usado ou expirar.
+- Sem teto absoluto por padrão: a autorização desliza enquanto o dono estiver ativo, tiver um agendamento e mantiver `CAN_USE`; as verificações a cada emissão fazem as vezes de uma parada rígida.
+- Metastore admins podem conceder a si mesmos acesso de leitura à chave; a consulta de auditoria é o controle.
+- Suposições que a plataforma não documenta e que não foram sondadas ao vivo: que uma integração pública devolve um refresh token e o rotaciona, as strings exatas de escopo, o formato das requisições dos segredos do Unity Catalog, a redação do `invalid_client` depois da exclusão e a chave `request_params` da auditoria. Elas ficam em um só lugar no código (`shared/schedulesOauth.ts`, `server/ucSecrets.ts`) e estão listadas nos pull requests em "Checked by T0".
+
+**Alternativas rejeitadas.** Um cliente confidencial com client secret (não há chamada de rotação, então o vencimento exigiria um account admin e que todo usuário autorizasse de novo); a chave em um secret scope do workspace (texto puro na página Environment do app); uma chave estática para sempre; a bridge por escopos de jobs, sandbox ou workspace (execução de código como o usuário); `run_as` de administrador (nunca); renovar só quando o usuário voltar a visitar (não roda offline). Regra permanente: **nunca adicionar `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` ou `postgres` aos escopos offline.**
 
 ### 3.3 Saída do modelo: o texto do modelo é um canal de saída
 
