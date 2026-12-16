@@ -549,3 +549,19 @@ test('the resume itself needs an active grant: with none (or an invalid one), a 
   assert.equal(await S.resumeSchedulesAfterGrant(o), 0)
   assert.equal((await status(id)).status, 'paused_system')
 })
+
+test('the resume needs an ACTIVE grant: an invalid grant row does not resume a paused schedule', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  const id = await sched(o, { status: 'paused_system', reason: 'not_authorized' })
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    assert.equal((await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })).status, 200)
+  })
+  await q(`UPDATE schedules SET status = 'paused_system', disabled_reason = 'not_authorized', paused_at = now(), next_run_at = NULL WHERE id = $1::bigint`, [id])
+  await q(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired' WHERE owner_email = $1`, [o])
+  assert.equal(await S.resumeSchedulesAfterGrant(o), 0)
+  assert.equal((await status(id)).status, 'paused_system')
+  await q(`UPDATE schedule_grants SET state = 'active', code = NULL WHERE owner_email = $1`, [o])
+  assert.equal(await S.resumeSchedulesAfterGrant(o), 1, 'the same row, active again, resumes')
+})
