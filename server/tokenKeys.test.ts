@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
-import { parseTokenKeys, tokenKeysFromEnv } from './tokenKeys.ts'
+import { buildTokenKeyRing, parseTokenKeys, tokenKeysFromEnv, TokenKeysError } from './tokenKeys.ts'
 
 const k = () => randomBytes(32)
 const b64 = (b: Buffer) => b.toString('base64')
@@ -68,4 +68,27 @@ test('malformed rings are refused and the message never carries any of the input
 test('the same key under two ids is refused (a rotation that kept the old id by mistake would hide it)', () => {
   const a = b64(k())
   assert.throws(() => parseTokenKeys(`k1:${a},k0:${a}`), { code: 'token_keys_malformed' })
+})
+
+test('buildTokenKeyRing: the ring a key store builds, with the primary it chooses (not always the first), copies out, and the same checks', () => {
+  const a = k()
+  const b = k()
+  const ring = buildTokenKeyRing([{ id: 'k2', key: b }, { id: 'k1', key: a }], 'k1')
+  assert.equal(ring.primaryId, 'k1')
+  assert.deepEqual(ring.primary, a)
+  assert.deepEqual([...ring.ids()].sort(), ['k1', 'k2'])
+  ring.primary.fill(0)
+  assert.deepEqual(ring.primary, a, 'a caller cannot change the ring through what it gets back')
+  assert.throws(() => buildTokenKeyRing([{ id: 'k1', key: a }], 'k9'), { code: 'token_keys_malformed' })
+  assert.throws(() => buildTokenKeyRing([], 'k1'), { code: 'token_keys_malformed' })
+  assert.throws(() => buildTokenKeyRing([{ id: 'k1', key: randomBytes(16) }], 'k1'), { code: 'token_keys_malformed' })
+  assert.throws(() => buildTokenKeyRing([{ id: 'k1', key: a }, { id: 'k1', key: b }], 'k1'), { code: 'token_keys_malformed' })
+})
+
+test('the key store codes exist: key_unavailable (transient) and uc_secrets_unavailable', () => {
+  for (const code of ['key_unavailable', 'uc_secrets_unavailable'] as const) {
+    const e = new TokenKeysError(code, 'x')
+    assert.equal(e.code, code)
+    assert.ok(e instanceof Error)
+  }
 })
