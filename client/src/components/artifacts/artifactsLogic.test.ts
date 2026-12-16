@@ -5,7 +5,7 @@ import { ACCESS_LEVELS, DEFAULT_SCOPE, KINDS, SCOPES, accessBadgeKey, canDelete,
 import type { ArtifactItem } from './artifactsLogic.ts'
 
 const item = (over: Partial<ArtifactItem> = {}): ArtifactItem => ({
-  kind: 'deck', id: '1', title: 'T', updatedAt: '2026-11-30T12:00:00.000Z', updatedBy: null, sessionId: '9', projectId: null, share: null, readOnly: false, owner: 'a@x.com', ...over,
+  kind: 'deck', id: '1', title: 'T', updatedAt: '2026-11-30T12:00:00.000Z', updatedBy: null, sessionId: '9', projectId: null, share: null, readOnly: false, owner: 'a@example.com', ...over,
 })
 
 test('the kinds and scopes the tab offers; "Todos" (all) comes first and is the default (V6)', () => {
@@ -88,7 +88,7 @@ test('failure copy: a code the server sends maps to a catalog key, anything else
 
 import { SCOPES as SH6_SCOPES, canShare, deleteImpactUrl, shareBadge } from './artifactsLogic.ts'
 import type { ArtifactItem as SH6Item } from './artifactsLogic.ts'
-const sh6 = (over: Partial<SH6Item> = {}): SH6Item => ({ kind: 'deck', id: '5', title: 't', updatedAt: '2026-01-01T00:00:00Z', updatedBy: null, sessionId: '1', projectId: null, share: null, readOnly: false, owner: 'a@x.com', ...over })
+const sh6 = (over: Partial<SH6Item> = {}): SH6Item => ({ kind: 'deck', id: '5', title: 't', updatedAt: '2026-01-01T00:00:00Z', updatedBy: null, sessionId: '1', projectId: null, share: null, readOnly: false, owner: 'a@example.com', ...over })
 
 test('the shared scopes are served (SH6) and "all" leads (V6)', () => {
   assert.deepEqual([...SH6_SCOPES], ['all', 'mine', 'projects', 'shared_with_me', 'shared_by_me'])

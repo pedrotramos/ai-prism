@@ -106,7 +106,7 @@ export default {
   'obs.shares.filters': 'Filter shares',
   'obs.shares.filter.status': 'Status',
   'obs.shares.filter.owner': 'Owner',
-  'obs.shares.filter.ownerPlaceholder': 'name@company.com',
+  'obs.shares.filter.ownerPlaceholder': 'name@example.com',
   'obs.shares.filter.apply': 'Apply',
   'obs.shares.filter.clear': 'Clear',
   'obs.shares.filter.invalidOwner': 'Enter the full e-mail address of the owner.',

@@ -53,7 +53,7 @@ test('extractBrandingFromUrl parses HTML, CSS, manifest, inline SVG logos, and u
   // 1. Heuristic fallback (no LLM token)
   const heuristic = await extractBrandingFromUrl(
     'natura.com.br',
-    { email: 'admin@test.com', token: '', language: 'pt' },
+    { email: 'admin@example.com', token: '', language: 'pt' },
     { fetcher: fakeFetcher as never },
   )
   assert.equal(heuristic.usedLlm, false)
@@ -72,7 +72,7 @@ test('extractBrandingFromUrl parses HTML, CSS, manifest, inline SVG logos, and u
   // 2. With LLM synthesis
   const withLlm = await extractBrandingFromUrl(
     'https://www.natura.com.br',
-    { email: 'admin@test.com', token: 'tok', language: 'pt' },
+    { email: 'admin@example.com', token: 'tok', language: 'pt' },
     {
       fetcher: fakeFetcher as never,
       pickModel: async () => ({ id: 'databricks-claude-sonnet-5-5', vision: true }),
@@ -118,7 +118,7 @@ test('extractBrandingFromFolder reads tokens, markdown guide, and dark/light log
       ],
       language: 'pt',
     },
-    { email: 'admin@test.com', token: '', language: 'pt' },
+    { email: 'admin@example.com', token: '', language: 'pt' },
   )
 
   assert.equal(res.branding.enabled, true)
@@ -176,7 +176,7 @@ const decodeSvg = (dataUrl: string | null) => Buffer.from((dataUrl || '').split(
 
 test('storefront: keeps the own home-link logo, drops partner brand cards and product photos, ignores platform tokens', async () => {
   const { fetcher, fetched } = storefrontFixture()
-  const res = await extractBrandingFromUrl('https://www.fastshop.com.br', { email: 'a@test.com', token: '', language: 'pt' }, { fetcher: fetcher as never })
+  const res = await extractBrandingFromUrl('https://www.fastshop.com.br', { email: 'a@example.com', token: '', language: 'pt' }, { fetcher: fetcher as never })
 
   // only the company's own marks reach the picker (and the network)
   assert.ok(res.candidates.length > 0)
@@ -205,7 +205,7 @@ test('LLM answering null for a logo slot is final (no fallback to a heuristic pi
   const { fetcher } = storefrontFixture()
   const res = await extractBrandingFromUrl(
     'https://www.fastshop.com.br',
-    { email: 'a@test.com', token: 'tok', language: 'pt' },
+    { email: 'a@example.com', token: 'tok', language: 'pt' },
     {
       fetcher: fetcher as never,
       pickModel: async () => ({ id: 'databricks-claude-sonnet-5-5', vision: true }),
@@ -231,7 +231,7 @@ test('inline SVG logo painted by a Tailwind class is baked so it is visible as a
     if (s.includes('favicon') || s.includes('kit.png')) return { status: 404, headers: {}, body: Buffer.alloc(0), url: s }
     return { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(html), url: 'https://www.natura.com.br/' }
   }
-  const res = await extractBrandingFromUrl('natura.com.br', { email: 'a@test.com', token: '', language: 'pt' }, { fetcher: fetcher as never })
+  const res = await extractBrandingFromUrl('natura.com.br', { email: 'a@example.com', token: '', language: 'pt' }, { fetcher: fetcher as never })
   assert.equal(res.branding.appName, 'Natura IA')
   assert.equal(res.candidates.length, 1)
   assert.ok(decodeSvg(res.branding.logoLight).includes('fill="#EB6619"'))
@@ -250,7 +250,7 @@ test('URL extraction never puts the query/fragment in the result or prompt, and 
   const seen: Array<{ role: string; content: unknown }> = []
   const res = await extractBrandingFromUrl(
     'https://acme.example/?access_token=SECRET123',
-    { email: 'admin@test.com', token: 'tok', language: 'en' },
+    { email: 'admin@example.com', token: 'tok', language: 'en' },
     {
       fetcher: fetcher as never,
       pickModel: async () => ({ id: 'm', vision: false }),
@@ -281,7 +281,7 @@ test('candidate source URLs do not expose credential query data to the prompt or
     if (/favicon|\.css/.test(value)) return { status: 404, headers: {}, body: Buffer.alloc(0), url: value }
     return { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(html), url: 'https://brand.example/' }
   }
-  const result = await extractBrandingFromUrl('https://brand.example/', { email: 'admin@test.com', token: 'tok', language: 'en' }, {
+  const result = await extractBrandingFromUrl('https://brand.example/', { email: 'admin@example.com', token: 'tok', language: 'en' }, {
     fetcher: fetcher as never,
     pickModel: async () => ({ id: 'm', vision: false }),
     llmComplete: (async (_t: string, _m: string, messages: Array<{ role: string; content: unknown }>) => {

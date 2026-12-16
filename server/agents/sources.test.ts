@@ -7,7 +7,7 @@ import { setLogWriter } from '../log.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
 import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
 
-const ctx: UserCtx = { email: 'a@x.com', groups: [], token: 'obo', isAdmin: false, lang: 'pt' }
+const ctx: UserCtx = { email: 'a@example.com', groups: [], token: 'obo', isAdmin: false, lang: 'pt' }
 const card = (key: AgentKey, name: string, description = ''): AgentCard => ({
   key, source: key.startsWith('studio') ? 'studio' : key.startsWith('a2a') ? 'a2a' : 'unity', subtype: 'studio', name, description, access: 'owner', state: 'ready', streaming: false, runsAs: 'invoker', toolName: 'x', updatedAt: '2026-01-01T00:00:00.000Z',
 })

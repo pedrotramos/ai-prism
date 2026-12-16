@@ -73,7 +73,7 @@ test('extractBrandingFromFolder handles design-system JSON manifest and PPTX sum
       },
       language: 'pt',
     },
-    { email: 'admin@test.com', token: '', language: 'pt' },
+    { email: 'admin@example.com', token: '', language: 'pt' },
   )
   assert.equal(res.branding.enabled, true)
   assert.equal(res.branding.accentColor, '#FF6B00')

@@ -270,3 +270,68 @@ for (const [name, rel] of [['control-ds', '../scripts/fixtures/deck-baseline/con
     assert.ok(measured >= 1, 'a specimen was measured')
   })
 }
+
+// ---- F8: text_overlap measures the line box, not the font's content area
+
+test('overlap precision: the reproduced invisible overlaps (KPI label/number, stat list) measure 0 text_overlap', async () => {
+  for (const file of ['near-miss-overlap-kpi-label-number.html', 'near-miss-overlap-stat-list.html']) {
+    const rep = await run(neg.find((f) => f.file === file))
+    assert.deepEqual(rep.findings.filter((f) => f.rule === 'text_overlap'), [], file)
+  }
+})
+
+test('overlap precision: the chart axis ticks through the takeaway (a real defect) still fire, one per tick', async () => {
+  const rep = await run(pos.find((f) => f.file === 'text-overlap-chart-axis-through-takeaway.html'))
+  const hits = rep.findings.filter((f) => f.rule === 'text_overlap')
+  assert.equal(hits.length, 6)
+  assert.ok(hits.every((f) => /svg:nth-child\(1\)>text/.test(f.path) && f.detail.with === 'section>div:nth-child(3)'))
+})
+
+test('overlap precision: genuinely stacked lines still fire even with a tight line-height', async () => {
+  const html = '<section style="position:relative;font:28px/1 Helvetica,Arial,sans-serif;width:1280px;height:720px"><p style="position:absolute;left:80px;top:100px;margin:0">First line of a title</p><p style="position:absolute;left:80px;top:112px;margin:0">Second line sits on top</p></section>'
+  const rep = await run({ html, opts: { dsFontFamilies: [] } })
+  assert.ok(rep.findings.some((f) => f.rule === 'text_overlap'))
+})
+
+test('overlap cutoff is the same on both axes, on glyph ink: under 1 px of ink contact is ignored (0.5), 2 px is reported', async () => {
+  const page = await ctx.newPage()
+  try {
+    for (const axis of ['x', 'y']) {
+      for (const [contact, expected] of [[0.5, false], [2, true]]) {
+        await page.goto('about:blank')
+        await page.setContent('<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:100px;top:100px;margin:0;font:20px/20px Arial,sans-serif;white-space:nowrap">MMMM</div><div id="b" style="position:absolute;left:100px;top:100px;margin:0;font:20px/20px Arial,sans-serif;white-space:nowrap">MMMM</div></section></body>')
+        await page.evaluate(([ax, c]) => {
+          const a = document.querySelector('#a'), b = document.querySelector('#b')
+          const ctx2 = document.createElement('canvas').getContext('2d')
+          ctx2.font = getComputedStyle(a).font
+          const m = ctx2.measureText('MMMM')
+          if (ax === 'x') b.style.left = `${100 + (m.actualBoundingBoxLeft + m.actualBoundingBoxRight) - c}px`
+          else b.style.top = `${100 + (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) - c}px`
+        }, [axis, contact])
+        const rep = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+        assert.equal(rep.findings.length > 0, expected, `${axis} contact ${contact}: ${JSON.stringify(rep.findings.map((f) => f.box))}`)
+      }
+    }
+  } finally {
+    await page.close()
+  }
+})
+
+test('ink measurement is bounded and cached: repeated text and fonts cost one measureText, the budget caps the rest', async () => {
+  const para = (i) => `<p style="margin:0;font:16px/1.3 Helvetica,Arial,sans-serif">Same caption</p>`
+  const unique = Array.from({ length: 450 }, (_, i) => `<p style="margin:0;font:12px/1.2 Helvetica,Arial,sans-serif">Item number ${i} distinct</p>`).join('')
+  const same = await run({ html: `<section style="width:1280px;height:720px;overflow:hidden">${Array.from({ length: 450 }, para).join('')}</section>`, opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  const diff = await run({ html: `<section style="width:1280px;height:720px;overflow:hidden">${unique}</section>`, opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  // work = elements visited + pairs compared + measureText calls + split chars: the identical-text slide adds 1 measure, the distinct one at most the 400 budget
+  // both slides compare the same pairs, so the work gap is the measurements alone: 1 (cached) vs at most the 400 budget
+  assert.ok(diff.work - same.work <= 400, `distinct ${diff.work} vs same ${same.work}`)
+  console.log(`# ink work gap (distinct - identical): ${diff.work - same.work}`)
+  assert.ok(diff.work - same.work >= 300, 'the distinct slide really measured')
+})
+
+test('inkFallback: a slide that measures everything reports zero fallback lines; a width mismatch (rotated text) is counted as mismatch and stays conservative', async () => {
+  const ok = await run({ html: '<section style="width:1280px;height:720px;font:20px Arial,sans-serif"><p style="margin:20px">Plain caption</p></section>', opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  assert.deepEqual(ok.inkFallback, { budget: 0, unavailable: 0, mismatch: 0 })
+  const rot = await run({ html: '<section style="width:1280px;height:720px;font:20px Arial,sans-serif"><p style="margin:20px;transform:rotate(90deg);width:300px">Rotated caption text</p></section>', opts: { dsFontFamilies: [], only: ['text_overlap'] } })
+  assert.ok(rot.inkFallback.mismatch >= 1, JSON.stringify(rot.inkFallback))
+})

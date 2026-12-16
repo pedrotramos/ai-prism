@@ -106,7 +106,7 @@ export default {
   'obs.shares.filters': 'Filtrar compartilhamentos',
   'obs.shares.filter.status': 'Status',
   'obs.shares.filter.owner': 'Dono',
-  'obs.shares.filter.ownerPlaceholder': 'nome@empresa.com',
+  'obs.shares.filter.ownerPlaceholder': 'nome@example.com',
   'obs.shares.filter.apply': 'Aplicar',
   'obs.shares.filter.clear': 'Limpar',
   'obs.shares.filter.invalidOwner': 'Informe o e-mail completo do dono.',
