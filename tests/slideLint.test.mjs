@@ -361,7 +361,7 @@ async function runDs(fx, withBaseline = true) {
   }
 }
 
-test('dsBaselineOf: the floor is the smallest declared px size at or above 9, capped at 13; colours are the palette plus the brand tokens, as #rrggbb (plus white and black)', () => {
+test('dsBaselineOf: the floor is the smallest declared px size at or above 9, capped at 13; colours are the palette plus the brand tokens, as #rrggbb', () => {
   assert.equal(dsBaselineOf({ dsCss: '.a{font-size:12px}.b{font-size:9.5px}.c{font-size:20px}' }).floorPx, 9.5)
   assert.equal(dsBaselineOf({ dsCss: '.a{font-size:8px}.b{font-size:12px}' }).floorPx, 12, 'sizes under 9 px are ignored (icons, hairlines)')
   assert.equal(dsBaselineOf({ dsCss: '.a{font-size:15px}.b{font-size:19px}' }).floorPx, 13, 'capped at the engine floor')
@@ -370,7 +370,7 @@ test('dsBaselineOf: the floor is the smallest declared px size at or above 9, ca
   assert.equal(dsBaselineOf({}).floorPx, 13)
   assert.equal(dsBaselineOf(null).floorPx, 13)
   const b = dsBaselineOf({ palette: [{ varName: '--x', value: '#ABC' }, { varName: '--y', value: 'rgb(10, 20, 30)' }, { varName: '--z', value: 'not-a-colour' }], primaryColor: '#2A5BD7', secondaryColor: null, accentColor: '#112233', backgroundColor: '#ffffff' })
-  assert.deepEqual([...b.colors].sort(), ['#000000', '#0a141e', '#112233', '#2a5bd7', '#aabbcc', '#ffffff'])
+  assert.deepEqual([...b.colors].sort(), ['#0a141e', '#112233', '#2a5bd7', '#aabbcc', '#ffffff'])
 })
 
 test('without a baseline nothing is advisory: today\'s findings are unchanged', async () => {
