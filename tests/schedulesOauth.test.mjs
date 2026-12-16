@@ -296,3 +296,34 @@ test('app.yaml ships the schedules-oauth env block commented out, with the clien
   assert.match(block, /OAUTH_CONNECTION_CLIENT_ID/)
   assert.doesNotMatch(block, /CLIENT_SECRET|TOKEN_KEYS|valueFrom/)
 })
+
+test('the fake account CLI enforces the live policy limits on create AND update (T0 Q-l, design 15.10)', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-fake-policy-'))
+  try {
+    const fake = installFakeCli(dir)
+    const ok = { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: 129600, enable_single_use_refresh_tokens: true, absolute_session_lifetime_in_minutes: 525600 }
+    const cli = (args) => spawnSync(path.join(fake.bin, 'databricks'), args, { encoding: 'utf8', env: { ...process.env, FAKE_DIR: dir } })
+    const create = (p) => cli(['account', 'custom-app-integration', 'create', '--json', JSON.stringify({ name: 'fixture', confidential: false, token_access_policy: p })])
+    const update = (p) => cli(['account', 'custom-app-integration', 'update', 'int-1', '--json', JSON.stringify({ token_access_policy: p })])
+    assert.equal(create(ok).status, 0, 'a valid policy is accepted (and creates int-1, so the updates below only fail on validation)')
+    const { access_token_ttl_in_minutes: _a, ...noAccess } = ok
+    const { absolute_session_lifetime_in_minutes: _b, ...noAbsolute } = ok
+    const { enable_single_use_refresh_tokens: _c, ...noSingleUse } = ok
+    const { refresh_token_ttl_in_minutes: _d, ...noRefresh } = ok
+    const bad = {
+      'access TTL 4 min': { ...ok, access_token_ttl_in_minutes: 4 },
+      'absolute 525601 min': { ...ok, absolute_session_lifetime_in_minutes: 525601 },
+      'absolute below refresh TTL': { ...ok, absolute_session_lifetime_in_minutes: 100 },
+      'absolute unset with single-use': noAbsolute,
+    }
+    for (const [name, p] of Object.entries(bad)) {
+      assert.notEqual(update(p).status, 0, `update accepted: ${name}`)
+      if (name !== 'absolute 525601 min' || true) assert.notEqual(create(p).status, 0, `create accepted: ${name}`)
+    }
+    // an update must send the FULL policy
+    for (const [name, p] of Object.entries({ noAccess, noSingleUse, noRefresh, noAbsolute })) assert.notEqual(update(p).status, 0, `update accepted a partial policy: ${name}`)
+    assert.equal(update(ok).status, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

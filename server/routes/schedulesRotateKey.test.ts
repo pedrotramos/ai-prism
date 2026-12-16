@@ -25,7 +25,10 @@ const fakeAdmin = function requireAdmin(req: Request, res: Response, next: NextF
   return req.headers['x-test-admin'] === '1' ? next() : res.status(403).json({ error: 'admin_required' })
 }
 
-async function serve(over: { rotate?: () => Promise<{ primary: string; createdAt: number }> } = {}) {
+async function serve(over: {
+  rotate?: () => Promise<{ primary: string; createdAt: number }>
+  audit?: (_who: { email: string; token: string | null }, details: Record<string, unknown>) => Promise<void>
+} = {}) {
   const state = { rotations: 0, audits: [] as unknown[] }
   const app = express()
   app.use('/api', csrfGuard())
@@ -34,7 +37,7 @@ async function serve(over: { rotate?: () => Promise<{ primary: string; createdAt
     auth: fakeAuth,
     requireAdmin: fakeAdmin,
     rotate: over.rotate ?? (async () => { state.rotations++; return { primary: 'k3', createdAt: 1_800_000_000_000 } }),
-    audit: async (_who, details) => { state.audits.push(details) },
+    audit: over.audit ?? (async (_who, details) => { state.audits.push(details) }),
   })
   const server = await new Promise<import('node:http').Server>((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)) })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -83,6 +86,19 @@ test('a rotation that fails answers a fixed code and logs nothing of the error t
     assert.ok(!text.includes('secret-canary'), text)
     assert.deepEqual(JSON.parse(text), { error: 'rotation_failed', code: 'uc_unavailable' })
     assert.equal(s.state.audits.length, 0)
+  } finally { await s.close() }
+})
+
+test('a successful rotation is not reported as successful when its required audit write fails', async () => {
+  const s = await serve({ audit: async () => { throw new Error('audit store unavailable') } })
+  try {
+    const r = await s.post(ADMIN)
+    assert.equal(s.state.rotations, 1, 'the key rotation already happened and must not be repeated automatically')
+    assert.equal(s.state.audits.length, 0)
+    assert.notEqual(r.status, 200, 'the route must not claim the required audit was recorded')
+    // the key HAS rotated and the audit row is missing: the answer says exactly that, with fixed codes and no secret
+    const body = (await r.json()) as Record<string, unknown>
+    assert.deepEqual(body, { error: 'audit_failed', code: 'audit_failed', rotated: true, primary: 'k3', createdAt: 1_800_000_000_000 })
   } finally { await s.close() }
 })
 
