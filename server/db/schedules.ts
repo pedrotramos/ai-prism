@@ -284,6 +284,61 @@ export async function setSchedulePaused(ownerEmail: string, id: string, paused: 
   return at !== false
 }
 
+/**
+ * The pauses a fresh offline grant undoes (sched-g-t3): the schedules the system paused because the owner had no usable authorization. The failure-threshold
+ * pause, `owner_inactive` and `app_access_revoked` are NOT here: a new grant does not fix them.
+ */
+export const GRANT_RESUMABLE_REASONS: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'grant_undecryptable', 'grant_scope_invalid', 'grant_identity_mismatch']
+
+/**
+ * A grant was just stored: resumes the owner's schedules the lack of one paused, as the owner, and ONLY while an active grant row exists: the check is part of the
+ * same statement that selects them, after the per-owner lock is taken. A DELETE (revoke, then `pauseSchedulesNotAuthorized` under the same lock) that lands before this
+ * runs leaves no grant, so nothing resumes; one that lands after pauses what this resumed. Either way a schedule is never active without a grant. Each slot is computed from NOW (an occurrence that passed while
+ * paused is not back-filled, and no run row is created for it). A schedule the admin's frequency floor has since made too frequent stays paused. Returns how many
+ * resumed. Never touches `paused_user`, `paused_admin` or another owner's rows.
+ */
+export async function resumeSchedulesAfterGrant(ownerEmail: string): Promise<number> {
+  const slots = await withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
+    const rows = (await c.query(`SELECT s.id::text AS id, s.cadence FROM schedules s
+         WHERE s.owner_email = $1 AND s.status = 'paused_system' AND s.disabled_reason = ANY($2::text[])
+           AND EXISTS (SELECT 1 FROM schedule_grants g WHERE g.owner_email = s.owner_email AND g.state = 'active')
+         ORDER BY s.id FOR UPDATE OF s`, [ownerEmail, GRANT_RESUMABLE_REASONS])).rows
+    const at: Date[] = []
+    for (const r of rows) {
+      let next: Date
+      try {
+        const cad = parseCadence(r.cadence)
+        await assertFrequencyAllowed(c, r.cadence, cad.freq)
+        next = nextSlot(cad, new Date(), ownerEmail)
+      } catch (e) {
+        if (e instanceof ScheduleError) continue // a cadence the floor or the engine no longer accepts stays paused
+        throw e
+      }
+      await c.query(
+        `UPDATE schedules SET status = 'active', paused_at = NULL, paused_reason = NULL, disabled_reason = NULL, consecutive_failures = 0, next_run_at = $3::timestamptz, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`,
+        [r.id, ownerEmail, next]
+      )
+      at.push(next)
+    }
+    return at
+  })
+  if (slots.length) notifySchedulesChanged({ nextDueAt: slots.reduce((a: Date, b: Date) => (a < b ? a : b)) })
+  return slots.length
+}
+
+/** "Desativar": the grant is gone, so the owner's active schedules wait for a new one (`paused_system` / `not_authorized`, no slot). Returns how many paused. */
+export async function pauseSchedulesNotAuthorized(ownerEmail: string): Promise<number> {
+  return withTx(ownerEmail, null, async (c: DbClient) => {
+    await lockOwner(c, ownerEmail)
+    const r = await c.query(
+      `UPDATE schedules SET status = 'paused_system', disabled_reason = 'not_authorized', paused_at = now(), next_run_at = NULL, updated_at = now() WHERE owner_email = $1 AND status = 'active'`,
+      [ownerEmail]
+    )
+    return r.rowCount ?? 0
+  })
+}
+
 // ---- "Meus agendamentos" (sched-t5): the owner's page ------------------------------------------------------------------------------------------------
 // Everything below runs as the owner: RLS says owner_email = the caller and every statement names the owner as well. Another user's id is "not found".
 
