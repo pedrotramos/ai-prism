@@ -193,3 +193,13 @@ test('S2: summaryView carries the advisory count; advisory alone is not incomple
   assert.equal(summaryView(clean as never)?.advisory, undefined)
   assert.equal(reviewBadgeOf({ ...clean, advisory: 4 } as never), null, 'no badge for advisory alone')
 })
+
+test('S11/S7b: the vision counts and the zero-filled refusal counters never change what the Studio says', () => {
+  const zero = { budget: 0, empty: 0, identical: 0, not_better: 0 }
+  const plain = summaryView(sum({ checked: 3 }))
+  assert.deepEqual(summaryView(sum({ checked: 3, vision: { ok: 3, issues: 0, skipped: 0, failed: 0 }, rejected: zero })), plain)
+  assert.equal(plain?.kind, 'passed')
+  // a failed vision call is not a finding: in 2.0.0 it neither passes nor fails the label, it is only counted
+  assert.equal(summaryView(sum({ checked: 3, vision: { ok: 2, issues: 0, skipped: 0, failed: 1 } }))?.kind, 'passed')
+  assert.equal(summaryView(sum({ checked: 3, issues: 1, remaining: { contrast: 1 }, vision: { ok: 2, issues: 1, skipped: 0, failed: 0 } }))?.kind, 'incomplete')
+})
