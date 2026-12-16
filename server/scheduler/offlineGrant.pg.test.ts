@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 
 import { parseTokenKeys } from '../tokenKeys.ts'
+import { scheduleGrantLockName } from '../lockKeys.ts'
 import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
 import { OFFLINE_SCOPES, BASE_SCOPES } from '../../shared/schedulesOauth.ts'
@@ -118,12 +119,12 @@ async function asOwner<T>(owner: string, fn: (c: DbClient) => Promise<T>): Promi
   }
 }
 
-/** The lock the production code takes (db/pool.ts holdAdvisoryLock), on a connection of its own: a transaction-level advisory lock held until released. */
+/** The lock the production code takes (db/pool.ts holdScheduleGrantLock), on a connection of its own: a transaction-level advisory lock held until released. */
 async function testLock(owner: string): Promise<() => Promise<void>> {
   const c = new pg.Client(conn(SCRATCH, APP_ROLE))
   await c.connect()
   await c.query('BEGIN')
-  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`schedule_grant:${owner}`])
+  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [scheduleGrantLockName(owner)])
   return async () => {
     await c.query('ROLLBACK').catch(() => {})
     await c.end().catch(() => {})

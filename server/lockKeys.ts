@@ -77,3 +77,8 @@ export function schedulesLockName(ownerEmail: string): string {
 export function schedulesEnvelopeLockName(): string {
   return 'schedules_envelope'
 }
+
+/** Per-owner lock of a mint of the offline grant: the single-use refresh token is read, spent and replaced as one step per owner, across replicas (server/db/pool.ts holdScheduleGrantLock). */
+export function scheduleGrantLockName(ownerEmail: string): string {
+  return `schedule_grant:${ownerEmail}`
+}

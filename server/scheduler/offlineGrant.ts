@@ -8,7 +8,7 @@
 //             of migration 0052, so single use holds on every replica). After the exchange: SCIM `Me` is the user, active; the granted scopes contain the
 //             allowlist and none of the forbidden set; a refresh token came back. Only then is the grant stored. A refusal stores nothing
 //   mint      the only offline path to an access token. Mints of one owner are serialized across replicas by a lock that is not part of any retryable
-//             transaction (db/pool.ts holdAdvisoryLock: a transaction-level advisory lock on a connection of its own). Under it: read the envelope (one short
+//             transaction (db/pool.ts holdScheduleGrantLock: a transaction-level advisory lock on a connection of its own). Under it: read the envelope (one short
 //             transaction), call the token endpoint ONCE (never inside a database callback, which the pool may re-run), persist the rotated refresh token in its
 //             own short commit (a failed persist is retried, the persist only), and only then use the access token (SCIM `Me`, then the caller). The lock is
 //             released last. A refresh token is never presented twice; two mints in one process share one call. An access token lives in memory for one
@@ -91,7 +91,7 @@ export interface OfflineGrantDeps {
   /** pause before each retry of the rotation's persist (ms); 0 retries at once */
   persistRetryDelayMs?: number
   /**
-   * Serializes mints of one owner across processes with a lock that is NOT part of any retryable transaction (default: db/pool.ts holdAdvisoryLock).
+   * Serializes mints of one owner across processes with a lock that is NOT part of any retryable transaction (default: db/pool.ts holdScheduleGrantLock).
    * Resolves with the release function once the lock is held.
    */
   lock?: (owner: string) => Promise<() => Promise<void>>
@@ -183,8 +183,8 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
   const lock: NonNullable<OfflineGrantDeps['lock']> =
     deps.lock ??
     (async (owner) => {
-      const { holdAdvisoryLock } = await import('../db/pool.ts')
-      return holdAdvisoryLock(owner, `schedule_grant:${owner}`)
+      const { holdScheduleGrantLock } = await import('../db/pool.ts')
+      return holdScheduleGrantLock(owner)
     })
   const emit = (e: GrantEvent) => {
     try {
