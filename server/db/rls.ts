@@ -147,6 +147,10 @@ export const RLS_0052_TABLES = Object.freeze(['a2a_oauth_states'])
 // no scheduler policy). All ENABLE + FORCE (no definer reads them).
 export const RLS_0054_TABLES = Object.freeze(['schedules', 'schedule_contents', 'schedule_runs', 'schedule_dispatches', 'schedule_bridges'])
 
+// created with its policy by 0055_schedule_grants (v2-scope sched-g-t1): the encrypted offline refresh token of a user's schedules. Owner-only (one policy): no admin
+// and no scheduler policy. ENABLE + FORCE (no definer reads it).
+export const RLS_0055_TABLES = Object.freeze(['schedule_grants'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -168,4 +172,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0045_TABLES,
   ...RLS_0052_TABLES,
   ...RLS_0054_TABLES,
+  ...RLS_0055_TABLES,
 ])

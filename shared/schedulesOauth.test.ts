@@ -1,12 +1,31 @@
-// sched-g-t6 lint (design §15.4 "Scopes (an invariant for every brief)"): the scope lists are constants only, the
-// deploy scripts carry exactly OFFLINE_SCOPES ∪ BASE_SCOPES, nothing forbidden, and every offline scope is one the app already has.
+// The offline grant's constants (sched-g-t2, design-schedules-jobs.md §15.4, D-3): the scope allowlist is an invariant, so it is tested as one.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { BASE_SCOPES, FORBIDDEN_SCOPES, OFFLINE_SCOPES, isForbiddenScope } from './schedulesOauth.ts'
 
+import { AUTHORIZE_ENDPOINT_PATH, BASE_SCOPES, FORBIDDEN_SCOPES, OFFLINE_SCOPES, SCIM_ME_PATH, isForbiddenScope, TOKEN_ENDPOINT_PATH } from './schedulesOauth.ts'
+
+const forbids = isForbiddenScope
+
+test('OFFLINE_SCOPES is the exact allowlist of §15.4 and shares nothing with the forbidden set', () => {
+  assert.deepEqual([...OFFLINE_SCOPES].sort(), ['ai-gateway', 'dashboards.genie', 'genie', 'iam.current-user:read', 'serving.serving-endpoints', 'sql', 'vectorsearch.vector-search-endpoints', 'vectorsearch.vector-search-indexes'])
+  for (const s of OFFLINE_SCOPES) assert.equal(forbids(s), false, `${s} must not be forbidden`)
+  for (const s of BASE_SCOPES) assert.equal(forbids(s), false)
+  assert.deepEqual([...BASE_SCOPES], ['openid', 'email', 'offline_access'])
+})
+
+test('FORBIDDEN_SCOPES names every scope that can write or run code as the user (D-3)', () => {
+  for (const s of ['all-apis', 'jobs', 'workspace', 'sandbox', 'files', 'apps', 'clusters', 'pipelines', 'postgres']) assert.ok(FORBIDDEN_SCOPES.includes(s), s)
+  assert.ok(Object.isFrozen(FORBIDDEN_SCOPES) && Object.isFrozen(OFFLINE_SCOPES) && Object.isFrozen(BASE_SCOPES))
+})
+
+test('the endpoint paths are paths, not URLs: the host comes from the deployment', () => {
+  for (const p of [TOKEN_ENDPOINT_PATH, AUTHORIZE_ENDPOINT_PATH, SCIM_ME_PATH]) assert.match(p, /^\/[a-zA-Z0-9/._-]+$/)
+  assert.equal(TOKEN_ENDPOINT_PATH, '/oidc/v1/token')
+})
+
+// ---- sched-g-t6: the deploy scripts carry exactly these scopes (design §15.4 lint) ----------------------------------------------------------------
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
-
 function shScopes(): string[] {
   const m = /^SCOPES=\(([^)]*)\)/m.exec(read('scripts/schedules-oauth.sh'))
   if (!m) throw new Error('scripts/schedules-oauth.sh must declare SCOPES=( ... )')
@@ -25,18 +44,8 @@ function bundleScopes(): string[] {
 }
 const sorted = (a: readonly string[]) => [...a].sort()
 
-test('the constants: base scopes are openid/email/offline_access, offline scopes are a non-empty allowlist, no overlap with the forbidden set', () => {
-  assert.deepEqual(sorted(BASE_SCOPES), ['email', 'offline_access', 'openid'])
-  assert.ok(OFFLINE_SCOPES.length > 0)
-  assert.equal(new Set(OFFLINE_SCOPES).size, OFFLINE_SCOPES.length)
-  for (const s of [...OFFLINE_SCOPES, ...BASE_SCOPES]) assert.equal(isForbiddenScope(s), false, `${s} is forbidden`)
-})
-
 test('the forbidden set refuses all-apis, jobs*, workspace*, sandbox, apps, clusters*, pipelines*, files*, postgres', () => {
-  for (const s of ['all-apis', 'jobs', 'jobs.jobs', 'workspace', 'workspace.workspace', 'sandbox', 'apps', 'clusters', 'pipelines.pipelines', 'files', 'files.files', 'postgres']) {
-    assert.equal(isForbiddenScope(s), true, s)
-  }
-  assert.ok(FORBIDDEN_SCOPES.includes('all-apis'))
+  for (const s of ['all-apis', 'jobs', 'jobs.jobs', 'workspace', 'workspace.workspace', 'sandbox', 'apps', 'clusters', 'pipelines.pipelines', 'files', 'files.files', 'postgres']) assert.equal(isForbiddenScope(s), true, s)
   for (const s of ['sql', 'genie', 'ai-gateway', 'jobsearch-not-a-real-scope']) assert.equal(isForbiddenScope(s), false, s)
 })
 
