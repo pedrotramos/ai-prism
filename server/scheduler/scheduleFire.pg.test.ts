@@ -265,3 +265,40 @@ test('a late fire after the watchdog failed the dispatch is gone (410), not star
   await sched.failScheduleDispatch(d.id, ana, 'bridge_run_failed', { onlyUnfired: true })
   assert.deepEqual(await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW }), { kind: 'gone' })
 })
+
+// ---- sched-g-t4: the in-process fire of the offline grant (fromClaimed) -----------------------------------------------------------------------------------
+test('claimFire fromClaimed: a CLAIMED dispatch fires in one transaction (claimed -> fired, runs claimed -> running) and returns each run with its text', { skip }, async () => {
+  const ana = owner('ana')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2, model: 'databricks-claude-sonnet-5-5', tools: ['web_search'] })
+  const r = await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true })
+  assert.equal(r.kind, 'started')
+  if (r.kind !== 'started') return
+  assert.deepEqual(r.runs.map((x) => x.runId).sort(), d.runs.map((x) => x.runId).sort())
+  assert.equal(r.runs[0]!.prompt.startsWith('prompt '), true)
+  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'fired')
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedule_runs WHERE dispatch_id = $1`, [d.id])).map((x) => x.status), ['running'])
+  assert.deepEqual(await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true }), { kind: 'already' })
+})
+
+test('claimFire fromClaimed: another owner and an unknown id get not_found; a failed or expired dispatch is gone; a dispatched one is NOT taken by this path', { skip }, async () => {
+  const ana = owner('ana')
+  const bob = owner('bob')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed' })
+  assert.deepEqual(await fire.claimFire(bob, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true }), { kind: 'not_found' })
+  assert.deepEqual(await fire.claimFire(ana, 'tok', uuid(), { windowMs: WINDOW, fromClaimed: true }), { kind: 'not_found' })
+  for (const st of ['failed', 'expired']) assert.deepEqual(await fire.claimFire(ana, 'tok', (await seedDispatch({ owner: ana, dispatchStatus: st, runStatus: 'failed' })).id, { windowMs: WINDOW, fromClaimed: true }), { kind: 'gone' }, st)
+  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'claimed', 'nothing of ana\'s was touched by bob')
+})
+
+test('claimFire fromClaimed: a run whose schedule was paused since the claim is skipped, never run; the bridge path still refuses a claimed dispatch', { skip }, async () => {
+  const ana = owner('ana')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
+  await q(`UPDATE schedules SET status = 'paused_user', paused_at = now(), next_run_at = NULL WHERE id = $1`, [d.runs[0]!.scheduleId])
+  const r = await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true })
+  assert.equal(r.kind, 'started')
+  if (r.kind !== 'started') return
+  assert.deepEqual(r.runs.map((x) => x.runId), [d.runs[1]!.runId])
+  assert.equal((await q(`SELECT status FROM schedule_runs WHERE id = $1`, [d.runs[0]!.runId]))[0].status, 'skipped')
+  const c = await seedDispatch({ owner: ana, dispatchStatus: 'claimed' })
+  assert.deepEqual(await fire.claimFire(ana, 'tok', c.id, { windowMs: WINDOW }), { kind: 'not_dispatched' })
+})

@@ -76,3 +76,25 @@ test('AC5 the one module that sets the schedule-run SP identity is not on the fi
   assert.deepEqual(users, ['dispatch.ts', 'run.ts', 'spJobs.ts'].filter((f) => users.includes(f)))
   assert.ok(users.includes('dispatch.ts'))
 })
+
+// ---- sched-g-t4: the offline-grant path (grantDispatch.ts) ------------------------------------------------------------------------------------------------
+test('G-T4 the grant dispatch path never names the SP identity or the headless turn, and its import closure never reaches them', () => {
+  assert.doesNotMatch(read('scheduler/grantDispatch.ts'), FORBIDDEN)
+  assert.doesNotMatch(read('scheduler/grantDispatch.ts'), /appServiceToken/)
+  const files = closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))
+  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts', 'scheduler/dispatch.ts', 'scheduler/spJobs.ts']) {
+    assert.ok(!files.includes(banned), `${banned} is reachable from the grant dispatch path`)
+  }
+  for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse|app_sp/, f)
+})
+
+test('G-T4 the schedule route and fireRuns have no app_sp / runTurnHeadless (the route is on the grant path too)', () => {
+  for (const f of ['routes/schedules.ts', 'scheduler/fireRuns.ts', 'scheduler/grantDispatch.ts']) assert.doesNotMatch(read(f), /app_sp|runTurnHeadless/, f)
+})
+
+test('G-T4 fireWiring picks the identity path from SCHEDULES_IDENTITY and the grant dispatcher mints through the shared offline grant only', () => {
+  const src = read('scheduler/fireWiring.ts')
+  assert.match(src, /createScheduleDispatchRouter/)
+  assert.match(src, /schedulesIdentity/)
+  assert.match(src, /sharedOfflineGrant\(\)\.mint|sharedOfflineGrant\(\)/)
+})
