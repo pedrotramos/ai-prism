@@ -28,6 +28,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GUARD_REASONS, REJECT_REASONS } from '../server/deckReviewReasons.ts'
 import { setsChartBox } from '../shared/slideFit/chartBox.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -181,8 +182,12 @@ export function reviewOutcomeOf(summary) {
   return summary.fixed > 0 ? 'fixed' : 'passed'
 }
 
-/** `rejected` reasons that are NOT content-guard verdicts (design-deck-generation §5.2 SlideReview.rejected): everything else is a GuardResult reason. */
-const NON_GUARD_REASONS = new Set(['render_failed', 'identical', 'no_section', 'not_better', 'vision_not_better', 'budget', 'cancelled', 'empty_output'])
+/**
+ * `rejected` reasons that are NOT content-guard verdicts (design-deck-generation §5.2 SlideReview.rejected): derived from the server's own lists
+ * (server/deckReviewReasons.ts), so a reason added there cannot be misclassified here. `no_section` (a structural refusal) and `cancelled` (a stop, not a
+ * refusal) are the two this harness keeps out of the guard count on purpose; any key the server does not list still counts as a guard violation.
+ */
+const NON_GUARD_REASONS = new Set([...REJECT_REASONS.filter((r) => !GUARD_REASONS.includes(r)), 'no_section', 'cancelled'])
 
 function reviewMetrics(meta) {
   const r = meta.review

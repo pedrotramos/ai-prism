@@ -15,6 +15,8 @@
 //   PROVENANCE  the model never supplies a review: the summary lives in the turn's in-memory ledger, bound to a digest of the exact slides it reviewed, and the
 //               server attaches it to a deck block at commit time only when the block's slides match (attachReviews). No key, nothing to forge or replay.
 // Everything model-facing goes through the AI Gateway with the caller's token, ledgered as kind `deck_review`. Telemetry carries counts only, never slide text.
+import { GUARD_REASONS, REJECT_REASONS } from './deckReviewReasons.ts'
+import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 import { createHash } from 'node:crypto'
 import { Parser } from 'htmlparser2'
 import { completeWithUsage, modelById, AUX_FAST_MODEL } from './llm.ts'
@@ -68,9 +70,7 @@ export function cleanFindings(list: unknown): ReviewFinding[] {
   return out
 }
 
-export const GUARD_REASONS = ['no_section', 'unsafe', 'remote_image', 'asset_invented', 'asset_dropped', 'numbers_dropped', 'numbers_invented', 'text_drift'] as const
-/** Every reason a fix candidate can be refused for: the one allowlist the counts that leave the server are keyed by. */
-export const REJECT_REASONS = [...GUARD_REASONS, 'budget', 'empty', 'identical', 'fix_failed', 'render_failed', 'not_better', 'vision_not_better'] as const
+export { GUARD_REASONS, REJECT_REASONS }
 export type RejectReason = (typeof REJECT_REASONS)[number]
 
 /**
@@ -331,6 +331,8 @@ interface Facts {
   remote: Set<string>
   /** every script, handler and javascript: URL, by value */
   unsafe: Set<string>
+  /** one signature per `prism-chart` figure (type and all of its data; size and format are not data) */
+  figures: string[]
 }
 const SRC_DESCRIPTOR = /^\d+(?:\.\d+)?[wx]$/i
 const isData = (u: string): boolean => /^data:/i.test(u.trim())
@@ -357,8 +359,42 @@ const attrKey = (a: Record<string, string>): string =>
     .map((k) => `${k}=${a[k]}`)
     .join('&')
 
+/** More nodes than this in a spec's data: not canonicalized, compared as bytes (a real spec is far below it). */
+const MAX_CANONICAL_NODES = 50_000
+/** A value as canonical JSON: object keys sorted at EVERY depth, so the same data in another key order is the same data. Null when it has too many nodes. */
+function canonical(v: unknown): string | null {
+  let nodes = 0
+  const walk = (x: unknown): string => {
+    if (++nodes > MAX_CANONICAL_NODES) throw new RangeError('too many nodes')
+    if (!x || typeof x !== 'object') return JSON.stringify(x) ?? 'null'
+    if (Array.isArray(x)) return `[${x.map(walk).join(',')}]`
+    const o = x as Record<string, unknown>
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${walk(o[k])}`).join(',')}}`
+  }
+  try {
+    return walk(v)
+  } catch {
+    return null // too many nodes, or nested deeper than the stack
+  }
+}
+/**
+ * What a figure says, for the guard: its type and ALL of its `data` (numbers, category labels whether text or numeric, series names, geo codes). A review fix
+ * only reflows layout; it never changes what a chart says. Size (`data-h/w/size`) and `format` (title, number format, colours) are not part of it.
+ * A spec that is not JSON, or too large to canonicalize, is its own bytes (never a key-order-sensitive form).
+ */
+function figureSignature(attr: string): string {
+  try {
+    const s = JSON.parse(attr) as { type?: unknown; data?: unknown } | null
+    const data = s && typeof s === 'object' ? canonical(s.data) : null
+    if (data !== null) return `${typeof s!.type === 'string' ? s!.type : ''}|${data}`
+  } catch {
+    /* kept verbatim below */
+  }
+  return `raw:${attr.trim()}`
+}
+
 function factsOf(html: string): Facts {
-  const f: Facts = { hasSection: false, text: '', assets: new Set(), remote: new Set(), unsafe: new Set() }
+  const f: Facts = { hasSection: false, text: '', assets: new Set(), remote: new Set(), unsafe: new Set(), figures: [] }
   const words: string[] = []
   // a <source> counts for the DS image only if a DS image sits in the same <picture>
   const pictures: Array<{ sources: string[]; ds: boolean }> = []
@@ -415,8 +451,23 @@ function factsOf(html: string): Facts {
   )
   parser.write(html)
   parser.end()
+  // the figures are the ones the renderer draws (same finder, same tags), so a placeholder on a tag it ignores is no figure
+  for (const fg of findChartFigures(html)) f.figures.push(figureSignature(fg.spec ?? ''))
   f.text = words.join(' ')
   return f
+}
+
+/** Figures are compared as a multiset of signatures: fewer than before = dropped; the same count with other signatures, or more, = changed. */
+function figuresChange(before: string[], after: string[]): 'figure_dropped' | 'figure_changed' | null {
+  if (after.length < before.length) return 'figure_dropped'
+  const left = new Map<string, number>()
+  for (const s of before) left.set(s, (left.get(s) ?? 0) + 1)
+  for (const s of after) {
+    const n = left.get(s) ?? 0
+    if (!n) return 'figure_changed'
+    left.set(s, n - 1)
+  }
+  return after.length > before.length ? 'figure_changed' : null
 }
 
 /** The numbers of a text, as a multiset, each with its sign (a typographic minus is a minus). A sign counts only when it starts the number's own word. */
@@ -452,6 +503,7 @@ const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b
  *   remote    every URL the slide fetches already was in `before` (a swapped URL is a new resource)
  *   unsafe    every script, handler and javascript: URL already was in `before`, byte for byte
  *   DS images ids, src, srcset and the picture's <source>s are identical
+ *   figures   every `prism-chart` the renderer draws keeps its type and its data, labels and series names included (a resize by data-h / data-w / data-size, format and colours are allowed); none dropped, none new
  */
 export function checkContent({ before, after, briefText }: { before: string; after: string; briefText: string }): GuardResult {
   const a = factsOf(before)
@@ -461,6 +513,8 @@ export function checkContent({ before, after, briefText }: { before: string; aft
   if (notIn(b.remote, a.remote)) return { ok: false, reason: 'remote_image' }
   if (notIn(b.assets, a.assets)) return { ok: false, reason: 'asset_invented' }
   if (notIn(a.assets, b.assets)) return { ok: false, reason: 'asset_dropped' }
+  const figure = figuresChange(a.figures, b.figures)
+  if (figure) return { ok: false, reason: figure }
   const was = numbersOf(a.text)
   const now = numbersOf(b.text)
   const fromBrief = numbersOf(briefText)
