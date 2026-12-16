@@ -88,3 +88,29 @@ test('a size between two declared ones is not DS-native', async () => {
   const f = (await lint('<section style="position:relative;background:#fff;color:#111;font:20px Arial,sans-serif"><p style="margin:80px;font-size:12px">Copy</p></section>', template)).findings.find((x) => x.rule === 'text_too_small')
   assert.equal(f.detail.advisory, undefined)
 })
+
+// QA r2 B1: a CSS string literal is text, not a declaration.
+test('CSS string literals do not declare white or black (both quote styles, escaped quotes)', () => {
+  const decl = (css) => dsBaselineOf({ dsCss: css }).colors
+  assert.deepEqual(decl('.noise::before{content:" color: white"}'), [])
+  assert.deepEqual(decl(".noise::before{content:'background:#000'}"), [])
+  assert.deepEqual(decl('.n::before{content:"say \\"x\\" color:white"}'), [], 'an escaped quote does not end the string early')
+  assert.deepEqual(decl(".n::before{content:'it\\'s background:black'}"), [])
+  assert.deepEqual(decl('.a{background:url("data:image/svg+xml;color:white")}'), [], 'a string inside url()')
+  assert.deepEqual(decl('.noise::before{content:" color: white"}.panel{background:#fff}'), ['#ffffff'], 'a real declaration next to the string still counts')
+  assert.deepEqual(decl('.panel{background:#fff}'), ['#ffffff'])
+  assert.deepEqual(decl(".k{font-family:'Georgia';color:#000}"), ['#000000'], 'a quoted font family does not hide the declaration after it')
+  assert.deepEqual(dsBaselineOf({ dsCss: '.n::before{content:"font-size:9.5px"}.b{font-size:20px}' }).sizes, [20], 'strings do not declare sizes either')
+})
+
+// D-T1 caveat, accepted (design-deck-generation §14.2): "both colours are tokens" does not prove the DS pairs them; the 3:1 floor bounds the risk.
+test('pinned decision D-T1: two DS colours the DS never pairs are advisory at 3:1 or better, blocking below it', async () => {
+  const template = { dsCss: '.panel{background:#fff}', palette: [{ varName: '--ember', value: '#d1491c' }, { varName: '--soft', value: '#e8b8a8' }] }
+  const pair = async (fg, bg) => (await lint(`<section style="position:relative;background:#fff;color:#111;font:20px Arial,sans-serif"><p style="margin:80px;padding:12px;background:${bg};color:${fg}">Never-paired DS colours</p></section>`, template)).findings.find((f) => f.rule === 'contrast')
+  const white = await pair('#ffffff', '#d1491c')
+  assert.ok(white.detail.ratio >= 3 && white.detail.ratio < 4.5)
+  assert.equal(white.detail.advisory, 'ds_native', 'white on ember at 4.48:1: both are DS colours, so advisory by design')
+  const low = await pair('#e8b8a8', '#ffffff')
+  assert.ok(low.detail.ratio < 3)
+  assert.equal(low.detail.advisory, undefined, 'under 3:1 is blocking whatever the colours are')
+})
