@@ -9,7 +9,7 @@ export type OfflineClass = 'offline_ok' | 'interactive_only'
 export type OfflineReason = 'files' | 'gateway_mcp' | 'unproven'
 /** the boot-time fact the engine's self-check records (server/scheduler/offlineGateway.ts): does the gateway MCP accept the offline grant? */
 export type OfflineGatewayStatus = 'ok' | 'denied' | 'unknown'
-export type OfflineToolId = 'genie_one' | 'web_search' | 'image_generation' | 'skills' | 'external_mcp' | 'other'
+export type OfflineToolId = 'genie_one' | 'web_search' | 'image_generation' | 'skills' | 'external_mcp' | 'agents' | 'other'
 export interface DroppedTool {
   tool: OfflineToolId
   reason: OfflineReason
@@ -28,7 +28,22 @@ function normalize(ref: Ref): Ref {
   if (typeof ref !== 'string') return ref
   if (ref === 'genie-one' || ref === 'web-search' || ref === 'image-gen') return { kind: ref }
   if (ref.startsWith('mcp-external:') && ref.length > 'mcp-external:'.length) return { kind: 'mcp-external', connectionName: ref.slice('mcp-external:'.length) }
-  return ref // an artifact, an agent grant: nothing that rides the gateway or Files
+  if (ref.startsWith('agent:') && ref.length > 'agent:'.length) return { kind: 'agent', key: ref.slice('agent:'.length) }
+  return ref // an artifact id: nothing that rides the gateway or Files
+}
+
+/**
+ * The ONE mapping from a recorded ref (a string like 'genie-one', 'mcp-external:<service>', or an object with a `kind`) to what `buildToolDefs` reads, for a scheduled turn.
+ * Web search and image generation are not refs (the turn decides them), an artifact id is kept as it is (the capabilities hang on it), and anything unknown is null: ignored.
+ */
+export function toTurnRef(input: unknown): Record<string, unknown> | string | null {
+  if (typeof input === 'string' && input.startsWith('artifact:')) return input
+  const ref = normalize(input as Ref)
+  if (ref && typeof ref === 'object' && typeof ref.kind === 'string' && ref.kind !== 'web-search' && ref.kind !== 'image-gen') {
+    if (ref.kind === 'mcp-external' && (typeof ref.connectionName !== 'string' || !ref.connectionName)) return null
+    return ref
+  }
+  return null
 }
 
 /** which tool a ref is, for the words the user reads */
@@ -39,6 +54,7 @@ function toolOf(input: Ref): OfflineToolId {
   if (kind === 'web-search') return 'web_search'
   if (kind === 'image-gen') return 'image_generation'
   if (kind === 'uc-skill') return 'skills'
+  if (kind === 'agent') return 'agents'
   if (kind === 'mcp-external') {
     const name = (ref as Record<string, unknown>).connectionName
     if (name === OFFLINE_GENIE_ONE_SERVICE) return 'genie_one'
@@ -51,11 +67,14 @@ function toolOf(input: Ref): OfflineToolId {
 /** The reason a ref is withheld offline, or null when it is offline_ok. */
 export function offlineToolReason(input: Ref, gateway: OfflineGatewayStatus = 'unknown'): OfflineReason | null {
   const ref = normalize(input)
-  if (typeof ref === 'string') return null // an artifact or an agent grant: nothing that rides the gateway or Files
+  if (typeof ref === 'string') return null // an artifact id: nothing that rides the gateway or Files
   const kind = kindOf(ref)
   if (kind === null) return 'unproven'
   if (kind === 'image-gen' || kind === 'uc-skill') return 'files'
-  if (kind === 'genie' || kind === 'vector-search' || kind === 'uc' || kind === 'agent') return null
+  // An agent run is `interactive_only` (unproven): T0 probed serving, SQL, Genie spaces/One and web search with the offline token, but never an agent's own tool loop
+  // (it can reach UC functions, MCP services and Files). Withheld and named until a live probe shows it works; flipping it is this one line.
+  if (kind === 'agent') return 'unproven'
+  if (kind === 'genie' || kind === 'vector-search' || kind === 'uc') return null
   if (kind === 'genie-one' || kind === 'web-search') return gateway === 'denied' ? 'gateway_mcp' : null
   if (kind === 'mcp-external') {
     const tool = toolOf(ref)
@@ -90,9 +109,9 @@ export const offlineBuiltinDrops = (): DroppedTool[] => [
 
 type Lang = 'pt' | 'en' | 'es'
 const NAMES: Record<Lang, Record<OfflineToolId, string>> = {
-  pt: { genie_one: 'Genie One (dados da empresa)', web_search: 'busca na web', image_generation: 'geração de imagem', skills: 'habilidades do catálogo', external_mcp: 'conexões externas', other: 'outra ferramenta' },
-  en: { genie_one: 'Genie One (company data)', web_search: 'web search', image_generation: 'image generation', skills: 'catalog skills', external_mcp: 'external connections', other: 'another tool' },
-  es: { genie_one: 'Genie One (datos de la empresa)', web_search: 'búsqueda en la web', image_generation: 'generación de imágenes', skills: 'habilidades del catálogo', external_mcp: 'conexiones externas', other: 'otra herramienta' }
+  pt: { genie_one: 'Genie One (dados da empresa)', web_search: 'busca na web', image_generation: 'geração de imagem', skills: 'habilidades do catálogo', external_mcp: 'conexões externas', agents: 'agentes', other: 'outra ferramenta' },
+  en: { genie_one: 'Genie One (company data)', web_search: 'web search', image_generation: 'image generation', skills: 'catalog skills', external_mcp: 'external connections', agents: 'agents', other: 'another tool' },
+  es: { genie_one: 'Genie One (datos de la empresa)', web_search: 'búsqueda en la web', image_generation: 'generación de imágenes', skills: 'habilidades del catálogo', external_mcp: 'conexiones externas', agents: 'agentes', other: 'otra herramienta' }
 }
 const AND: Record<Lang, string> = { pt: ' e ', en: ' and ', es: ' y ' }
 const pickLang = (l: string): Lang => (l === 'en' || l === 'es' ? l : 'pt')

@@ -9,7 +9,8 @@ import { scheduleToolDef, invokeScheduleTool, sanitizeScheduleProposal, checkEnv
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { extractPrismBlocks, detectCapabilities } from './blocks.ts'
 import { buildToolDefs, GENIE_ONE_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME } from './tools.ts'
-import { TOOL_FN_NAMES } from '../shared/schedulesOffline.ts'
+import { TOOL_FN_NAMES, offlineToolClass, toTurnRef } from '../shared/schedulesOffline.ts'
+import { FIXED_TOOL_REFS } from './scheduler/admission.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any
@@ -225,4 +226,10 @@ test('sched-g-t4: the tool function names shared/schedulesOffline.ts reads are t
   assert.equal(TOOL_FN_NAMES.webSearch, WEB_SEARCH_TOOL_FN_NAME)
   assert.equal(TOOL_FN_NAMES.webFetch, WEB_FETCH_TOOL_FN_NAME)
   assert.equal(TOOL_FN_NAMES.image, IMAGE_TOOL_FN_NAME)
+})
+
+test('sched-g-t4: every turn ref admission.ts can record (FIXED_TOOL_REFS) is understood by the one offline vocabulary: only image generation is withheld, and only Genie One becomes a tool ref', () => {
+  const turn = Object.values(FIXED_TOOL_REFS).map((v) => v.turn)
+  assert.deepEqual(turn.filter((r) => offlineToolClass(r) === 'interactive_only'), ['image-gen'])
+  assert.deepEqual(turn.filter((r) => typeof toTurnRef(r) === 'object' && toTurnRef(r) !== null), ['genie-one'])
 })

@@ -345,7 +345,7 @@ async function readBody(req) {
  * `requests` records { method, path, body, authorization } for every call (newest last).
  */
 export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = false } = {}) {
-  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [], failures: [] }
+  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [], failures: [], mcpServices: false }
 
   // Parks the request while a matching hold is closed. Resolves true when the
   // hold opens, false when the caller went away first (recorded in `aborted`).
@@ -420,7 +420,8 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
     // the managed MCP services of the AI Gateway the app reaches with the caller's bearer: Genie One (genie_ask) and web search (web_search). Every JSON-RPC call is
     // already in `requests` (path, body.method, authorization), so a test counts the `tools/call`s and asks WHOSE token made each.
     const mcpService = /^\/ai-gateway\/mcp-services\/(system\.ai\.(genie_one_mcp|web_search))$/.exec(url.pathname)
-    if (req.method === 'POST' && mcpService) {
+    // off by default (a managed web search that answers changes what every turn offers); a test that needs the services turns them on with `mcpServices(true)`
+    if (req.method === 'POST' && mcpService && state.mcpServices) {
       const server = new McpServer({ name: mcpService[1], version: '1.0.0' })
       if (mcpService[2] === 'genie_one_mcp') {
         server.registerTool('genie_ask', { inputSchema: { question: z.string(), conversation_id: z.string().optional() } }, async () => ({
@@ -473,6 +474,10 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
     },
     get lastStreamChunks() {
       return state.lastStreamChunks
+    },
+    /** Turns the managed MCP services (Genie One, web search) on or off; off answers 404 like any unknown path. */
+    mcpServices(on) {
+      state.mcpServices = on === true
     },
     /** Callers that went away while their request was held (newest last). */
     get aborted() {

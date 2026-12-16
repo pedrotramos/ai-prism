@@ -211,6 +211,9 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
   })
 
   test('sched-g-t4: a schedule recorded with web-search and genie-one OFFERS both tools and calls each gateway MCP service exactly once, with the OFFLINE bearer (never the SP token)', async () => {
+    gw.mcpServices(true)
+    // earlier turns probed the managed service while it was off (a cached `down`): start from a cold cache, as a schedule's first run does
+    ;(await import('./webSearch/index.ts')).resetWebSearchForTests()
     const before = gw.requests.length
     const prompt = `Pesquise e consulte [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}] [fake:tool:ask_genie_one][fake:args:${Buffer.from('{"question":"vendas"}').toString('base64url')}]`
     const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('tools', { prompt, tools: ['web-search', 'genie-one'], language: 'pt' }) })).done
@@ -222,6 +225,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
     assert.equal(calls('system.ai.web_search').length, 1, 'one web search call')
     assert.equal(calls('system.ai.genie_one_mcp').length, 1, 'one Genie One call')
     for (const x of [...calls('system.ai.web_search'), ...calls('system.ai.genie_one_mcp')]) assert.equal(x.authorization, `Bearer ${USER_TOKEN}`, 'the offline bearer, whoever else holds a token')
+    gw.mcpServices(false)
     const rows = await query(`SELECT blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
     assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'), 'nothing was withheld: no notice')
   })

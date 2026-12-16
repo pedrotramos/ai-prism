@@ -69,7 +69,7 @@ import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
-import { webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
+import { warmWebSearch, webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { logEgress } from './egressLog.ts'
 import { externalUrlHosts } from '../shared/urlEgressPolicy.js'
@@ -102,7 +102,7 @@ import { logger } from './log.ts'
 import { randomUUID } from 'node:crypto'
 import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
 import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
-import { offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, usedToolIds } from '../shared/schedulesOffline.ts'
+import { offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, toTurnRef, usedToolIds } from '../shared/schedulesOffline.ts'
 import type { DroppedTool } from '../shared/schedulesOffline.ts'
 import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
 import type { FiredRun } from './db/scheduleFire.ts'
@@ -1961,7 +1961,13 @@ export async function startScheduledTurn(input: { ownerEmail: string; token: str
   const split = splitOfflineTools(run.tools, gateway)
   // the native web search rides the gateway too: with the gateway denied it is withheld even when no ref names it
   if (gateway === 'denied' && !split.dropped.some((d) => d.tool === 'web_search')) split.dropped.push({ tool: 'web_search', reason: 'gateway_mcp' })
-  const payload: Loose = { prompt: run.prompt, enabledTools: split.kept }
+  // A schedule that recorded web search must HAVE it: the user is not here to retry a turn that started with a cold availability cache (the decision reads cached state only),
+  // so the probe is awaited once, with the owner's token, before the turn decides.
+  if (gateway !== 'denied' && split.kept.some((r) => r === 'web-search' || (r as Loose)?.kind === 'web-search')) {
+    await warmWebSearch({ token, email: ownerEmail, env: await webSearchEngine.env(ownerEmail, token) }).catch(() => {})
+  }
+  // the recorded refs (strings like 'genie-one', or objects) become the refs the turn builds its tools from; an unknown one is ignored
+  const payload: Loose = { prompt: run.prompt, enabledTools: split.kept.map(toTurnRef).filter((r) => r !== null) }
   if (run.model) payload.model = run.model
   if (run.language) Object.assign(payload, { responseLang: run.language, uiLang: run.language })
   const opts: Loose = { ...(await turnOptionsFor(req, payload)), noScheduleTool: true, offline: { dropped: split.dropped } } // an unattended run never proposes another schedule
