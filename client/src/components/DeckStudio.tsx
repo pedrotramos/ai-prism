@@ -1815,7 +1815,7 @@ export default function DeckStudio({ notify, open, deckId, streamingDeck, onClos
             {/* speaker notes — always editable (converts a string slide to {html,notes}) */}
             <div className="shrink-0 border-t border-border px-3 md:px-6 py-2">
               <div className="mx-auto w-full flex flex-col md:flex-row items-stretch md:items-start gap-1 md:gap-2" /* data */ style={stageMax}>
-                <label htmlFor="deck-studio-notes" className="text-caption font-semibold uppercase text-faint md:w-20 md:shrink-0 md:pt-1.5">
+                <label htmlFor="deck-studio-notes" className="text-caption font-semibold uppercase text-faint md:min-w-20 md:shrink-0 md:whitespace-nowrap md:pt-1.5">
                   {t('deckStudio.notesLabel')}
                 </label>
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
