@@ -28,13 +28,15 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GUARD_REASONS, REJECT_REASONS } from '../server/deckReviewReasons.ts'
+import { setsChartBox } from '../shared/slideFit/chartBox.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // pure: per-slide and per-deck metrics
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The numeric metrics every slide and deck carries (summed into the deck, averaged into the set). */
-export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'inkFallback', 'errors', 'warns']
+export const METRIC_KEYS = ['overflow', 'textOverflow', 'outOfBounds', 'emptySlide', 'textTooSmall', 'misalignment', 'overlap', 'contrast', 'contrastIncomplete', 'fontFallback', 'brokenAssets', 'inkFallback', 'errors', 'warns', 'advisoryContrast', 'advisoryTextTooSmall']
 
 /** The live hard cap of the Tier-2 benchmark (design-deck-generation §6, decision Q4): US$ 150. */
 export const DEFAULT_CAP_USD = 150
@@ -45,6 +47,12 @@ export const benchmarkCapUsd = (costs) => (costs && Number.isFinite(costs.capUsd
 export function slideMetrics(report) {
   const m = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))
   for (const f of report.findings || []) {
+    // DS-native (advisory) findings are the brand's own (design-deck-generation §14.2 D-T1): counted apart, never in the blocking buckets, errors or warns
+    if (f.detail?.advisory === 'ds_native') {
+      if (f.rule === 'contrast') m.advisoryContrast++
+      else if (f.rule === 'text_too_small') m.advisoryTextTooSmall++
+      continue
+    }
     // out_of_bounds is an error for TEXT and a warning for image/SVG/canvas bleed (lintSlide): only text is overflow
     if (f.rule === 'text_overflow') {
       m.overflow++
@@ -174,8 +182,12 @@ export function reviewOutcomeOf(summary) {
   return summary.fixed > 0 ? 'fixed' : 'passed'
 }
 
-/** `rejected` reasons that are NOT content-guard verdicts (design-deck-generation §5.2 SlideReview.rejected): everything else is a GuardResult reason. */
-const NON_GUARD_REASONS = new Set(['render_failed', 'identical', 'no_section', 'not_better', 'vision_not_better', 'budget', 'cancelled', 'empty_output'])
+/**
+ * `rejected` reasons that are NOT content-guard verdicts (design-deck-generation §5.2 SlideReview.rejected): derived from the server's own lists
+ * (server/deckReviewReasons.ts), so a reason added there cannot be misclassified here. `no_section` (a structural refusal) and `cancelled` (a stop, not a
+ * refusal) are the two this harness keeps out of the guard count on purpose; any key the server does not list still counts as a guard violation.
+ */
+const NON_GUARD_REASONS = new Set([...REJECT_REASONS.filter((r) => !GUARD_REASONS.includes(r)), 'no_section', 'cancelled'])
 
 function reviewMetrics(meta) {
   const r = meta.review
@@ -201,6 +213,8 @@ function reviewMetrics(meta) {
     reviewFixed: r?.summary?.fixed ?? 0,
     reviewSkipped: r?.summary?.skipped ?? 0,
     reviewIssues: r?.summary?.issues ?? 0,
+    // DS-native items the review left alone (D-T1): null = no review ran, never a fake 0
+    reviewAdvisory: r?.summary ? (Number.isInteger(r.summary.advisory) && r.summary.advisory > 0 ? r.summary.advisory : 0) : null,
     reviewTokens: ru ? (ru.prompt_tokens || 0) + (ru.completion_tokens || 0) : 0,
     reviewUsd: ru?.usd ?? 0,
   }
@@ -636,10 +650,12 @@ const REPORT_ROWS = [
   ['textOverflow', 'Text overflow'],
   ['outOfBounds', 'Out of bounds (text)'],
   ['emptySlide', 'Empty slide'],
-  ['textTooSmall', 'Text too small'],
+  ['textTooSmall', 'Text too small (blocking)'],
+  ['advisoryTextTooSmall', 'Text too small, DS-native (advisory)'],
   ['misalignment', 'Misalignment (misalignment + spacing)'],
   ['overlap', 'Text overlap'],
-  ['contrast', 'Contrast violations (axe)'],
+  ['contrast', 'Contrast violations (axe, blocking)'],
+  ['advisoryContrast', 'Contrast, DS-native (advisory)'],
   ['contrastIncomplete', 'Contrast incomplete (axe, goes to vision)'],
   ['fontFallback', 'Font fallback'],
   ['brokenAssets', 'Broken assets'],
@@ -711,10 +727,10 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push('Review incomplete by cause (always on, counted from the measured slides; `skipped` from the review summary):', '', '| Review incomplete: geometry | contrast | asset | skipped | decks incomplete |', '|---:|---:|---:|---:|---:|')
     L.push(`| ${tot('geometry')} | ${tot('contrast')} | ${tot('asset')} | ${tot('skipped')} | ${sets[k].decks.filter((d) => d.reviewIncompleteDeck).length} of ${sets[k].decks.length} |`, '')
   }
-  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+  L.push('## Per deck', '', '| DS | prompt | run | slides | overflow | oob | empty | too small | misalign | overlap | contrast | font | assets | fallback | incomplete | advisory | adherence | first (s) | total (s) | tokens in/out |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
   for (const [k, s] of Object.entries(sets)) {
     for (const d of s.decks) {
-      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.outOfBounds ?? 0} | ${d.emptySlide ?? 0} | ${d.textTooSmall ?? 0} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${d.reviewIncomplete?.total ?? 0} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
+      L.push(`| ${k} | ${d.id} | ${d.run} | ${d.slides} | ${d.overflow} | ${d.outOfBounds ?? 0} | ${d.emptySlide ?? 0} | ${d.textTooSmall ?? 0} | ${d.misalignment} | ${d.overlap} | ${d.contrast} | ${d.fontFallback} | ${d.brokenAssets} | ${d.fallbackSlides} | ${d.reviewIncomplete?.total ?? 0} | ${(d.advisoryContrast ?? 0) + (d.advisoryTextTooSmall ?? 0)} / ${d.reviewAdvisory ?? 'n/m'} | ${f2(d.adherence)} | ${sec(d.firstVisibleMs)} | ${sec(d.totalMs)} | ${d.promptTokens}/${d.completionTokens} |`)
     }
   }
   L.push('')
@@ -1060,7 +1076,7 @@ export async function loadFitHook(importer = (p) => import(p)) {
      */
     fitLoop: async (raw, tpl, paint, page, onFirstPaint) => {
       // the DS ships no font files: the page measures in a fallback font, so the fit keeps the slack the host would (FitOptions.slackPx)
-      const fitOpts = { slackPx: (tpl.fontAssets || []).length ? 0 : 24 }
+      const fitOpts = { slackPx: (tpl.fontAssets || []).length ? 0 : 24, dsFloorPx: (await import('../shared/slideLint/index.ts')).dsBaselineOf(tpl).floorPx }
       let cur = raw
       let acc = null
       let changed = false
@@ -1070,7 +1086,7 @@ export async function loadFitHook(importer = (p) => import(p)) {
         await paint(stamped)
         if (pass === 0 && onFirstPaint) await onFirstPaint()
         const r = await mod.fitInPage(page, fitOpts)
-        settled = !r.patch.some((e) => e.attrs?.['data-h'])
+        settled = !setsChartBox(r.patch)
         let merged = r
         if (acc) {
           const scale = Math.round(acc.scale * r.scale * 1000) / 1000
@@ -1095,7 +1111,7 @@ async function measure(argv) {
   const outDir = resolve(arg(argv, 'out', inDir))
   const { chromium } = await import('@playwright/test')
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
-  const { lintInPage } = await import('../shared/slideLint/index.ts')
+  const { lintInPage, dsBaselineOf } = await import('../shared/slideLint/index.ts')
   const { resolveDeckCharts } = await import('../shared/deckChartPlaceholders.ts')
   const { renderChartSvg } = await import('../shared/chart/svg.ts')
   const { chartThemeFromTemplate } = await import('../shared/chart/theme.ts')
@@ -1113,6 +1129,8 @@ async function measure(argv) {
   try {
     for (const [ds, set] of Object.entries(sets)) {
       const tpl = set.template
+      // the DS's own baseline (shared/slideLint/dsBaseline.ts): its smallest text and its palette are the brand's, so findings on them are advisory, reported apart. `--no-ds-baseline`: strict, as before
+      const dsBaseline = argv.includes('--no-ds-baseline') ? undefined : dsBaselineOf(tpl)
       const fonts = [...new Set([...(tpl.fontAssets || []).map((f) => f.family), tpl.headingFont, tpl.bodyFont].filter(Boolean))]
       const theme = chartThemeFromTemplate(tpl)
       const decksOut = []
@@ -1133,10 +1151,10 @@ async function measure(argv) {
             const fitted = fitHook
               ? await fitHook.fitLoop(raw, tpl, paint, page, async () => {
                 // the untouched slide, measured with 0 slack: the only honest "had a geometry finding" (the fit's own score also counts its slack)
-                pre = fitTargetsOf(slideMetrics(await lintInPage(page, { dsFontFamilies: fonts })))
+                pre = fitTargetsOf(slideMetrics(await lintInPage(page, { dsFontFamilies: fonts, ...(dsBaseline ? { dsBaseline } : {}) })))
               })
               : (await paint(raw), null)
-            const rep = await lintInPage(page, { dsFontFamilies: fonts })
+            const rep = await lintInPage(page, { dsFontFamilies: fonts, ...(dsBaseline ? { dsBaseline } : {}) })
             const png = join(slidesDir, `${i + 1}.png`)
             await page.screenshot({ path: png, clip: { x: 0, y: 0, width: 1280, height: 720 } })
             if (fitted?.html) writeFileSync(join(slidesDir, `${i + 1}.fitted.html`), fitted.html)

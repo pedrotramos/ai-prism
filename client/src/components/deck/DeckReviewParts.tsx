@@ -48,6 +48,11 @@ export function ReviewSummary({ review, className = '' }: { review: ReviewSummar
           {t(`deck.review.stop.${v.stop}`)}
         </p>
       )}
+      {v.advisory && (
+        <p data-review-advisory={v.advisory} className="mt-0.5 ml-5 text-caption">
+          {v.advisory === 1 ? t('deck.review.advisoryOne') : t('deck.review.advisory', { n: v.advisory })}
+        </p>
+      )}
       {v.fitted && (
         <p data-review-fitted={v.fitted} className="mt-0.5 ml-5 text-caption">
           {v.fitted === 1 ? t('deck.review.fittedOne') : t('deck.review.fitted', { n: v.fitted })}

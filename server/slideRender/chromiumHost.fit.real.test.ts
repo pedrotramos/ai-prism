@@ -160,3 +160,33 @@ test('real: compounded fits (the chart redraw pass, then the fit run again on it
   const all = [...cur.matchAll(/font-size:\s*([\d.]+)px/g)].map((m) => Number(m[1]))
   assert.ok(all.every((px) => px >= 12), `no inline size under the DS's own smallest (12px): ${all.join(',')}`)
 })
+
+// S5 (design-deck-generation §14.3): neutral/pt-bar-chart-r1 slides 2 and 3 (a `data-size="full"` figure in a flex:1.7 cell, callouts in a flex:1 column). The figure's width
+// is sized to its cell (`data-w`), redrawn by the real renderer, and what the host paints is what a fresh render of the returned section paints.
+const ROW_TEMPLATE = {
+  primaryColor: '#1f1f2b',
+  backgroundColor: '#f5f1e8',
+  secondaryColor: '#c8421e',
+  palette: [
+    { varName: '--accent', value: '#c8421e' },
+    { varName: '--font-body', value: "Georgia, 'Times New Roman', serif" },
+    { varName: '--font-heading', value: "Georgia, 'Times New Roman', serif" },
+  ],
+} as unknown as SlideDocTemplate
+const row = (name: string) => fx('slide-fit', name).replace(/<svg[\s\S]*?<\/svg>/, '')
+for (const name of ['chart-row-2.html', 'chart-row-3.html']) {
+  test(`real: ${name}: the callouts are cut off at the right edge before the fit; after it, 0 out_of_bounds, the PNG is the real redraw`, async () => {
+    assert.ok(usable)
+    const slide = row(name)
+    const stored = await host.render(slide, { template: ROW_TEMPLATE, version: 2, png: false })
+    assert.ok(stored.lint.findings.some((f) => f.rule === 'out_of_bounds'), 'the stored slide reproduces the cut-off callouts')
+    const r = await host.render(slide, { template: ROW_TEMPLATE, version: 2, png: true, fit: {} })
+    assert.match(r.html ?? '', /<figure[^>]*data-w="\d+"/, 'the fit sized the figure width')
+    assert.deepEqual(geometry(r), [], 'clean on the host\'s own page')
+    const again = await host.render(r.html!, { template: ROW_TEMPLATE, version: 2, png: true })
+    assert.deepEqual(geometry(again), [])
+    assert.ok(r.png && again.png)
+    assert.deepEqual(r.png, again.png, 'the host PNG is the real redraw')
+    assert.equal(r.charts?.unrendered, 0)
+  })
+}

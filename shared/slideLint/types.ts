@@ -49,6 +49,12 @@ export interface LintOptions {
   only?: LintRule[]
   /** Floor for `text_too_small`, in stage px, for any text. Default 13 (about 10 pt). */
   minTextPx?: number
+  /**
+   * The design system's own baseline (`dsBaselineOf`, design-deck-generation §14.2 D-T1). With it, a `contrast` finding whose two colours are
+   * both in `colors` at a ratio of 3 or more, and a `text_too_small` finding at 10 px or above whose size is one the DS declares (`sizes`, ±0.5 px), carry `detail.advisory: 'ds_native'`:
+   * they are still reported (counted, never hidden) but are the brand's own. Absent: every finding is blocking, as before.
+   */
+  dsBaseline?: { floorPx: number; colors: string[]; sizes: number[] }
 }
 
 /** Σ error×10 + warn×1: lower is better (the review loop's acceptance rule). */

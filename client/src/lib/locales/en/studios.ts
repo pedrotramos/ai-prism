@@ -268,6 +268,8 @@ export default {
   'deck.review.stop.cancelled': 'The review was cancelled before it finished',
   'deck.review.fitted': '{n} slides resized to fit',
   'deck.review.fittedOne': '1 slide resized to fit',
+  'deck.review.advisory': '{n} items inherited from the design system below AA',
+  'deck.review.advisoryOne': '1 item inherited from the design system below AA',
   'deck.review.condensed': '{n} slides had their text condensed',
   'deck.review.condensedOne': '1 slide had its text condensed',
   'deck.review.chip.fitted': 'resized',

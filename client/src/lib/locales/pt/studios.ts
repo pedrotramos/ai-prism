@@ -170,6 +170,8 @@ const catalog: Record<keyof typeof en, string> = {
   'deck.review.stop.cancelled': 'A revisão foi cancelada antes de terminar',
   'deck.review.fitted': '{n} slides redimensionados para caber',
   'deck.review.fittedOne': '1 slide redimensionado para caber',
+  'deck.review.advisory': '{n} itens herdados do design system abaixo do AA',
+  'deck.review.advisoryOne': '1 item herdado do design system abaixo do AA',
   'deck.review.condensed': '{n} slides tiveram o texto condensado',
   'deck.review.condensedOne': '1 slide teve o texto condensado',
   'deck.review.chip.fitted': 'redimensionado',

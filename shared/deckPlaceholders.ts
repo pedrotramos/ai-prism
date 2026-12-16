@@ -25,15 +25,15 @@ import type { LogoMark } from './logoMarks.ts'
 
 /** The slice of a DS template the asset resolver reads. */
 interface DeckAssetTemplate {
-  iconAssets?: { id?: string | number; dataUrl?: unknown }[] | null
+  iconAssets?: readonly { id?: string | number; dataUrl?: unknown; kind?: string | null; label?: string | null }[] | null
   logoDataUrl?: string | null
   logoLightDataUrl?: string | null
-  logoMarks?: LogoMark[] | null
+  logoMarks?: readonly LogoMark[] | null
   backgroundColor?: string | null
   primaryColor?: string | null
   secondaryColor?: string | null
   accentColor?: string | null
-  palette?: { varName?: string; value?: unknown }[] | null
+  palette?: readonly { varName?: string | null; value?: unknown }[] | null
 }
 
 // Side entries of the asset map (`<prefix><variant>:<id>` -> data URL) so `data-ds-logo` can choose among the marked
@@ -87,17 +87,18 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
   }
   // Logos the admin marked among the uploaded assets (variant per logo); `data-ds-logo` picks one by slide background.
   // Without marks (never curated) the importer's guess keeps the legacy ids `logo` / `logo-light`.
+  // The slide-background context the logo variant is picked against (curated or not).
+  if (template.backgroundColor) map.set(LOGO_BG_KEY, template.backgroundColor)
+  // same declaration order as buildDeckTokenStyle: palette tokens first, then the raw brand colors
+  for (const t of template.palette || []) if (t?.varName && typeof t.value === 'string') map.set(TOKEN_KEY + t.varName, t.value)
+  const raw: [string, string | null | undefined][] = [['--primary', template.primaryColor], ['--secondary', template.secondaryColor], ['--accent', template.accentColor], ['--background', template.backgroundColor]]
+  for (const [k, v] of raw) if (v) map.set(TOKEN_KEY + k, v)
   if (Array.isArray(template.logoMarks)) {
     for (const m of template.logoMarks) {
       if (!m?.id || !m.dataUrl) continue
       map.set(m.id, m.dataUrl)
       map.set(`${LOGO_VARIANT_KEY}${m.variant}:${m.id}`, m.dataUrl)
     }
-    if (template.backgroundColor) map.set(LOGO_BG_KEY, template.backgroundColor)
-    // same declaration order as buildDeckTokenStyle: palette tokens first, then the raw brand colors
-    for (const t of template.palette || []) if (t?.varName && typeof t.value === 'string') map.set(TOKEN_KEY + t.varName, t.value)
-    const raw: [string, string | null | undefined][] = [['--primary', template.primaryColor], ['--secondary', template.secondaryColor], ['--accent', template.accentColor], ['--background', template.backgroundColor]]
-    for (const [k, v] of raw) if (v) map.set(TOKEN_KEY + k, v)
     // slides stored before the marks reference the legacy ids: keep them resolving, now to the marked art
     const legacy = legacyLogosFromMarks(template.logoMarks)
     if (legacy.logoDataUrl) map.set('logo', legacy.logoDataUrl)
@@ -120,8 +121,9 @@ export function buildDeckAssetMap(template: DeckAssetTemplate | null | undefined
 // attribute alongside the resolved src, so the editable DOM can be serialized
 // back to the SYMBOLIC id (see stripResolvedDeckAssets) instead of baking the
 // data URI into stored HTML. Preview/export drop the marker (throwaway render).
+// `dropMissingLogo` (default: !keepMarker): remove a `data-ds-logo` <img> when the DS has no logo.
 // `bgHex`: the slide background to pick the logo variant against when the HTML declares none (the template background).
-export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean } = {}): string {
+export function resolveDeckAssets(html: string | null | undefined, assetMap: Map<string, string> | null | undefined, { keepMarker = false, bgHex = null, resolvedMark = false, dropMissingLogo = !keepMarker }: { keepMarker?: boolean; bgHex?: string | null; resolvedMark?: boolean; dropMissingLogo?: boolean } = {}): string {
   if (typeof html !== 'string' || !html) return html || ''
   const noAssets = !assetMap || assetMap.size === 0
   // resolve data-ds-asset-id="ID"
@@ -134,9 +136,63 @@ export function resolveDeckAssets(html: string | null | undefined, assetMap: Map
   out = out.replace(/<img\b([^>]*?)\bdata-ds-logo(?:=(?:"[^"]*"|'[^']*'))?([^>]*?)>/gi, (_m: string, pre: string, post: string) => {
     const marker = keepMarker ? ' data-ds-logo' : ''
     const url = noAssets ? undefined : pickLogoUrl(assetMap, slideBackgroundHex(html, tokenMap(assetMap)) || bgHex || assetMap.get(LOGO_BG_KEY) || null)
+    // A DS with no logo at all: drop the <img> (nothing to resolve, so no broken_asset). Only the editor keeps it
+    // (`dropMissingLogo: false`) so the stored `data-ds-logo` survives a round trip; the review render drops it too.
+    if (!url && dropMissingLogo) return ''
     return buildResolvedImg(pre + post, url, marker, resolvedMark)
   })
   return out
+}
+
+// ---- S4: asset id canonicalization ----
+// The model sometimes writes an asset's LABEL or a semantic name where the opaque id belongs. Before the slide is stored
+// (and before the review renders it) each `data-ds-asset-id` is snapped to a real asset:
+//   1. the id is real (or a logo id)             -> untouched
+//   2. its slug equals the slug of a real id or of a label ("Illustration Network" <-> illustration-network)
+//   3. else the same KIND (a kind word in the id: illustration/motif -> illustration, ...) with the most words in common
+//      with the asset's label + id (ties go to the first listed); never across kinds
+//   4. else the <img> is removed (nothing to show beats a hidden broken image that leaves the review incomplete).
+const KIND_WORDS: Record<string, string> = {
+  icon: 'icon', icons: 'icon', icone: 'icon', icones: 'icon', glyph: 'icon',
+  illustration: 'illustration', illustrations: 'illustration', ilustracao: 'illustration', ilustracoes: 'illustration', motif: 'illustration', motifs: 'illustration', pattern: 'illustration', art: 'illustration',
+  image: 'image', images: 'image', imagem: 'image', imagens: 'image', photo: 'image', foto: 'image', picture: 'image',
+  background: 'background', backgrounds: 'background', fundo: 'background',
+}
+const foldWords = (s: string): string[] =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+const slugOf = (s: string): string => foldWords(s).join('-')
+
+export function canonicalizeAssetIds(html: string | null | undefined, template: DeckAssetTemplate | null | undefined): string {
+  if (typeof html !== 'string' || !html) return html || ''
+  const exact = new Set<string>()
+  for (const k of buildDeckAssetMap(template).keys()) if (!k.startsWith('__')) exact.add(k)
+  const candidates = (template?.iconAssets || [])
+    .filter((a) => a?.id != null && String(a.id) !== '' && typeof a.dataUrl === 'string' && a.dataUrl && a.kind !== 'watermark')
+    .map((a) => ({ id: String(a.id), kind: String(a.kind || 'icon'), idSlug: slugOf(String(a.id)), labelSlug: slugOf(String(a.label || '')), words: new Set([...foldWords(String(a.label || '')), ...foldWords(String(a.id))]) }))
+  const snap = (raw: string): string | null => {
+    const id = raw.trim()
+    if (exact.has(id)) return id
+    const slug = slugOf(id)
+    if (!slug) return null
+    // the kind the id names (if any) is derived first: every tier below only considers assets of that kind
+    const words = foldWords(id)
+    const kinds = new Set(words.map((w) => KIND_WORDS[w]).filter(Boolean))
+    const pool = kinds.size ? candidates.filter((c) => kinds.has(c.kind)) : candidates
+    const bySlug = pool.find((c) => c.idSlug === slug) || pool.find((c) => c.labelSlug && c.labelSlug === slug)
+    if (bySlug) return bySlug.id
+    const content = words.filter((w) => !KIND_WORDS[w])
+    let best: { id: string; n: number } | null = null
+    for (const c of pool) {
+      const n = content.filter((w) => c.words.has(w)).length
+      if (n > 0 && (!best || n > best.n)) best = { id: c.id, n }
+    }
+    return best?.id ?? null
+  }
+  return html.replace(/<img\b([^>]*?)\bdata-ds-asset-id=(["'])((?:(?!\2)[^>])*)\2([^>]*?)>/gi, (m: string, pre: string, q: string, id: string, post: string) => {
+    const real = snap(id)
+    if (real === null) return ''
+    return real === id ? m : `<img${pre}data-ds-asset-id=${q}${real}${q}${post}>`
+  })
 }
 
 function tokenMap(assetMap: Map<string, string>): Map<string, string> {
@@ -154,7 +210,15 @@ function pickLogoUrl(assetMap: Map<string, string>, bgHex: string | null): strin
     const i = rest.indexOf(':')
     marks.push({ id: rest.slice(i + 1), variant: rest.slice(0, i) as LogoMark['variant'], label: '', dataUrl })
   }
-  return marks.length ? pickLogoMark(marks, bgHex)?.dataUrl : assetMap.get('logo') || assetMap.get('logo-light')
+  if (marks.length) return pickLogoMark(marks, bgHex)?.dataUrl
+  // Never curated: the importer's pair. `logo` is the white lockup (for dark slides), `logo-light` the colour one
+  // (for light slides); the same luminance convention as the curated variants, so a light slide gets the colour art.
+  const light = assetMap.get('logo')
+  const color = assetMap.get('logo-light')
+  if (light && color && light !== color) {
+    return pickLogoMark([{ id: 'logo', variant: 'light', label: '', dataUrl: light }, { id: 'logo-light', variant: 'color', label: '', dataUrl: color }], bgHex)?.dataUrl
+  }
+  return light || color
 }
 
 // Rebuild an <img> tag with the resolved src (dropping any model-written src so
