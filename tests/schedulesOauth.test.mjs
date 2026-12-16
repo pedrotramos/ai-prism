@@ -42,11 +42,12 @@ function box() {
 }
 
 function run(b, flavor, args, env = {}) {
+  const script = path.join(b.work, 'scripts', 'schedules-oauth.sh')
   if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--verify-only': '-VerifyOnly' })[x] || x)
   const base = { PATH: b.bin, HOME: b.dir, FAKE_DIR: b.dir, SCHEDULES_OAUTH_SKIP_VERIFY: '1', LANG: 'C.UTF-8', ...env }
   const r = flavor === 'ps1'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(b.work, 'scripts', 'schedules-oauth.ps1'), ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 120_000 })
-    : spawnSync(path.join(b.bin, 'bash'), [path.join(b.work, 'scripts', 'schedules-oauth.sh'), ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 60_000 })
+    : spawnSync(path.join(b.bin, 'bash'), env.BASH_XTRACE === '1' ? ['-x', script, ...args] : [script, ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 60_000 })
   const calls = existsSync(b.calls) ? readFileSync(b.calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
   const jf = (f, d) => (existsSync(path.join(b.state, f)) ? JSON.parse(readFileSync(path.join(b.state, f), 'utf8')) : d)
   return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`, calls, integrations: jf('integrations.json', []), secrets: jf('secrets.json', {}) }
@@ -91,6 +92,54 @@ for (const flavor of ['sh', 'ps1']) {
     for (const c of res.calls) for (const a of c.argv) for (const v of values) assert.ok(!a.includes(v), `a secret value is in argv: ${cmd(c).slice(0, 80)}`)
     for (const v of values) assert.ok(!res.out.includes(v), 'a secret value was printed')
     assert.ok(!res.out.includes('SECRET-'), res.out)
+  })
+
+  if (flavor === 'sh') t('bash xtrace does not print secret values', (b, go) => {
+    const res = go(ARGS, { BASH_XTRACE: '1' })
+    assert.equal(res.code, 0, res.out)
+    for (const value of Object.values(res.secrets)) assert.ok(!res.out.includes(value), 'a secret value was printed under bash xtrace')
+  })
+
+  // QA r1 (blocker): the CLI may echo what it was given on stdin. No call that received a secret, or returned one, has its stdout or stderr forwarded.
+  for (const key of ['client-id', 'client-secret', 'token-keys']) {
+    t(`a failed write of ${key} prints a fixed message (step, exit code), never what the CLI echoed`, (b, go) => {
+      const res = go(ARGS, { FAKE_ECHO_STDIN_ON_FAIL: key })
+      assert.notEqual(res.code, 0)
+      const echoed = readFileSync(path.join(b.state, 'echoed.txt'), 'utf8')
+      assert.ok(echoed.length > 0)
+      assert.ok(!res.out.includes(echoed), res.out)
+      assert.ok(!res.out.includes('SECRET-1') && !res.out.includes('fake failure echoed'), res.out)
+      assert.match(res.out, new RegExp(`put-secret ai-prism-schedules ${key}.*exit code 1|${key}.*exit code 1`))
+    })
+  }
+
+  t('a failed create prints a fixed message, never the CLI output', (b, go) => {
+    const res = go(ARGS, { FAKE_FAIL_CREATE_NTH: '1' })
+    assert.notEqual(res.code, 0)
+    assert.ok(!res.out.includes('SECRET-LEAK-PROBE'), res.out)
+    assert.match(res.out, /create.*exit code 1/)
+  })
+
+  t('rotation: the warning is printed before the delete, and a create that fails afterwards prints the exact recovery command', (b, go) => {
+    go(ARGS)
+    const del = go(['--rotate-client-secret', ...ARGS], { FAKE_FAIL: 'delete' })
+    assert.notEqual(del.code, 0)
+    assert.match(del.out, /authorize again/i, 'the warning must come before the delete call')
+    const res = go(['--rotate-client-secret', ...ARGS], { FAKE_FAIL_CREATE_NTH: '2' })
+    assert.notEqual(res.code, 0)
+    assert.ok(!res.out.includes('SECRET-LEAK-PROBE'), res.out)
+    const recover = flavor === 'ps1' ? 'scripts/schedules-oauth.ps1 -AccountProfile ACCT -App ai-prism WS' : 'scripts/schedules-oauth.sh --account-profile ACCT --app ai-prism WS'
+    assert.ok(res.out.includes(recover), res.out)
+  })
+
+  t('a policy-only drift (redirect and scopes right) is one update with the full desired policy', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: true, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: { access_token_ttl_in_minutes: 5 } }]))
+    writeFileSync(path.join(b.state, 'secrets.json'), JSON.stringify({ 'ai-prism-schedules/client-id': 'cid-9', 'ai-prism-schedules/client-secret': 'S9', 'ai-prism-schedules/token-keys': 'k1:keep' }))
+    writeFileSync(path.join(b.state, 'scopes.json'), JSON.stringify({ 'ai-prism-schedules': true }))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'update').length, 1)
+    assert.deepEqual(res.integrations[0].token_access_policy, { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: 43200, enable_single_use_refresh_tokens: true, absolute_session_lifetime_in_minutes: 525600 })
   })
 
   t('a second run is a no-op: no create, no update, no secret rewritten', (b, go) => {

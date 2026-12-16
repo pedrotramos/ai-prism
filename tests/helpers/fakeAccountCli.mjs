@@ -23,6 +23,9 @@ appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ argv, stdinBytes:
 const rd = (f, d) => (existsSync(path.join(state, f)) ? JSON.parse(readFileSync(path.join(state, f), 'utf8')) : d)
 const wr = (f, v) => writeFileSync(path.join(state, f), JSON.stringify(v))
 const out = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
+// FAKE_ECHO_STDIN_ON_FAIL=<word>: a call whose argv has the word writes its STDIN to stderr and fails, like a CLI that echoes its input
+// (the value is also kept in state/echoed.txt so a test can look for it in the wrapper's output).
+if (process.env.FAKE_ECHO_STDIN_ON_FAIL && argv.includes(process.env.FAKE_ECHO_STDIN_ON_FAIL)) { writeFileSync(path.join(state, 'echoed.txt'), stdin); process.stderr.write('fake failure echoed stdin: ' + stdin + '\\n'); process.exit(1) }
 if (process.env.FAKE_FAIL && argv.includes(process.env.FAKE_FAIL)) { process.stderr.write('fake failure: ' + argv.join(' ') + '\\n'); process.exit(1) }
 const jsonArg = () => {
   const i = argv.indexOf('--json')
@@ -38,6 +41,7 @@ if (a === 'account' && b === 'custom-app-integration') {
   if (c === 'list') { out(list); process.exit(0) }
   if (c === 'create') {
     n += 1; wr('counter.json', n)
+    if (process.env.FAKE_FAIL_CREATE_NTH && String(n) === process.env.FAKE_FAIL_CREATE_NTH) { process.stderr.write('fake create failure SECRET-LEAK-PROBE\\n'); process.exit(1) }
     const body = jsonArg()
     const rec = { ...body, integration_id: 'int-' + n, client_id: 'cid-' + n }
     list.push(rec); wr('integrations.json', list)
