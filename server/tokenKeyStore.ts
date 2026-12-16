@@ -23,6 +23,8 @@ export const KEY_NAME_PREFIX = 'schedules_token_key_'
 export const KEY_CACHE_TTL_MS = 10 * 60_000
 /** A new key decrypts at once and encrypts only after this: longer than the cache, so every replica has loaded it. */
 export const ADOPT_DELAY_MS = 15 * 60_000
+/** A create_time further in the future than this is clock skew or garbage, not a date: the key is aged from when this process first saw it. */
+export const CLOCK_SKEW_MS = 60_000
 /** After a failed refresh with a ring cached, how long before the next try. */
 const STALE_RETRY_MS = 60_000
 /** The only value of SCHEDULES_KEY_STORE that selects the env ring. */
@@ -110,8 +112,13 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
     for (const id of [...firstSeen.keys()]) if (!loaded.some((k) => k.id === id)) firstSeen.delete(id)
     for (const k of loaded) if (!firstSeen.has(k.id)) firstSeen.set(k.id, t)
     const byNumber = [...loaded].sort((a, b) => keyNumber(b.id) - keyNumber(a.id))
-    // adoptable = old enough by the secret's own clock when it has a usable one, else by when this process first saw it; a future date (clock skew) is not old
-    const since = (k: { id: string; createdAt: Date | null }) => (k.createdAt && Number.isFinite(k.createdAt.getTime()) ? k.createdAt.getTime() : firstSeen.get(k.id)!)
+    // adoptable = old enough by the secret's own clock when it has a TRUSTWORTHY one, else by when this process first saw it. A create_time that is missing, not
+    // finite or in the future beyond a small skew (r3) is not trustworthy: trusting it would keep an older key primary forever while the leader (which ages the
+    // successor by its own clock) retires that key, and this replica would then seal a new grant with a key that no longer exists.
+    const since = (k: { id: string; createdAt: Date | null }) => {
+      const at = k.createdAt?.getTime()
+      return at !== undefined && Number.isFinite(at) && at <= t + CLOCK_SKEW_MS ? at : firstSeen.get(k.id)!
+    }
     const adopted = byNumber.filter((k) => t - since(k) >= ADOPT_DELAY_MS)
     // nothing adoptable (the bootstrap, or a boot that sees only untimed keys): the highest. A key that is too new is recoverable (a replica that does not know
     // it reloads on needId); a key about to be retired is not.
