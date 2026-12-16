@@ -120,9 +120,9 @@ import { Parser } from 'htmlparser2'
 
 test('real: compounded fits (the chart redraw pass, then the fit run again on its own output) never take text below 18 px (body) / 13 px (any text)', async () => {
   assert.ok(usable)
-  // the F13 chart slide with 5 more lines of text in its header: the chart's cell shrinks and the text is over capacity, so the text scales as well as the chart box
+  // the F13 chart slide with 12 more lines of text in its header (far more than fits with any font the machine falls back to): the chart's cell shrinks and the text is over capacity, so the text scales as well as the chart box
   const line = (n: number) => `<p class="s2-sub">Observação ${n}: a receita regional é medida em R$ milhões e conferida com o fechamento contábil de cada região</p>`
-  const slide = CHART.replace('<div class="s2-body">', `${[1, 2, 3, 4, 5].map(line).join('')}<div class="s2-body">`)
+  const slide = CHART.replace('<div class="s2-body">', `${Array.from({ length: 12 }, (_, i) => i + 1).map(line).join('')}<div class="s2-body">`)
   assert.notEqual(slide, CHART)
   // the original size of each class, from its own css; the floor is min(size, size >= 18 ? 18 : 13)
   const BASE: Record<string, number> = { 's2-kicker': 14, 's2-title': 38, 's2-sub': 16, 's2-num': 34, 's2-lab': 15, 's2-sowhat': 18 }
