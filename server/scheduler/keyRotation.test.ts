@@ -8,7 +8,9 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
 import { createFakeUcSecrets } from '../../tests/helpers/ucSecretsFake.mjs'
-import { ROTATE_AFTER_MS, RETIRE_AFTER_MS, createKeyRotation } from './keyRotation.ts'
+import { ROTATE_AFTER_MS, RETIRE_AFTER_MS, RETIRE_MIN_SUCCESSOR_AGE_MS, createKeyRotation } from './keyRotation.ts'
+import { sealRefreshToken } from '../db/scheduleGrants.ts'
+import { createUcTokenKeyProvider } from '../tokenKeyStore.ts'
 import type { KeyRotationStore, KeyRotationTx } from './keyRotation.ts'
 
 const MIN = 60_000
@@ -317,4 +319,69 @@ test('r2/1 after expiring the carriers the key is checked AGAIN: a grant that st
   assert.deepEqual(r.retired, [])
   assert.equal(fake.names('remove').includes(name('k1')), false, 'still carried: kept')
   assert.equal(r.error, 'key_still_carried')
+})
+
+test('r3 repro: a future create_time keeps the old primary after the retirement gate and can seal with the deleted key', async () => {
+  const { c, fake, mem, rot } = setup()
+  await rot.tick()
+  const provider = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  assert.equal((await provider.ring()).primaryId, 'k1')
+
+  c.advance(ROTATE_AFTER_MS)
+  assert.equal((await rot.tick()).created, 'k2')
+  const list = fake.api.list.bind(fake.api)
+  fake.api.list = async (catalog, schema) => (await list(catalog, schema)).map((entry) =>
+    entry.name === name('k2') ? { ...entry, createdAt: new Date(c.now().getTime() + 60 * MIN) } : entry
+  )
+
+  assert.equal((await provider.ring()).primaryId, 'k1')
+  c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + 1)
+  const cached = await provider.ring()
+  assert.equal(cached.primaryId, 'k2', 'after first-seen plus 15 minutes, a future timestamp must fall back to first-seen')
+
+  const retired = await rot.tick()
+  assert.deepEqual(retired.retired, ['k1'])
+  const sealed = sealRefreshToken(cached, 'late@test.invalid', 'c'.repeat(64), 'refresh-token')
+  assert.equal(sealed.keyId, 'k2')
+  assert.equal(fake.store.has(name('k1')), false)
+  assert.equal(mem.carrying.has('k1'), false)
+})
+
+// ---- r3: the retire gate against what a replica can still hold ---------------------------------------------------------------------------------------------------
+
+test('r3 invariant: the retire gate outlasts the provider cache plus the adoption delay, so a replica that reads at least every 10 minutes holds the successor as primary before the key goes', async () => {
+  const { ADOPT_DELAY_MS, KEY_CACHE_TTL_MS } = await import('../tokenKeyStore.ts')
+  assert.ok(RETIRE_MIN_SUCCESSOR_AGE_MS >= ADOPT_DELAY_MS + KEY_CACHE_TTL_MS, `${RETIRE_MIN_SUCCESSOR_AGE_MS} >= ${ADOPT_DELAY_MS + KEY_CACHE_TTL_MS}`)
+})
+
+test('r3 sweep: whatever the phase of a replica’s refreshes (a create_time that is future, absent or true), its cached primary at the moment k1 is deleted is not k1', async () => {
+  for (const flavour of ['future', 'absent', 'true'] as const) {
+    for (const phaseMin of [0, 1, 4, 7, 9.9]) {
+      const { c, fake, rot } = setup()
+      await rot.tick()
+      const provider = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+      await provider.ring()
+      c.advance(ROTATE_AFTER_MS)
+      await rot.tick() // k2 created at T_c
+      const tc = c.now().getTime()
+      const list = fake.api.list.bind(fake.api)
+      fake.api.list = async (catalog, schema) =>
+        (await list(catalog, schema)).map((e) => (e.name === name('k2') && flavour !== 'true' ? { ...e, createdAt: flavour === 'future' ? new Date(tc + 60 * MIN) : null } : e))
+      // the replica reads every 10 minutes from `phase` after the creation, and holds what it read last
+      let held = (await provider.ring()).primaryId // read at T_c, before the replica's first look at k2 changes anything: k1
+      let now = 0
+      const phase = Math.round(phaseMin * MIN)
+      const reads: number[] = []
+      for (let t = phase; t <= RETIRE_MIN_SUCCESSOR_AGE_MS + 1; t += 10 * MIN) reads.push(t)
+      for (const t of reads) {
+        c.advance(t - now)
+        now = t
+        held = (await provider.ring()).primaryId
+      }
+      c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + 1 - now)
+      const r = await rot.tick()
+      assert.deepEqual(r.retired, ['k1'], `${flavour} ${phaseMin}`)
+      assert.equal(held, 'k2', `${flavour} @${phaseMin}min: the replica's primary when k1 is deleted`)
+    }
+  }
 })
