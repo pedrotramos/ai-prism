@@ -162,3 +162,21 @@ test('slideDocVersionOf: absent or unknown is v1', () => {
   assert.equal(slideDocVersionOf({ docVersion: 2 }), 2)
   assert.equal(slideDocVersionOf({ docVersion: 1 }), 1)
 })
+
+// ── S3 (QA r1 B1): the review render of a DS with no logo ─────────────────────
+const NO_LOGO_DS = { backgroundColor: '#F1ECE1', logoMarks: [] }
+const LOGO_SLIDE = '<section style="background:#F1ECE1"><h1>T</h1><img data-ds-logo alt=""><img data-ds-asset-id="nope" alt=""></section>'
+
+test('check mode: a logo-less DS emits no <img> for data-ds-logo, so the review has no broken_asset for it', () => {
+  const doc = buildSlideDocument(LOGO_SLIDE, NO_LOGO_DS, { version: 2, mode: 'check' })
+  assert.doesNotMatch(doc, /data-ds-logo/)
+})
+
+test('check mode: an unresolved NON-logo asset still reports (kept id + missing mark)', () => {
+  const doc = buildSlideDocument(LOGO_SLIDE, NO_LOGO_DS, { version: 2, mode: 'check' })
+  assert.match(doc, /<img[^>]*data-ds-asset-id="nope"[^>]*data-ds-missing="1"/)
+})
+
+test('edit mode: a logo-less DS keeps the symbolic logo marker for the save round trip', () => {
+  assert.match(buildSlideDocument(LOGO_SLIDE, NO_LOGO_DS, { version: 2, mode: 'edit' }), /<img[^>]*data-ds-logo/)
+})
