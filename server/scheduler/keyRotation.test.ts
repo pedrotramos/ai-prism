@@ -1,5 +1,6 @@
-// The key ring rotates itself (sched-g-t1, design-schedules-jobs.md §15.15.4): the advisory-lock leader creates k1, creates k(N+1) when the primary is
-// older than 90 days, and retires kN when no row carries it or 97 days after its successor, marking the rows that still carry it grant_expired.
+// The key ring rotates itself (sched-g-t1, design-schedules-jobs.md §15.15.4, r4: the DATABASE is the fence): the advisory-lock leader creates k1, creates
+// k(N+1) when the newest key is older than 90 days, and retires kN in this order: (1) CLOSE THE FENCE (retired_at: no seal can use kN any more), (2) look
+// for carriers, expiring the rest to grant_expired 97 days after the successor, (3) delete the UC secret only when no carrier remains.
 // This file drives the logic with an in-memory store and a fake UC API; the SQL, the lock and the RLS are proven on a real Postgres in
 // server/db/scheduleTokenKeys.rls.test.ts.
 //   node --test server/scheduler/keyRotation.test.ts
@@ -8,7 +9,9 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
 import { createFakeUcSecrets } from '../../tests/helpers/ucSecretsFake.mjs'
-import { ROTATE_AFTER_MS, RETIRE_AFTER_MS, createKeyRotation } from './keyRotation.ts'
+import { ROTATE_AFTER_MS, RETIRE_AFTER_MS, RETIRE_MIN_SUCCESSOR_AGE_MS, createKeyRotation } from './keyRotation.ts'
+import { sealUnderFence } from '../db/scheduleGrants.ts'
+import { createUcTokenKeyProvider } from '../tokenKeyStore.ts'
 import type { KeyRotationStore, KeyRotationTx } from './keyRotation.ts'
 
 const MIN = 60_000
@@ -21,7 +24,8 @@ function clock(start = T0) {
 }
 
 // an in-memory KeyRotationStore: metadata, owners, and which owner's active grant carries which key
-function memoryStore(o: { exclusive?: boolean; stuck?: boolean; carriersThrow?: boolean } = {}) {
+function memoryStore(o: { exclusive?: boolean; stuck?: boolean; carriersThrow?: boolean; busy?: boolean } = {}) {
+  const events: string[] = []
   const meta = new Map<string, { createdAt: Date; retiredAt: Date | null }>()
   const carrying = new Map<string, Set<string>>() // key id -> owners
   const expired: { owner: string; keyId: string }[] = []
@@ -29,8 +33,17 @@ function memoryStore(o: { exclusive?: boolean; stuck?: boolean; carriersThrow?: 
   const tx: KeyRotationTx = {
     keys: async () => [...meta.entries()].map(([id, m]) => ({ id, createdAt: m.createdAt, retiredAt: m.retiredAt })),
     recordCreated: async (id, at) => void (meta.has(id) || meta.set(id, { createdAt: at, retiredAt: null })),
-    recordRetired: async (id, at) => void (meta.get(id)!.retiredAt = at),
+    closeFence: async (id, at) => {
+      if (o.busy) return 'busy'
+      const m = meta.get(id)!
+      if (!m.retiredAt) {
+        m.retiredAt = at
+        events.push(`fence:${id}`)
+      }
+      return 'closed'
+    },
     ownersCarrying: async (id) => {
+      events.push(`carriers:${id}`)
       if (o.carriersThrow) throw new Error('the carriers function is not available')
       return [...(carrying.get(id) ?? [])]
     },
@@ -55,14 +68,20 @@ function memoryStore(o: { exclusive?: boolean; stuck?: boolean; carriersThrow?: 
       }
     }
   }
-  return { store, meta, carrying, expired, tx }
+  const isLive = (id: string) => meta.has(id) && meta.get(id)!.retiredAt === null
+  return { store, meta, carrying, expired, tx, events, isLive }
 }
 const lines: string[] = []
 const log = { info: (m: string) => lines.push(`info ${m}`), warn: (m: string) => lines.push(`warn ${m}`) }
-const setup = (o: { exclusive?: boolean; random?: () => Buffer; stuck?: boolean; carriersThrow?: boolean } = {}) => {
+const setup = (o: { exclusive?: boolean; random?: () => Buffer; stuck?: boolean; carriersThrow?: boolean; busy?: boolean } = {}) => {
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
-  const mem = memoryStore({ exclusive: o.exclusive, stuck: o.stuck, carriersThrow: o.carriersThrow })
+  const mem = memoryStore({ exclusive: o.exclusive, stuck: o.stuck, carriersThrow: o.carriersThrow, busy: o.busy })
+  const remove = fake.api.remove.bind(fake.api)
+  fake.api.remove = async (cat: string, sch: string, n: string) => {
+    mem.events.push(`remove:${n.replace('schedules_token_key_', '')}`)
+    return remove(cat, sch, n)
+  }
   const invalidated: number[] = []
   const rot = createKeyRotation({ api: fake.api, store: mem.store, catalog: 'cat', schema: 'sch', now: c.now, randomKey: o.random, log, onChange: () => void invalidated.push(1) })
   return { c, fake, mem, rot, invalidated }
@@ -132,10 +151,11 @@ test('retire: k1 goes when no row carries it and its successor has been around l
   c.advance(ROTATE_AFTER_MS)
   await rot.tick() // k2 created
   c.advance(10 * MIN)
-  assert.deepEqual((await rot.tick()).retired, [], 'k2 is 10 minutes old: a replica may still encrypt with k1')
+  assert.deepEqual((await rot.tick()).fenced, [], 'k2 is 10 minutes old: the fence stays open (an optimisation: replicas converge first; safety does not depend on it)')
   c.advance(30 * MIN)
   const r = await rot.tick()
-  assert.deepEqual(r.retired, ['k1'])
+  assert.deepEqual([r.fenced, r.retired], [['k1'], ['k1']])
+  assert.deepEqual(mem.events, ['fence:k1', 'carriers:k1', 'remove:k1'], 'the order is the contract: CLOSE THE FENCE, look for carriers, only then delete')
   assert.deepEqual([...fake.store.keys()], [name('k2')])
   assert.ok(mem.meta.get('k1')!.retiredAt)
   assert.equal(mem.meta.get('k2')!.retiredAt, null)
@@ -195,7 +215,7 @@ test('a key is never deleted before its successor exists: the lone key, a failed
   assert.equal(fake.names('remove').includes(name('k2')), false, 'the newest key is never deleted')
 })
 
-test('a delete that fails leaves the metadata alone and the next tick retries it', async () => {
+test('a delete that fails leaves the fence CLOSED and the next tick retries the delete without closing it again', async () => {
   const { c, fake, mem, rot } = setup()
   await rot.tick()
   c.advance(ROTATE_AFTER_MS)
@@ -204,8 +224,9 @@ test('a delete that fails leaves the metadata alone and the next tick retries it
   fake.failOn('remove', 'uc_unavailable', 1)
   const bad = await rot.tick()
   assert.equal(bad.error, 'uc_unavailable')
-  assert.equal(mem.meta.get('k1')!.retiredAt, null)
+  assert.ok(mem.meta.get('k1')!.retiredAt, 'the fence closed before the delete was tried')
   assert.deepEqual((await rot.tick()).retired, ['k1'])
+  assert.deepEqual(mem.events, ['fence:k1', 'carriers:k1', 'remove:k1', 'carriers:k1', 'remove:k1'])
 })
 
 test('rotateNow creates the next key whatever the age of the primary, through the same path', async () => {
@@ -292,7 +313,7 @@ test('start() runs a tick at once and then on the interval; stop() ends it; neit
 
 // ---- QA r2 blocker 1: a key is never deleted while any grant row may still carry it --------------------------------------------------------------------------------
 
-test('r2/1 if the carriers cannot be determined nothing is deleted (fail closed): a result code, no remove, metadata untouched', async () => {
+test('r2/1 if the carriers cannot be determined nothing is deleted (fail closed): a result code, no remove (the fence is already closed, which only protects)', async () => {
   const { c, fake, mem, rot } = setup({ carriersThrow: true })
   await rot.tick()
   c.advance(ROTATE_AFTER_MS)
@@ -302,7 +323,7 @@ test('r2/1 if the carriers cannot be determined nothing is deleted (fail closed)
   assert.equal(r.error, 'rotation_failed')
   assert.deepEqual(r.retired, [])
   assert.equal(fake.names('remove').includes(name('k1')), false)
-  assert.equal(mem.meta.get('k1')!.retiredAt, null)
+  assert.ok(mem.meta.get('k1')!.retiredAt)
 })
 
 test('r2/1 after expiring the carriers the key is checked AGAIN: a grant that still carries it (a write that raced the expiry) blocks the delete', async () => {
@@ -317,4 +338,92 @@ test('r2/1 after expiring the carriers the key is checked AGAIN: a grant that st
   assert.deepEqual(r.retired, [])
   assert.equal(fake.names('remove').includes(name('k1')), false, 'still carried: kept')
   assert.equal(r.error, 'key_still_carried')
+})
+
+// ---- r4: the database fence ---------------------------------------------------------------------------------------------------------------------------------------
+
+test('r4 retire with carriers: the fence closes at once (no new carrier can appear), the UC key stays until the carriers drain, and a drained key is then deleted without waiting for 97 days', async () => {
+  const { c, fake, mem, rot } = setup()
+  await rot.tick()
+  mem.carrying.set('k1', new Set(['ana@test.invalid']))
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick()
+  c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + MIN)
+  const first = await rot.tick()
+  assert.deepEqual([first.fenced, first.retired], [['k1'], []])
+  assert.equal(mem.isLive('k1'), false, 'a seal with k1 now fails at the database')
+  assert.equal(fake.store.has(name('k1')), true, 'still there: ana carries it and needs it to decrypt')
+  mem.carrying.get('k1')!.delete('ana@test.invalid') // her next mint re-sealed the row under k2
+  const second = await rot.tick()
+  assert.deepEqual([second.fenced, second.retired], [[], ['k1']])
+})
+
+test('r4 a fence that cannot be closed (a seal holds the key row: busy) deletes nothing, looks at nothing and reports a code', async () => {
+  const { c, fake, mem, rot } = setup({ busy: true })
+  await rot.tick()
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick()
+  c.advance(RETIRE_AFTER_MS + DAY)
+  const r = await rot.tick()
+  assert.equal(r.error, 'retire_busy')
+  assert.deepEqual([r.fenced, r.retired], [[], []])
+  assert.equal(fake.names('remove').length, 0)
+  assert.equal(mem.events.some((e) => e.startsWith('carriers')), false)
+  assert.equal(mem.isLive('k1'), true)
+})
+
+test('r4 a chain k1, k2, k3: both older keys are fenced once their successors are live and old enough; the newest never is', async () => {
+  const { c, fake, mem, rot } = setup()
+  await rot.tick()
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick() // k2
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick() // k3
+  c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + MIN)
+  await rot.tick()
+  assert.deepEqual(mem.events.filter((e) => e.startsWith('fence:')), ['fence:k1', 'fence:k2'], 'k1 when k3 was created (k2 was old), k2 once k3 was old enough')
+  assert.deepEqual([...fake.store.keys()], [name('k3')])
+  assert.equal(mem.isLive('k3'), true, 'the newest key is never fenced')
+})
+
+// the three QA repros (r3 future create_time; r4 timestamp crossing the skew window; r4 idle replica with no timestamp) as REGRESSIONS: a replica holds a ring whose
+// primary is k1, the leader fences and deletes k1, and the late write must end up under k2 whatever the timestamps say: the fence rejects k1 and the writer reloads.
+async function lateWrite(timestamp: 'future' | 'plausible-later' | 'absent') {
+  const { c, fake, mem, rot } = setup()
+  await rot.tick()
+  const live = async () => new Set([...mem.meta].filter(([, m]) => !m.retiredAt).map(([id]) => id)) as ReadonlySet<string>
+  const provider = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now, live })
+  const cached = await provider.ring() // the replica reads: k1 is the primary
+  assert.equal(cached.primaryId, 'k1')
+  c.advance(ROTATE_AFTER_MS)
+  assert.equal((await rot.tick()).created, 'k2')
+  const list = fake.api.list.bind(fake.api)
+  const at = (offset: number | null) => (offset === null ? null : new Date(c.now().getTime() + offset))
+  fake.api.list = async (catalog: string, schema: string) =>
+    (await list(catalog, schema)).map((e) => (e.name === name('k2') ? { ...e, createdAt: timestamp === 'future' ? at(60 * MIN) : timestamp === 'plausible-later' ? at(RETIRE_MIN_SUCCESSOR_AGE_MS) : at(null) } : e))
+  c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + 1)
+  const retired = await rot.tick()
+  assert.deepEqual(retired.retired, ['k1'])
+  assert.equal(fake.store.has(name('k1')), false)
+  // the replica's write, in flight with the ring it read before: k1 is fenced, so it reloads and seals under k2
+  const sealed = await sealUnderFence(cached, 'late@test.invalid', 'c'.repeat(64), 'refresh-token', { fence: async (id) => mem.isLive(id), reload: () => provider.ring({ fresh: true }) })
+  return { sealedKeyId: sealed.keyId, cachedPrimary: cached.primaryId }
+}
+for (const timestamp of ['future', 'plausible-later', 'absent'] as const) {
+  test(`r4 regression (QA r3/r4 repro, create_time ${timestamp}): the cached k1 ring is fenced out at write time and the grant is sealed under k2`, async () => {
+    assert.deepEqual(await lateWrite(timestamp), { sealedKeyId: 'k2', cachedPrimary: 'k1' })
+  })
+}
+
+test('r4 regression: a write whose reload still returns a fenced key writes nothing (key_unavailable)', async () => {
+  const { c, fake, mem, rot } = setup()
+  await rot.tick()
+  const provider = createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
+  const cached = await provider.ring()
+  c.advance(ROTATE_AFTER_MS)
+  await rot.tick()
+  c.advance(RETIRE_MIN_SUCCESSOR_AGE_MS + 1)
+  await rot.tick()
+  const stuck = cached // a reload that hands back the same stale ring (UC read lagging)
+  await assert.rejects(sealUnderFence(cached, 'late@test.invalid', 'c'.repeat(64), 'refresh-token', { fence: async (id) => mem.isLive(id), reload: async () => stuck }), { code: 'key_unavailable' })
 })

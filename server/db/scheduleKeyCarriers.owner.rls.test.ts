@@ -122,7 +122,7 @@ test('r2/1 as the real owner role: the scheduler identity gets the carriers (sch
   const env1 = Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])
   for (const [o, key, state] of [['ana@test.invalid', 'k1', 'active'], ['bob@test.invalid', 'k2', 'active'], ['cleo@test.invalid', 'k1', 'active'], ['dan@test.invalid', 'k1', 'invalid']] as const) {
     await asApp(d, { email: o }, (c) =>
-      c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now())`, [o, 'c'.repeat(64), key, env1, state])
+      c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at, session_expires_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now(), now() + interval '365 days')`, [o, 'c'.repeat(64), key, env1, state])
     )
   }
   const rows = await asApp(d, { scheduler: true }, async (c) => (await c.query(`SELECT * FROM aip_sched_key_carriers('k1')`)).rows)
@@ -137,4 +137,42 @@ test('r2/1 as the real owner role: the scheduler identity gets the carriers (sch
   }
   // a SELECT by the SP role (current_user = session_user) is never admitted by the definer-only policy, whatever the flags
   assert.equal(await asApp(d, { scheduler: true }, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_grants`)).rows[0].n), 0)
+})
+
+test('r4 the fence under the real owner role: the definer-only policies admit the function (read and FOR SHARE) for every identity, expose a boolean, and the lock blocks closing the fence', { skip: SKIP }, async () => {
+  const d = await deployment()
+  await asApp(d, { scheduler: true }, async (c) => {
+    await c.query(`INSERT INTO schedule_token_keys (key_id, created_at) VALUES ('k1', now()), ('k2', now())`)
+    await c.query(`UPDATE schedule_token_keys SET retired_at = now() WHERE key_id = 'k2'`)
+  })
+  for (const who of [{}, { email: 'ana@test.invalid' }, { email: 'adm@test.invalid', admin: true }, { scheduler: true }]) {
+    const r = await asApp(d, who, async (c) => ({
+      k1: (await c.query(`SELECT aip_token_key_fence('k1') AS ok`)).rows[0].ok,
+      k2: (await c.query(`SELECT aip_token_key_fence('k2') AS ok`)).rows[0].ok,
+      live: (await c.query(`SELECT key_id FROM aip_token_keys_live()`)).rows.map((x) => x.key_id)
+    }))
+    assert.deepEqual(r, { k1: true, k2: false, live: ['k1'] }, JSON.stringify(who))
+  }
+  // an ordinary statement of a plain user still sees no row of the table (the definer policies need current_user <> session_user)
+  for (const who of [{ email: 'ana@test.invalid' }, {}]) assert.equal(await asApp(d, who, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_token_keys`)).rows[0].n), 0)
+  // the seal holds the key row: closing the fence waits (lock_timeout), which proves FOR SHARE ran under the owner role and its UPDATE policy
+  const a = new pg.Client(opts(d.db, d.sp))
+  await a.connect()
+  try {
+    await a.query('BEGIN')
+    await a.query(`SET LOCAL search_path TO ai_prism, public`)
+    assert.equal((await a.query(`SELECT aip_token_key_fence('k1') AS ok`)).rows[0].ok, true)
+    await assert.rejects(
+      asApp(d, { scheduler: true }, async (c) => {
+        await c.query(`SET LOCAL lock_timeout = '300ms'`)
+        await c.query(`UPDATE schedule_token_keys SET retired_at = now() WHERE key_id = 'k1'`)
+      }),
+      /lock timeout|could not obtain lock/i
+    )
+    await a.query('COMMIT')
+  } finally {
+    await a.end().catch(() => {})
+  }
+  await asApp(d, { scheduler: true }, (c) => c.query(`UPDATE schedule_token_keys SET retired_at = now() WHERE key_id = 'k1'`))
+  assert.equal(await asApp(d, { email: 'ana@test.invalid' }, async (c) => (await c.query(`SELECT aip_token_key_fence('k1') AS ok`)).rows[0].ok), false)
 })

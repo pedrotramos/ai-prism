@@ -26,7 +26,12 @@ export function createFakeUcSecrets(cfg = {}) {
     }
   }
   const api = {
-    async list() {
+    /**
+     * @param {string} [_catalog]
+     * @param {string} [_schema]
+     * @returns {Promise<{ name: string, createdAt: Date | null }[]>}
+     */
+    async list(_catalog, _schema) {
       calls.push({ op: 'list' })
       check('list')
       return [...store.entries()].map(([name, s]) => ({ name, createdAt: s.createdAt }))

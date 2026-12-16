@@ -1,16 +1,17 @@
-// The token key ring rotates itself (sched-g-t1, design-schedules-jobs.md §15.15.4): nobody rotates a key, ever.
+// The token key ring rotates itself (sched-g-t1, design-schedules-jobs.md §15.15.4): nobody rotates a key, ever. THE DATABASE IS THE FENCE (r4): the state of a key is
+// its row in schedule_token_keys (migration 0056), a key is live while retired_at IS NULL, and every seal is checked against that row in the sealing transaction
+// (aip_token_key_fence, FOR SHARE). Nothing here relies on a clock, a cache TTL or a create_time for SAFETY.
 //
 // One replica at a time leads (pg_try_advisory_xact_lock, APR9: server/db/agentScheduler.ts withKeyRotationLeader). Each tick the leader
-//   1. creates k1 when the schema holds no key (a replica that loses the race gets 409 "exists" and moves on: there is still one secret);
-//   2. creates k(N+1) when the newest key is older than 90 days (or on "rotate now", for an incident: the same path);
-//   3. retires kN, never before its successor exists in UC and has been there long enough for every replica to have loaded it (30 min):
-//        - no active grant carries kN: its secret is deleted;
-//        - some do: they wait until the successor is 97 days old, then those grants become invalid(grant_expired) (their refresh TTL has passed: every mint
-//          rewrites the row under the primary, so a row still on kN went 90+ days without a mint) and the secret is deleted.
-// Replicas pick the new key up within the provider's 10 minutes (server/tokenKeyStore.ts); until then they encrypt with kN, which all of them can read.
-//
-// The leader never logs a key and never returns one: a log line carries a key id and a code. A UC failure is a result code, not a throw: the old key keeps
-// working, and the next tick tries again. The unit tests drive this with an in-memory store; the SQL, the lock and the RLS are proven on a real Postgres.
+//   1. creates k1 when the schema holds no key, and records its row (a replica that loses the race gets 409 "exists" and moves on: still one secret);
+//   2. creates k(N+1) when the newest key is older than 90 days (or on "rotate now", for an incident: the same path) and records its row: from then on it is the primary;
+//   3. retires kN, in this order:
+//        a. CLOSE THE FENCE: retired_at. It waits for every seal in flight (they hold the row), and after it no seal passes. If it cannot get the row in time: busy,
+//           nothing else happens this tick. (Waiting 30 min after the successor's row exists first is only an optimisation: replicas converge, no seal is redone.)
+//        b. look for carriers (the active grants still sealed with kN): they keep decrypting with kN, which stays in UC. 97 days after the successor they are marked
+//           invalid(grant_expired) (every mint rewrites the row under the live primary, so a row still on kN went that long without one);
+//        c. only when no carrier remains (asked again after the expiry), delete the UC secret.
+// A UC failure is a result code, never a throw: the old key keeps working, and the next tick tries again. The leader never logs a key and never returns one.
 import { randomBytes } from 'node:crypto'
 
 import { UcSecretsError } from '../ucSecrets.ts'
@@ -24,7 +25,7 @@ const DAY = 24 * 60 * MIN
 export const ROTATE_AFTER_MS = 90 * DAY
 /** kN is retired this long after k(N+1) was created, whoever still carries it. */
 export const RETIRE_AFTER_MS = 97 * DAY
-/** kN is not retired before k(N+1) is this old: a replica whose cache is stale may still encrypt with kN. */
+/** The fence of kN closes once k(N+1) is this old. An OPTIMISATION (replicas converge on the new key, so fewer seals are redone): safety is the fence, not this age. */
 export const RETIRE_MIN_SUCCESSOR_AGE_MS = 30 * MIN
 /** `expire_time` of a created secret: informational only (F9); the rotation is what retires keys. */
 export const KEY_EXPIRE_AFTER_MS = 180 * DAY
@@ -38,7 +39,8 @@ export interface KeyRotationTx {
   keys(): Promise<{ id: string; createdAt: Date; retiredAt: Date | null }[]>
   /** a second record of the same id changes nothing */
   recordCreated(id: string, at: Date): Promise<void>
-  recordRetired(id: string, at: Date): Promise<void>
+  /** CLOSES THE FENCE of a key (retired_at). 'busy' when a seal in flight holds the key and the leader could not wait; 'closed' also when it was closed before. */
+  closeFence(id: string, at: Date): Promise<'closed' | 'busy'>
   /** the owners whose ACTIVE grant is sealed with this key */
   ownersCarrying(id: string): Promise<string[]>
   /** marks those owners' grants for this key invalid(grant_expired); returns how many */
@@ -53,6 +55,9 @@ export interface TickResult {
   leader: boolean
   /** the id this tick created (null when it found the key already there) */
   created: string | null
+  /** the keys whose fence this tick closed */
+  fenced: string[]
+  /** the keys whose UC secret this tick deleted */
   retired: string[]
   expiredGrants: number
   /** the newest key's id after the tick */
@@ -85,7 +90,7 @@ export interface KeyRotation {
 }
 
 const defaultLog: RotationLog = { info: (m) => logger.info(m), warn: (m) => logger.warn(m) }
-const none = (leader: boolean): TickResult => ({ leader, created: null, retired: [], expiredGrants: 0, primary: null, error: null })
+const none = (leader: boolean): TickResult => ({ leader, created: null, fenced: [], retired: [], expiredGrants: 0, primary: null, error: null })
 
 function codeOf(e: unknown): string {
   return e instanceof UcSecretsError ? String(e.code) : 'rotation_failed'
@@ -143,19 +148,30 @@ export function createKeyRotation(o: KeyRotationOptions): KeyRotation {
     }
     r.primary = sorted().at(-1) ?? null
 
-    // retire: only a key that has a successor that exists in UC right now, and only once that successor is old enough
+    // retire: fence, then carriers, then delete. A key is retired only while a LIVE higher key exists (the newest key never is); its immediate successor dates the gate and the deadline.
     const all = sorted()
+    const isLive = (id: string) => present.has(id) && meta.get(id)!.retiredAt === null
     for (let i = 0; i < all.length - 1; i++) {
       const id = all[i]!
-      const successor = all[i + 1]!
-      if (!present.has(successor)) continue
-      const succAge = now.getTime() - meta.get(successor)!.createdAt.getTime()
-      if (succAge < RETIRE_MIN_SUCCESSOR_AGE_MS) continue
+      if (!all.slice(i + 1).some(isLive)) continue
+      const m = meta.get(id)!
+      const succAge = now.getTime() - meta.get(all[i + 1]!)!.createdAt.getTime()
+      if (m.retiredAt === null) {
+        if (succAge < RETIRE_MIN_SUCCESSOR_AGE_MS) continue
+        if ((await tx.closeFence(id, now)) === 'busy') {
+          r.error = 'retire_busy'
+          log.warn(`key rotation: ${id} is held by a seal in flight (retire_busy)`)
+          continue
+        }
+        m.retiredAt = now
+        r.fenced.push(id)
+        log.info(`key rotation: fenced ${id}`)
+      }
       const carriers = await tx.ownersCarrying(id)
       if (carriers.length > 0) {
         if (succAge < RETIRE_AFTER_MS) continue
         r.expiredGrants += await tx.expireGrants(carriers, id)
-        // asked again, now that they are expired: a grant written under kN meanwhile (or one that could not be expired) keeps the key alive
+        // asked again, now that they are expired: a grant that could not be expired keeps the key alive
         if ((await tx.ownersCarrying(id)).length > 0) {
           r.error = 'key_still_carried'
           log.warn(`key rotation: ${id} is still carried after the expiry (key_still_carried)`)
@@ -163,7 +179,6 @@ export function createKeyRotation(o: KeyRotationOptions): KeyRotation {
         }
       }
       await api.remove(catalog, schema, keySecretName(id))
-      await tx.recordRetired(id, now)
       present.delete(id)
       r.retired.push(id)
       log.info(`key rotation: retired ${id}`)
@@ -182,7 +197,7 @@ export function createKeyRotation(o: KeyRotationOptions): KeyRotation {
       return r
     })
     if (!out) return none(false)
-    if (out.created || out.retired.length > 0) o.onChange?.()
+    if (out.created || out.fenced.length > 0 || out.retired.length > 0) o.onChange?.()
     return out
   }
 
