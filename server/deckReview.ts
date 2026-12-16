@@ -27,7 +27,8 @@ import type { SlideRenderHost } from './slideRender/host.ts'
 import { startSpan, finishSpan } from './telemetry.ts'
 import { logger } from './log.ts'
 import { score } from '../shared/slideLint/types.ts'
-import type { LintFinding, LintReport, LintRule } from '../shared/slideLint/types.ts'
+import { dsBaselineOf } from '../shared/slideLint/index.ts'
+import type { LintFinding, LintOptions, LintReport, LintRule } from '../shared/slideLint/types.ts'
 import type { SlideDocTemplate, SlideDocVersion } from '../shared/slideDocument.ts'
 import type { FitOptions, FitResult } from '../shared/slideFit/index.ts'
 import { sanitizeHtmlDeck } from './blocks.ts'
@@ -96,9 +97,10 @@ export function cleanRejected(r: unknown): Partial<Record<RejectReason, number>>
 export function sealReview(s: DeckReviewSummary): DeckReviewSummary {
   const { findings, ...rest } = s
   const clean = cleanFindings(findings)
-  const { rejected: _rejected, ...base } = rest
+  const { rejected: _rejected, advisory: _advisory, ...base } = rest
   const rejected = cleanRejected(s.rejected)
-  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(clean.length ? { findings: clean } : {}) }
+  const advisory = Number.isInteger(s.advisory) && (s.advisory as number) > 0 ? (s.advisory as number) : 0
+  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(advisory ? { advisory } : {}), ...(clean.length ? { findings: clean } : {}) }
 }
 
 /** What a review leaves behind: counts, plus the leftover findings (the user's own text, kept only in the deck's `meta.review`). */
@@ -117,6 +119,11 @@ export interface DeckReviewSummary {
   fitted?: number
   /** fix candidates the review threw away, by reason, over the deck (counts only; absent: none) */
   rejected?: Partial<Record<RejectReason, number>>
+  /**
+   * DS-native findings (`detail.advisory === 'ds_native'`, design-deck-generation §14.2 D-T1) over the deck: the brand's own below-AA items. They are counted and
+   * shown, never fixed, never `remaining`, and never make the review incomplete. Absent: none (or DECK_REVIEW_DS_ADVISORY=0).
+   */
+  advisory?: number
 }
 
 type Usage = Record<string, number>
@@ -138,6 +145,8 @@ export interface SlideReview {
   findings?: Array<{ rule: string; text: string; path?: string }>
   /** fix candidates the loop threw away, by reason (counts only) */
   rejected?: Partial<Record<RejectReason, number>>
+  /** DS-native findings left on the slide (advisory: no fix call, not in `after`, not an issue; absent: none) */
+  advisory?: number
   /** what the deterministic fit did to the slide the review hands on (absent: the fit was off, or the slide was not rendered) */
   fit?: { scale: number; outcome: FitResult['outcome'] }
   /** measurements the fit took on this slide, over every render of it (telemetry) */
@@ -573,6 +582,10 @@ export interface ReviewDeps {
   estimateFixTokens?: (html: string, findings: Array<LintFinding | VisionFinding>, hint?: FixHint) => number
   /** the deterministic fit, run by the render host on every render (FIT0 and after every candidate); absent = no fit, the loop as it was */
   fit?: FitOptions
+  /** Checker options for every render (the DS baseline, D-T1). */
+  lint?: Partial<LintOptions>
+  /** DS-native findings are advisory (D-T1): split off the report before the loop reads it. Absent/false: every finding blocks, as before. */
+  advisory?: boolean
 }
 
 // What the budget is asked for. The input of a fix is its prompt (the DS contract is the big part), estimated at 3 chars a token, on the safe side; the output is the
@@ -670,6 +683,19 @@ export function errTag(e: unknown): string {
   return name + status
 }
 
+const isAdvisory = (f: { detail?: unknown }): boolean => (f.detail as { advisory?: unknown } | undefined)?.advisory === 'ds_native'
+
+/**
+ * The report the loop works on and the DS-native items it sets aside (D-T1). With `on`, an advisory finding is not in `report`, so no fix call hears it, the acceptance
+ * score ignores it and it is never left as an issue; it is only counted. Off: the report is whole, as before.
+ */
+export function splitAdvisory(report: LintReport, on: boolean): { report: LintReport; advisory: number } {
+  if (!on) return { report, advisory: 0 }
+  const kept = report.findings.filter((f) => !isAdvisory(f))
+  const advisory = report.findings.length - kept.length
+  return advisory ? { report: { ...report, findings: kept }, advisory } : { report, advisory: 0 }
+}
+
 export async function reviewSlide(input: { html: string; brief: Partial<SlideBrief>; index: number }, deps: ReviewDeps): Promise<{ html: string; review: SlideReview }> {
   const { html: original, brief, index } = input
   const { budget } = deps
@@ -689,13 +715,13 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   deps.emit('checking')
   const briefText = briefTextOf(brief)
   const wantPng = deps.mode === 'full'
-  type Best = { html: string; report: LintReport; png?: Buffer; fit?: SlideReview['fit'] }
+  type Best = { html: string; report: LintReport; advisory: number; png?: Buffer; fit?: SlideReview['fit'] }
   // the host fits the slide in the page it renders (FIT0 on the first render, and again on every candidate): what comes back is the fitted section and the lint OF it
   const render = async (html: string): Promise<{ r: Awaited<ReturnType<SlideRenderHost['render']>>; best: (cand?: string) => Best }> => {
-    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal, ...(deps.fit ? { fit: deps.fit } : {}) }), signal)
+    const r = await abortable(deps.host.render(html, { png: wantPng, template: deps.template, version: deps.docVersion, locale: deps.locale, signal, ...(deps.lint ? { lint: deps.lint } : {}), ...(deps.fit ? { fit: deps.fit } : {}) }), signal)
     review.renderMs += r.metrics?.renderMs ?? 0
     if (r.fit) review.fitSteps = (review.fitSteps ?? 0) + (r.fit.steps || 0)
-    return { r, best: () => ({ html: r.html ?? html, report: r.lint, png: r.png, ...(r.fit ? { fit: { scale: r.fit.scale, outcome: r.fit.outcome } } : {}) }) }
+    return { r, best: () => ({ html: r.html ?? html, ...splitAdvisory(r.lint, !!deps.advisory), png: r.png, ...(r.fit ? { fit: { scale: r.fit.scale, outcome: r.fit.outcome } } : {}) }) }
   }
   let best: Best
   try {
@@ -834,6 +860,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
 
   review.after = countsOf(best.report)
+  if (best.advisory > 0) review.advisory = best.advisory
   if (best.fit) review.fit = best.fit
   review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '', path: f.path })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
   // any finding left, warnings included, or a high vision issue left: the slide is an issue
@@ -885,6 +912,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   let budgetStop = false
   let cancelStop = false
   let fitted = 0
+  let advisory = 0
   const rejected = new Map<string, number>()
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
@@ -896,6 +924,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
       continue
     }
     s.checked++
+    if (Number.isInteger(r.advisory) && (r.advisory as number) > 0) advisory += r.advisory as number
     if (r.fit && (r.fit.outcome === 'fitted' || (r.fit.outcome === 'over_capacity' && r.fit.scale < 1))) fitted++
     if (r.outcome === 'fixed') s.fixed++
     if (r.outcome === 'issues') s.issues++
@@ -903,7 +932,12 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(rejected.size ? { rejected: cleanRejected(rejected) } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(advisory ? { advisory } : {}), ...(rejected.size ? { rejected: cleanRejected(rejected) } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+}
+
+/** DECK_REVIEW_DS_ADVISORY (default on): DS-native findings are advisory (D-T1). `0`/`false`/`off` is strict AA, as before. */
+export function dsAdvisoryOn(env: Record<string, string | undefined> = process.env): boolean {
+  return !/^(0|false|off|no)$/i.test((env.DECK_REVIEW_DS_ADVISORY ?? '').trim())
 }
 
 /** DECK_VISUAL_REVIEW as the review sees it: off | lint (`check`) | full. */
@@ -1017,6 +1051,8 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
   if (mode === 'off') return null
   const limits = budgetFromEnv(env)
   const fitOpts = fitOptionsOf(env)
+  const advisoryOn = dsAdvisoryOn(env)
+  const lintOpts: Partial<LintOptions> | undefined = advisoryOn ? { dsBaseline: dsBaselineOf(opts.template as never) } : undefined
   const budget = createBudget(limits, opts.now)
   const own = new AbortController()
   const signal = opts.signal ? AbortSignal.any([opts.signal, own.signal]) : own.signal
@@ -1074,7 +1110,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
         out = { html, review }
       } else {
         try {
-          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens, ...(fitOpts ? { fit: fitOpts } : {}) })
+          out = await reviewSlide({ html, brief, index }, { host, fix, vision, budget, signal, mode: mode === 'full' ? 'full' : 'lint', emit, template: opts.template as never, docVersion: opts.docVersion, locale: opts.locale, estimateFixTokens, ...(fitOpts ? { fit: fitOpts } : {}), ...(lintOpts ? { lint: lintOpts } : {}), advisory: advisoryOn })
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
           logger.warn(`deck review: the slide review failed (${errTag(e)})`)

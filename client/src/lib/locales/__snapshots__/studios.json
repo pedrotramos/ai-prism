@@ -1,5 +1,7 @@
 {
   "pt": {
+    "deck.review.advisory": "{n} itens herdados do design system abaixo do AA",
+    "deck.review.advisoryOne": "1 item herdado do design system abaixo do AA",
     "deck.review.alertsLeft": "Alertas restantes",
     "deck.review.chip.alerts": "{n} alertas",
     "deck.review.chip.alertsOne": "1 alerta",
@@ -777,6 +779,8 @@
     "versions.writeError": "Não foi possível concluir a ação nas versões."
   },
   "en": {
+    "deck.review.advisory": "{n} items inherited from the design system below AA",
+    "deck.review.advisoryOne": "1 item inherited from the design system below AA",
     "deck.review.alertsLeft": "Alerts left",
     "deck.review.chip.alerts": "{n} alerts",
     "deck.review.chip.alertsOne": "1 alert",
@@ -1554,6 +1558,8 @@
     "versions.writeError": "Could not complete the versions action."
   },
   "es": {
+    "deck.review.advisory": "{n} elementos heredados del sistema de diseño por debajo de AA",
+    "deck.review.advisoryOne": "1 elemento heredado del sistema de diseño por debajo de AA",
     "deck.review.alertsLeft": "Alertas restantes",
     "deck.review.chip.alerts": "{n} alertas",
     "deck.review.chip.alertsOne": "1 alerta",
