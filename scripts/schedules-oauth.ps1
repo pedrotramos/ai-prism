@@ -164,6 +164,7 @@ if ($existing.Count -eq 1 -and $RotateClientSecret) {
 if ($existing.Count -eq 0) {
   if ($deleted) { $script:RecoverHint = "The old integration is already deleted and the new one was NOT created. Recover with: $recover" }
   $d = New-Integration
+  $script:RecoverHint = ''  # created: a later failure (a secret write) must not claim the integration is missing
   $newClient = @([string]$d.client_id, [string]$d.client_secret)
   Write-Host "==> integration created: $name"
 } else {
