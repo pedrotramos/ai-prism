@@ -81,3 +81,32 @@ test('the generation policy states the 13 px floor and its DS exception', () => 
   assert.match(SLIDE_MATERIALIZE_POLICY, /13 ?px/)
   assert.match(SLIDE_MATERIALIZE_POLICY, /nunca (?:abaixo|menor)[^.]*13 ?px[^.]*(?:salvo|a menos)[^.]*design system/i)
 })
+
+// QA r1 (#378): inherited SVG text. Kept apart from the absolute-chrome case so the two invariants are not conflated.
+test('SVG text remains unchanged when its XHTML wrapper has flow-sized text', async () => {
+  const page = await ctx.newPage()
+  const html = '<section style="position:relative;width:1280px;height:720px;padding:48px"><div style="font-size:12px;line-height:1.2"><svg width="300" height="80"><text x="0" y="30">Vector label</text></svg><span id="tiny" style="font-size:8px">Tiny text</span></div></section>'
+  try {
+    await page.setContent(buildSlideDocument(stampForFit(html), null, { version: 1, mode: 'check' }), { waitUntil: 'load' })
+    const before = await page.locator('svg text').evaluate((el) => getComputedStyle(el).fontSize)
+    const tinyBefore = await page.locator('#tiny').evaluate((el) => getComputedStyle(el).fontSize)
+    await fitInPage(page, { dsFloorPx: 13 })
+    const after = await page.locator('svg text').evaluate((el) => getComputedStyle(el).fontSize)
+    const tinyAfter = await page.locator('#tiny').evaluate((el) => getComputedStyle(el).fontSize)
+    assert.equal(before, '12px')
+    assert.equal(tinyBefore, '8px')
+    assert.equal(tinyAfter, '8px')
+    assert.equal(after, '12px')
+  } finally { await page.close() }
+})
+
+test('a wrapper with a chart figure or an em-sized icon is not lifted either; a sibling text-only element still is', async () => {
+  const html = '<section style="position:relative;width:1280px;height:720px;padding:48px"><div id="fig" style="font-size:12px"><figure data-prism-chart="{}"><svg width="200" height="60" data-prism-chart-svg><text x="0" y="20">c</text></svg></figure>cap</div><div id="ico" style="font-size:12px"><svg style="width:2em;height:2em"><rect width="10" height="10"/></svg> label</div><div id="plain" style="font-size:12px">plain</div></section>'
+  const page = await ctx.newPage()
+  try {
+    await page.setContent(buildSlideDocument(stampForFit(html), null, { version: 1, mode: 'check' }), { waitUntil: 'load' })
+    await fitInPage(page, { dsFloorPx: 13 })
+    const f = await page.evaluate(() => ['fig', 'ico', 'plain'].map((i) => getComputedStyle(document.getElementById(i)).fontSize))
+    assert.deepEqual(f, ['12px', '12px', '13px'])
+  } finally { await page.close() }
+})
