@@ -767,6 +767,18 @@ test('--budget: finite positive numbers only; TurnMeter cuts a turn the moment i
   assert.ok(Math.abs(TURN_BOUND_USD - MODEL_LIMITS.maxRounds * ((MODEL_LIMITS.contextTokens * 2 + MODEL_LIMITS.maxOutTokens * 10) / 1e6)) < 1e-9)
 })
 
+test('the harness guard classifier is derived from the server reason lists: it cannot drift (S7 QA r2)', async () => {
+  const { GUARD_REASONS, REJECT_REASONS } = await import('../server/deckReviewReasons.ts')
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  const count = (reason) => deckMetrics(slides, { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', rejected: { [reason]: 1 } }, slides: {} } }).reviewGuardViolations
+  for (const r of REJECT_REASONS) {
+    const guard = GUARD_REASONS.includes(r) && r !== 'no_section'
+    assert.equal(count(r), guard ? 1 : 0, `${r}: ${guard ? 'a guard violation' : 'not a guard violation'}`)
+  }
+  for (const r of ['figure_dropped', 'figure_changed', 'asset_dropped']) assert.equal(count(r), 1, r)
+  for (const r of ['empty', 'fix_failed', 'cancelled', 'no_section']) assert.equal(count(r), 0, r)
+})
+
 test('the §6 rows come from the review events: fix calls per slide, content-guard violations, condensed, rejected by reason', () => {
   const slides = [{ html: 'x', m: slideMetrics(report([])) }]
   const rev = { tailMs: 1000, summary: { checked: 4, fixed: 2, issues: 0, skipped: 0, remaining: {}, mode: 'full', condensed: 1 }, slides: { 0: { state: 'fixed', fixes: 2, rejected: { not_better: 1, numbers_changed: 2 } }, 1: { state: 'fixed', fixes: 1 }, 2: { state: 'passed', fixes: 0 }, 3: { state: 'passed', fixes: 0 } } }
