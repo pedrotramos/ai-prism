@@ -16,7 +16,7 @@
 //               server attaches it to a deck block at commit time only when the block's slides match (attachReviews). No key, nothing to forge or replay.
 // Everything model-facing goes through the AI Gateway with the caller's token, ledgered as kind `deck_review`. Telemetry carries counts only, never slide text.
 import { GUARD_REASONS, REJECT_REASONS } from './deckReviewReasons.ts'
-import { CHART_ATTR } from '../shared/deckChartPlaceholders.ts'
+import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 import { createHash } from 'node:crypto'
 import { Parser } from 'htmlparser2'
 import { completeWithUsage, modelById, AUX_FAST_MODEL } from './llm.ts'
@@ -331,7 +331,7 @@ interface Facts {
   remote: Set<string>
   /** every script, handler and javascript: URL, by value */
   unsafe: Set<string>
-  /** one signature per `prism-chart` figure (type and the numbers of its data; size and format are not data) */
+  /** one signature per `prism-chart` figure (type and all of its data; size and format are not data) */
   figures: string[]
 }
 const SRC_DESCRIPTOR = /^\d+(?:\.\d+)?[wx]$/i
@@ -359,17 +359,21 @@ const attrKey = (a: Record<string, string>): string =>
     .map((k) => `${k}=${a[k]}`)
     .join('&')
 
-/** The data numbers of a chart spec, in document order (labels, titles and formatting are not data). */
-function dataNumbers(v: unknown, out: number[] = [], depth = 0): number[] {
-  if (typeof v === 'number') out.push(v)
-  else if (depth < 12 && v && typeof v === 'object') for (const x of Object.values(v)) dataNumbers(x, out, depth + 1)
-  return out
+/** A value as canonical JSON: object keys sorted, so the same data written in another key order is the same data. */
+function canonical(v: unknown, depth = 0): string {
+  if (depth > 12 || !v || typeof v !== 'object') return JSON.stringify(v) ?? 'null'
+  if (Array.isArray(v)) return `[${v.map((x) => canonical(x, depth + 1)).join(',')}]`
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k], depth + 1)}`).join(',')}}`
 }
-/** What a figure says, for the guard: its type and the numbers of its data. A spec that is not JSON is its own bytes. */
+/**
+ * What a figure says, for the guard: its type and ALL of its `data` (numbers, category labels whether text or numeric, series names, geo codes). A review fix
+ * only reflows layout; it never changes what a chart says. Size (`data-h/w/size`) and `format` (title, number format, colours) are not part of it.
+ * A spec that is not JSON is its own bytes.
+ */
 function figureSignature(attr: string): string {
   try {
     const s = JSON.parse(attr) as { type?: unknown; data?: unknown } | null
-    if (s && typeof s === 'object') return `${typeof s.type === 'string' ? s.type : ''}|${dataNumbers(s.data).join(',')}`
+    if (s && typeof s === 'object') return `${typeof s.type === 'string' ? s.type : ''}|${canonical(s.data)}`
   } catch {
     /* kept verbatim below */
   }
@@ -390,7 +394,6 @@ function factsOf(html: string): Facts {
     {
       onopentag(name, a) {
         if (name === 'section') f.hasSection = true
-        if (a[CHART_ATTR] !== undefined) f.figures.push(figureSignature(a[CHART_ATTR]))
         if (name === 'style' || name === 'script') raw.push({ tag: name, attrs: attrKey(a), body: '' })
         if (UNSAFE_TAGS.has(name) && name !== 'script') f.unsafe.add(`tag:${name}|${attrKey(a)}`)
         for (const k of Object.keys(a)) {
@@ -435,6 +438,8 @@ function factsOf(html: string): Facts {
   )
   parser.write(html)
   parser.end()
+  // the figures are the ones the renderer draws (same finder, same tags), so a placeholder on a tag it ignores is no figure
+  for (const fg of findChartFigures(html)) f.figures.push(figureSignature(fg.spec ?? ''))
   f.text = words.join(' ')
   return f
 }
@@ -485,7 +490,7 @@ const notIn = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => !b
  *   remote    every URL the slide fetches already was in `before` (a swapped URL is a new resource)
  *   unsafe    every script, handler and javascript: URL already was in `before`, byte for byte
  *   DS images ids, src, srcset and the picture's <source>s are identical
- *   figures   every `prism-chart` keeps its type and the numbers of its data (a resize by data-h / data-w / data-size is allowed); none dropped, none new
+ *   figures   every `prism-chart` the renderer draws keeps its type and its data, labels and series names included (a resize by data-h / data-w / data-size, format and colours are allowed); none dropped, none new
  */
 export function checkContent({ before, after, briefText }: { before: string; after: string; briefText: string }): GuardResult {
   const a = factsOf(before)
