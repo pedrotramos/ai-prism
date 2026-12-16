@@ -98,3 +98,10 @@ test('G-T4 fireWiring picks the identity path from SCHEDULES_IDENTITY and the gr
   assert.match(src, /schedulesIdentity/)
   assert.match(src, /sharedOfflineGrant\(\)\.mint|sharedOfflineGrant\(\)/)
 })
+
+test('G-T4 the keep-alive is wired only on the grant path, through the shared grant (it never returns a token)', () => {
+  const src = read('scheduler/fireWiring.ts')
+  assert.match(src, /scheduleKeepAlive/)
+  assert.match(src, /keepAlive\(/)
+  assert.match(src, /listKeepAliveOwners/)
+})

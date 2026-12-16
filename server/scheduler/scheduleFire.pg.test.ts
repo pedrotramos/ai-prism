@@ -320,3 +320,16 @@ test('queueManualRun { requireBridge: false } (the offline grant): "Executar ago
   // and the grant's fire claim takes it from claimed
   assert.equal((await fire.claimFire(ana, 'tok', r.dispatch.dispatchId, { windowMs: WINDOW, fromClaimed: true })).kind, 'started')
 })
+
+test('listKeepAliveOwners: the owners with an ACTIVE schedule, each once, as the scheduler identity (a paused or deleted one is not asked); it reads no grant', { skip }, async () => {
+  const a = owner('ka-a')
+  const b = owner('ka-b')
+  const c = owner('ka-c')
+  for (const [o, st] of [[a, 'active'], [a, 'active'], [b, 'paused_user'], [c, 'paused_system']] as const) {
+    await q(`INSERT INTO schedules (owner_email, cadence, status, paused_at, next_run_at) VALUES ($1, '{"freq":"daily","hour":8,"minute":0,"tz":"UTC"}'::jsonb, $2, CASE WHEN $2 = 'active' THEN NULL ELSE now() END, CASE WHEN $2 = 'active' THEN now() + interval '1 day' END)`, [o, st])
+  }
+  const got = await sched.listKeepAliveOwners(10_000)
+  assert.equal(got.filter((x: string) => x === a).length, 1)
+  assert.ok(!got.includes(b) && !got.includes(c))
+  assert.ok((await sched.listKeepAliveOwners(1)).length <= 1, 'bounded')
+})

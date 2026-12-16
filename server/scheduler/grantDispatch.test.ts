@@ -63,9 +63,9 @@ function harness(over: Partial<GrantDispatchDeps> & { mintResults?: Array<Awaite
         failed.push({ id, owner, code, pauseOwner: o.pauseOwner })
         return true
       },
-      skipDispatches: async (ids) => {
+      skipDispatches: async (ids, code) => {
         calls.push('skip')
-        skipped.push(ids)
+        skipped.push(code ? [...ids, code] : ids)
         return ids.length
       },
     },
@@ -110,13 +110,14 @@ test('the envelope off => ZERO mints, nothing started, the claimed dispatch is r
   assert.deepEqual(h.skipped, [[D1]])
 })
 
-test('every GrantCode has a disposition; only the token endpoint outage and a lost lease are transient', () => {
+test('every GrantCode has a disposition; the token endpoint outage, a lost lease and an unavailable key ring are transient; the integration missing is a hold', () => {
   const entries = Object.entries(grantDisposition)
   assert.deepEqual(
     entries.map(([c]) => c).sort(),
-    ['app_access_revoked', 'grant_expired', 'grant_identity_mismatch', 'grant_revoked', 'grant_scope_invalid', 'grant_undecryptable', 'lease_lost', 'not_authorized', 'oauth_not_configured', 'owner_inactive', 'token_endpoint_unavailable']
+    ['app_access_revoked', 'grant_expired', 'grant_identity_mismatch', 'grant_revoked', 'grant_scope_invalid', 'grant_undecryptable', 'key_unavailable', 'lease_lost', 'not_authorized', 'oauth_not_configured', 'owner_inactive', 'token_endpoint_unavailable']
   )
-  assert.deepEqual(entries.filter(([, v]) => v === 'retry').map(([c]) => c).sort(), ['lease_lost', 'token_endpoint_unavailable'])
+  assert.deepEqual(entries.filter(([, v]) => v === 'retry').map(([c]) => c).sort(), ['key_unavailable', 'lease_lost', 'token_endpoint_unavailable'])
+  assert.deepEqual(entries.filter(([, v]) => v === 'skip').map(([c]) => c), ['oauth_not_configured'])
 })
 
 for (const code of Object.entries(grantDisposition).filter(([, v]) => v === 'pause').map(([c]) => c)) {
@@ -372,4 +373,20 @@ test('claim gate: the grant path claims only when the integration is configured;
   assert.equal(grantClaimGate({ identity: () => 'grant', configured: () => false })(), false)
   assert.equal(grantClaimGate({ identity: () => 'grant', configured: () => true })(), true)
   assert.equal(grantClaimGate({ identity: () => 'bridge', configured: () => false })(), true)
+})
+
+test('key_unavailable is transient: retried, then the runs fail WITHOUT pausing the owner', async () => {
+  const k = { ok: false as const, code: 'key_unavailable' as const, transient: true }
+  const h = harness({ mintResults: [k, k, k], backoffMs: [1, 1] })
+  await h.d.onDispatch(dispatch())
+  assert.equal(h.minted.length, 3)
+  assert.deepEqual(h.failed, [{ id: D1, owner: OWNER, code: 'key_unavailable', pauseOwner: false }])
+})
+
+test('oauth_not_configured at the mint (the integration was deleted: invalid_client) is a HOLD: the slot is skipped with that code, nothing fails, NOTHING is paused', async () => {
+  const h = harness({ mintResults: [{ ok: false, code: 'oauth_not_configured', transient: false }] })
+  await h.d.onDispatch(dispatch())
+  assert.deepEqual(h.failed, [], 'no failed dispatch, so no failure counted and no pause')
+  assert.deepEqual(h.skipped, [[D1, 'oauth_not_configured']])
+  assert.deepEqual(h.calls, ['mint', 'skip'])
 })
