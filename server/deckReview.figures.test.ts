@@ -105,3 +105,27 @@ test('a figure relocated between containers is the same figure', () => {
   const f = fig(spec('bar', [1, 2]))
   assert.deepEqual(check(`<section><div class="a">${f}</div><div class="b"></div></section>`, `<section><div class="a"></div><div class="b">${f}</div></section>`), { ok: true })
 })
+
+test('nested data keys in another order are the same figure at any depth (QA r2)', () => {
+  const nested = (reverse: boolean, depth: number): Record<string, unknown> => {
+    let value: Record<string, unknown> = reverse ? { z: 2, a: 1 } : { a: 1, z: 2 }
+    for (let i = 0; i < depth; i++) value = { [`level${i}`]: value }
+    return value
+  }
+  const withMeta = (meta: Record<string, unknown>) => slide(fig({ v: 2, type: 'bar', data: { series: [{ name: 'S', data: [{ label: 'A', value: 1, meta }] }] } }))
+  for (const depth of [12, 40]) {
+    assert.deepEqual(check(withMeta(nested(false, depth)), withMeta(nested(true, depth))), { ok: true }, `depth ${depth}`)
+    const other = nested(true, depth)
+    assert.notDeepEqual(check(withMeta(nested(false, depth)), withMeta({ ...other, extra: 1 })), { ok: true }, 'a real change at depth is still a change')
+  }
+})
+
+test('a spec too large to canonicalize is compared byte for byte, never key-order sensitively (QA r2)', () => {
+  const big = (reverse: boolean) => {
+    const o: Record<string, number> = {}
+    for (let i = 0; i < 60_000; i++) o[`k${reverse ? 60_000 - i : i}`] = i
+    return slide(fig({ v: 2, type: 'bar', data: { series: [], meta: o } }))
+  }
+  assert.deepEqual(check(big(false), big(false)), { ok: true }, 'identical bytes')
+  assert.deepEqual(check(big(false), big(true)), { ok: false, reason: 'figure_changed' }, 'other bytes')
+})
