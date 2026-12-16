@@ -829,14 +829,14 @@ export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<stri
 
 
 /**
- * The owners the keep-alive asks (sched-g-t4, §15.15.4): those with at least one ACTIVE schedule, each once. Read as the scheduler identity (a grant is
+ * The owners the keep-alive asks (sched-g-t4, §15.15.4): those with at least one ACTIVE schedule, each once, ONE page after the cursor `after` (null = from the start; a page shorter than `limit` means the end, and the caller wraps). Read as the scheduler identity (a grant is
  * owner-only: the app cannot see which grants are stale without being each owner, so the engine asks the owners and each owner's own read answers). Bounded.
  */
-export async function listKeepAliveOwners(limit = 500): Promise<string[]> {
+export async function listKeepAliveOwners(limit = 500, after: string | null = null): Promise<string[]> {
   const n = Math.max(1, Math.min(10_000, Math.floor(limit)))
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
-    const r = await c.query(`SELECT DISTINCT owner_email FROM schedules WHERE status = 'active' ORDER BY owner_email LIMIT $1`, [n])
+    const r = await c.query(`SELECT DISTINCT owner_email FROM schedules WHERE status = 'active' AND ($2::text IS NULL OR owner_email > $2::text) ORDER BY owner_email LIMIT $1`, [n, after])
     return (r.rows as Raw[]).map((x) => String(x.owner_email))
   })
 }

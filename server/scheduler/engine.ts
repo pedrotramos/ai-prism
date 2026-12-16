@@ -51,10 +51,13 @@ export interface ScheduleEngineOptions {
   claimGate?: () => boolean
   /**
    * The offline grant's keep-alive (§15.15.4): `owners` lists whom to ask (owners with an enabled schedule), `run(owner)` mints once for a grant not refreshed for
-   * 7 days and discards the token (a grant that is not stale costs one read, no mint). At most hourly, only while the database is awake anyway (a boot read, a claim
-   * or a user's touch) and at least once a day otherwise; an owner is asked again only after 24 h. Failures are logged by code and never reach the claim.
+   * 7 days and discards the token (a grant that is not stale costs one read, no mint). It NEVER wakes the database: one page per pass, at most hourly, right
+   * after a read or a claim that happened anyway (boot, a due slot, a user's touch). `owners(after)` returns up to `pageSize` owners after the cursor (null =
+   * from the start); a short page wraps. An owner is asked again only after 24 h. Failures are logged by code and never reach the claim.
    */
-  keepAlive?: { owners: () => Promise<string[]>; run: (ownerEmail: string) => Promise<unknown> }
+  keepAlive?: { owners: (after: string | null) => Promise<string[]>; run: (ownerEmail: string) => Promise<unknown>; pageSize?: number }
+  /** the token key ring's rotation check (§15.15.4), piggybacked like the keep-alive: at most hourly, after a database wake that happened anyway; never a timer of its own */
+  rotation?: { tick: () => Promise<unknown> }
   db?: Partial<ScheduleDb>
 }
 export interface ScheduleEngine {
@@ -85,10 +88,11 @@ const RETRY_MS = 60_000
 const LOCKED_RETRY_MS = 5_000
 /** the opportunistic refresh on a user request */
 const TOUCH_EVERY_MS = 5 * 60_000
-/** the keep-alive: at most this often while the database is awake, forced this often when it is not; an owner is asked again after the latter */
-const KEEP_ALIVE_EVERY_MS = 60 * 60_000
-const KEEP_ALIVE_FORCE_MS = 24 * 60 * 60_000
-const KEEP_ALIVE_OWNERS_MAX = 500
+/** the maintenance (keep-alive page, key-rotation check): at most this often, and only right after a database wake that happened anyway */
+const MAINTENANCE_EVERY_MS = 60 * 60_000
+/** an owner whose grant was just checked is not asked again for this long */
+const KEEP_ALIVE_REASK_MS = 24 * 60 * 60_000
+const KEEP_ALIVE_PAGE = 500
 const FINISH_ATTEMPTS = 3
 const FINISH_RETRY_MS = 50
 
@@ -121,24 +125,52 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
   let during: { at: number | null; enabled: boolean | undefined } = { at: null, enabled: undefined }
   const inflight = new Set<Promise<unknown>>()
   let lastKeepAlive = Number.NEGATIVE_INFINITY
+  let lastRotation = Number.NEGATIVE_INFINITY
   let keeping = false
+  let rotating = false
+  let cursor: string | null = null
   const askedAt = new Map<string, number>()
+
+  // The maintenance (the keep-alive and the key-rotation check) NEVER wakes the database on its own (D52): it runs only right after a read or a claim that
+  // happened anyway (boot, a due slot, a user's touch), each at most hourly. An engine with nothing due makes no database call, however long it idles.
+  function maybeMaintain(): void {
+    if (stopped || (o.claimGate && !o.claimGate())) return
+    maybeKeepAlive()
+    maybeRotate()
+  }
+
+  function maybeRotate(): void {
+    const rot = o.rotation
+    if (!rot || rotating || now() - lastRotation < MAINTENANCE_EVERY_MS) return
+    rotating = true
+    lastRotation = now() // set first: a failure is retried at the next wake after an hour, never in a loop
+    const p = (async () => {
+      try {
+        await rot.tick()
+      } catch {
+        log.warn('schedule engine: the key rotation check failed', { code: 'key_rotation_failed' }) // never the message
+      } finally {
+        rotating = false
+      }
+    })()
+    inflight.add(p)
+    void p.finally(() => inflight.delete(p))
+  }
 
   function maybeKeepAlive(): void {
     const ka = o.keepAlive
-    if (!ka || stopped || keeping) return
-    if (o.claimGate && !o.claimGate()) return
-    const since = now() - lastKeepAlive
-    const awake = now() - lastRefresh < KEEP_ALIVE_EVERY_MS
-    if (!(since >= KEEP_ALIVE_FORCE_MS || (since >= KEEP_ALIVE_EVERY_MS && awake))) return
+    if (!ka || keeping || now() - lastKeepAlive < MAINTENANCE_EVERY_MS) return
     keeping = true
-    lastKeepAlive = now() // set first: a failing list is retried at the next hour, never in a loop
+    lastKeepAlive = now()
     const p = (async () => {
       try {
-        const owners = (await ka.owners()).slice(0, KEEP_ALIVE_OWNERS_MAX)
+        // ONE bounded page per pass, from a cursor after the last owner asked; a short page wraps to the start, so every owner is visited in turn
+        const size = ka.pageSize ?? KEEP_ALIVE_PAGE
+        const owners = await ka.owners(cursor)
+        cursor = owners.length >= size ? owners[owners.length - 1]! : null
         for (const owner of owners) {
           if (stopped) return
-          if (now() - (askedAt.get(owner) ?? Number.NEGATIVE_INFINITY) < KEEP_ALIVE_FORCE_MS) continue
+          if (now() - (askedAt.get(owner) ?? Number.NEGATIVE_INFINITY) < KEEP_ALIVE_REASK_MS) continue
           askedAt.set(owner, now())
           try {
             await ka.run(owner)
@@ -146,7 +178,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
             log.warn('schedule engine: a keep-alive failed', { code: 'keep_alive_failed' }) // never the message
           }
         }
-        for (const [k, t] of askedAt) if (now() - t >= KEEP_ALIVE_FORCE_MS) askedAt.delete(k)
+        for (const [k, t] of askedAt) if (now() - t >= KEEP_ALIVE_REASK_MS) askedAt.delete(k)
       } catch {
         log.warn('schedule engine: could not list the keep-alive owners', { code: 'keep_alive_list_failed' })
       } finally {
@@ -189,8 +221,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     if (stopped) return
     if (cache.dirty) return reload()
     if (cache.enabled && cache.nextDueAt !== null && now() >= cache.nextDueAt) return tick()
-    maybeKeepAlive()
-    arm() // nothing due: a pure in-memory re-arm
+    arm() // nothing due: a pure in-memory re-arm (the maintenance is NOT run here: no database wake of its own)
   }
 
   // the boot read, a refresh after a failure, and touch(): one call
@@ -214,7 +245,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         reloading = null
       }
-      maybeKeepAlive()
+      maybeMaintain()
       arm(retry)
     })()
     return reloading
@@ -269,7 +300,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         ticking = null
       }
-      maybeKeepAlive()
+      maybeMaintain()
       arm(retry)
     })()
     return ticking

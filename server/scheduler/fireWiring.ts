@@ -7,6 +7,7 @@ import type { ClaimedDispatch } from '../db/agentScheduler.ts'
 import { createDispatcher, createWatchdog, defaultSpRunner, WATCHDOG_MS } from './dispatch.ts'
 import { schedulesDegraded } from './degraded.ts'
 import { schedulesEnvelopeEnabled } from './envelope.ts'
+import { scheduleKeyRotation } from './keyRotationWiring.ts'
 import { createGrantDispatcher, createScheduleDispatchRouter, grantClaimGate, schedulesIdentity } from './grantDispatch.ts'
 import { configFromEnv, sharedOfflineGrant } from './offlineGrant.ts'
 import { runFiredRuns, scheduledTurnStarter, setFireDeps } from './fireRuns.ts'
@@ -59,9 +60,12 @@ const grantDispatcher = createGrantDispatcher({
 export const scheduleClaimGate = grantClaimGate({ identity: () => schedulesIdentity(), configured: () => configFromEnv() !== null })
 /** The engine's `keepAlive` (grant path only, §15.15.4): who to ask is the owners with an active schedule; the grant decides whether to mint, and never returns a token. */
 export const scheduleKeepAlive = {
-  owners: async () => (schedulesIdentity() === 'bridge' ? [] : listKeepAliveOwners(500)),
+  pageSize: 500,
+  owners: async (after: string | null) => (schedulesIdentity() === 'bridge' ? [] : listKeepAliveOwners(500, after)),
   run: async (owner: string) => sharedOfflineGrant().keepAlive(owner),
 }
+/** The engine's `rotation` (grant path, UC key store): the key ring's self-rotation check, piggybacked on a database wake that happens anyway (D52). */
+export const scheduleRotation = { tick: async () => scheduleKeyRotation()?.tick() }
 const router = createScheduleDispatchRouter({ identity: () => schedulesIdentity(), bridge: dispatcher, grant: grantDispatcher })
 export const onScheduleDispatch = (d: ClaimedDispatch) => router.onDispatch(d)
 
