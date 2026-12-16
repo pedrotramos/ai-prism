@@ -21,6 +21,8 @@ export interface FitSlideArgs {
   final?: boolean
   minBodyPx?: number
   minTextPx?: number
+  /** the DS's own smallest text (`dsBaselineOf().floorPx`): flow text the model wrote below min(minTextPx, this) is raised to it before any scaling */
+  dsFloorPx?: number
   slackPx?: number
 }
 
@@ -33,6 +35,8 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
   const px = (s: string) => { const n = parseFloat(s); return Number.isFinite(n) ? n : 0 }
   const SKIP = new Set(['STYLE', 'SCRIPT', 'TEMPLATE', 'META', 'LINK', 'NOSCRIPT', 'HEAD', 'TITLE'])
   const MIN_CHART_H = 160
+  const MIN_LIFT_FROM = 9 // mirrors dsBaseline's MIN_DECLARED_PX: smaller than this is not text the model means to be read
+  const liftTo = Math.min(a.minTextPx ?? 13, a.dsFloorPx ?? Infinity)
 
   const restore = (st: any) => {
     if (!st) return
@@ -64,10 +68,15 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       const ps = parent ? win.getComputedStyle(parent) : null
       const item = !!ps && /flex|grid/.test(ps.display) // auto margins resolve to px here: a margin we cannot tell from `auto` is left alone
       const lh = cs.lineHeight === 'normal' ? null : px(cs.lineHeight)
+      // the floor lift (design-deck-generation §14.2 D-T2): text the model wrote under the floor (and over MIN_LIFT_FROM, below which it is an icon or a hairline) enters
+      // the search already at the floor, line height in proportion, so every scale of the lattice starts from the lifted size and none goes under it
+      const fs0 = px(cs.fontSize)
+      // Never an ancestor of a drawing: svg text and em-sized icons inherit the wrapper's size, so lifting it would grow what is not text. That wrapper keeps its size (the lint still reports it).
+      const lift = text && fs0 >= MIN_LIFT_FROM && fs0 < liftTo - 0.05 && !el.querySelector('svg, [data-prism-chart]')
       rows.push({
-        el, pf, text, orig: el.getAttribute('style'),
+        el, pf, text, orig: el.getAttribute('style'), fs0,
         base: {
-          fs: px(cs.fontSize), lh,
+          fs: lift ? liftTo : fs0, lh: lift && lh !== null ? lh * (liftTo / fs0) : lh,
           rg: cs.rowGap === 'normal' ? 0 : px(cs.rowGap), cg: cs.columnGap === 'normal' ? 0 : px(cs.columnGap),
           pt: px(cs.paddingTop), pb: px(cs.paddingBottom), mt: item ? 0 : px(cs.marginTop), mb: item ? 0 : px(cs.marginBottom),
         },
@@ -95,23 +104,23 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
     el.style.setProperty(prop, val)
     ;(entry.style as Record<string, string>)[prop] = val
   }
-  if (scale < 1) {
-    for (const row of st.rows) {
-      const b = row.base
-      const entry: FitPatchEntry = { pf: row.pf, style: {} }
-      const el = row.el as HTMLElement
-      if (row.text && b.fs > 0) {
-        const floor = Math.min(b.fs, b.fs >= minBody ? minBody : minText)
-        const fs = Math.max(b.fs * scale, floor)
-        if (Math.abs(fs - b.fs) > 0.05) {
-          put(el, 'font-size', fs, entry)
-          if (b.lh !== null) put(el, 'line-height', b.lh * (fs / b.fs), entry)
-        }
+  for (const row of st.rows) {
+    const b = row.base
+    const entry: FitPatchEntry = { pf: row.pf, style: {} }
+    const el = row.el as HTMLElement
+    if (row.text && b.fs > 0) {
+      const floor = Math.min(b.fs, b.fs >= minBody ? minBody : minText)
+      const fs = scale < 1 ? Math.max(b.fs * scale, floor) : b.fs
+      if (Math.abs(fs - row.fs0) > 0.05) {
+        put(el, 'font-size', fs, entry)
+        if (b.lh !== null) put(el, 'line-height', b.lh * (fs / b.fs), entry)
       }
+    }
+    if (scale < 1) {
       const spacing: Array<[string, number]> = [['row-gap', b.rg], ['column-gap', b.cg], ['padding-top', b.pt], ['padding-bottom', b.pb], ['margin-top', b.mt], ['margin-bottom', b.mb]]
       for (const [prop, v] of spacing) if (v > 0 && Math.abs(r1(v * scale) - r1(v)) >= 0.1) put(el, prop, v * scale, entry)
-      if (Object.keys(entry.style).length) entries.push(entry)
     }
+    if (Object.keys(entry.style).length) entries.push(entry)
   }
 
   let resized = 0

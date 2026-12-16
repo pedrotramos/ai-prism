@@ -5,6 +5,8 @@ export interface FitOptions {
   /** absolute floors in stage px: text never goes below min(own size, floor) */
   minBodyPx?: number // default 18 (≈14pt on a 13.33in slide; Anthropic pptx skill body floor)
   minTextPx?: number // default 13 (≈10pt caption floor)
+  /** the DS's smallest text (`dsBaselineOf(template).floorPx`, already capped at 13): flow text the model wrote below min(minTextPx, dsFloorPx) is raised to it before the shrink search (D-T2); default: no DS floor, so minTextPx */
+  dsFloorPx?: number
   /** extra slack on the stage box when the DS ships no font files, px per side; default 0, 24 when fontAssets is empty */
   slackPx?: number
   /** which findings the fit tries to clear */

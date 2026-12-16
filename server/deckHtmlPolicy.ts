@@ -740,4 +740,4 @@ export const SLIDE_MATERIALIZE_POLICY =
   '- Materialize EXATAMENTE o conteúdo do brief (headline, kicker, bullets, dados, footnote): não ' +
   'invente dados novos nem números fora do brief; mantenha o mesmo idioma do plano. Texto SEMPRE ' +
   'flui e quebra naturalmente; se o conteúdo for muito, distribua no slide, jamais espremer numa ' +
-  'caixa estreita.\n'
+  'caixa estreita. Texto nunca abaixo de 13 px, salvo se o próprio design system usa um tamanho menor.\n'

@@ -25,13 +25,13 @@ export function sanitizeScales(s: unknown): number[] {
 const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d)
 
 type Charts = boolean | 'width'
-interface Measured { idx: number; charts: Charts; score: number }
+interface Measured { idx: number; charts: Charts; score: number; entries?: FitPatchEntry[] }
 
 export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Promise<FitResult> {
   const scales = sanitizeScales(opts.scales)
   const n = scales.length
   const targets = new Set<string>((Array.isArray(opts.targets) && opts.targets.length ? opts.targets : ALL_TARGETS).filter((t) => ALL_TARGETS.includes(t)))
-  const base = { minBodyPx: num(opts.minBodyPx, 18, 1, 200), minTextPx: num(opts.minTextPx, 13, 1, 200), slackPx: num(opts.slackPx, 0, 0, 200) }
+  const base = { minBodyPx: num(opts.minBodyPx, 18, 1, 200), minTextPx: num(opts.minTextPx, 13, 1, 200), dsFloorPx: num(opts.dsFloorPx, 200, 1, 200), slackPx: num(opts.slackPx, 0, 0, 200) }
   const call = (a: FitSlideArgs) => page.evaluate<FitProbe>(`${FIT_SCRIPT}(document, ${JSON.stringify({ ...base, ...a })})`)
   const lint = async (): Promise<number> => {
     const rep = await page.evaluate<{ findings: Array<{ rule: string; severity: 'error' | 'warn' }> }>(
@@ -46,7 +46,7 @@ export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Pr
     const probe = await call({ mode: 'apply', scale: scales[idx], charts })
     const s = await lint()
     steps++
-    return { m: { idx, charts, score: s + probe.slackHits }, probe }
+    return { m: { idx, charts, score: s + probe.slackHits, entries: probe.entries }, probe }
   }
 
   const cap = await call({ mode: 'capture' })
@@ -114,7 +114,8 @@ export async function fitInPage(page: EvaluatingPage, opts: FitOptions = {}): Pr
 
   // leave the page painted with the choice and collect its patch
   let patch: FitPatchEntry[] = []
-  if (chosen.idx === 0 && !chosen.charts) await call({ mode: 'apply', scale: 1, charts: false })
+  // the slide as it is: its patch is what the floor lift wrote (none when no text sat under the floor), already returned by that measurement
+  if (chosen.idx === 0 && !chosen.charts) { await call({ mode: 'apply', scale: 1, charts: false }); patch = chosen.entries ?? [] }
   else patch = (await call({ mode: 'apply', scale: scales[chosen.idx], charts: chosen.charts, final: true })).entries
 
   const outcome: FitResult['outcome'] = chosen.score === 0 ? (patch.length ? 'fitted' : 'clean') : 'over_capacity'
