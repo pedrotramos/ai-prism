@@ -8,7 +8,7 @@ import { AUTHORIZE_ENDPOINT_PATH, BASE_SCOPES, FORBIDDEN_SCOPES, OFFLINE_SCOPES,
 const forbids = isForbiddenScope
 
 test('OFFLINE_SCOPES is the exact allowlist of §15.4 and shares nothing with the forbidden set', () => {
-  assert.deepEqual([...OFFLINE_SCOPES].sort(), ['ai-gateway', 'dashboards.genie', 'genie', 'iam.current-user:read', 'serving.serving-endpoints', 'sql', 'vectorsearch.vector-search-endpoints', 'vectorsearch.vector-search-indexes'])
+  assert.deepEqual([...OFFLINE_SCOPES].sort(), ['ai-gateway', 'genie', 'iam.current-user:read', 'model-serving', 'sql', 'vector-search'])
   for (const s of OFFLINE_SCOPES) assert.equal(forbids(s), false, `${s} must not be forbidden`)
   for (const s of BASE_SCOPES) assert.equal(forbids(s), false)
   assert.deepEqual([...BASE_SCOPES], ['openid', 'email', 'offline_access'])
@@ -56,6 +56,35 @@ test('scripts/schedules-oauth.sh and .ps1 carry exactly OFFLINE_SCOPES ∪ BASE_
 })
 
 test('OFFLINE_SCOPES is a subset of the bundle user_api_scopes (plus the implicit identity scope)', () => {
-  const have = new Set([...bundleScopes(), 'iam.current-user:read'])
-  for (const s of OFFLINE_SCOPES) assert.ok(have.has(s), `${s} is not in databricks.yml user_api_scopes`)
+  // SCOPE_ALIASES is for comparison only: the bundle's vocabulary maps to the canonical one
+  const have = new Set([...bundleScopes(), 'iam.current-user:read'].map(normalizeScope))
+  for (const s of OFFLINE_SCOPES) assert.ok(have.has(s), `${s} is not in databricks.yml user_api_scopes (after the alias map)`)
+})
+
+// ---- sched-g-t6 (design §15.19.2, §15.19.4): the integration policy and the canonical scope vocabulary ----------------------------------------------
+test('the policy numbers live once: refresh 90 days sliding, absolute 365 days (D-6′)', () => {
+  assert.equal(REFRESH_TTL_MINUTES, 129600)
+  assert.equal(SESSION_LIFETIME_MINUTES, 525600)
+  assert.ok(SESSION_LIFETIME_MINUTES >= REFRESH_TTL_MINUTES, 'single-use refresh tokens require absolute >= refresh TTL')
+})
+
+test('scripts/schedules-oauth.sh and .ps1 carry the policy numbers of the constants (lint)', () => {
+  const sh = read('scripts/schedules-oauth.sh')
+  const ps1 = read('scripts/schedules-oauth.ps1')
+  for (const [name, text] of [['sh', sh], ['ps1', ps1]] as const) {
+    assert.match(text, new RegExp(`\\b${REFRESH_TTL_MINUTES}\\b`), `${name}: refresh TTL`)
+    assert.match(text, new RegExp(`\\b${SESSION_LIFETIME_MINUTES}\\b`), `${name}: absolute session lifetime`)
+    assert.match(text, /absolute_session_lifetime_in_minutes/, `${name}: the absolute lifetime is part of the policy`)
+  }
+})
+
+test('the canonical vocabulary drops dashboards.genie; the aliases map the bundle vocabulary onto it, for comparison only', () => {
+  assert.ok(!OFFLINE_SCOPES.includes('dashboards.genie'))
+  assert.equal(normalizeScope('serving.serving-endpoints'), 'model-serving')
+  assert.equal(normalizeScope('vectorsearch.vector-search-indexes'), 'vector-search')
+  assert.equal(normalizeScope('vectorsearch.vector-search-endpoints'), 'vector-search')
+  assert.equal(normalizeScope('dashboards.genie'), 'genie')
+  assert.equal(normalizeScope('sql'), 'sql')
+  assert.ok(Object.isFrozen(SCOPE_ALIASES))
+  for (const canon of Object.values(SCOPE_ALIASES)) assert.ok(OFFLINE_SCOPES.includes(canon) || canon === 'genie', `${canon} is not canonical`)
 })

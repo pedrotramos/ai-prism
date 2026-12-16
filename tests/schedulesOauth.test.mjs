@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BASE_SCOPES, OFFLINE_SCOPES } from '../shared/schedulesOauth.ts'
+import { BASE_SCOPES, OFFLINE_SCOPES, REFRESH_TTL_MINUTES, SESSION_LIFETIME_MINUTES } from '../shared/schedulesOauth.ts'
 import { APP_URL, installFakeCli } from './helpers/fakeAccountCli.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -56,7 +56,8 @@ const accountCalls = (res, verb) => res.calls.filter((c) => c.argv[0] === 'accou
 const putSecrets = (res) => res.calls.filter((c) => c.argv[0] === 'secrets' && c.argv[1] === 'put-secret')
 
 const SP = '00000000-1111-2222-3333-444444444444' // what the fake `apps get` answers as the app's service principal
-const POLICY = { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: 129600, enable_single_use_refresh_tokens: true }
+// D-6′ (design 15.19.2): the FULL policy, the numbers from shared/schedulesOauth.ts
+const POLICY = { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: REFRESH_TTL_MINUTES, enable_single_use_refresh_tokens: true, absolute_session_lifetime_in_minutes: SESSION_LIFETIME_MINUTES }
 
 for (const flavor of ['sh', 'ps1']) {
   const skip = flavor === 'ps1' && !PWSH && 'pwsh not installed'
@@ -78,7 +79,7 @@ for (const flavor of ['sh', 'ps1']) {
     assert.deepEqual(i.redirect_urls, [REDIRECT])
     assert.deepEqual([...i.scopes].sort(), WANT_SCOPES)
     assert.equal('user_authorized_scopes' in i, false)
-    // no absolute cap by default (D-6): the key is not sent at all
+    // absolute 365 d (D-6′): single-use refresh requires it, and the API rejects it unset
     assert.deepEqual(i.token_access_policy, POLICY)
   })
 
@@ -153,6 +154,35 @@ for (const flavor of ['sh', 'ps1']) {
     assert.equal(res.code, 0, res.out)
     assert.equal(accountCalls(res, 'update').length, 1)
     assert.deepEqual(res.integrations[0].token_access_policy, POLICY)
+  })
+
+  // every update sends the FULL policy (T0 Q-l: a partial one fails with 'TTL of access token cannot be lower than 5 minutes'); drift is detected on all four fields
+  for (const field of Object.keys(POLICY)) {
+    t(`drift on ${field} alone is one update with the full policy`, (b, go) => {
+      const stale = { ...POLICY, [field]: typeof POLICY[field] === 'boolean' ? !POLICY[field] : POLICY[field] + 1 }
+      writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: stale }]))
+      const res = go(ARGS)
+      assert.equal(res.code, 0, res.out)
+      const updates = accountCalls(res, 'update')
+      assert.equal(updates.length, 1)
+      assert.deepEqual(updates[0].json.token_access_policy, POLICY, 'the update carries all four fields')
+      assert.deepEqual(res.integrations[0].token_access_policy, POLICY)
+    })
+  }
+
+  t('a scopes-only drift still sends the full policy in its update', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: false, redirect_urls: [REDIRECT], scopes: ['openid'], token_access_policy: POLICY }]))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(accountCalls(res, 'update')[0].json.token_access_policy, POLICY)
+  })
+
+  t('the create sends the full policy, the canonical scopes and no dashboards.genie', (b, go) => {
+    const res = go(ARGS)
+    const create = accountCalls(res, 'create')[0]
+    assert.deepEqual(create.json.token_access_policy, POLICY)
+    assert.ok(!create.json.scopes.includes('dashboards.genie'))
+    assert.deepEqual([...create.json.scopes].sort(), WANT_SCOPES)
   })
 
   t('a CONFIDENTIAL integration of that name is flagged: update cannot flip it, so the run says to recreate it and changes nothing', (b, go) => {

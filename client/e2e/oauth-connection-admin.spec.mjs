@@ -119,6 +119,43 @@ test('zero-ops card: the public integration, the key ring and the audit link; no
   await ctx.close()
 })
 
+test('"Rotacionar chave agora": a confirm step, then ONE POST, and the card shows the new primary; a failure says so', async ({ browser }) => {
+  const keyRing = { primary: 'k2', createdAt: Date.UTC(2026, 11, 1), nextRotationAt: Date.UTC(2027, 2, 1), lastResult: 'ok' }
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: true, keyRing } })
+  const posts = []
+  let fail = false
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true })
+  await page.route('**/api/admin/oauth-connection', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...body, supported: { offlineSchedules: true, budgetUsage: false } }) }))
+  await page.route('**/api/admin/schedules/rotate-key', (r) => {
+    posts.push(r.request().method())
+    if (fail) return r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'rotation_failed', code: 'uc_unavailable' }) })
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ primary: 'k3', createdAt: Date.UTC(2026, 11, 16) }) })
+  })
+  await page.route('**/api/admins', (r) => r.fulfill({ json: { owner: 'owner@example.com', admins: [] } }))
+  await page.route('**/api/admins/candidates', (r) => r.fulfill({ json: { candidates: [] } }))
+  await page.goto(`/#/chat/${ids.s1}`)
+  await clickSettings(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
+  const card = dialog.getByTestId('oauth-connection-card')
+  await card.getByTestId('oauth-rotate-key').click()
+  expect(posts).toHaveLength(0) // a click alone never rotates
+  await card.getByTestId('oauth-rotate-cancel').click()
+  expect(posts).toHaveLength(0)
+  await card.getByTestId('oauth-rotate-key').click()
+  await card.getByTestId('oauth-rotate-confirm').click()
+  await expect(card.getByTestId('oauth-key-ring')).toContainText('k3')
+  expect(posts).toEqual(['POST'])
+  fail = true
+  await card.getByTestId('oauth-rotate-key').click()
+  await card.getByTestId('oauth-rotate-confirm').click()
+  await expect(card.getByTestId('oauth-rotate-result')).toContainText('uc_unavailable')
+  expect(posts).toHaveLength(2)
+  await ctx.close()
+})
+
 test('D-7: without UC secrets the card says schedules are disabled and why', async ({ browser }) => {
   const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: false } })
   const { ctx, card } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })

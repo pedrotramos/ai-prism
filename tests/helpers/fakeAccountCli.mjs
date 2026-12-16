@@ -46,6 +46,8 @@ if (a === 'account' && b === 'custom-app-integration') {
   if (c === 'list') { out(list); process.exit(0) }
   if (c === 'create') {
     n += 1; wr('counter.json', n)
+    { const p = jsonArg().token_access_policy || {}
+      if (p.enable_single_use_refresh_tokens && !(p.absolute_session_lifetime_in_minutes >= p.refresh_token_ttl_in_minutes && p.absolute_session_lifetime_in_minutes <= 525600)) { process.stderr.write('absolute session lifetime required\\n'); process.exit(1) } }
     if (process.env.FAKE_FAIL_CREATE_NTH && String(n) === process.env.FAKE_FAIL_CREATE_NTH) { process.stderr.write('fake create failure SECRET-LEAK-PROBE\\n'); process.exit(1) }
     const body = jsonArg()
     const rec = { ...body, integration_id: 'int-' + n, client_id: 'cid-' + n }
@@ -55,6 +57,10 @@ if (a === 'account' && b === 'custom-app-integration') {
   }
   if (c === 'update') {
     const id = argv[3]; const body = jsonArg()
+    // the live API (T0 Q-l): an update must send the FULL token_access_policy, and single-use refresh needs absolute >= refresh TTL (max 525600)
+    if (body.token_access_policy) { const p = body.token_access_policy
+      if (p.access_token_ttl_in_minutes === undefined) { process.stderr.write('TTL of access token cannot be lower than 5 minutes\\n'); process.exit(1) }
+      if (p.enable_single_use_refresh_tokens && !(p.absolute_session_lifetime_in_minutes >= p.refresh_token_ttl_in_minutes)) { process.stderr.write('absolute session lifetime required\\n'); process.exit(1) } }
     const rec = list.find((x) => x.integration_id === id)
     if (!rec) { process.stderr.write('not found\\n'); process.exit(1) }
     Object.assign(rec, body); wr('integrations.json', list); out({}); process.exit(0)
