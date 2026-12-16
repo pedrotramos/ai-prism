@@ -491,6 +491,34 @@ test('mint: the lock is released on EVERY path (no grant, invalid grant, transie
   assert.equal(await grantLocksOf(used), 0, 'no advisory lock is left behind on any path')
 })
 
+test('QA probe: a lease lost after the final check cannot hand off an access token when the platform does not rotate', { skip }, async () => {
+  reset()
+  const o = owner('handoff')
+  await seed(o)
+  fake.state.rotate = false
+  fake.state.delayMs = 20
+  let held = false
+  let releases: Array<() => void> = []
+  let leases = 0
+  const handoffLock: NonNullable<OfflineGrantDeps['lock']> = async () => {
+    while (held) await new Promise<void>((resolve) => releases.push(resolve))
+    held = true
+    const controller = new AbortController()
+    const first = ++leases === 1
+    const release = async () => {
+      if (first) controller.abort()
+      held = false
+      const wake = releases.shift()
+      releases = []
+      wake?.()
+    }
+    return Object.assign(release, { signal: controller.signal })
+  }
+  const [a, b] = await Promise.all([make({ lock: handoffLock }).mint(o), make({ lock: handoffLock }).mint(o)])
+  assert.equal(fake.state.scimCalls, 1, 'only one holder may use its access token')
+  assert.equal([a, b].filter((result) => result.ok).length, 1, 'only one holder may return an access token')
+})
+
 test('mint: a transaction retry after a successful refresh does not present the single-use refresh token twice', { skip }, async () => {
   reset()
   const o = owner('ana')
