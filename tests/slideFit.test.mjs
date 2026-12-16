@@ -188,6 +188,47 @@ for (const [name, callouts] of [['chart-row-2.html', 3], ['chart-row-3.html', 2]
   })
 }
 
+test('a chart in a CSS grid writes both width and height when both cells overflow', async () => {
+  const html = stampForFit(fixture('chart-row-2.html').replace(
+    '.s2-body{display:flex;gap:48px;',
+    '.s2-body{display:grid;grid-template-columns:1.7fr 1fr;gap:48px;',
+  ))
+  const page = await open(html)
+  try {
+    const r = await fitInPage(page)
+    const chart = r.patch.find((entry) => entry.attrs?.['data-w'])
+    assert.ok(chart, 'the grid chart receives data-w')
+    assert.ok(chart.attrs['data-h'], 'the same chart entry also keeps data-h')
+    assert.ok(Number(chart.attrs['data-w']) >= 160 && Number(chart.attrs['data-w']) < 1120)
+    assert.ok(Number(chart.attrs['data-h']) >= 160 && Number(chart.attrs['data-h']) < 520)
+  } finally {
+    await page.close()
+  }
+})
+
+test('a centered figure wider than its column is width-fit even when it stays on the stage', async () => {
+  let html = fixture('chart-row-2.html')
+    .replace('display:flex;flex-direction:column;padding:56px 72px 48px;gap:20px;box-sizing:border-box;', 'display:block;padding:0;box-sizing:border-box;')
+    .replace('.s2-body{display:flex;gap:48px;align-items:stretch;flex:1;min-height:0}', '.s2-body{display:flex;justify-content:center;align-items:center;width:1280px;height:720px}')
+    .replace('.s2-chart{flex:1.7;display:flex;align-items:center}', '.s2-chart{flex:none;width:960px;display:flex;align-items:center}')
+    .replace('.s2-side{flex:1;display:flex;flex-direction:column;justify-content:center;gap:28px}', '.s2-side{display:none}')
+    .replace('</style>', '.slide > div:not(.s2-body),.slide > h1,.slide > p{display:none!important}</style>')
+  html = stampForFit(html)
+  const page = await open(html)
+  try {
+    const box = await page.locator('figure[data-prism-chart]').evaluate((el) => {
+      const svg = el.querySelector('svg').getBoundingClientRect()
+      return { cellWidth: el.getBoundingClientRect().width, svgWidth: svg.width, svgRight: svg.right }
+    })
+    assert.deepEqual(box, { cellWidth: 960, svgWidth: 1120, svgRight: 1280 })
+    const r = await fitInPage(page)
+    const chart = r.patch.find((entry) => entry.attrs?.['data-w'])
+    assert.equal(chart?.attrs?.['data-w'], '960', 'a chart wider than its centered cell gets the cell width')
+  } finally {
+    await page.close()
+  }
+})
+
 test('a figure that already fits its cell gets no data-w', async () => {
   const { r } = await fit('chart-axis-overlap.html')
   assert.ok(!r.patch.some((e) => e.attrs?.['data-w']), 'the half-size figure sits inside its cell: only data-h')
