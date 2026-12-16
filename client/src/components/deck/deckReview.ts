@@ -15,6 +15,10 @@ export interface ReviewSummaryLike {
   stop?: 'budget' | 'cancelled'
   /** slides the deterministic fit resized (server/deckReview.ts DeckReviewSummary.fitted) */
   fitted?: number
+  /** the vision pass over the checked slides (server/deckReview.ts DeckReviewSummary.vision): counted, never read by the label (a failed call is not a finding in 2.0.0) */
+  vision?: { ok: number; issues: number; skipped: number; failed: number }
+  /** refusals by reason, zero-filled when a review ran (counts only; not shown) */
+  rejected?: Record<string, number>
   /** DS-native items below AA the review left alone (server/deckReview.ts DeckReviewSummary.advisory): shown once, never an alert */
   advisory?: number
 }

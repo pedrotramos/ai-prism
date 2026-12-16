@@ -33,6 +33,11 @@ export interface TokenKeyRing {
   readonly primary: Buffer
   /** false for a decrypt-only ring */
   readonly canEncrypt: boolean
+  /**
+   * true when every seal under this ring must pass the database fence (schedule_token_keys: the sealing key's row exists and is not retired, checked in the
+   * sealing transaction): the UC-secrets ring. The env ring has no rows to fence on.
+   */
+  readonly fenced: boolean
   /** The same keys, for decrypting only. */
   decryptOnly(): TokenKeyRing
   /** The key of an id, or undefined when the ring does not hold it. */
@@ -44,7 +49,7 @@ export interface TokenKeyRing {
 const malformed = (n: number, why: string) => new TokenKeysError('token_keys_malformed', `AI_PRISM_TOKEN_KEYS is malformed (entry ${n}: ${why}); expected "k1:<base64 of 32 bytes>,k0:<base64 of 32 bytes>"`)
 
 /** A ring from keys a store already holds: `primaryId` encrypts (it need not be the first), every key decrypts. Checks what parseTokenKeys checks. */
-export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primaryId: string, o: { canEncrypt?: boolean } = {}): TokenKeyRing {
+export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primaryId: string, o: { canEncrypt?: boolean; fenced?: boolean } = {}): TokenKeyRing {
   const keys = new Map<string, Buffer>()
   const seen = new Set<string>()
   entries.forEach((e, i) => {
@@ -60,6 +65,7 @@ export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primar
   if (!keys.has(primaryId)) throw malformed(0, 'the primary is not in the ring')
   const order = [primaryId, ...[...keys.keys()].filter((id) => id !== primaryId)]
   const canEncrypt = o.canEncrypt !== false
+  const fenced = o.fenced === true
   const ring: TokenKeyRing = {
     primaryId,
     get primary() {
@@ -67,7 +73,8 @@ export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primar
       return Buffer.from(keys.get(primaryId)!)
     },
     canEncrypt,
-    decryptOnly: () => (canEncrypt ? buildTokenKeyRing(entries, primaryId, { canEncrypt: false }) : ring),
+    fenced,
+    decryptOnly: () => (canEncrypt ? buildTokenKeyRing(entries, primaryId, { canEncrypt: false, fenced }) : ring),
     get: (id) => {
       const k = keys.get(id)
       return k ? Buffer.from(k) : undefined

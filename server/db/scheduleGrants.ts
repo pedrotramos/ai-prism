@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 
 import { decryptToken, encryptToken } from './agentCatalog.ts'
 import type { DbClient } from './pool.ts'
+import { TokenKeysError } from '../tokenKeys.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
 
 /** The smallest possible envelope (format byte + 12-byte nonce + 1 byte + 16-byte tag) and the CHECK's ceiling; the column's CHECK uses the same two numbers. */
@@ -32,7 +33,10 @@ export interface GrantMeta {
   version: number
   grantedAt: string
   refreshedAt: string | null
-  sessionExpiresAt: string | null
+  /** the absolute end of the session: always known (the platform requires it, D-6') */
+  sessionExpiresAt: string
+  /** the in-flight marker: a mint is presenting (or presented) the refresh token and has not persisted the rotated one yet */
+  refreshStartedAt: string | null
 }
 
 const normOwner = (owner: string): string => {
@@ -63,6 +67,40 @@ export function sealRefreshToken(ring: TokenKeyRing, owner: string, clientIdHash
   return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, key, aad) }
 }
 
+/**
+ * The database fence of a seal (migration 0056, r4): true when the key's row in schedule_token_keys exists and is not retired. aip_token_key_fence takes
+ * FOR SHARE on that row, so the answer holds until the CALLER'S TRANSACTION ends: the leader cannot close the fence (retired_at) while this seal is
+ * in flight, and once it has closed it no later seal passes. Call it in the transaction that writes the grant, before the write.
+ */
+export async function fenceKey(c: DbClient, keyId: string): Promise<boolean> {
+  const r = await c.query(`SELECT aip_token_key_fence($1) AS ok`, [keyId])
+  return r.rows[0]?.ok === true
+}
+
+/**
+ * Seals a refresh token under the ring's primary key and has the fence confirm the key is live, in the writer's transaction. A fenced key (the ring was read
+ * before the leader retired it) reloads the ring ONCE and seals again with the key that is live now; if that does not help, or no reload is given, it is
+ * key_unavailable (transient) and nothing is returned to write. A decrypt-only ring reloads first. An unfenced ring (the env ring) never asks the fence. An
+ * error from the fence propagates: it is never read as "fenced", and never as "live".
+ */
+export async function sealUnderFence(
+  ring: TokenKeyRing,
+  owner: string,
+  clientIdHash: string,
+  refreshToken: string,
+  o: { fence: (keyId: string) => Promise<boolean>; reload?: () => Promise<TokenKeyRing> }
+): Promise<{ keyId: string; envelope: Buffer }> {
+  let r = ring
+  if (!r.canEncrypt && o.reload) r = await o.reload()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sealed = sealRefreshToken(r, owner, clientIdHash, refreshToken) // key_unavailable on a decrypt-only ring
+    if (!r.fenced || (await o.fence(sealed.keyId))) return sealed
+    if (attempt === 1 || !o.reload) break
+    r = await o.reload()
+  }
+  throw new TokenKeysError('key_unavailable', 'the token key in use was retired; try again')
+}
+
 /** Opens an envelope with the key the row names. A wrong owner, hash, key id, key or tampering all fail the same generic way. */
 export function openRefreshToken(ring: TokenKeyRing, keyId: string, owner: string, clientIdHash: string, envelope: Buffer): string {
   const key = ring.get(keyId)
@@ -82,8 +120,11 @@ type Row = {
   version: number
   granted_at: Date
   refreshed_at: Date | null
-  session_expires_at: Date | null
+  session_expires_at: Date
+  refresh_started_at: Date | null
 }
+/** every version comes from this sequence (migration 0055): a number is used once, so a compare-and-set can never be fooled by a row that was deleted and re-created (ABA) */
+const NEXT_VERSION = `nextval('ai_prism.schedule_grant_version')`
 const iso = (d: Date | string | null): string | null => (d == null ? null : new Date(d).toISOString())
 const metaOf = (r: Row): GrantMeta => ({
   ownerEmail: r.owner_email,
@@ -96,32 +137,38 @@ const metaOf = (r: Row): GrantMeta => ({
   version: Number(r.version),
   grantedAt: iso(r.granted_at)!,
   refreshedAt: iso(r.refreshed_at),
-  sessionExpiresAt: iso(r.session_expires_at)
+  sessionExpiresAt: iso(r.session_expires_at)!,
+  refreshStartedAt: iso(r.refresh_started_at)
 })
-const COLS = `owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at`
+const COLS = `owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at, refresh_started_at`
 
 /**
- * Stores (or replaces) the owner's grant after the callback: encrypted under the primary key, state active, the code cleared, version + 1 on a replacement.
- * `subject` is what the identity check bound (the SCIM userName): only its hash is kept.
+ * Stores (or replaces) the owner's grant after the callback: encrypted under the primary key, state active, the code cleared, a NEW version from the sequence (also on a
+ * replacement: a re-authorization never repeats a version), the in-flight marker cleared. `sessionExpiresAt` is REQUIRED: the platform requires an absolute session
+ * lifetime (D-6'); the callback computes it as the sealed state's issue time + the lifetime, and a renew writes the new end. `subject` is what the identity check bound
+ * (the SCIM userName): only its hash is kept.
  */
 export async function saveGrant(
   c: DbClient,
   owner: string,
-  g: { refreshToken: string; clientIdHash: string; scopes: string[]; subject: string; sessionExpiresAt?: string | Date | null },
-  ring: TokenKeyRing
+  g: { refreshToken: string; clientIdHash: string; scopes: string[]; subject: string; sessionExpiresAt: string | Date },
+  ring: TokenKeyRing,
+  opts: { reload?: () => Promise<TokenKeyRing> } = {}
 ): Promise<{ version: number }> {
   const o = normOwner(owner)
-  const sealed = sealRefreshToken(ring, o, g.clientIdHash, g.refreshToken)
+  const sessionEnd = g.sessionExpiresAt == null ? NaN : new Date(g.sessionExpiresAt).getTime()
+  if (!Number.isFinite(sessionEnd)) throw new Error('a grant needs the end of its session')
+  const sealed = await sealUnderFence(ring, o, g.clientIdHash, g.refreshToken, { fence: (id) => fenceKey(c, id), reload: opts.reload })
   const scopes = [...new Set((g.scopes ?? []).map(String))]
   if (scopes.length > MAX_SCOPES) throw new Error('too many scopes')
   const r = await c.query(
-    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'active', NULL, 1, now(), NULL, $7::timestamptz)
+    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at, refresh_started_at)
+     VALUES ($1, $2, $3, $4, $5, $6, 'active', NULL, ${NEXT_VERSION}, now(), NULL, $7::timestamptz, NULL)
      ON CONFLICT (owner_email) DO UPDATE SET client_id_hash = EXCLUDED.client_id_hash, key_id = EXCLUDED.key_id, enc_refresh = EXCLUDED.enc_refresh,
-       scopes = EXCLUDED.scopes, subject_hash = EXCLUDED.subject_hash, state = 'active', code = NULL, version = schedule_grants.version + 1,
-       granted_at = now(), refreshed_at = NULL, session_expires_at = EXCLUDED.session_expires_at
+       scopes = EXCLUDED.scopes, subject_hash = EXCLUDED.subject_hash, state = 'active', code = NULL, version = ${NEXT_VERSION},
+       granted_at = now(), refreshed_at = NULL, session_expires_at = EXCLUDED.session_expires_at, refresh_started_at = NULL
      RETURNING version`,
-    [o, g.clientIdHash, sealed.keyId, sealed.envelope, scopes, hashOf(g.subject), g.sessionExpiresAt ?? null]
+    [o, g.clientIdHash, sealed.keyId, sealed.envelope, scopes, hashOf(g.subject), new Date(sessionEnd).toISOString()]
   )
   return { version: Number(r.rows[0].version) }
 }
@@ -154,7 +201,7 @@ export async function readGrantSecret(
 }
 
 /**
- * Saves a rotated refresh token (the platform returned a new one) under the PRIMARY key, compare-and-set on `version`: returns the new version, or null when
+ * Saves a rotated refresh token (the platform returned a new one) under the PRIMARY key, compare-and-set on `version` (the new version comes from the sequence; the in-flight marker is cleared): returns the new version, or null when
  * the row changed meanwhile, is not active or belongs to another integration. `sessionExpiresAt` replaces the cap only when given.
  */
 export async function rotateRefreshToken(
@@ -164,12 +211,12 @@ export async function rotateRefreshToken(
   expectedVersion: number,
   newRefreshToken: string,
   ring: TokenKeyRing,
-  opts: { sessionExpiresAt?: string | Date | null } = {}
+  opts: { sessionExpiresAt?: string | Date | null; reload?: () => Promise<TokenKeyRing> } = {}
 ): Promise<number | null> {
   const o = normOwner(owner)
-  const sealed = sealRefreshToken(ring, o, clientIdHash, newRefreshToken)
+  const sealed = await sealUnderFence(ring, o, clientIdHash, newRefreshToken, { fence: (id) => fenceKey(c, id), reload: opts.reload })
   const r = await c.query(
-    `UPDATE schedule_grants SET key_id = $4, enc_refresh = $5, version = version + 1, refreshed_at = now(), session_expires_at = COALESCE($6::timestamptz, session_expires_at)
+    `UPDATE schedule_grants SET key_id = $4, enc_refresh = $5, version = ${NEXT_VERSION}, refresh_started_at = NULL, refreshed_at = now(), session_expires_at = COALESCE($6::timestamptz, session_expires_at)
       WHERE owner_email = $1 AND version = $2 AND client_id_hash = $3 AND state = 'active' RETURNING version`,
     [o, expectedVersion, clientIdHash, sealed.keyId, sealed.envelope, opts.sessionExpiresAt ?? null]
   )
@@ -179,7 +226,7 @@ export async function rotateRefreshToken(
 /** Marks an active grant invalid with a GrantCode, compare-and-set on `version` (the winner of a race records it once). True when this call did. */
 export async function invalidateGrant(c: DbClient, owner: string, expectedVersion: number, code: string): Promise<boolean> {
   if (!CODE_RE.test(String(code))) throw new Error('the grant code must be a lowercase slug')
-  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = $3, version = version + 1 WHERE owner_email = $1 AND version = $2 AND state = 'active'`, [normOwner(owner), expectedVersion, code])
+  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = $3, version = ${NEXT_VERSION}, refresh_started_at = NULL WHERE owner_email = $1 AND version = $2 AND state = 'active'`, [normOwner(owner), expectedVersion, code])
   return (r.rowCount ?? 0) > 0
 }
 
@@ -194,6 +241,6 @@ export async function deleteGrant(c: DbClient, owner: string): Promise<boolean> 
  * and every mint rewrites the row), so the grant is invalid(grant_expired) and the user renews with one click. Compare-and-set is the state itself.
  */
 export async function expireGrantOfKey(c: DbClient, owner: string, keyId: string): Promise<boolean> {
-  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired', version = version + 1 WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
+  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired', version = ${NEXT_VERSION}, refresh_started_at = NULL WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
   return (r.rowCount ?? 0) > 0
 }

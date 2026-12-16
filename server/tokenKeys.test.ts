@@ -92,3 +92,12 @@ test('the key store codes exist: key_unavailable (transient) and uc_secrets_unav
     assert.ok(e instanceof Error)
   }
 })
+
+test('r4 buildTokenKeyRing: fenced is an explicit property (default false); decryptOnly keeps it', () => {
+  const a = k()
+  assert.equal(buildTokenKeyRing([{ id: 'k1', key: a }], 'k1').fenced, false)
+  const f = buildTokenKeyRing([{ id: 'k1', key: a }], 'k1', { fenced: true })
+  assert.equal(f.fenced, true)
+  assert.equal(f.decryptOnly().fenced, true)
+  assert.equal(parseTokenKeys(`k1:${b64(a)}`).fenced, false, 'the env ring has no database rows to fence on')
+})
