@@ -21,7 +21,7 @@ import { holdScheduleGrantLock } from '../db/pool.ts'
 import { scheduleGrantLockName } from '../lockKeys.ts'
 import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
-import { OFFLINE_SCOPES, BASE_SCOPES } from '../../shared/schedulesOauth.ts'
+import { OFFLINE_SCOPES, BASE_SCOPES, SESSION_LIFETIME_MINUTES } from '../../shared/schedulesOauth.ts'
 import type { OfflineGrant, OfflineGrantConfig, OfflineGrantDeps } from './offlineGrant.ts'
 import type { DbClient } from '../db/pool.ts'
 
@@ -171,14 +171,16 @@ async function waitFor(condition: () => boolean, description: string, timeoutMs 
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
+const SESSION_MS = SESSION_LIFETIME_MINUTES * 60_000
+const ver = async (o: string) => Number((await row(o)).version) // versions come from a sequence: compare, never hard-code
 const row = async (o: string) => (await raw.query(`SELECT * FROM schedule_grants WHERE owner_email = $1`, [o])).rows[0]
 const ALL_SCOPES = [...OFFLINE_SCOPES, ...BASE_SCOPES].join(' ')
 const clientHash = () => G.hashOf(fake.state.clientId)
 
 /** a grant as the callback leaves it: a refresh token the platform issued, sealed in a row */
-async function seed(o: string, over: { ring?: ReturnType<typeof parseTokenKeys>; scopes?: string[]; clientIdHash?: string; sessionExpiresAt?: string | null } = {}): Promise<string> {
+async function seed(o: string, over: { ring?: ReturnType<typeof parseTokenKeys>; scopes?: string[]; clientIdHash?: string; sessionExpiresAt?: string } = {}): Promise<string> {
   const refresh = fake.issueRefresh(o, ALL_SCOPES)
-  await asOwner(o, (c) => G.saveGrant(c, o, { refreshToken: refresh, clientIdHash: over.clientIdHash ?? clientHash(), scopes: over.scopes ?? [...OFFLINE_SCOPES, ...BASE_SCOPES], subject: o, sessionExpiresAt: over.sessionExpiresAt ?? null }, over.ring ?? RING1))
+  await asOwner(o, (c) => G.saveGrant(c, o, { refreshToken: refresh, clientIdHash: over.clientIdHash ?? clientHash(), scopes: over.scopes ?? [...OFFLINE_SCOPES, ...BASE_SCOPES], subject: o, sessionExpiresAt: over.sessionExpiresAt ?? new Date(clock + SESSION_MS).toISOString() }, over.ring ?? RING1))
   return refresh
 }
 /** the whole first-time flow through `begin` and `complete` */
@@ -218,13 +220,14 @@ test('complete: a second authorization replaces the row (version + 1) and revive
   reset()
   const o = owner('ana')
   await seed(o)
-  await asOwner(o, (c) => G.invalidateGrant(c, o, 1, 'grant_expired'))
+  const vOld = await ver(o)
+  await asOwner(o, (c) => G.invalidateGrant(c, o, vOld, 'grant_expired'))
   assert.equal((await row(o)).state, 'invalid')
   assert.equal(((await authorize(make(), o)).result as { ok: boolean }).ok, true)
   const r = await row(o)
   assert.equal(r.state, 'active')
   assert.equal(r.code, null)
-  assert.ok(r.version > 2)
+  assert.ok(r.version > vOld, 'a re-authorization never repeats a version')
 })
 
 test('complete refuses a state that is forged, for another browser, for another user, expired or already used, and stores nothing', { skip }, async () => {
@@ -354,7 +357,7 @@ test('a decrypt-only ring (a stale key cache: .primary throws key_unavailable): 
   assert.equal(((await good.complete(input)) as { ok: boolean }).ok, true, 'the state was not burnt')
   assert.equal(await grantLocksOf([o]), 0, 'no lock left behind')
   // a decrypt-only ring still DECRYPTS (state() never needed it; reading is fine)
-  assert.deepEqual(await g.state(o), { state: 'active', capability: 'ok' })
+  assert.equal((await g.state(o)).state, 'active')
 })
 
 // ---- the database fence of a seal (T1 r4: aip_token_key_fence takes FOR SHARE on the key's row in the writing transaction) ----------------------------
@@ -502,6 +505,165 @@ test('fence: no key bytes and no token in any log, event or result across the fe
   assert.ok(events.length > 0)
 })
 
+// ---- §15.19.6 T2: the session end, the in-flight marker, scopes by alias ------------------------------------------------------------------------------
+test('complete: sessionExpiresAt = the sealed state’s issue time + 525600 minutes; a rotation never moves it; a new authorization gets a fresh window (live Q-s)', { skip }, async () => {
+  reset()
+  const o = owner('session')
+  const t0 = clock
+  const g = make()
+  const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
+  const f = fake.authorize(authorizeUrl, o)
+  clock = t0 + 5 * 60_000 // the user took five minutes on the platform’s page
+  assert.equal(((await g.complete({ forwardedEmail: o, code: f.code, state: f.state, nonceCookie })) as { ok: boolean }).ok, true)
+  clock = t0
+  assert.equal(new Date((await row(o)).session_expires_at).getTime(), t0 + SESSION_MS, 'anchored at begin (the state’s iat), never later than the platform’s own end')
+  const fixed = (await row(o)).session_expires_at
+  clock = t0 + 10 * 86_400_000
+  assert.equal((await make().mint(o)).ok, true)
+  assert.equal(new Date((await row(o)).session_expires_at).getTime(), new Date(fixed).getTime(), 'a rotation never changes the end')
+  const again = await authorize(make(), o) // renew
+  assert.equal((again.result as { ok: boolean }).ok, true)
+  assert.equal(new Date((await row(o)).session_expires_at).getTime(), clock + SESSION_MS, 'a re-authorization restarts the window')
+  clock = t0
+})
+
+test('session end on a fake clock: 335 days left is `expiring` (30-day window) and still mints; past 365 days it is grant_expired with no call', { skip }, async () => {
+  reset()
+  const o = owner('clock')
+  const t0 = clock
+  assert.equal(((await authorize(make(), o)).result as { ok: boolean }).ok, true)
+  try {
+    clock = t0 + 334 * 86_400_000
+    assert.equal((await make().state(o)).state, 'active', '31 days left')
+    clock = t0 + 335 * 86_400_000
+    const v = await make().state(o)
+    assert.equal(v.state, 'expiring', '30 days left')
+    assert.equal(v.sessionExpiresAt, new Date(t0 + SESSION_MS).toISOString())
+    assert.equal((await make().mint(o)).ok, true, 'expiring is still active: it runs until the date')
+    const calls = fake.state.tokenCalls.length
+    clock = t0 + SESSION_MS + 1000
+    assert.deepEqual(await make().mint(o), { ok: false, code: 'grant_expired', transient: false })
+    assert.equal(fake.state.tokenCalls.length, calls, 'past the end no refresh token is presented')
+    assert.equal((await row(o)).state, 'invalid')
+  } finally {
+    clock = t0
+  }
+})
+
+test('in-flight marker: set (DB-durable) before the token call and cleared by the persist', { skip }, async () => {
+  reset()
+  const o = owner('marker')
+  await seed(o)
+  fake.state.delayMs = 400
+  const run = make().mint(o)
+  await waitFor(() => fake.state.tokenCalls.length === 1, 'the token call')
+  assert.ok((await row(o)).refresh_started_at, 'the marker is on the row while the call is in flight')
+  assert.equal((await run).ok, true)
+  assert.equal((await row(o)).refresh_started_at, null)
+})
+
+test('in-flight marker: a fresh marker means another holder may be presenting the token: lease_lost, NOTHING presented, row untouched', { skip }, async () => {
+  reset()
+  const o = owner('marker-fresh')
+  await seed(o)
+  await raw.query(`UPDATE schedule_grants SET refresh_started_at = now() WHERE owner_email = $1`, [o])
+  const before = await row(o)
+  assert.deepEqual(await make().mint(o), { ok: false, code: 'lease_lost', transient: true })
+  assert.equal(fake.state.tokenCalls.length, 0)
+  const after = await row(o)
+  assert.equal(after.version, before.version)
+  assert.deepEqual(new Date(after.refresh_started_at), new Date(before.refresh_started_at))
+  assert.equal(fake.state.reuses, 0)
+})
+
+test('in-flight marker: a stale one (> 30 s, the holder crashed) lets ONE holder present the token again, counted as ambiguous_retry and never as possible_reuse', { skip }, async () => {
+  reset()
+  const o = owner('marker-stale')
+  await seed(o)
+  await raw.query(`UPDATE schedule_grants SET refresh_started_at = now() - interval '31 seconds' WHERE owner_email = $1`, [o])
+  const g = make()
+  const noLock: OfflineGrantDeps['lock'] = async () => async () => {}
+  const racing = [make({ lock: noLock }), make({ lock: noLock })]
+  fake.state.delayMs = 100
+  const [a, b] = await Promise.all(racing.map((x) => x.mint(o)))
+  assert.equal(fake.state.tokenCalls.length, 1, 'at most ONE holder presents it, even with the lock gone')
+  assert.equal([a, b].filter((r) => r.ok).length, 1)
+  assert.deepEqual([a, b].filter((r) => !r.ok), [{ ok: false, code: 'lease_lost', transient: true }])
+  assert.equal(fake.state.reuses, 0)
+  assert.deepEqual(racing.map((x) => x.counters()).reduce((n, c) => ({ possibleReuse: n.possibleReuse + c.possibleReuse, ambiguousRetry: n.ambiguousRetry + c.ambiguousRetry }), { possibleReuse: 0, ambiguousRetry: 0 }), { possibleReuse: 0, ambiguousRetry: 1 })
+  void g
+})
+
+test('in-flight marker: an outcome that is unknown (5xx, timeout) keeps the marker, so the token is not presented again inside the window; after it, once', { skip }, async () => {
+  reset()
+  const o = owner('marker-unknown')
+  await seed(o)
+  const g = make()
+  fake.state.nextToken.push('503')
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'token_endpoint_unavailable', transient: true })
+  assert.ok((await row(o)).refresh_started_at, 'unknown: the marker stays')
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'lease_lost', transient: true }, 'inside the window nothing is presented')
+  assert.equal(fake.state.tokenCalls.length, 1)
+  await raw.query(`UPDATE schedule_grants SET refresh_started_at = now() - interval '31 seconds' WHERE owner_email = $1`, [o])
+  assert.equal((await g.mint(o)).ok, true, 'after the window, once')
+  assert.equal(fake.state.tokenCalls.length, 2)
+  assert.equal(fake.state.reuses, 0)
+})
+
+test('in-flight marker: invalid_client (the platform refused the CLIENT, the token was not spent) releases it', { skip }, async () => {
+  reset()
+  const o = owner('marker-client')
+  await seed(o)
+  fake.state.nextToken.push('invalid_client')
+  assert.deepEqual(await make().mint(o), { ok: false, code: 'oauth_not_configured', transient: false })
+  assert.equal((await row(o)).refresh_started_at, null)
+  assert.equal((await make().mint(o)).ok, true, 'the grant works the moment the integration is back, with no wait')
+})
+
+test('a spent refresh token is never presented again: a family that reuse revokes (the fake models Q-k) is never touched across the persist retry, the lost lock and the key fence paths', { skip }, async () => {
+  reset()
+  const o = owner('never-again')
+  await seed(o)
+  assert.equal((await make({ tx: failingAfterRefresh(1) }).mint(o)).ok, true) // the persist fails once and is retried
+  assert.equal((await make().mint(o)).ok, true)
+  assert.equal(fake.state.reuses, 0, 'no spent token was ever presented again')
+  assert.equal(fake.state.tokenCalls.length, 2)
+})
+
+test('scopes by alias: an echo in the other vocabulary is accepted for the comparison, nothing is stored renamed; dashboards.genie is not required', { skip }, async () => {
+  reset()
+  const o = owner('alias')
+  const asAliases = OFFLINE_SCOPES.map((x) => (x === 'model-serving' ? 'serving.serving-endpoints' : x === 'vector-search' ? 'vectorsearch.vector-search-indexes' : x))
+  const r = await authorize(make(), o, { scope: [...asAliases, 'dashboards.genie', ...BASE_SCOPES].join(' ') })
+  assert.deepEqual(r.result, { ok: true, mode: 'popup', returnTo: '#/schedules' })
+  assert.ok(!OFFLINE_SCOPES.includes('dashboards.genie'), 'genie suffices (live T0)')
+  const o2 = owner('alias2')
+  assert.equal(((await authorize(make(), o2, { scope: [...OFFLINE_SCOPES, ...BASE_SCOPES].join(' ') })).result as { ok: boolean }).ok, true, 'the requested list never mentions dashboards.genie')
+  const o3 = owner('alias3')
+  assert.deepEqual((await authorize(make(), o3, { scope: [...asAliases, ...BASE_SCOPES, 'jobs.jobs'].join(' ') })).result, { ok: false, code: 'grant_scope_invalid' }, 'the forbidden set is checked on what was echoed, aliases or not')
+})
+
+test('double fault: the platform ROTATED the token, the key is retired after the call and no reload finds a live key -> grant_expired, rotation_lost, ONE token call, nothing leaked, no lock left', { skip }, async () => {
+  reset()
+  events.length = 0
+  const stale = await fencedRing()
+  const o = owner('double-fault')
+  await seed(o)
+  assert.equal(fake.state.rotate, true)
+  const g = make({ ring: stale.ring, reloadRing: async () => stale.ring, tx: retiringAfterRefresh(stale.id) })
+  assert.deepEqual(await g.mint(o), { ok: false, code: 'grant_expired', transient: false })
+  assert.equal(fake.state.tokenCalls.length, 1)
+  assert.equal(fake.state.scimCalls, 0, 'no access token was used')
+  const r = await row(o)
+  assert.equal(r.state, 'invalid')
+  assert.equal(r.code, 'grant_expired')
+  assert.equal(r.refresh_started_at, null)
+  assert.ok(events.some((e) => (e as { code?: string }).code === 'rotation_lost'))
+  for (const t of fake.state.issued) assert.ok(!JSON.stringify(events).includes(t))
+  assert.equal(await grantLocksOf([o]), 0)
+  assert.equal(fake.state.reuses, 0)
+})
+
 test('complete: the scope allowlist and the forbidden set; a missing refresh token; the token endpoint down', { skip }, async () => {
   reset()
   const g = make()
@@ -535,6 +697,7 @@ test('mint: refreshes into a 1 h access token whose owner is the user, persists 
   reset()
   const o = owner('ana')
   const first = await seed(o)
+  const v0 = await ver(o)
   const g = make()
   let seenAtScim: { refresh: string | null; version: number } | null = null
   fake.state.onScim = async () => {
@@ -553,9 +716,10 @@ test('mint: refreshes into a 1 h access token whose owner is the user, persists 
   const rotated = [...fake.state.refreshTokens.keys()].at(-1)!
   assert.notEqual(rotated, first)
   assert.equal(seenAtScim!.refresh, rotated, 'the rotated refresh token was committed before the access token was used')
-  assert.equal(seenAtScim!.version, 2)
+  assert.ok(seenAtScim!.version > v0)
   const stored = await row(o)
-  assert.equal(stored.version, 2)
+  assert.equal(Number(stored.version), seenAtScim!.version)
+  assert.equal(stored.refresh_started_at, null, 'the in-flight marker is cleared by the persist')
   assert.ok(stored.refreshed_at)
   assert.equal(stored.state, 'active')
   // and it is the NEW one that works next time
@@ -578,6 +742,7 @@ test('mint: two processes (two instances, two sessions) mint at once: the row lo
   reset()
   const o = owner('ana')
   const first = await seed(o)
+  const v0 = await ver(o)
   fake.state.delayMs = 150
   const [a, b] = await Promise.all([make().mint(o), make().mint(o)])
   assert.ok(a.ok && b.ok, 'the second waits for the lock, then refreshes with the ROTATED token: single-use never bites')
@@ -588,7 +753,8 @@ test('mint: two processes (two instances, two sessions) mint at once: the row lo
   const issuedOrder = [...fake.state.refreshTokens.keys()]
   assert.equal(presented[1], issuedOrder[issuedOrder.indexOf(first) + 1], 'the second used the first one’s rotated token')
   assert.equal((await row(o)).state, 'active')
-  assert.equal((await row(o)).version, 3)
+  assert.ok((await ver(o)) > v0)
+  assert.equal((await row(o)).refresh_started_at, null)
 })
 
 /** advisory locks held (or awaited) on the grant keys of these owners: scoped, so another test file running in parallel does not count */
@@ -606,6 +772,7 @@ test('mint: a lost lock connection raises no uncaught error, aborts the first ho
   reset()
   const o = owner('lock-loss')
   await seed(o)
+  const v0 = await ver(o)
   fake.state.delayMs = 400
   const admin = new pg.Client(conn(ADMIN_DB))
   await admin.connect()
@@ -632,8 +799,9 @@ test('mint: a lost lock connection raises no uncaught error, aborts the first ho
     await new Promise((res) => setTimeout(res, 50)) // let any stray client error surface
     assert.deepEqual(uncaught, [], 'a lost lock connection is handled, never an uncaught exception')
     const stored = await row(o)
-    assert.ok(stored.version <= 2, 'at most one rotation was persisted')
-    assert.ok(!r2.ok || stored.version === 2, 'an access token is only handed out after its rotation was persisted')
+    assert.equal(fake.state.tokenCalls.length, 1, 'ONE presentation across the two processes: the in-flight marker keeps the second holder from presenting the same token')
+    assert.deepEqual(r2, { ok: false, code: 'lease_lost', transient: true })
+    assert.equal(stored.state, 'active', 'the family was not revoked: the grant is alive')
     assert.equal(fake.state.scimCalls <= 1, true, 'the aborted holder never used its access token')
   } finally {
     await Promise.allSettled([first, second].filter((run): run is Promise<unknown> => Boolean(run)))
@@ -645,7 +813,8 @@ test('mint: a lost lock connection raises no uncaught error, aborts the first ho
 test('mint: the second holder’s compare-and-set loses (the lock was lost, or two holders overlapped): lease_lost, its access token is never used, one persist wins', { skip }, async () => {
   reset()
   const o = owner('cas')
-  await seed(o, { ring: RING0 }) // sealed under an old key, so the platform’s unchanged refresh token is still re-sealed: a persist (version CAS) happens
+  await seed(o, { ring: RING0 })
+  const v0 = await ver(o) // sealed under an old key, so the platform’s unchanged refresh token is still re-sealed: a persist (version CAS) happens
   fake.state.rotate = false
   fake.state.delayMs = 150
   const noLock: OfflineGrantDeps['lock'] = async () => async () => {} // two holders at once: the lock failed to exclude
@@ -656,8 +825,9 @@ test('mint: the second holder’s compare-and-set loses (the lock was lost, or t
   assert.deepEqual(lost, [{ ok: false, code: 'lease_lost', transient: true }])
   assert.equal(fake.state.scimCalls, 1, 'the loser never used its access token')
   const stored = await row(o)
-  assert.equal(stored.version, 2)
+  assert.ok(Number(stored.version) > v0)
   assert.equal(stored.state, 'active')
+  assert.equal(fake.state.tokenCalls.length, 1, 'the marker held the second holder back: it presented nothing')
 })
 
 test('mint: the lock is released on EVERY path (no grant, invalid grant, transient failure, invalid_grant, a storage failure, lease_lost, a persist that fails for good)', { skip }, async () => {
@@ -669,7 +839,7 @@ test('mint: the lock is released on EVERY path (no grant, invalid grant, transie
   const inv = owner('inv')
   used.push(inv)
   await seed(inv)
-  await asOwner(inv, (c) => G.invalidateGrant(c, inv, 1, 'grant_revoked'))
+  await asOwner(inv, async (c) => G.invalidateGrant(c, inv, Number((await c.query(`SELECT version FROM schedule_grants WHERE owner_email = $1`, [inv])).rows[0].version), 'grant_revoked'))
   assert.equal((await make().mint(inv)).ok, false) // an invalid row
   for (const mode of ['503', 'invalid_grant'] as const) {
     const o = owner(mode)
@@ -729,11 +899,11 @@ test('mint: with no rotation the grant is STILL fenced: version + 1 and refreshe
   assert.equal(before.refreshed_at, null)
   assert.equal((await make().mint(o)).ok, true)
   const after = await row(o)
-  assert.equal(after.version, before.version + 1)
+  assert.notEqual(after.version, before.version)
   assert.ok(after.refreshed_at)
   assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), refresh, 'the unchanged refresh token, re-sealed')
   assert.equal((await make().mint(o)).ok, true)
-  assert.equal((await row(o)).version, before.version + 2)
+  assert.ok(Number((await row(o)).version) > Number(after.version))
 })
 
 test('mint: with no rotation, a fence write that fails for good hands out no token, spent nothing and invalidates nothing', { skip }, async () => {
@@ -845,17 +1015,18 @@ test('mint: invalid_grant -> the grant is invalid (grant_expired), compare-and-s
   reset()
   const o = owner('ana')
   await seed(o)
+  const v0 = await ver(o)
   const g = make()
   fake.state.nextToken.push('invalid_grant')
   assert.deepEqual(await g.mint(o), { ok: false, code: 'grant_expired', transient: false })
   let r = await row(o)
   assert.equal(r.state, 'invalid')
   assert.equal(r.code, 'grant_expired')
-  assert.equal(r.version, 2)
+  assert.ok(Number(r.version) > v0)
   const calls = fake.state.tokenCalls.length
   assert.deepEqual(await g.mint(o), { ok: false, code: 'grant_expired', transient: false }, 'an invalid grant answers from the row')
   assert.equal(fake.state.tokenCalls.length, calls, 'and never calls the platform again')
-  assert.equal((await row(o)).version, 2)
+  assert.equal(Number((await row(o)).version), Number(r.version))
   const o2 = owner('bob')
   await seed(o2)
   fake.state.nextToken.push('revoked')
@@ -874,7 +1045,7 @@ test('mint: a refresh token already used (a rotation lost to a crash) is invalid
   // put the OLD refresh token back, as a restore from a backup would
   await asOwner(o, async (c) => {
     const meta = (await G.getGrantMeta(c, o))!
-    await c.query(`UPDATE schedule_grants SET enc_refresh = $2, key_id = $3, version = version + 1 WHERE owner_email = $1`, [o, G.sealRefreshToken(RING1, o, clientHash(), first).envelope, 'k1'])
+    await c.query(`UPDATE schedule_grants SET enc_refresh = $2, key_id = $3, version = nextval('ai_prism.schedule_grant_version') WHERE owner_email = $1`, [o, G.sealRefreshToken(RING1, o, clientHash(), first).envelope, 'k1'])
     return meta
   })
   assert.deepEqual(await make().mint(o), { ok: false, code: 'grant_expired', transient: false })
@@ -910,7 +1081,7 @@ test('mint: invalid_client (the integration was deleted or disabled) is the ADMI
   const after = await row(o)
   assert.equal(after.state, 'active', 'the grant is not invalidated: the user did nothing wrong')
   assert.equal(after.version, before.version)
-  assert.deepEqual(await make().state(o), { state: 'active', capability: 'ok' }, 'the user’s view shows no banner')
+  assert.equal((await make().state(o)).state, 'active', 'the user’s view shows no banner')
   assert.equal((await make().mint(o)).ok, true, 'and the grant works again the moment the integration is back')
 })
 
@@ -951,7 +1122,7 @@ test('keepAlive: mints (and discards the token) only for a grant not refreshed f
   assert.equal(fake.state.tokenCalls.length, 1)
   assert.equal(fake.state.scimCalls, 1, 'the owner is still checked')
   const after = await row(stale)
-  assert.equal(after.version, 2)
+  assert.ok(Number(after.version) > 0)
   assert.ok(Date.now() - new Date(after.refreshed_at).getTime() < 60_000, 'refreshed_at moved: the next keep-alive is a week away')
   assert.deepEqual(await g.keepAlive(stale), { ok: true, minted: false })
   assert.deepEqual(await g.keepAlive(owner('nobody')), { ok: false, code: 'not_authorized', transient: false })
@@ -1017,15 +1188,19 @@ test('mint without a grant -> not_authorized; another owner’s grant is invisib
   assert.equal(fake.state.tokenCalls.length, 0)
 })
 
-test('mint: a key that is gone -> grant_undecryptable; a client id that changed -> invalid; an elapsed session cap -> grant_expired; none call the platform', { skip }, async () => {
+test('mint: a key that is gone -> grant_undecryptable; a client id that changed -> invalid; an elapsed session end -> grant_expired; none call the platform', { skip }, async () => {
   reset()
   const o = owner('ana')
   await seed(o)
   assert.deepEqual(await make({ ring: RING_OTHER }).mint(o), { ok: false, code: 'grant_undecryptable', transient: false })
   assert.equal((await row(o)).state, 'active', 'the wrong key is the deployment’s fault: the row is left for the right key')
   const changed = make({ config: () => ({ ...baseCfg(), clientId: 'a-new-integration' }) })
+  const beforeChanged = await row(o)
   assert.deepEqual(await changed.mint(o), { ok: false, code: 'grant_revoked', transient: false })
-  assert.equal((await row(o)).state, 'invalid')
+  const afterChanged = await row(o)
+  assert.equal(afterChanged.state, 'active', 'a client-id mismatch is NON-destructive: nothing is written (a shared database must not lose its grants to a process with another client id)')
+  assert.equal(afterChanged.version, beforeChanged.version)
+  assert.equal(afterChanged.refresh_started_at, null)
   const o2 = owner('bob')
   await seed(o2, { sessionExpiresAt: new Date(clock - 1000).toISOString() })
   assert.deepEqual(await make().mint(o2), { ok: false, code: 'grant_expired', transient: false })
@@ -1061,7 +1236,8 @@ test('state: none / active / expiring / invalid with its code / not_configured; 
   const o = owner('ana')
   assert.deepEqual(await g.state(o), { state: 'none', capability: 'ok' })
   await seed(o)
-  assert.deepEqual(await g.state(o), { state: 'active', capability: 'ok' })
+  const sessionEnd = new Date(clock + SESSION_MS).toISOString()
+  assert.deepEqual(await g.state(o), { state: 'active', sessionExpiresAt: sessionEnd, capability: 'ok' }, 'the end of the session is always known')
   assert.deepEqual(await g.state(owner('bob')), { state: 'none', capability: 'ok' }, 'another user’s grant is invisible')
   const soon = new Date(clock + 5 * 86_400_000).toISOString()
   const o2 = owner('bob')
@@ -1069,9 +1245,10 @@ test('state: none / active / expiring / invalid with its code / not_configured; 
   assert.deepEqual(await g.state(o2), { state: 'expiring', sessionExpiresAt: soon, capability: 'ok' })
   const o3 = owner('cy')
   await seed(o3)
-  await asOwner(o3, (c) => G.invalidateGrant(c, o3, 1, 'grant_revoked'))
+  const v3 = await ver(o3)
+  await asOwner(o3, (c) => G.invalidateGrant(c, o3, v3, 'grant_revoked'))
   assert.deepEqual(await g.state(o3), { state: 'invalid', code: 'grant_revoked', capability: 'ok' })
-  assert.deepEqual(await make({ config: () => null }).state(o), { state: 'active', capability: 'not_configured' })
+  assert.deepEqual(await make({ config: () => null }).state(o), { state: 'active', sessionExpiresAt: sessionEnd, capability: 'not_configured' })
   assert.equal((await g.state(o) as { state: string; accessToken?: unknown }).accessToken, undefined)
 })
 

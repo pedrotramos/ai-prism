@@ -27,6 +27,8 @@ export async function startFakeOidc(opts = {}) {
     users: new Map(),
     codes: new Map(),
     refreshTokens: new Map(),
+    /** how many times a spent refresh token was presented again (each one revoked its family) */
+    reuses: 0,
     accessTokens: new Map(),
     /** { grant, refresh?, authOk, body } of every request to the token endpoint */
     tokenCalls: /** @type {any[]} */ ([]),
@@ -56,13 +58,13 @@ export async function startFakeOidc(opts = {}) {
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
   }
-  function issue(email, scope) {
+  function issue(email, scope, family = rnd('fam')) {
     const access = rnd('fake-access')
     const refresh = rnd('fake-refresh')
     state.issued.add(access)
     state.issued.add(refresh)
     state.accessTokens.set(access, email)
-    state.refreshTokens.set(refresh, { email, used: false, scope })
+    state.refreshTokens.set(refresh, { email, used: false, scope, family, revoked: false })
     return { access, refresh }
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -96,12 +98,18 @@ export async function startFakeOidc(opts = {}) {
         scope = c.scope
       } else if (grant === 'refresh_token') {
         const r = state.refreshTokens.get(form.get('refresh_token'))
-        if (!r || (r.used && state.rotate)) return reply(res, 400, { error: 'invalid_grant', error_description: 'the refresh token is expired' })
+        // Q-k (live): once a refresh token is spent, presenting it again REVOKES THE WHOLE FAMILY (the then-current token dies too). The ~1 s grace window the
+        // platform showed is deliberately not modelled: nothing may build on it
+        if (r && r.used && state.rotate) {
+          for (const t of state.refreshTokens.values()) if (t.family === r.family) t.revoked = true
+          state.reuses++
+        }
+        if (!r || r.revoked || (r.used && state.rotate)) return reply(res, 400, { error: 'invalid_grant', error_description: 'the refresh token is expired' })
         r.used = true
         email = r.email
         scope = r.scope
       } else return reply(res, 400, { error: 'unsupported_grant_type' })
-      const { access, refresh } = issue(email, scope)
+      const { access, refresh } = issue(email, scope, grant === 'refresh_token' ? state.refreshTokens.get(form.get('refresh_token')).family : undefined)
       state.onTokenOk?.()
       const out = { access_token: access, token_type: 'Bearer', expires_in: state.expiresIn, id_token: idToken(email) }
       const echo = state.scope ?? scope
