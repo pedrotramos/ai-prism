@@ -84,10 +84,11 @@ def cli(args, stdin=None):
     return r.returncode, r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
 
 
-def cli_json(args, what):
+def cli_json(args, what, quiet=False):
+    """quiet=True for a call whose answer or input carries a secret: on failure only the step name and the exit code are printed."""
     rc, out, err = cli(args)
     if rc != 0:
-        die(f'{what} failed: {err.strip()[:300]}')
+        die(f'{what} failed (exit code {rc})' if quiet else f'{what} failed: {err.strip()[:300]}')
     try:
         return json.loads(out) if out.strip() else {}
     except ValueError:
@@ -142,7 +143,8 @@ def list_integrations():
 
 
 def create():
-    d = cli_json(['account', 'custom-app-integration', 'create', '--json', json.dumps(desired), '-p', account, '-o', 'json'], 'databricks account custom-app-integration create')
+    # the answer holds the client secret: its output is never forwarded
+    d = cli_json(['account', 'custom-app-integration', 'create', '--json', json.dumps(desired), '-p', account, '-o', 'json'], 'databricks account custom-app-integration create', quiet=True)
     cid, csecret = d.get('client_id'), d.get('client_secret')
     if not cid or not csecret:
         die('the integration was created but the CLI returned no client id/secret; delete it in the account console and rerun.')
@@ -150,9 +152,10 @@ def create():
 
 
 def put_secret(key, value):
-    rc, _, err = cli(['secrets', 'put-secret', SCOPE, key, '-p', profile], stdin=value.encode('utf-8'))
+    rc, _, _err = cli(['secrets', 'put-secret', SCOPE, key, '-p', profile], stdin=value.encode('utf-8'))
     if rc != 0:
-        die(f'writing the secret {SCOPE}/{key} failed: {err.strip()[:200]}\n'
+        # the CLI received the secret on stdin and may echo it: neither its stdout nor its stderr is forwarded
+        die(f'databricks secrets put-secret {SCOPE} {key} failed (exit code {rc}); the CLI output is not shown because it may echo the value.\n'
             f'If the account admin is not a workspace user, a workspace admin runs first: databricks secrets put-acl {SCOPE} <account-admin-email> WRITE -p {profile}')
 
 
@@ -174,14 +177,23 @@ else:
         have = set()
 
 new_client = None  # (client_id, client_secret) when a secret exists only now
+recover = f'scripts/schedules-oauth.sh --account-profile {account} --app {app} {profile}'
+deleted = False
 if existing and rotate:
+    # said BEFORE the delete: after it every stored grant stops working and every user authorizes again
+    print('==> --rotate-client-secret: deleting the integration and creating it again; every user must authorize again (their stored grants stop working)')
     rc, _, err = cli(['account', 'custom-app-integration', 'delete', existing[0]['integration_id'], '-p', account])
     if rc != 0:
         die(f'deleting the integration failed: {err.strip()[:300]}')
-    print('==> integration deleted for rotation: every user authorizes again')
+    deleted = True
     existing = []
 if not existing:
-    _, cid, csecret = create()
+    try:
+        _, cid, csecret = create()
+    except SystemExit:
+        if deleted:
+            print(f'The old integration is already deleted and the new one was NOT created. Recover with: {recover}', file=sys.stderr)
+        raise
     new_client = (cid, csecret)
     print(f'==> integration created: {name}')
 else:

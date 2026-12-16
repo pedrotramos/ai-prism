@@ -45,7 +45,8 @@ $Utf8 = New-Object System.Text.UTF8Encoding $false
 
 if (-not (Test-Path 'app.yaml')) { Write-Error 'run scripts\schedules-oauth.ps1 from the repository root (app.yaml not found)'; exit 2 }
 
-function Fail($msg) { [Console]::Error.WriteLine($msg); exit 1 }
+$script:RecoverHint = ''
+function Fail($msg) { [Console]::Error.WriteLine($msg); if ($script:RecoverHint) { [Console]::Error.WriteLine($script:RecoverHint) }; exit 1 }
 function Quote-Arg([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
 
 # Runs the databricks CLI. Stdin (a string) goes to the process' standard input byte for byte; it is never logged.
@@ -71,9 +72,10 @@ function Invoke-Cli([string[]]$CliArgs, [string]$Stdin = $null) {
   $p.WaitForExit()
   [pscustomobject]@{ Code = $p.ExitCode; Out = $outTask.Result; Err = $errTask.Result }
 }
-function Cli-Json([string[]]$CliArgs, [string]$What) {
+function Cli-Json([string[]]$CliArgs, [string]$What, [switch]$Quiet) {
   $r = Invoke-Cli $CliArgs
-  if ($r.Code -ne 0) { Fail "$What failed: $($r.Err.Trim())" }
+  # -Quiet for a call whose answer or input carries a secret: on failure only the step name and the exit code are printed
+  if ($r.Code -ne 0) { if ($Quiet) { Fail "$What failed (exit code $($r.Code))" } else { Fail "$What failed: $($r.Err.Trim())" } }
   if ([string]::IsNullOrWhiteSpace($r.Out)) { return $null }
   try { $r.Out | ConvertFrom-Json } catch { Fail "${What}: the CLI did not answer JSON." }
 }
@@ -117,7 +119,8 @@ $desired = [ordered]@{ name = $name; confidential = $true; redirect_urls = @($re
 function Put-Secret([string]$key, [string]$value) {
   $r = Invoke-Cli @('secrets', 'put-secret', $Scope, $key, '-p', $Perfil) $value
   if ($r.Code -ne 0) {
-    Fail ("writing the secret $Scope/$key failed: $($r.Err.Trim())`n" +
+    # the CLI received the secret on stdin and may echo it: neither its stdout nor its stderr is forwarded
+    Fail ("databricks secrets put-secret $Scope $key failed (exit code $($r.Code)); the CLI output is not shown because it may echo the value.`n" +
       "If the account admin is not a workspace user, a workspace admin runs first: databricks secrets put-acl $Scope <account-admin-email> WRITE -p $Perfil")
   }
 }
@@ -141,20 +144,25 @@ if ($ls.Code -ne 0) {
 
 function New-Integration {
   $f = Json-Arg $desired
-  try { $d = Cli-Json @('account', 'custom-app-integration', 'create', '--json', "@$f", '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration create' }
+  try { $d = Cli-Json @('account', 'custom-app-integration', 'create', '--json', "@$f", '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration create' -Quiet }
   finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
   if (-not $d -or -not $d.client_id -or -not $d.client_secret) { Fail 'the integration was created but the CLI returned no client id/secret; delete it in the account console and rerun.' }
   $d
 }
 
 $newClient = $null
+$recover = "scripts/schedules-oauth.ps1 -AccountProfile $AccountProfile -App $App $Perfil"
+$deleted = $false
 if ($existing.Count -eq 1 -and $RotateClientSecret) {
+  # said BEFORE the delete: after it every stored grant stops working and every user authorizes again
+  Write-Host '==> -RotateClientSecret: deleting the integration and creating it again; every user must authorize again (their stored grants stop working)'
   $r = Invoke-Cli @('account', 'custom-app-integration', 'delete', [string]$existing[0].integration_id, '-p', $AccountProfile)
   if ($r.Code -ne 0) { Fail "deleting the integration failed: $($r.Err.Trim())" }
-  Write-Host '==> integration deleted for rotation: every user authorizes again'
+  $deleted = $true
   $existing = @()
 }
 if ($existing.Count -eq 0) {
+  if ($deleted) { $script:RecoverHint = "The old integration is already deleted and the new one was NOT created. Recover with: $recover" }
   $d = New-Integration
   $newClient = @([string]$d.client_id, [string]$d.client_secret)
   Write-Host "==> integration created: $name"
