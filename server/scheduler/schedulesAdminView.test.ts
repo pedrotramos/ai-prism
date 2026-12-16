@@ -9,11 +9,10 @@ import { parseTokenKeys } from '../tokenKeys.ts'
 
 const KEY_B64 = randomBytes(32).toString('base64')
 const RING = parseTokenKeys(`k2:${KEY_B64},k1:${randomBytes(32).toString('base64')}`)
-const ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-abc', DATABRICKS_HOST: 'https://ws.example.test', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.test' }
 const DAY = 86_400_000
 const who = { email: 'admin@test.invalid', token: 'tok' }
 const mk = (over: Partial<Parameters<typeof createSchedulesAdminView>[0]> = {}) =>
-  createSchedulesAdminView({ env: ENV, ring: async () => RING, keyCreatedAt: async () => 1_700_000_000_000, counters: () => ({ possibleReuse: 2 }), ...over })
+  createSchedulesAdminView({ integration: () => ({ configured: true, clientId: 'client-abc' }), ring: async () => RING, keyCreatedAt: async () => 1_700_000_000_000, counters: () => ({ possibleReuse: 2 }), ...over })
 
 test('a healthy deployment: the integration, the primary key with its age and the next rotation (created + 90 d), possibleReuse', async () => {
   const v = await mk()(who)
@@ -28,8 +27,8 @@ test('a healthy deployment: the integration, the primary key with its age and th
 })
 
 test('no key bytes, no token, no secret in the view, whatever the ring holds', async () => {
-  const v = JSON.stringify(await mk({ env: { ...ENV, OAUTH_CONNECTION_CLIENT_SECRET: 'leftover-secret', AI_PRISM_TOKEN_KEYS: `k9:${KEY_B64}` } })(who))
-  for (const s of [KEY_B64, 'leftover-secret', 'tok', 'k9:']) assert.ok(!v.includes(s), s)
+  const v = JSON.stringify(await mk()(who))
+  for (const s of [KEY_B64, 'tok']) assert.ok(!v.includes(s), s)
 })
 
 test('UC secrets unavailable to the app (D-7): ucSecrets false, no key ring, the card says why', async () => {
@@ -54,7 +53,7 @@ test('any other ring failure is a configuration problem; an unknown key age show
 })
 
 test('the integration is not configured: integration false, no client id; the key table failing does not fail the view', async () => {
-  const v = await mk({ env: { ...ENV, OAUTH_CONNECTION_CLIENT_ID: '' }, keyCreatedAt: async () => { throw new Error('db down') } })(who)
+  const v = await mk({ integration: () => ({ configured: false, clientId: '' }), keyCreatedAt: async () => { throw new Error('db down') } })(who)
   assert.equal(v.integration, false)
   assert.equal('clientId' in v, false)
   assert.equal(v.keyRing?.createdAt, 0)
