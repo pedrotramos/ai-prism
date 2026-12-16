@@ -127,3 +127,28 @@ if (SHOTS) {
       await ctx.close()
     })
 }
+
+// Sibling: the Deck Studio element inspector's property rows used a fixed w-[4.5rem] label column, so long pt/es
+// labels ("Transbordo", "Desbordamiento") ran under their control.
+for (const locale of ['pt-BR', 'es-ES']) {
+  test(`Deck Studio inspector property labels fit beside their control (${locale})`, async ({ browser, baseURL }) => {
+    const { ctx, studio } = await openDeck(browser, baseURL, { locale })
+    try {
+      await studio.getByRole('button', { name: /^(Editar|Edit)$/ }).click()
+      await studio.getByRole('tab', { name: /^(Camadas|Capas|Layers)$/ }).click()
+      const rows = studio.getByRole('tree').getByRole('treeitem')
+      await expect(rows.first()).toBeVisible()
+      await rows.nth(1).click()
+      const labels = studio.locator('label.text-caption.flex.items-center.gap-1')
+      await expect(labels.first()).toBeVisible()
+      const bad = await labels.evaluateAll((els) =>
+        els
+          .filter((el) => el.scrollWidth > el.clientWidth + 0.5 || (el.nextElementSibling && el.getBoundingClientRect().right > el.nextElementSibling.getBoundingClientRect().left + 0.5 && el.getBoundingClientRect().top < el.nextElementSibling.getBoundingClientRect().bottom && el.getBoundingClientRect().bottom > el.nextElementSibling.getBoundingClientRect().top))
+          .map((el) => el.textContent.trim())
+      )
+      expect(bad, 'labels that overflow or overlap their control').toEqual([])
+    } finally {
+      await ctx.close()
+    }
+  })
+}
