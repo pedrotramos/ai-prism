@@ -64,6 +64,12 @@ export function classifyGrant(view: GrantView | null, failure?: FetchFailure, no
 /** What the user can do with her authorization right now (the buttons the card and the page offer). */
 export const needsAuthorization = (ui: GrantUi | null): boolean => ui?.kind === 'none' || ui?.kind === 'invalid'
 
+/**
+ * Is her authorization still UNKNOWN (the first read is in flight, or it failed)? A click in that state must open the window anyway: the browser allows it only inside the
+ * click, and a click that skips it cannot be recovered once the answer arrives. If the answer turns out to be "active", the caller closes the window again.
+ */
+export const authorizationUnknown = (ui: GrantUi | null): boolean => ui === null || ui.kind === 'unavailable'
+
 /** A hash route the server accepts as `return`; anything else is '#/'. */
 export const returnHash = (h: string | null | undefined): string => (typeof h === 'string' && RETURN_RE.test(h) ? h : '#/')
 

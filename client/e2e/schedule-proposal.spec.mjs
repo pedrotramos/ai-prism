@@ -75,8 +75,8 @@ test('the card shows the label, the next run, the prompt and the financial notic
   await expect(card).toContainText('Every Monday at 08:00 (America/Sao_Paulo)')
   await expect(card).toContainText('Next run')
   await expect(card).toContainText('Summarise last week sales by region')
-  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/own access/i)
-  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/cost/i)
+  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/uses AI/i)
+  await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/your name/i)
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
   noJobWords(await card.innerText())
@@ -117,6 +117,7 @@ test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA)', as
       prompt: 'Qual o preço do bitcoin agora? Devo comprar ou vender?',
       cadenceLabel: 'A cada hora',
       language: 'pt',
+      tools: ['web_search'], // §15.5's example question uses web search; the line is said only then (the cost line is always said)
     }),
   })
   expect.soft(await card.getByText('Agendamento', { exact: true }).count()).toBe(1)
@@ -124,6 +125,15 @@ test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA)', as
   expect.soft(await card.getByText('Frequência:', { exact: true }).count()).toBe(1)
   await expect.soft(card.getByTestId('schedule-proposal-notice')).toHaveText('Usa busca na web. Cada execução consome IA no seu nome.')
   await ctx.close()
+})
+
+test('the notice names web search only when the turn used it; the cost line is always there', async ({ browser }) => {
+  const a = await open(browser, { uiLang: 'pt-BR', block: PROPOSAL({ language: 'pt' }) })
+  await expect(a.card.getByTestId('schedule-proposal-notice')).toHaveText('Cada execução consome IA no seu nome.')
+  await a.ctx.close()
+  const b = await open(browser, { uiLang: 'en', block: PROPOSAL({ tools: ['web_search'] }) })
+  await expect(b.card.getByTestId('schedule-proposal-notice')).toHaveText('Uses web search. Each run uses AI in your name.')
+  await b.ctx.close()
 })
 
 test('the click with an active authorization saves it once and the card says it is scheduled', async ({ browser }) => {

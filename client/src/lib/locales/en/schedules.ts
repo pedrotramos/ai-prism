@@ -101,8 +101,11 @@ export default {
   // the proposal card in the chat (sched-t6)
   'schedules.proposal.title': 'Scheduled task proposal',
   'schedules.proposal.nextRun': 'Next run',
-  'schedules.proposal.prompt': 'What it will do',
-  'schedules.proposal.notice': 'Each run uses your own access and has a cost: the AI usage is billed to you.',
+  'schedules.proposal.prompt': 'Question:',
+  'schedules.proposal.heading': 'Scheduled task',
+  'schedules.proposal.frequency': 'Frequency:',
+  'schedules.proposal.noticeWeb': 'Uses web search.',
+  'schedules.proposal.notice': 'Each run uses AI in your name.',
   'schedules.proposal.accept': 'Schedule',
   'schedules.proposal.dismiss': 'Dismiss',
   'schedules.proposal.saving': 'Saving…',

@@ -101,8 +101,11 @@ export default {
   // the proposal card in the chat (sched-t6)
   'schedules.proposal.title': 'Propuesta de tarea programada',
   'schedules.proposal.nextRun': 'Próxima ejecución',
-  'schedules.proposal.prompt': 'Qué hará',
-  'schedules.proposal.notice': 'Cada ejecución usa tu propio acceso y tiene un costo: el consumo de IA se factura a tu nombre.',
+  'schedules.proposal.prompt': 'Pregunta:',
+  'schedules.proposal.heading': 'Tarea programada',
+  'schedules.proposal.frequency': 'Frecuencia:',
+  'schedules.proposal.noticeWeb': 'Usa búsqueda web.',
+  'schedules.proposal.notice': 'Cada ejecución consume IA a tu nombre.',
   'schedules.proposal.accept': 'Programar',
   'schedules.proposal.dismiss': 'Descartar',
   'schedules.proposal.saving': 'Guardando…',

@@ -4,8 +4,8 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { useAssistantName } from '../../lib/branding.tsx'
 import { acceptProposal, refusalKey } from '../../lib/scheduleProposal.ts'
 import type { AcceptResult, ProposalBlock } from '../../lib/scheduleProposal.ts'
-import { needsAuthorization, offlineGaps } from '../../lib/scheduleGrant.ts'
-import { currentReturn, openGrantWindow, redirectToGrant, useScheduleGrant, waitForGrant } from '../../lib/useScheduleGrant.ts'
+import { authorizationUnknown, classifyGrant, needsAuthorization, offlineGaps } from '../../lib/scheduleGrant.ts'
+import { currentReturn, fetchGrant, openGrantWindow, redirectToGrant, useScheduleGrant, waitForGrant } from '../../lib/useScheduleGrant.ts'
 import { authorizeMessageKey } from './GrantBanner.tsx'
 import { renderBold } from './renderBold.tsx'
 
@@ -69,6 +69,8 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
   const actionable = !readOnly && !hidden && phase.kind !== 'refused' && phase.kind !== 'saved'
   const grant = useScheduleGrant(actionable)
   const cancelWait = useRef<(() => void) | null>(null)
+  /** the window was closed on purpose because her authorization turned out to be active already: its "closed" is not a failure */
+  const superseded = useRef(false)
   useEffect(() => () => cancelWait.current?.(), [])
   useEffect(() => {
     if (phase.kind === 'saved' && cameBack()) {
@@ -101,6 +103,7 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
     return async () => {
       const o = await w.promise
       cancelWait.current = null
+      if (superseded.current) return
       if (o.kind === 'ok') {
         setPhase({ kind: 'saved' })
         void grant.reload()
@@ -109,9 +112,29 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
   }
 
   const accept = () => {
-    // synchronously, before any await: this is what keeps the browser from blocking the window
-    const opened = needsAuthorization(grant.ui) ? openGrantWindow() : null
+    // synchronously, before any await: this is what keeps the browser from blocking the window. Her authorization may still be UNKNOWN (the first read is in flight):
+    // the window opens anyway and is closed again below if she turns out to be authorized already
+    const unknown = authorizationUnknown(grant.ui)
+    const opened = needsAuthorization(grant.ui) || unknown ? openGrantWindow() : null
+    superseded.current = false
     setPhase(opened?.win ? { kind: 'authorizing', slow: false } : { kind: 'saving' })
+    if (unknown && opened?.win) {
+      const win = opened.win
+      void fetchGrant()
+        .then((v) => {
+          const k = classifyGrant(v).kind
+          if (k === 'active' || k === 'expiring') {
+            superseded.current = true
+            try {
+              win.close()
+            } catch {
+              /* already gone */
+            }
+            cancelWait.current?.()
+          }
+        })
+        .catch(() => {})
+    }
     void (async () => {
       const finishWait = opened?.win ? startWait(opened.win, opened.tabId) : null
       const r: AcceptResult = await acceptProposal(block)
@@ -124,8 +147,18 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
         return setPhase({ kind: 'failed' })
       }
       write('session', savedKey(block.proposalId), true)
-      if (opened && !opened.win) return setPhase({ kind: 'needsAuth', why: 'blocked' })
-      if (finishWait) return void (await finishWait())
+      if (opened && !opened.win) {
+        // blocked while her state was unknown: if she is authorized already there is nothing to authorize
+        if (unknown) {
+          const k = await fetchGrant().then((v) => classifyGrant(v).kind, () => null)
+          if (k === 'active' || k === 'expiring') return setPhase(r.needsActivation ? { kind: 'needsAuth', why: 'closed' } : { kind: 'saved' })
+        }
+        return setPhase({ kind: 'needsAuth', why: 'blocked' })
+      }
+      if (finishWait) {
+        await finishWait()
+        if (!superseded.current) return
+      }
       // she already had an authorization: the server says whether it could start the schedule
       setPhase(r.needsActivation ? { kind: 'needsAuth', why: 'closed' } : { kind: 'saved' })
     })()
@@ -146,8 +179,10 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
     setHidden(true)
   }
 
-  const needs = needsAuthorization(grant.ui)
+  const needs = needsAuthorization(grant.ui) // known only: the small print never flickers in while the read is in flight
   const gaps = offlineGaps(block)
+  // §15.5's "Usa busca na web." is said only when the proposal's turn used web search (the server's optional `tools`); every card says the cost line
+  const usesWebSearch = Array.isArray(block.tools) && block.tools.includes('web_search')
   const gapTools = gaps.tools.map((x) => t(`schedules.tool.${x}`))
   const open = !readOnly && (phase.kind === 'idle' || phase.kind === 'saving' || phase.kind === 'failed')
   const problem = phase.kind === 'needsAuth' ? authorizeMessageKey(phase.why === 'failed' ? { kind: 'failed', code: phase.code ?? '' } : { kind: phase.why }) : null
@@ -159,13 +194,8 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
           <Icon.Clock size={16} />
         </span>
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="text-body font-semibold text-fg break-words">{block.name}</div>
-          {block.cadenceLabel && <div className="text-body text-fg">{block.cadenceLabel}</div>}
-          {nextRun && (
-            <div className="text-label text-muted">
-              {t('schedules.proposal.nextRun')}: {nextRun}
-            </div>
-          )}
+          <div className="text-body font-semibold text-fg">{t('schedules.proposal.heading')}</div>
+          {block.name && <div className="text-label text-muted break-words">{block.name}</div>}
         </div>
       </div>
       {block.prompt && (
@@ -174,7 +204,19 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
           <p className="text-body text-fg whitespace-pre-wrap break-words mt-0.5">{block.prompt}</p>
         </div>
       )}
+      {block.cadenceLabel && (
+        <div>
+          <div className="text-label text-muted">{t('schedules.proposal.frequency')}</div>
+          <p className="text-body font-semibold text-fg mt-0.5">{block.cadenceLabel}</p>
+        </div>
+      )}
+      {nextRun && (
+        <div className="text-label text-muted">
+          {t('schedules.proposal.nextRun')}: <span className="text-fg font-semibold">{nextRun}</span>
+        </div>
+      )}
       <p data-testid="schedule-proposal-notice" className="text-label text-muted">
+        {usesWebSearch && `${t('schedules.proposal.noticeWeb')} `}
         {t('schedules.proposal.notice')}
       </p>
       {!readOnly && gaps.tools.length > 0 && (

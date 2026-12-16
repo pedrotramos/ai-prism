@@ -154,6 +154,20 @@ test('confirming while the initial grant check is pending still opens authorizat
   await ctx.close()
 })
 
+test('pending check that turns out ACTIVE: the window opened in the click is closed again and the card says Scheduled', async ({ browser }) => {
+  const grantGate = {}
+  const { ctx, page, card, s } = await openCard(browser, { grantGate, window: 'hang', grant: GRANT({ state: 'active' }), accept: { status: 201, body: { id: '6', status: 'active', needsActivation: false } } })
+  await expect.poll(() => s.grantGets).toBe(1)
+  const popup = page.waitForEvent('popup')
+  await card.getByRole('button', { name: SCHEDULE }).click()
+  const win = await popup
+  grantGate.release()
+  await expect(card.getByRole('status')).toContainText(/Scheduled\./)
+  await expect.poll(() => win.isClosed()).toBe(true)
+  expect(s.accepts).toHaveLength(1)
+  await ctx.close()
+})
+
 test('an active grant: no window, no small print, "Scheduled" at once', async ({ browser }) => {
   const { ctx, page, card, s } = await openCard(browser, { grant: GRANT({ state: 'active' }), accept: { status: 201, body: { id: '6', status: 'active', needsActivation: false } } })
   await expect(card.getByRole('button', { name: SCHEDULE })).toBeEnabled()
