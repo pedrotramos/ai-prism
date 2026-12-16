@@ -66,6 +66,37 @@ test('lint mode makes no vision call: `skipped`, not failed', async () => {
   assert.equal(terminal(out.events)[1].vision, 'skipped')
 })
 
+test('a slide skipped before rendering still emits its known vision verdict', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const out = await run({ signal: controller.signal, incomplete: 11 })
+  assert.equal(out.review.vision, 'skipped')
+  const [state, extra] = terminal(out.events)
+  assert.equal(state, 'skipped')
+  assert.equal(extra.vision, 'skipped')
+  assert.equal('contrastIncomplete' in extra, false, 'no lint ran, so an absent count is not a measured zero')
+})
+
+test('a chart-unrendered skip emits the verdict and the axe-incomplete count the lint already measured', async () => {
+  const host = { ...hostOf(6), render: async () => ({ lint: report(6), png: Buffer.from('PNG'), charts: { unrendered: 1 }, metrics: { queuedMs: 0, renderMs: 3, requestsBlocked: 0 } }) } as Loose
+  const out = await run({ host })
+  assert.equal(out.review.reason, 'chart_unrendered')
+  assert.equal(out.review.contrastIncomplete, 6)
+  const [state, extra] = terminal(out.events)
+  assert.equal(state, 'skipped')
+  assert.equal(extra.vision, 'skipped')
+  assert.equal(extra.contrastIncomplete, 6)
+})
+
+test('a render that throws skips with the verdict and no invented count', async () => {
+  const host = { ...hostOf(0), render: async () => { throw new Error('boom') } } as Loose
+  const out = await run({ host })
+  assert.equal(out.review.outcome, 'skipped')
+  const [, extra] = terminal(out.events)
+  assert.equal(extra.vision, 'skipped')
+  assert.equal('contrastIncomplete' in extra, false)
+})
+
 test('a vision pass the budget refused or the user cancelled is `skipped`, not failed', async () => {
   const refused = await run({ budget: createBudget({ ...DEFAULT_LIMITS, deckTokens: 1 }), vision: async () => ({ issues: [], usage: null }) })
   assert.equal(refused.review.vision, 'skipped')

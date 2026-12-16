@@ -1149,6 +1149,17 @@ test('H1: violations still count as `contrast` whatever vision said', () => {
   assert.equal(c.total, 1)
 })
 
+test('H1: incomplete contrast is classified independently when the same slide also has a contrast violation', () => {
+  const c = reviewIncompleteCauses([slOf(3, [finding('contrast')])], { review: reviewOf(['ok']) })
+  assert.equal(c.contrast, 1)
+  assert.equal(c.contrast_by_vision, 1)
+  assert.equal(c.contrast_unverified, 0)
+  assert.equal(c.total, 1)
+  const u = reviewIncompleteCauses([slOf(3, [finding('contrast')])], { review: reviewOf(['failed']) })
+  assert.equal(u.contrast_unverified, 1)
+  assert.equal(u.total, 2, 'a violation and an unverified incomplete node are two causes')
+})
+
 test('H1: no review at all (offline measure) leaves incomplete contrast unverified, never resolved', () => {
   const c = reviewIncompleteCauses([slOf(5)], {})
   assert.equal(c.contrast_unverified, 1)
