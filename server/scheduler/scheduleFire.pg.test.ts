@@ -343,3 +343,24 @@ test('skipClaimedDispatches with a code: the runs are skipped with THAT code, co
   assert.equal((await q(`SELECT max(consecutive_failures)::int AS n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 0)
   assert.equal(await sched.skipClaimedDispatches([d.id], 'Bad Code!'), 0)
 })
+
+test('listKeepAliveOwners pages with a cursor: owner 501 is reached on a later page, and the page after the last one is empty (the engine then wraps)', { skip }, async () => {
+  const owners = Array.from({ length: 501 }, (_, i) => `qa-keepalive-${String(i).padStart(3, '0')}-${stamp}@test.invalid`)
+  await q(
+    `INSERT INTO schedules (owner_email, cadence, status, next_run_at)
+     SELECT owner_email, '{"freq":"daily","hour":8,"minute":0,"tz":"UTC"}'::jsonb, 'active', now() + interval '1 day'
+       FROM unnest($1::text[]) AS owner_email`,
+    [owners]
+  )
+  const mine = (xs: string[]) => xs.filter((x) => x.startsWith('qa-keepalive-') && x.endsWith(`-${stamp}@test.invalid`))
+  const seen = new Set<string>()
+  let after: string | null = null
+  for (let pass = 0; pass < 10_000; pass++) {
+    const page: string[] = await sched.listKeepAliveOwners(50, after)
+    if (!page.length) break
+    for (const o of mine(page)) seen.add(o)
+    after = page[page.length - 1]!
+  }
+  assert.equal(seen.size, 501, 'every owner is visited, including the 501st')
+  assert.deepEqual(await sched.listKeepAliveOwners(50, 'zzzz-after-everything'), [])
+})

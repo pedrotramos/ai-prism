@@ -106,8 +106,10 @@ test('G-T4 the keep-alive is wired only on the grant path, through the shared gr
   assert.match(src, /listKeepAliveOwners/)
 })
 
-test('G-T4 server/index.js starts the key rotation next to the engine and stops it on SIGTERM', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'index.js'), 'utf8')
-  assert.match(src, /startScheduleKeyRotation\(/)
-  assert.match(src, /stopScheduleKeyRotation\(/)
+test('G-T4 D52: the key rotation is handed to the engine (piggybacked), never started on a timer', () => {
+  const idx = fs.readFileSync(path.join(SERVER, 'index.js'), 'utf8')
+  assert.match(idx, /rotation:\s*scheduleKeyRotation/)
+  assert.doesNotMatch(idx, /startScheduleKeyRotation/)
+  const w = read('scheduler/keyRotationWiring.ts')
+  assert.doesNotMatch(w, /\.start\(|setInterval|setTimeout/)
 })

@@ -266,51 +266,80 @@ test('sched-g-t4: a claim gate that says no => ZERO claims (and no dispatch), no
   await eng!.stop()
 })
 
-// ---- sched-g-t4: the keep-alive (§15.15.4) ----------------------------------------------------------------------------------------------------------------
-function keepAliveHarness(owners: string[], over: { run?: (o: string) => Promise<unknown>; ownersFn?: () => Promise<string[]> } = {}) {
+// ---- sched-g-t4: the keep-alive and the key-rotation check (§15.15.4, D52: no maintenance wakes the database on its own) ------------------------------------------
+function maintenanceHarness(allOwners: string[], over: { run?: (o: string) => Promise<unknown>; ownersFn?: (after: string | null) => Promise<string[]>; page?: number } = {}) {
   const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
   const calls: string[] = []
   const asked: string[] = []
+  const afters: (string | null)[] = []
+  const page = over.page ?? 500
   const db: ScheduleDb = {
     loadState: async () => (calls.push('loadState'), { enabled: true, nextDueAt: null }),
     claim: async () => (calls.push('claim'), { dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
     finishRun: async () => true,
   }
   const keepAlive = {
-    owners: over.ownersFn ?? (async () => (calls.push('owners'), owners)),
-    run: (over.run ?? (async () => ({ ok: true, minted: false }))) as (o: string) => Promise<unknown>,
+    owners:
+      over.ownersFn ??
+      (async (after: string | null) => {
+        calls.push('owners')
+        afters.push(after)
+        return allOwners.filter((x) => after === null || x > after).slice(0, page)
+      }),
+    run: async (o: string) => (asked.push(o), over.run ? over.run(o) : { ok: true, minted: false }),
+    pageSize: page,
   }
-  const run = keepAlive.run
-  keepAlive.run = async (o: string) => (asked.push(o), run(o)) as never
-  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, keepAlive: keepAlive as never })
-  return { clock, calls, asked, eng: eng! }
+  const rotation = { tick: async () => (calls.push('rotation'), { leader: true }) }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, keepAlive: keepAlive as never, rotation: rotation as never })
+  return { clock, calls, asked, afters, eng: eng! }
 }
 const H = 3600_000
 
-test('sched-g-t4 keep-alive: at boot it asks the owners with an enabled schedule once (one list read), and a grant that is not stale mints NOTHING', async () => {
-  let mints = 0
-  const h = keepAliveHarness(['a@x.test', 'b@x.test'], { run: async () => ({ ok: true, minted: false }) })
-  await h.clock.advanceTo(h.clock.now() + 30 * 60_000)
-  assert.deepEqual(h.asked, ['a@x.test', 'b@x.test'])
-  assert.equal(h.calls.filter((c) => c === 'owners').length, 1)
-  assert.equal(mints, 0)
+test('sched-g-t4 D52: an IDLE engine (no due slot) makes ZERO database calls over 48 h simulated: the boot read is the only one, keep-alive and key rotation included', async () => {
+  const h = maintenanceHarness(['a@x.test', 'b@x.test'])
+  await h.clock.advanceTo(h.clock.now() + 60_000)
+  const atBoot = [...h.calls]
+  assert.deepEqual(atBoot.sort(), ['loadState', 'owners', 'rotation'], 'piggybacked on the boot read, once each')
+  await h.clock.advanceTo(h.clock.now() + 48 * H)
+  assert.deepEqual([...h.calls].sort(), atBoot, 'not one more call while nothing woke the database')
   await h.eng.stop()
 })
 
-test('sched-g-t4 keep-alive: at most hourly and asking an owner again waits 24 h (an owner that was not stale is not re-read every hour); a quiet database is read at most once a day', async () => {
-  const h = keepAliveHarness(['a@x.test'])
+test('sched-g-t4: keep-alive and the rotation check piggyback on a wake that already happens (a user touch), at most hourly; a grant that is not stale mints nothing', async () => {
+  const h = maintenanceHarness(['a@x.test'])
   const t0 = h.clock.now()
-  await h.clock.advanceTo(t0 + 23 * H)
-  assert.equal(h.asked.length, 1, 'no second ask inside 24 h')
-  assert.equal(h.calls.filter((c) => c === 'owners').length, 1, 'and no extra list read on a quiet database')
-  await h.clock.advanceTo(t0 + 25 * H)
-  assert.equal(h.asked.length, 2)
+  await h.clock.advanceTo(t0 + 2 * H)
+  await h.eng.touch() // a user request: the database is awake anyway
+  await h.clock.settle()
   assert.equal(h.calls.filter((c) => c === 'owners').length, 2)
+  assert.equal(h.calls.filter((c) => c === 'rotation').length, 2)
+  await h.clock.advanceTo(h.clock.now() + 10 * 60_000)
+  await h.eng.touch()
+  await h.clock.settle()
+  assert.equal(h.calls.filter((c) => c === 'rotation').length, 2, 'hourly at most')
+  assert.deepEqual(h.asked, ['a@x.test'], 'an owner just asked is not asked again for 24 h')
   await h.eng.stop()
 })
 
-test('sched-g-t4 keep-alive: a failing grant, a throwing run or a failing owner list never breaks the engine or the claim, and a not-ok answer is not retried in a loop', async () => {
-  const h = keepAliveHarness(['a@x.test', 'b@x.test'], {
+test('sched-g-t4: the owner pages are FAIR: a cursor after the last owner, wrapping at the end, so owner 1201 is visited on a later pass', async () => {
+  const owners = Array.from({ length: 1201 }, (_, i) => `o${String(i).padStart(4, '0')}@x.test`)
+  const h = maintenanceHarness(owners, { page: 500 })
+  const seen = new Set<string>()
+  for (let pass = 0; pass < 4; pass++) {
+    await h.clock.advanceTo(h.clock.now() + (pass === 0 ? 60_000 : 2 * H))
+    if (pass > 0) {
+      await h.eng.touch()
+      await h.clock.settle()
+    }
+    for (const o of h.asked) seen.add(o)
+  }
+  assert.equal(seen.size, 1201, 'every owner was asked within a few passes')
+  assert.deepEqual(h.afters.slice(0, 4), [null, 'o0499@x.test', 'o0999@x.test', null], 'the cursor advances after the last owner and wraps after a short page')
+  await h.eng.stop()
+})
+
+test('sched-g-t4 keep-alive: a failing grant, a throwing run or a failing owner list never breaks the engine, and is not retried in a loop', async () => {
+  const h = maintenanceHarness(['a@x.test', 'b@x.test'], {
     run: async (o) => {
       if (o === 'a@x.test') throw new Error('boom secret-token')
       return { ok: false, code: 'owner_inactive', transient: false }
@@ -320,16 +349,14 @@ test('sched-g-t4 keep-alive: a failing grant, a throwing run or a failing owner 
   assert.deepEqual(h.asked, ['a@x.test', 'b@x.test'])
   assert.ok(h.calls.includes('loadState'))
   await h.eng.stop()
-  const g = keepAliveHarness([], { ownersFn: async () => Promise.reject(new Error('db down')) })
+  const g = maintenanceHarness([], { ownersFn: async () => Promise.reject(new Error('db down')) })
   await g.clock.advanceTo(g.clock.now() + 2 * H)
   assert.deepEqual(g.asked, [])
   await g.eng.stop()
 })
 
-test('sched-g-t4 keep-alive: stop() leaves nothing pending, and an engine without the option never lists owners', async () => {
-  const none = keepAliveHarness([])
-  await none.clock.advanceTo(none.clock.now() + H)
-  assert.deepEqual(none.asked, [])
+test('sched-g-t4: without the options nothing is asked, and stop() leaves no timer', async () => {
+  const none = maintenanceHarness([])
   await none.eng.stop()
   assert.equal(none.clock.live(), 0)
 })
