@@ -139,13 +139,13 @@ let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
 const events: Array<object> = []
-const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, clientSecret: fake.state.clientSecret, redirectBase: 'http://127.0.0.1:9' })
-function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock'] } = {}): OfflineGrant {
+const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, redirectBase: 'http://127.0.0.1:9' })
+function make(over: { ring?: ReturnType<typeof parseTokenKeys>; ringFn?: OfflineGrantDeps['ring']; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock'] } = {}): OfflineGrant {
   return OG.createOfflineGrant({
     tx: over.tx ?? asOwner,
     lock: over.lock ?? testLock,
     persistRetryDelayMs: 0,
-    ring: () => over.ring ?? RING1,
+    ring: over.ringFn ?? (() => over.ring ?? RING1),
     config: over.config ?? baseCfg,
     now: () => clock,
     log: (e) => events.push(e),
@@ -198,7 +198,7 @@ test('complete: the whole flow stores one active grant sealed under the primary 
   assert.deepEqual({ ok: (result as { ok: boolean }).ok }, { ok: true })
   assert.equal(fake.state.tokenCalls.length, 1)
   assert.equal(fake.state.tokenCalls[0].grant, 'authorization_code')
-  assert.equal(fake.state.tokenCalls[0].authOk, true, 'client_secret_basic, and the secret is not in the body')
+  assert.equal(fake.state.tokenCalls[0].authOk, true, 'a public client: client_id in the body, no Authorization header, no secret')
   assert.ok(!fake.state.tokenCalls[0].inUrl.includes('secret'))
   const r = await row(o)
   assert.equal(r.state, 'active')
@@ -211,20 +211,6 @@ test('complete: the whole flow stores one active grant sealed under the primary 
   assert.ok(!Buffer.from(r.enc_refresh).includes(Buffer.from(refresh!)), 'the refresh token is not in the row in the clear')
   for (const access of fake.state.accessTokens.keys()) assert.ok(!JSON.stringify(r).includes(access), 'no access token is persisted')
   assert.equal(await asOwner(o, async (c) => (await G.readGrantSecret(c, o, RING1))?.refreshToken), refresh)
-})
-
-test('complete: client_secret_basic form-encodes reserved characters in the secret', { skip }, async () => {
-  const special = await startFakeOidc({ clientId: 'fake-client-id', clientSecret: 'fake+secret/with:punctuation' })
-  try {
-    const o = owner('special')
-    const cfg = () => ({ ...baseCfg(), host: special.host, clientId: special.state.clientId, clientSecret: special.state.clientSecret })
-    const g = make({ config: cfg })
-    const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup', '#/schedules')
-    const { code, state } = special.authorize(authorizeUrl, o)
-    assert.deepEqual(await g.complete({ forwardedEmail: o, code, state, nonceCookie }), { ok: true, mode: 'popup', returnTo: '#/schedules' })
-  } finally {
-    await special.close()
-  }
 })
 
 test('complete: a second authorization replaces the row (version + 1) and revives an invalid grant', { skip }, async () => {
@@ -623,16 +609,17 @@ test('mint: the lock is released at the end of every mint, success or failure, s
   assert.equal(await grantLocksOf([o]), 0, 'no advisory lock is left behind')
 })
 
-test('complete: client_secret_basic form-encodes reserved characters (: % + space non-ASCII) in client id and secret', { skip }, async () => {
-  for (const [clientId, clientSecret] of [['id:with colon', 's:e%c+r et/ü€'], ['plain', 'a b'], ['i%d+', 'p~!\'()*']] as const) {
-    const special = await startFakeOidc({ clientId, clientSecret })
+test('public client: the code exchange and the refresh both send client_id in the body and no Authorization header, whatever characters the id has', { skip }, async () => {
+  for (const clientId of ['plain', 'id:with colon', 'i%d+ü€']) {
+    const special = await startFakeOidc({ clientId })
     try {
-      const o = owner('enc')
-      const g = make({ config: () => ({ ...baseCfg(), host: special.host, clientId, clientSecret }) })
+      const o = owner('pub')
+      const g = make({ config: () => ({ ...baseCfg(), host: special.host, clientId }) })
       const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup')
       const { code, state } = special.authorize(authorizeUrl, o)
-      assert.equal(((await g.complete({ forwardedEmail: o, code, state, nonceCookie })) as { ok: boolean }).ok, true, `${clientId} / ${clientSecret}`)
-      assert.equal(special.state.tokenCalls[0].authOk, true)
+      assert.equal(((await g.complete({ forwardedEmail: o, code, state, nonceCookie })) as { ok: boolean }).ok, true, clientId)
+      assert.equal((await g.mint(o)).ok, true, clientId)
+      assert.deepEqual(special.state.tokenCalls.map((c: { grant: string; authOk: boolean }) => [c.grant, c.authOk]), [['authorization_code', true], ['refresh_token', true]])
     } finally {
       await special.close()
     }
@@ -697,13 +684,86 @@ test('mint: a token endpoint that answers 5xx, garbage, times out or is gone is 
   assert.equal((await make().mint(o)).ok, true, 'and the next tick works')
 })
 
-test('mint: invalid_client (the secret rotated) invalidates the grant as grant_revoked', { skip }, async () => {
+test('mint: invalid_client (the integration was deleted or disabled) is the ADMIN’s: oauth_not_configured, the grant and the user are untouched, no banner', { skip }, async () => {
+  reset()
+  events.length = 0
+  const o = owner('ana')
+  await seed(o)
+  const before = await row(o)
+  fake.state.nextToken.push('invalid_client')
+  assert.deepEqual(await make().mint(o), { ok: false, code: 'oauth_not_configured', transient: false })
+  const after = await row(o)
+  assert.equal(after.state, 'active', 'the grant is not invalidated: the user did nothing wrong')
+  assert.equal(after.version, before.version)
+  assert.deepEqual(await make().state(o), { state: 'active', capability: 'ok' }, 'the user’s view shows no banner')
+  assert.equal((await make().mint(o)).ok, true, 'and the grant works again the moment the integration is back')
+})
+
+test('complete: invalid_client at the exchange is oauth_not_configured too, and stores nothing', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  fake.state.nextToken.push('invalid_client')
+  assert.deepEqual((await authorize(make(), o)).result, { ok: false, code: 'oauth_not_configured' })
+  assert.equal(await row(o), undefined)
+})
+
+test('key_unavailable: a ring that cannot be had (the UC API is down, nothing cached) is transient for mint and complete and refuses begin, with no endpoint call and no change', { skip }, async () => {
   reset()
   const o = owner('ana')
   await seed(o)
-  fake.state.nextToken.push('invalid_client')
-  assert.deepEqual(await make().mint(o), { ok: false, code: 'grant_revoked', transient: false })
-  assert.equal((await row(o)).state, 'invalid')
+  const down = make({ ringFn: async () => { throw Object.assign(new Error('uc down'), { code: 'key_unavailable' }) } })
+  assert.deepEqual(await down.mint(o), { ok: false, code: 'key_unavailable', transient: true })
+  await assert.rejects(down.begin(o, 'popup'), (e: unknown) => e instanceof OG.OfflineGrantError && e.code === 'key_unavailable')
+  assert.deepEqual(await down.complete({ forwardedEmail: o, code: 'c', state: 'x'.repeat(20), nonceCookie: 'n' }), { ok: false, code: 'key_unavailable' })
+  assert.equal(fake.state.tokenCalls.length, 0)
+  assert.equal((await row(o)).state, 'active')
+  const unset = make({ ringFn: async () => { throw new Error('AI_PRISM_TOKEN_KEYS is not set') } })
+  assert.deepEqual(await unset.mint(o), { ok: false, code: 'oauth_not_configured', transient: false }, 'any other ring failure is a configuration problem')
+})
+
+test('keepAlive: mints (and discards the token) only for a grant not refreshed for 7 days; the same fence and checks as mint', { skip }, async () => {
+  reset()
+  const g = make()
+  const fresh = owner('fresh')
+  await seed(fresh)
+  assert.deepEqual(await g.keepAlive(fresh), { ok: true, minted: false })
+  assert.equal(fake.state.tokenCalls.length, 0, 'a recent grant is left alone: no endpoint call')
+  const stale = owner('stale')
+  await seed(stale)
+  await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '8 days', granted_at = now() - interval '20 days' WHERE owner_email = $1`, [stale])
+  const r = await g.keepAlive(stale)
+  assert.deepEqual(r, { ok: true, minted: true }, 'no token in the result')
+  assert.equal(fake.state.tokenCalls.length, 1)
+  assert.equal(fake.state.scimCalls, 1, 'the owner is still checked')
+  const after = await row(stale)
+  assert.equal(after.version, 2)
+  assert.ok(Date.now() - new Date(after.refreshed_at).getTime() < 60_000, 'refreshed_at moved: the next keep-alive is a week away')
+  assert.deepEqual(await g.keepAlive(stale), { ok: true, minted: false })
+  assert.deepEqual(await g.keepAlive(owner('nobody')), { ok: false, code: 'not_authorized', transient: false })
+  const dead = owner('dead')
+  await seed(dead)
+  await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '8 days' WHERE owner_email = $1`, [dead])
+  fake.user(dead).active = false
+  assert.deepEqual(await g.keepAlive(dead), { ok: false, code: 'owner_inactive', transient: false })
+  fake.user(dead).active = true
+})
+
+test('reuse counter: an invalid_grant on a grant refreshed less than one refresh TTL ago counts as a possible reuse; an old one does not', { skip }, async () => {
+  reset()
+  const g = make()
+  assert.deepEqual(g.counters(), { possibleReuse: 0 })
+  const recent = owner('recent')
+  await seed(recent)
+  fake.state.nextToken.push('invalid_grant')
+  assert.equal((await g.mint(recent)).ok, false)
+  assert.deepEqual(g.counters(), { possibleReuse: 1 })
+  const old = owner('old')
+  await seed(old)
+  await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '100 days', granted_at = now() - interval '200 days' WHERE owner_email = $1`, [old])
+  fake.state.nextToken.push('invalid_grant')
+  assert.equal((await g.mint(old)).ok, false)
+  assert.deepEqual(g.counters(), { possibleReuse: 1 }, 'a grant whose refresh TTL had passed expired by itself')
+  assert.ok(events.some((e) => (e as { code?: string }).code === 'possible_reuse'))
 })
 
 test('mint: a refresh that works but whose SCIM Me says inactive -> owner_inactive; another userName -> grant_identity_mismatch; SCIM 401 -> owner_inactive; SCIM down -> transient', { skip }, async () => {
@@ -845,7 +905,7 @@ test('no token, secret, code, verifier or state reaches any log, event or error 
   } finally {
     methods.forEach((m, i) => (console[m] = saved[i] as never))
   }
-  const secretsAll = [...fake.state.issued, ...secrets, fake.state.clientSecret]
+  const secretsAll = [...fake.state.issued, ...secrets]
   assert.ok(hasAll(secretsAll))
   const everything = [captured.join('\n'), JSON.stringify(events), JSON.stringify(returned)].join('\n')
   for (const s of secretsAll) assert.ok(!everything.includes(s), `a secret leaked: ${s.slice(0, 12)}…`)
