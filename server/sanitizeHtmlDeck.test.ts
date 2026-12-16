@@ -328,3 +328,21 @@ test('repeat reads of the same stored slide are memoized and give the same outpu
   assert.equal(sanitizeDeckSlideHtml(html), a)
   assert.doesNotMatch(a, /memo\.evil/)
 })
+
+// ---- F4: the fit's mark and the figure box survive a save (§5.3) ------------------------------------------------------------
+
+test('F4: data-prism-fit and a fitted figure box (data-h) survive the deck sanitizer, with the inline px values the fit wrote', () => {
+  const out = one('<section class="slide" data-prism-fit="0.88"><h2 style="font-size:34px;line-height:40px">T</h2><div class="box" data-size="half" data-h="260">c</div></section>')
+  assert.match(out, /data-prism-fit="0\.88"/)
+  assert.match(out, /data-h="260"/)
+  assert.match(out, /font-size:\s*34px/)
+})
+
+test('F4: a data-prism-fit that is not a scale of the lattice (0.xxx or 1) is dropped; stamps never persist', () => {
+  for (const bad of ['banana', '2', '0.88;color:red', '<x>', '0.8888888', '']) {
+    const out = one(`<section class="slide" data-prism-fit="${bad}"><p>a</p></section>`)
+    assert.doesNotMatch(out, /data-prism-fit/, `dropped: ${bad}`)
+  }
+  assert.match(one('<section class="slide" data-prism-fit="1"><p>a</p></section>'), /data-prism-fit="1"/)
+  assert.doesNotMatch(one('<section class="slide"><p data-pf="3">a</p></section>'), /data-pf/)
+})

@@ -6,6 +6,7 @@
 // caller turns into `skipped`, never a crash of the turn.
 import type { LintOptions, LintReport } from '../../shared/slideLint/index.ts'
 import type { SlideDocTemplate, SlideDocVersion } from '../../shared/slideDocument.ts'
+import type { FitOptions, FitResult } from '../../shared/slideFit/index.ts'
 
 export type RenderErrorCode =
   | 'disabled' // DECK_VISUAL_REVIEW=off
@@ -45,6 +46,8 @@ export interface RenderOptions {
   lint?: Partial<LintOptions>
   /** Cancels the job (queued or running). */
   signal?: AbortSignal
+  /** Fit the slide in the same page before the final lint and PNG (design-deck-generation §5.2). Absent or false: the render is exactly what it was. */
+  fit?: FitOptions | false
 }
 
 export interface RenderMetrics {
@@ -62,6 +65,10 @@ export interface RenderResult {
   png?: Buffer
   lint: LintReport
   metrics: RenderMetrics
+  /** The fit's outcome (only when `fit` was asked for and could run). The lint and the PNG are of the fitted slide. */
+  fit?: FitResult
+  /** The fitted `<section>` (the engine stamps stripped), only when the fit changed the slide. */
+  html?: string
 }
 
 export interface SlideRenderHost {

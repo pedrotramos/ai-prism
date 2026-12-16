@@ -76,6 +76,7 @@ function fakeWorld(over: { launchError?: Error } = {}) {
             send: async (_m: string, p: { expression: string }) => {
               if (p.expression.includes('typeof window.axe')) return { result: { value: true } }
               if (p.expression.includes('document.fonts')) return { result: { value: true } }
+              if (w.failFit && p.expression.includes('"mode":')) return { exceptionDetails: { text: 'ZZ-SECRET-SLIDE-TEXT boom' } }
               return { result: { value: REPORT } }
             },
             detach: async () => {},
@@ -630,4 +631,37 @@ test('closing a host detaches the abort listener from queued jobs', async () => 
   release()
   await running
   assert.equal(listenersAfterClose, 0, 'host close must detach queued-job listeners')
+})
+
+
+// ---- F4: the fit is an option; a fit that cannot run never costs the slide its review ------------------------------------------------------------------------
+
+test('fit: a fit that throws in the page falls back to the plain render (lint and PNG), and the log says nothing of the error', async () => {
+  const w = fakeWorld()
+  w.failFit = true
+  const lines: string[] = []
+  const prev = setLogWriter((l: string) => lines.push(l))
+  try {
+    const { h } = host(w)
+    const r = await h.render('<section><h1>ZZ-SECRET-SLIDE-TEXT</h1></section>', { fit: {} })
+    assert.equal(r.fit, undefined)
+    assert.equal(r.html, undefined)
+    assert.deepEqual(r.lint, REPORT)
+    assert.ok(r.png)
+    assert.ok(lines.some((l) => /slide_render_fit_failed/.test(l)), 'one warn names the event')
+    assert.ok(!lines.join('\n').includes('ZZ-SECRET-SLIDE-TEXT'), 'no slide text and no error text in the log')
+    await h.close()
+  } finally {
+    setLogWriter(prev)
+  }
+})
+
+test('fit: without the option the page never sees the fit script', async () => {
+  const w = fakeWorld()
+  w.failFit = true // would fail the render if the fit ran
+  const { h } = host(w)
+  const r = await h.render('<section><h1>x</h1></section>')
+  assert.deepEqual(r.lint, REPORT)
+  assert.equal(r.fit, undefined)
+  await h.close()
 })
