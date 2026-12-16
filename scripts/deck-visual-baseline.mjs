@@ -4,8 +4,12 @@
 //
 //   node scripts/deck-visual-baseline.mjs generate --server http://127.0.0.1:8731 --ds-dir <bundle> --ds ref \
 //        --runs 3 --out <dir> [--profile <databricks profile>] [--only id,id] [--budget 150] [--concurrency 3]
-//      --budget is a finite positive US$ amount (anything else is refused); each turn reserves a conservative bound before it starts and is aborted
-//      mid-stream when its spend reaches the cap (stopped_at_cap, exit 3). Cap overrun is bounded by ONE turn's reported usage and recorded as overCapUsd.
+//      --budget is a finite positive US$ amount (anything else is refused). A turn starts only if the cap minus what is spent and what the in-flight
+//      turns reserved covers ITS bound (20 rounds x the model's context x max output, at list price, from MODEL_LIMITS: ~US$ 14.55 for sonnet 5.5).
+//      The SSE of every in-flight deck is metered, and the moment settled + in-flight spend reaches the cap (or a turn passes its own bound) EVERY
+//      in-flight request is aborted at once (stopped_at_cap, exit 3) and nothing from those decks is frozen. GUARANTEE: spend never exceeds the cap by
+//      more than what was metered before the abort reached the gateway (events already read; bytes still in flight are billed by the gateway, not
+//      seen here). Any excess is recorded as overCapUsd, never hidden.
 //      the two in-repo design systems: --ds-dir scripts/fixtures/deck-baseline/control-ds --ds ctl, and
 //      --ds-dir scripts/fixtures/ds-specimens/neutral --ds neutral (synthetic, no fonts); any other bundle is local-only evidence
 //   node scripts/deck-visual-baseline.mjs measure  --in <dir> --doc legacy|v2 [--out <dir>]   # `--fit` re-measures with shared/slideFit applied (offline, 0 tokens)
@@ -463,12 +467,18 @@ export function parseBudget(raw) {
 }
 
 /**
- * The most ONE generation turn is allowed to spend (US$): a conservative per-turn upper bound = 2 M prompt tokens + 250 k completion tokens at the
- * list price (a deck turn is the intent classifier, the generation and the review calls; the biggest frozen turn used a fraction of it). Every turn
- * reserves it before it starts, so the cap is never crossed by what is in flight as long as turns respect their bound; the TurnMeter below
- * enforces it while the stream is read.
+ * The limits the bound is computed from. They mirror the app (a test reads both source files and fails on drift): `maxOutTokens` is `maxOut` of the
+ * benchmark model in server/llm.ts MODELS (the `max_tokens` of every request), `maxRounds` is MAX_ROUNDS of server/modelToolLoop.ts (requests per
+ * turn), `contextTokens` is the most prompt one request can carry (the model's 200 k window: the loop re-sends its growing context every round).
  */
-export const TURN_BOUND_USD = estimateCostUsd({ prompt_tokens: 2_000_000, completion_tokens: 250_000 })
+export const MODEL_LIMITS = { maxOutTokens: 32768, maxRounds: 20, contextTokens: 200_000 }
+
+/**
+ * The most ONE generation turn can spend (US$), from those limits at list price: every round at a full context and a full output. It is a ceiling no
+ * real turn comes near (the biggest frozen deck turn cost a small fraction), and that is the point: a turn is only started when the cap minus what
+ * the in-flight turns reserved covers it, so what is in flight cannot cross the cap by construction.
+ */
+export const TURN_BOUND_USD = MODEL_LIMITS.maxRounds * estimateCostUsd({ prompt_tokens: MODEL_LIMITS.contextTokens, completion_tokens: MODEL_LIMITS.maxOutTokens })
 
 /**
  * Counts one turn's spend while its SSE is read. `usage` events are authoritative (the cost of the usage seen at list price); between them the
@@ -484,6 +494,12 @@ export class TurnMeter {
     this.usageUsd = 0
     this.streamBytes = 0
   }
+  /** The deck's next turn: what this one cost folds into the base, so one meter follows the whole deck. */
+  endTurn() {
+    this.baseUsd = this.usd
+    this.usageUsd = 0
+    this.streamBytes = 0
+  }
   get usd() {
     return this.baseUsd + Math.max(this.usageUsd, estimateCostUsd({ prompt_tokens: 0, completion_tokens: Math.ceil(this.streamBytes / 3) }, this.price))
   }
@@ -491,6 +507,44 @@ export class TurnMeter {
     this.streamBytes += bytes
     if (event?.type === 'usage' && event.usage) this.usageUsd = estimateCostUsd(event.usage, this.price)
     return this.usd >= this.allowanceUsd
+  }
+}
+
+/**
+ * The cap, enforced across ALL in-flight decks (not per turn). Every deck opens a handle (its TurnMeter + the abort of its current request); on every
+ * event the gate adds what the settled decks spent (`guard.spent`) to what every in-flight meter has seen, and the moment that total reaches the cap
+ * (or one deck passes its own reservation) it aborts EVERY in-flight request. Guarantee: spend never exceeds the cap by more than what was metered
+ * before the abort reached the gateway (the events already on the wire; bytes in flight are billed by the gateway, not seen here).
+ */
+export class CapGate {
+  constructor({ capUsd, guard }) {
+    this.capUsd = capUsd
+    this.guard = guard
+    this.active = new Set()
+    this.hit = false
+  }
+  open(meter, ac) {
+    const h = { meter, ac }
+    this.active.add(h)
+    if (this.hit) ac.abort()
+    return h
+  }
+  close(h) {
+    this.active.delete(h)
+  }
+  inflightUsd() {
+    let t = 0
+    for (const h of this.active) t += h.meter.usd
+    return t
+  }
+  /** true once the cap is reached: the caller stops reading; every in-flight request has already been aborted. */
+  watch(h, event, bytes) {
+    const own = h.meter.watch(event, bytes)
+    if (!this.hit && (own || this.guard.spent + this.inflightUsd() >= this.capUsd)) {
+      this.hit = true
+      for (const x of this.active) x.ac.abort()
+    }
+    return this.hit
   }
 }
 
@@ -669,7 +723,7 @@ export function renderReport({ doc, model, generatedAt, sets, cost, precision, c
     L.push(`- Prompt tokens: ${cost.promptTokens}  ·  completion tokens: ${cost.completionTokens}`)
     L.push(`- Billed (local usage_ledger, every call of the turn incl. intent classifier): **US$ ${Number(cost.usd).toFixed(2)}**`)
     L.push(`- Estimate from the deck usage events at list price: US$ ${Number(cost.estimatedUsd).toFixed(2)}  ·  cap US$ ${cost.capUsd}`)
-    L.push(`- Hard cap: ${cost.stoppedAtCap ? '**stopped_at_cap**: a turn was cut when its spend reached the allowance' : 'not reached'}; every turn reserves a per-turn bound before it starts and is aborted mid-stream at the cap. Overrun past the cap: US$ ${Number(cost.overCapUsd || 0).toFixed(2)}${cost.overCapUsd ? ' (a gateway usage event larger than the turn bound; recorded as overCapUsd, never hidden)' : ''}.`, '')
+    L.push(`- Hard cap: ${cost.stoppedAtCap ? '**stopped_at_cap**: every in-flight request was aborted when cumulative spend reached the cap (nothing from those decks is frozen)' : 'not reached'}. A turn starts only if the cap minus the in-flight reservations covers its bound (from the model limits); spend never exceeds the cap by more than what was metered before the abort reached the gateway. Overrun past the cap: US$ ${Number(cost.overCapUsd || 0).toFixed(2)}${cost.overCapUsd ? ' (metered before the abort; recorded as overCapUsd, never hidden)' : ''}.`, '')
   }
   if (precision) {
     L.push('## Checker precision (hand-labelled)', '')
@@ -755,12 +809,11 @@ async function importDs(dir) {
 }
 
 /** One /api/chat turn as SSE → { events (timed), error }. A stream that breaks keeps what it already delivered (session id, usage). */
-async function turn(server, profile, email, payload, signalMs = 15 * 60_000, watch = null) {
+async function turn(server, profile, email, payload, signalMs = 15 * 60_000, watch = null, ac = new AbortController()) {
   const form = new FormData()
   form.set('payload', JSON.stringify(payload))
   const t0 = Date.now()
   const events = []
-  const ac = new AbortController()
   let capStop = false
   try {
     const res = await fetch(`${server}/api/chat`, {
@@ -791,14 +844,14 @@ async function turn(server, profile, email, payload, signalMs = 15 * 60_000, wat
         // the meter sees every event as it arrives: the turn is cut the moment its cumulative spend reaches the allowance
         if (watch && watch(ev, block.length + 2)) {
           capStop = true
-          ac.abort()
           return { events, error: 'stopped: the turn reached the budget cap', capStop }
         }
       }
     }
     return { events, error: null, capStop }
   } catch (e) {
-    return { events, error: String(e.message || e), at: Date.now() - t0, capStop }
+    // the shared controller was aborted by the cap gate (another deck reached it): this request is cut too
+    return { events, error: String(e.message || e), at: Date.now() - t0, capStop: capStop || (watch !== null && ac.signal.aborted && e?.name !== 'TimeoutError') }
   }
 }
 
@@ -855,7 +908,8 @@ async function generate(argv) {
     console.error('no ledger access: the cap runs on list-price token estimates (an upper bound) and on the full reservation for a deck with no usage seen:', e.message)
     pool = null
   }
-  const guard = new BudgetGuard({ capUsd: cap })  // cap: parseBudget already refused anything but a finite positive number
+  const guard = new BudgetGuard({ capUsd: cap })
+  const gate = new CapGate({ capUsd: cap, guard })  // cap: parseBudget already refused anything but a finite positive number
   const costFile = join(out, 'cost.json')
   const costs = existsSync(costFile) ? readJson(costFile) : { decks: {} }
   costs.capUsd = cap
@@ -885,7 +939,12 @@ async function generate(argv) {
       let t
       let capStop = false
       let meterUsd = 0
+      let reserved = reserve
       const allowance = guard.allowance(reserve)
+      const ac = new AbortController()
+      const meter = new TurnMeter({ allowanceUsd: reserve })
+      const handle = gate.open(meter, ac)
+      const watch = (e, b) => gate.watch(handle, e, b)
       try {
         const acc = (u) => {
           if (!u) return
@@ -893,35 +952,42 @@ async function generate(argv) {
           usage.prompt_tokens += u.prompt_tokens || 0
           usage.completion_tokens += u.completion_tokens || 0
         }
-        const m1 = new TurnMeter({ allowanceUsd: allowance })
-        const first = await turn(server, profile, email, { prompt: p.prompt, model: MODEL, temperature: 0.7 }, undefined, (e, b) => m1.watch(e, b))
+        const first = await turn(server, profile, email, { prompt: p.prompt, model: MODEL, temperature: 0.7 }, undefined, watch, ac)
         capStop = first.capStop
-        meterUsd = m1.usd
+        meterUsd = meter.usd
         t = collectTurn(first.events)
         if (first.error && !t.error) t.error = first.error
         sessionId = t.sessionId
         acc(t.usage)
         if (t.kind === 'questions' && sessionId != null && !first.error) {
           followups = 1
-          const m2 = new TurnMeter({ allowanceUsd: allowance, baseUsd: meterUsd })
-          const more = await turn(server, profile, email, { prompt: FOLLOW_UP, sessionId, model: MODEL, temperature: 0.7 }, undefined, (e, b) => m2.watch(e, b))
+          // the follow-up is a second turn with its own bound: it starts only if the cap still covers it
+          meter.endTurn()
+          if (!guard.canStart(TURN_BOUND_USD)) throw Object.assign(new Error('stopped: no budget left for the follow-up turn'), { capStop: true })
+          reserved += TURN_BOUND_USD
+          meter.allowanceUsd = meter.baseUsd + TURN_BOUND_USD
+          const more = await turn(server, profile, email, { prompt: FOLLOW_UP, sessionId, model: MODEL, temperature: 0.7 }, undefined, watch, ac)
           capStop = more.capStop
-          meterUsd = m2.usd
+          meterUsd = meter.usd
           const t2 = collectTurn(more.events)
           if (more.error && !t2.error) t2.error = more.error
           acc(t2.usage)
           t = { ...t2, firstVisibleMs: t.firstVisibleMs ?? (t2.firstVisibleMs === null ? null : t.totalMs + t2.firstVisibleMs), totalMs: t.totalMs + (t2.totalMs ?? 0) }
         }
       } catch (e) {
+        if (e?.capStop) capStop = true
         t = { kind: 'none', slides: [], title: null, error: String(e.message || e), firstVisibleMs: null, totalMs: null }
       }
+      gate.close(handle)
+      meterUsd = Math.max(meterUsd, meter.usd)
+      if (gate.hit) capStop = true
       // billed cost: the ledger when it answers, never less than the list-price estimate of the usage seen. When nothing is known
       // about what the gateway billed (no usage event and no ledger rows) the whole reservation is charged: fail closed.
       const led = await ledgerSum(pool, sessionId, email).catch(() => null)
       const est = estimateCostUsd(usage)
       let usd = Math.max(led?.usd || 0, est)
       const unknown = !usageSeen && !(led && led.usd > 0)
-      if (unknown) usd = Math.max(usd, reserve)
+      if (unknown && !capStop) usd = Math.max(usd, reserved)
       // a turn cut at the cap: what it was seen to spend counts, never more than its allowance; the excess it reported past it is recorded apart (overCapUsd), never hidden
       usd = Math.max(usd, meterUsd)
       let overCapUsd = 0
@@ -929,9 +995,10 @@ async function generate(argv) {
         overCapUsd = usd - allowance
         usd = allowance
       }
-      guard.add(usd + overCapUsd, reserve)
+      guard.add(usd + overCapUsd, reserved)
       if (capStop) {
         stopped = true
+        for (const x of gate.active) x.ac.abort()
         costs.stoppedAtCap = true
       }
       costs.overCapUsd = Math.max(0, guard.spent - cap)
