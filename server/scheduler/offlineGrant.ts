@@ -23,7 +23,7 @@ import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
 import { deleteGrant, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
-import { tokenKeysFromEnv } from '../tokenKeys.ts'
+import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
 import {
   ASSUME_REQUESTED_SCOPES_WHEN_NOT_ECHOED,
@@ -177,7 +177,7 @@ function idTokenEmail(idToken: unknown): string | null {
 
 export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
   const now = deps.now ?? Date.now
-  const ringOf = deps.ring ?? (() => tokenKeysFromEnv())
+  const ringOf = deps.ring ?? (() => sharedTokenKeyProvider().ring())
   const configOf = deps.config ?? (() => configFromEnv())
   const doFetch = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const tokenTimeout = deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS
