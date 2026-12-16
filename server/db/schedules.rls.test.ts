@@ -511,8 +511,8 @@ test('proposal accept: an active bridge makes it active; a broken one keeps its 
 async function seedGrant(email: string, state: 'active' | 'invalid' = 'active') {
   const h = 'a'.repeat(64)
   await q(
-    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at)
-     VALUES ($1, $2, 'k1', decode('01' || repeat('ab', 40), 'hex'), ARRAY['sql'], $2, $3, $4, now())`,
+    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at, session_expires_at)
+     VALUES ($1, $2, 'k1', decode('01' || repeat('ab', 40), 'hex'), ARRAY['sql'], $2, $3, $4, now(), now() + interval '365 days')`,
     [email, h, state, state === 'invalid' ? 'grant_expired' : null]
   )
 }
