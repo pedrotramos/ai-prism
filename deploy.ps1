@@ -30,10 +30,11 @@ auto-config runs on that cluster.
 
 Scheduled runs as the user while offline (optional): -AccountProfile <profile of an ACCOUNT ADMIN>
 (or AI_PRISM_ACCOUNT_PROFILE) runs scripts\schedules-oauth.ps1 after `bundle deploy`: it finds or
-creates the confidential OAuth app integration, stores its client id and secret in the secret scope
-ai-prism-schedules (through stdin only, never printed) and wires the app. Idempotent; a re-run rotates
-nothing (-RotateClientSecret does, and every user authorizes again). -SchedulesOauthOnly runs only that
-step plus the publish. Without -AccountProfile the deploy completes, schedules stay `not_configured`
+creates the PUBLIC OAuth app integration (no client secret, nothing to rotate), gives the app's service
+principal the one-time UC grants to own its key ring in Unity Catalog secrets, and sets the client id in
+app.yaml. Idempotent; if the grant cannot be made the deploy still succeeds and the schedules stay
+disabled, with the reason. -RecreateIntegration is for incidents only (every user authorizes again).
+-SchedulesOauthOnly runs only that step plus the publish. Without -AccountProfile the deploy completes, schedules stay `not_configured`
 and the one command for the account admin is printed.
 
 Build and smoke (on by default): the script runs `npm run bundle` before deploying and
@@ -68,13 +69,13 @@ param(
   # Deploy client/dist + server-dist as they are on disk (no `npm run bundle`).
   [switch]$SkipBuild,
   # Scheduled runs as the user while offline (design 15.7): profile of an ACCOUNT ADMIN. After `bundle deploy` it runs
-  # scripts\schedules-oauth.ps1 (find or create the OAuth app integration, secrets through stdin only, wire the app).
+  # scripts\schedules-oauth.ps1 (find or create the public OAuth app integration, UC grants for the app, client id in app.yaml).
   # Idempotent. Without it the deploy completes, schedules stay `not_configured` and the command for the account admin is printed.
   [string]$AccountProfile = $env:AI_PRISM_ACCOUNT_PROFILE,
   # Only that account step plus the publish (no build, auto-config, database or smoke). Needs -AccountProfile.
   [switch]$SchedulesOauthOnly,
-  # With -AccountProfile: replace the OAuth client secret (every user then authorizes again).
-  [switch]$RotateClientSecret,
+  # With -AccountProfile, incidents only (the integration was deleted): create it again; every user then authorizes again.
+  [switch]$RecreateIntegration,
   # No `npm run smoke` against the deployed app at the end.
   [switch]$SkipSmoke
 )
@@ -184,7 +185,7 @@ if ($cliMajor -lt 1 -or ($cliMajor -eq 1 -and $cliMinor -lt 20)) {
 }
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
 if ($SchedulesOauthOnly -and -not $AccountProfile) { throw '-SchedulesOauthOnly needs -AccountProfile <account admin profile>' }
-if ($RotateClientSecret -and -not $AccountProfile) { throw '-RotateClientSecret needs -AccountProfile <account admin profile>' }
+if ($RecreateIntegration -and -not $AccountProfile) { throw '-RecreateIntegration needs -AccountProfile <account admin profile>' }
 if (-not $SchedulesOauthOnly -and (-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
   throw ('npm not found: install Node 22 and run `npm ci` so the deploy can build the app and smoke it, ' +
     'or pass -SkipBuild -SkipSmoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy client/dist + ' +
@@ -346,20 +347,13 @@ try {
 Write-Text (Join-Path $PSScriptRoot 'bundle\schedules\_app.json') ($AppJson | ConvertTo-Json -Compress)
 
 # Scheduled runs as the user (design 15.7): the one-time account step, right after the app exists and BEFORE `apps deploy`, so the
-# app.yaml it edits is what gets published. New bundle resources (the three secrets) trigger one more `bundle deploy`.
+# app.yaml it edits (the client id, a plain value) is what gets published. No secrets and no bundle resources, so no second `bundle deploy`.
 function Invoke-SchedulesOauthSetup {
-  $ymlPath = Join-Path $PSScriptRoot 'bundle/optional/schedules-oauth.yml'
-  $before = if (Test-Path $ymlPath) { Read-Text $ymlPath } else { '' }
-  $oauthArgs = @{ Perfil = $Perfil; App = $App }
+  $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $Catalogo }
   if ($AccountProfile) { $oauthArgs.AccountProfile = $AccountProfile }
-  if ($RotateClientSecret) { $oauthArgs.RotateClientSecret = $true }
+  if ($RecreateIntegration) { $oauthArgs.RecreateIntegration = $true }
   & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') @oauthArgs
   if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "scripts/schedules-oauth.ps1 failed (exit code $LASTEXITCODE)" }
-  $after = if (Test-Path $ymlPath) { Read-Text $ymlPath } else { '' }
-  if ($before -ne $after) {
-    Write-Host '==> bundle deploy (the schedules secrets become resources of the app)'
-    Invoke-Db bundle deploy -p $Perfil -t $Target @Vars
-  }
 }
 function Invoke-SchedulesOauthVerify {
   & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') -Perfil $Perfil -App $App -VerifyOnly

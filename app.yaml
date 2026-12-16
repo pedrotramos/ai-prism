@@ -182,17 +182,12 @@ env:
   #   value: ''
 
   # BEGIN schedules-oauth
-  # Scheduled turns as the user, offline (design §15.7). Commented by default; `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`
-  # (scripts/schedules-oauth.sh) uncomments exactly the lines below once an account admin's run has created the OAuth app integration and
-  # the secrets, and writes bundle/optional/schedules-oauth.yml (the secret resources these `valueFrom` names point at). The values come
-  # from secret resources, never as literals here. AI_PRISM_TOKEN_KEYS is `k1:<base64 of 32 random bytes>[,k0:<...>]`: the first key
-  # encrypts, all decrypt. Without it the app runs fully and schedules stay `not_configured`.
+  # Scheduled turns as the user, offline (design §15.7, zero-ops §15.15). The integration is a PUBLIC client: there is no client secret, no
+  # key and nothing to rotate. `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>` (scripts/schedules-oauth.sh) creates it, gives the
+  # app's service principal the UC grants it needs to own its token key ring in Unity Catalog secrets, and uncomments the two lines below
+  # with the client id (a client id is not a secret). Without it the app runs fully and schedules stay `not_configured`.
   # - name: OAUTH_CONNECTION_CLIENT_ID
-  #   valueFrom: 'schedules-oauth-client-id'
-  # - name: OAUTH_CONNECTION_CLIENT_SECRET
-  #   valueFrom: 'schedules-oauth-client-secret'
-  # - name: AI_PRISM_TOKEN_KEYS
-  #   valueFrom: 'schedules-oauth-token-keys'
+  #   value: ''
   # END schedules-oauth
 
   # Scheduled agents (ADR-0018). OFF unless AGENTS_ENABLED is '1'; an admin must also turn the feature on in Settings.

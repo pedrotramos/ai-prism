@@ -32,14 +32,16 @@
 #   --account-profile P          profile of an ACCOUNT ADMIN (databricks auth login --host <accounts host>
 #                                --account-id <id> --profile P). Turns on scheduled runs as the user while they
 #                                are offline: after `bundle deploy` it runs scripts/schedules-oauth.sh, which
-#                                finds or creates the confidential OAuth app integration, stores its client id and
-#                                secret in the secret scope ai-prism-schedules (through stdin only) and wires the
-#                                app. Idempotent; a re-run rotates nothing. Same as AI_PRISM_ACCOUNT_PROFILE=P.
+#                                finds or creates the PUBLIC OAuth app integration (no client secret, nothing to
+#                                rotate), gives the app's service principal the one-time UC grants to own its key
+#                                ring in Unity Catalog secrets, and sets the client id in app.yaml. Idempotent.
+#                                Same as AI_PRISM_ACCOUNT_PROFILE=P. If the grant cannot be made (no UC secrets)
+#                                the deploy still succeeds and the schedules stay disabled, with the reason.
 #                                Without it the deploy completes, schedules stay `not_configured`, and it prints
 #                                the command an account admin runs later.
 #   --schedules-oauth-only       run only that account step plus the publish (no build, auto-config, database or
-#                                smoke). Needs --account-profile. Add --rotate-client-secret to replace the
-#                                client secret (every user then authorizes again).
+#                                smoke). Needs --account-profile. Add --recreate-integration only for an incident
+#                                (the integration was deleted): every user then authorizes again.
 #   --skip-smoke                 do not run `npm run smoke` against the deployed app at the end.
 #                                Same as AI_PRISM_SKIP_SMOKE=1.
 #
@@ -85,7 +87,7 @@ SKIP_BUILD="${AI_PRISM_SKIP_BUILD:-0}"
 SKIP_SMOKE="${AI_PRISM_SKIP_SMOKE:-0}"
 ACCOUNT_PROFILE="${AI_PRISM_ACCOUNT_PROFILE:-}"
 OAUTH_ONLY=0
-ROTATE_SECRET=0
+RECREATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag)                    TAG_ARGS+=("${2:?--tag needs a key=value}"); shift 2 ;;
@@ -99,7 +101,7 @@ while [ $# -gt 0 ]; do
     --account-profile)        ACCOUNT_PROFILE="${2:?--account-profile needs a profile name}"; shift 2 ;;
     --account-profile=*)      ACCOUNT_PROFILE="${1#*=}"; shift ;;
     --schedules-oauth-only)   OAUTH_ONLY=1; shift ;;
-    --rotate-client-secret)   ROTATE_SECRET=1; shift ;;
+    --recreate-integration)   RECREATE=1; shift ;;
     --skip-build)             SKIP_BUILD=1; shift ;;
     --skip-smoke)             SKIP_SMOKE=1; shift ;;
     -h|--help)                usage; exit 0 ;;
@@ -117,8 +119,8 @@ if [ "$OAUTH_ONLY" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
   echo "--schedules-oauth-only needs --account-profile <account admin profile> (see ./deploy.sh --help)" >&2
   exit 2
 fi
-if [ "$ROTATE_SECRET" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
-  echo "--rotate-client-secret needs --account-profile <account admin profile>" >&2
+if [ "$RECREATE" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--recreate-integration needs --account-profile <account admin profile>" >&2
   exit 2
 fi
 
@@ -414,20 +416,13 @@ json.dump(data, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
 PY
 
 # Scheduled runs as the user (design §15.7): the one-time account step. It runs right after the app exists and BEFORE `apps deploy`,
-# so the app.yaml it edits is what gets published; when it wrote new bundle resources (the three secrets as READ resources of the app)
-# the bundle is deployed once more. Without an account profile it only prints the one line for the account admin and succeeds.
+# so the app.yaml it edits (the client id, a plain value) is what gets published. There are no secrets and no bundle resources to add, so no
+# second `bundle deploy`. Without an account profile it only prints the one line for the account admin and succeeds.
 schedules_oauth_setup() {
-  local before after
-  before="$(cat bundle/optional/schedules-oauth.yml 2>/dev/null || true)"
   local args=()
   [ -z "$ACCOUNT_PROFILE" ] || args+=(--account-profile "$ACCOUNT_PROFILE")
-  [ "$ROTATE_SECRET" != 1 ] || args+=(--rotate-client-secret)
-  scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --app "$APP" "$PROFILE" || return 1
-  after="$(cat bundle/optional/schedules-oauth.yml 2>/dev/null || true)"
-  if [ "$before" != "$after" ]; then
-    echo "==> bundle deploy (the schedules secrets become resources of the app)"
-    databricks bundle deploy -p "$PROFILE" -t "$TARGET" "${VARS[@]}" || return 1
-  fi
+  [ "$RECREATE" != 1 ] || args+=(--recreate-integration)
+  scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --catalog "$CATALOG" --app "$APP" "$PROFILE" || return 1
 }
 
 echo "==> bundle deploy"

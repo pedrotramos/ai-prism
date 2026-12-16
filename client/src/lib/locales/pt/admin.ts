@@ -464,7 +464,7 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.feature.unsupported': 'Ainda não disponível nesta versão.',
   'admin.oauthConnection.verify': 'Verificar',
   'admin.oauthConnection.verifying': 'Verificando…',
-  'admin.oauthConnection.verifyOk': 'A integração respondeu e reconheceu o client ID e o secret.',
+  'admin.oauthConnection.verifyOk': 'A integração respondeu e reconheceu o client ID.',
   'admin.oauthConnection.verifyFailed': 'A verificação falhou ({code}).',
   'admin.oauthConnection.verifyLimited': 'Muitas verificações seguidas. Tente de novo em instantes.',
   'admin.oauthConnection.loadFailed': 'Não foi possível ler o estado da conexão OAuth.',
@@ -476,8 +476,11 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.status.ready': 'Funcionando. {consented} usuários autorizaram; {refused} precisam autorizar de novo. Última resposta boa: {time}.',
   'admin.oauthConnection.status.neverOk': 'nenhuma ainda',
   'admin.oauthConnection.missing.clientId': 'o client ID',
-  'admin.oauthConnection.missing.clientSecret': 'o client secret',
-  'admin.oauthConnection.missing.tokenKeys': 'a chave de criptografia dos tokens',
+  'admin.oauthConnection.integration': 'Integração: cliente público, sem secret para rotacionar. Client ID: {clientId}. Os tokens de acesso duram 60 minutos; o app mantém cada refresh token vivo.',
+  'admin.oauthConnection.keyRing': 'Chaves: principal {primary}, criada em {created}, próxima rotação em {next}. Último resultado: {result}. O app cria e rotaciona as próprias chaves; não há nada a fazer.',
+  'admin.oauthConnection.keyRing.pending': 'Chaves: ainda não criadas. O app as cria sozinho no primeiro uso dos agendamentos.',
+  'admin.oauthConnection.auditLink': 'Como auditar o uso das chaves e dos tokens',
+  'admin.oauthConnection.ucUnavailable': 'UC secrets indisponível para o app, então os agendamentos estão desativados. Dê ao service principal do app o privilégio CREATE SECRET no schema dele (rode o deploy de novo com o perfil da conta) ou use um metastore com UC secrets.',
 
   // white-label UI branding admin
   'branding.title': 'Personalização da interface (White-label)',

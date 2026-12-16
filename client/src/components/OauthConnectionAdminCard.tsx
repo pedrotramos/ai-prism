@@ -12,9 +12,18 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 
 // Where an account admin creates the custom OAuth app integration. A plain documentation link: the client does not know the workspace host.
 const OAUTH_DOCS_URL = 'https://docs.databricks.com/aws/en/integrations/enable-disable-oauth'
+// The audit query for key and token use (docs/schedules.md, section "Audit").
+const SCHEDULES_AUDIT_URL = 'https://github.com/pedrotramos/ai-prism/blob/main/docs/schedules.md#audit'
 
 interface AdminView extends CapabilityView {
-  config: { clientId: boolean; clientSecret: boolean; tokenKeys: boolean }
+  config: { clientId: boolean; clientSecret?: boolean; tokenKeys?: boolean }
+  /** zero-ops (design 15.15): what the deploy and the app manage on their own. Absent until the server reports it. */
+  schedules?: {
+    clientId?: string
+    /** false: no UC secrets for the app, so schedules are disabled (D-7) */
+    ucSecrets?: boolean
+    keyRing?: { primary: string; createdAt: number; nextRotationAt: number; lastResult: string }
+  }
   settings: OauthSettings
   supported: FeatureFlags
   redirectUrl: string
@@ -89,7 +98,7 @@ export default function OauthConnectionAdminCard() {
   const settings = data?.settings
   const status = data ? adminStatus(data) : null
   const missing = data
-    ? [!data.config.clientId && t('admin.oauthConnection.missing.clientId'), !data.config.clientSecret && t('admin.oauthConnection.missing.clientSecret'), !data.config.tokenKeys && t('admin.oauthConnection.missing.tokenKeys')].filter(Boolean).join(', ')
+    ? [!data.config.clientId && t('admin.oauthConnection.missing.clientId')].filter(Boolean).join(', ')
     : ''
   const statusText = (): string => {
     if (!data || !status) return ''
@@ -166,6 +175,24 @@ export default function OauthConnectionAdminCard() {
             {cardFeatures.includes('offlineSchedules') && feature('offlineSchedules', t('admin.oauthConnection.feature.offline'), 'oauth-feature-offline-hint')}
             {cardFeatures.includes('budgetUsage') && feature('budgetUsage', t('admin.oauthConnection.feature.budget'), 'oauth-feature-budget-hint')}
           </div>
+          {data.schedules && (
+            <div className="space-y-1.5 text-label text-[var(--muted)]">
+              <p data-testid="oauth-integration">{t('admin.oauthConnection.integration', { clientId: data.schedules.clientId || '—' })}</p>
+              <p data-testid="oauth-key-ring">
+                {data.schedules.keyRing
+                  ? t('admin.oauthConnection.keyRing', { primary: data.schedules.keyRing.primary, created: time(data.schedules.keyRing.createdAt), next: time(data.schedules.keyRing.nextRotationAt), result: data.schedules.keyRing.lastResult })
+                  : t('admin.oauthConnection.keyRing.pending')}
+              </p>
+              {data.schedules.ucSecrets === false && (
+                <p role="alert" data-testid="oauth-uc-secrets-unavailable" className="text-[var(--danger)]">
+                  {t('admin.oauthConnection.ucUnavailable')}
+                </p>
+              )}
+              <a data-testid="oauth-audit-link" href={SCHEDULES_AUDIT_URL} target="_blank" rel="noreferrer noopener" className="text-[var(--accent)] underline underline-offset-2">
+                {t('admin.oauthConnection.auditLink')}
+              </a>
+            </div>
+          )}
           <p data-testid="oauth-connection-status" data-status={status} className={`text-label ${tone}`}>
             {statusText()}
           </p>

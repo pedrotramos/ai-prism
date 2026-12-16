@@ -464,7 +464,7 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.feature.unsupported': 'Aún no disponible en esta versión.',
   'admin.oauthConnection.verify': 'Verificar',
   'admin.oauthConnection.verifying': 'Verificando…',
-  'admin.oauthConnection.verifyOk': 'La integración respondió y reconoció el client ID y el secret.',
+  'admin.oauthConnection.verifyOk': 'La integración respondió y reconoció el client ID.',
   'admin.oauthConnection.verifyFailed': 'La verificación falló ({code}).',
   'admin.oauthConnection.verifyLimited': 'Demasiadas verificaciones seguidas. Inténtalo de nuevo en un momento.',
   'admin.oauthConnection.loadFailed': 'No se pudo leer el estado de la conexión OAuth.',
@@ -476,8 +476,11 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.status.ready': 'Funcionando. {consented} usuarios autorizaron; {refused} deben autorizar de nuevo. Última respuesta buena: {time}.',
   'admin.oauthConnection.status.neverOk': 'ninguna aún',
   'admin.oauthConnection.missing.clientId': 'el client ID',
-  'admin.oauthConnection.missing.clientSecret': 'el client secret',
-  'admin.oauthConnection.missing.tokenKeys': 'la clave de cifrado de los tokens',
+  'admin.oauthConnection.integration': 'Integración: cliente público, sin secret que rotar. Client ID: {clientId}. Los tokens de acceso duran 60 minutos; la app mantiene vivo cada refresh token.',
+  'admin.oauthConnection.keyRing': 'Claves: principal {primary}, creada el {created}, próxima rotación el {next}. Último resultado: {result}. La app crea y rota sus claves sola; no hay nada que hacer.',
+  'admin.oauthConnection.keyRing.pending': 'Claves: aún no creadas. La app las crea sola al usar por primera vez las programaciones.',
+  'admin.oauthConnection.auditLink': 'Cómo auditar el uso de las claves y los tokens',
+  'admin.oauthConnection.ucUnavailable': 'UC secrets no está disponible para la app, así que las programaciones están desactivadas. Dale al service principal de la app el privilegio CREATE SECRET en su schema (ejecuta el deploy de nuevo con el perfil de la cuenta) o usa un metastore con UC secrets.',
 
   // white-label UI branding admin
   'branding.title': 'Personalización de la interfaz (White-label)',

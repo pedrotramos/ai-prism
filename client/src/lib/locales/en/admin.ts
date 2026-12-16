@@ -461,7 +461,7 @@ export default {
   'admin.oauthConnection.feature.unsupported': 'Not available in this version yet.',
   'admin.oauthConnection.verify': 'Verify',
   'admin.oauthConnection.verifying': 'Verifying…',
-  'admin.oauthConnection.verifyOk': 'The integration answered and recognized the client ID and secret.',
+  'admin.oauthConnection.verifyOk': 'The integration answered and recognized the client ID.',
   'admin.oauthConnection.verifyFailed': 'The check failed ({code}).',
   'admin.oauthConnection.verifyLimited': 'Too many checks in a row. Try again in a moment.',
   'admin.oauthConnection.loadFailed': 'Could not read the OAuth connection status.',
@@ -473,8 +473,11 @@ export default {
   'admin.oauthConnection.status.ready': 'Working. {consented} users authorized; {refused} need to authorize again. Last good answer: {time}.',
   'admin.oauthConnection.status.neverOk': 'none yet',
   'admin.oauthConnection.missing.clientId': 'the client ID',
-  'admin.oauthConnection.missing.clientSecret': 'the client secret',
-  'admin.oauthConnection.missing.tokenKeys': 'the token encryption key',
+  'admin.oauthConnection.integration': 'Integration: public client, no secret to rotate. Client ID: {clientId}. Access tokens last 60 minutes; the app keeps each refresh token alive.',
+  'admin.oauthConnection.keyRing': 'Key ring: primary {primary}, created {created}, next rotation {next}. Last result: {result}. The app creates and rotates its keys itself; there is nothing to do.',
+  'admin.oauthConnection.keyRing.pending': 'Key ring: not created yet. The app creates it on its own when schedules are first used.',
+  'admin.oauthConnection.auditLink': 'How to audit key and token use',
+  'admin.oauthConnection.ucUnavailable': 'UC secrets are unavailable for the app, so schedules are disabled. Give the app\'s service principal CREATE SECRET on its schema (run the deploy again with the account profile), or use a metastore that has UC secrets.',
 
   // white-label UI branding admin
   'branding.title': 'UI Personalization (White-label)',

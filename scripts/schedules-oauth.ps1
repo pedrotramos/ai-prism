@@ -1,16 +1,17 @@
 <#
 .SYNOPSIS
-AI Prism: the one-time account setup for scheduled turns that run as the user while they are offline (design §15.7).
+AI Prism: the one-time account setup for scheduled turns that run as the user while they are offline (design §15.7, zero-ops §15.15).
 
 .DESCRIPTION
-  scripts\schedules-oauth.ps1 [-AccountProfile <ACCOUNT_PROFILE>] [-RotateClientSecret] [-App <name>] <PROFILE>
+  scripts\schedules-oauth.ps1 [-AccountProfile <ACCOUNT_PROFILE>] [-Catalog <catalog>] [-Schema <schema>] [-RecreateIntegration] [-App <name>] <PROFILE>
   scripts\schedules-oauth.ps1 -VerifyOnly <PROFILE>
 
-Run from the repository root (deploy.ps1 does). PROFILE is the WORKSPACE profile; the account profile must belong to an ACCOUNT ADMIN.
-Same steps as scripts/schedules-oauth.sh (read its header): find or create the confidential OAuth app integration by name and reconcile
-drift, write the client id and secret to the secret scope ai-prism-schedules through STDIN only (never an argument, never printed),
-generate token-keys only when absent, copy bundle/optional/schedules-oauth.yml.example, enable the schedules-oauth block of app.yaml.
-Idempotent; -RotateClientSecret deletes and recreates the integration (every user then authorizes again).
+Run from the repository root (deploy.ps1 does). PROFILE is the WORKSPACE profile (the deployer, who owns the app schema); the account profile
+must belong to an ACCOUNT ADMIN. Same steps as scripts/schedules-oauth.sh (read its header): there is nothing to rotate and no secret is
+created, piped or stored (the integration is a PUBLIC client; the token key ring lives in Unity Catalog secrets, owned by the app).
+It finds or creates the public integration and reconciles drift, grants the app's service principal USE CATALOG, USE SCHEMA and CREATE SECRET
+once (idempotent; when it cannot, the run still succeeds, says UC secrets are unavailable and leaves the schedules disabled), and sets the
+client id (not a secret) in the schedules-oauth block of app.yaml. -RecreateIntegration is for incidents only: every user authorizes again.
 Without -AccountProfile it prints the one line for the account admin and exits 0.
 
 The scope list below equals OFFLINE_SCOPES + BASE_SCOPES of shared/schedulesOauth.ts (shared/schedulesOauth.test.ts keeps it so).
@@ -20,7 +21,9 @@ param(
   [Parameter(Mandatory = $true, Position = 0)][string]$Perfil,
   [string]$AccountProfile = '',
   [string]$App = 'ai-prism',
-  [switch]$RotateClientSecret,
+  [string]$Catalog = 'ai_prism',
+  [string]$Schema = 'ai_prism',
+  [switch]$RecreateIntegration,
   [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -37,10 +40,9 @@ $Scopes = @(
   'email'
   'offline_access'
 )
-$Scope = 'ai-prism-schedules'
 $PtLine = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
-$Yml = 'bundle/optional/schedules-oauth.yml'
-$Policy = [ordered]@{ access_token_ttl_in_minutes = 60; refresh_token_ttl_in_minutes = 43200; enable_single_use_refresh_tokens = $true; absolute_session_lifetime_in_minutes = 525600 }
+# public client, single-use refresh tokens, a 90-day sliding refresh TTL kept alive by the app, NO absolute cap (D-6): the key is not sent
+$Policy = [ordered]@{ access_token_ttl_in_minutes = 60; refresh_token_ttl_in_minutes = 129600; enable_single_use_refresh_tokens = $true }
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 
 if (-not (Test-Path 'app.yaml')) { Write-Error 'run scripts\schedules-oauth.ps1 from the repository root (app.yaml not found)'; exit 2 }
@@ -85,11 +87,16 @@ function Json-Arg($obj) {
   [System.IO.File]::WriteAllText($f, ($obj | ConvertTo-Json -Depth 6 -Compress), $Utf8)
   $f
 }
-function Get-AppUrl {
+function Get-AppInfo {
   $d = Cli-Json @('apps', 'get', $App, '-p', $Perfil, '-o', 'json') "databricks apps get $App"
   $u = if ($d -and $d.url) { ([string]$d.url).TrimEnd('/') } else { '' }
   if (-not $u) { Fail "the app $App has no URL yet (databricks apps get $App -p $Perfil)." }
-  $u
+  [pscustomobject]@{ Url = $u; Sp = [string]$d.service_principal_client_id }
+}
+function Test-EnvEnabled {
+  if (-not (Test-Path 'app.yaml')) { return $false }
+  $m = [regex]::Match([System.IO.File]::ReadAllText((Join-Path (Get-Location) 'app.yaml'), $Utf8), '(?s)# BEGIN schedules-oauth\r?\n(.*?)\r?\n\s*# END schedules-oauth')
+  $m.Success -and ($m.Groups[1].Value -match '(?m)^\s*- name: OAUTH_CONNECTION_CLIENT_ID')
 }
 function Invoke-Verify($url) {
   if ($env:SCHEDULES_OAUTH_SKIP_VERIFY -eq '1') { return }
@@ -105,25 +112,18 @@ function Invoke-Verify($url) {
   }
 }
 
-if ($VerifyOnly) { Invoke-Verify (Get-AppUrl); exit 0 }
+if ($VerifyOnly) { Invoke-Verify (Get-AppInfo).Url; exit 0 }
 if (-not $AccountProfile) {
-  if (-not (Test-Path $Yml)) { Write-Host $PtLine }
+  if (-not (Test-EnvEnabled)) { Write-Host $PtLine }
   exit 0
 }
 
-$url = Get-AppUrl
+$info = Get-AppInfo
+$url = $info.Url
+$sp = $info.Sp
 $redirect = "$url/api/schedules/grant/callback"
 $name = "AI Prism $([char]0x00B7) $App $([char]0x00B7) agendamentos"
-$desired = [ordered]@{ name = $name; confidential = $true; redirect_urls = @($redirect); scopes = @($Scopes); token_access_policy = $Policy }
-
-function Put-Secret([string]$key, [string]$value) {
-  $r = Invoke-Cli @('secrets', 'put-secret', $Scope, $key, '-p', $Perfil) $value
-  if ($r.Code -ne 0) {
-    # the CLI received the secret on stdin and may echo it: neither its stdout nor its stderr is forwarded
-    Fail ("databricks secrets put-secret $Scope $key failed (exit code $($r.Code)); the CLI output is not shown because it may echo the value.`n" +
-      "If the account admin is not a workspace user, a workspace admin runs first: databricks secrets put-acl $Scope <account-admin-email> WRITE -p $Perfil")
-  }
-}
+$desired = [ordered]@{ name = $name; confidential = $false; redirect_urls = @($redirect); scopes = @($Scopes); token_access_policy = $Policy }
 
 $all = Cli-Json @('account', 'custom-app-integration', 'list', '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration list'
 # a single integration comes back unwrapped (Windows PowerShell 5.1), and some CLI versions wrap the list in {apps: [...]}
@@ -132,30 +132,25 @@ if ($items.Count -eq 1 -and $items[0].PSObject.Properties['apps']) { $items = @(
 elseif ($items.Count -eq 1 -and $items[0].PSObject.Properties['integrations']) { $items = @($items[0].integrations) }
 $existing = @($items | Where-Object { $_ -and $_.name -eq $name })
 if ($existing.Count -gt 1) { Fail "$($existing.Count) integrations are named `"$name`": delete the extra ones in the account console and rerun." }
+$recover = "scripts/schedules-oauth.ps1 -AccountProfile $AccountProfile -App $App $Perfil"
 
-$have = @()
-$ls = Invoke-Cli @('secrets', 'list-secrets', $Scope, '-p', $Perfil, '-o', 'json')
-if ($ls.Code -ne 0) {
-  $cs = Invoke-Cli @('secrets', 'create-scope', $Scope, '-p', $Perfil)
-  if ($cs.Code -ne 0 -and $cs.Err -notmatch 'already exists') { Fail "could not create the secret scope ${Scope}: $($cs.Err.Trim())" }
-} elseif (-not [string]::IsNullOrWhiteSpace($ls.Out)) {
-  try { $have = @(@($ls.Out | ConvertFrom-Json) | ForEach-Object { $_.key }) } catch { $have = @() }
+if ($existing.Count -eq 1 -and -not $RecreateIntegration -and $existing[0].confidential -eq $true) {
+  Fail ("the integration `"$name`" is a CONFIDENTIAL client and an update cannot change that. Rerun with -RecreateIntegration: " +
+    'it deletes and creates the integration again, and every user must authorize again.')
 }
 
 function New-Integration {
   $f = Json-Arg $desired
   try { $d = Cli-Json @('account', 'custom-app-integration', 'create', '--json', "@$f", '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration create' -Quiet }
   finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
-  if (-not $d -or -not $d.client_id -or -not $d.client_secret) { Fail 'the integration was created but the CLI returned no client id/secret; delete it in the account console and rerun.' }
-  $d
+  if (-not $d -or -not $d.client_id) { Fail 'the integration was created but the CLI returned no client id; look it up in the account console and rerun.' }
+  [string]$d.client_id
 }
 
-$newClient = $null
-$recover = "scripts/schedules-oauth.ps1 -AccountProfile $AccountProfile -App $App $Perfil"
 $deleted = $false
-if ($existing.Count -eq 1 -and $RotateClientSecret) {
+if ($existing.Count -eq 1 -and $RecreateIntegration) {
   # said BEFORE the delete: after it every stored grant stops working and every user authorizes again
-  Write-Host '==> -RotateClientSecret: deleting the integration and creating it again; every user must authorize again (their stored grants stop working)'
+  Write-Host '==> -RecreateIntegration: deleting the integration and creating it again; every user must authorize again (their stored grants stop working)'
   $r = Invoke-Cli @('account', 'custom-app-integration', 'delete', [string]$existing[0].integration_id, '-p', $AccountProfile)
   if ($r.Code -ne 0) { Fail "deleting the integration failed: $($r.Err.Trim())" }
   $deleted = $true
@@ -163,12 +158,12 @@ if ($existing.Count -eq 1 -and $RotateClientSecret) {
 }
 if ($existing.Count -eq 0) {
   if ($deleted) { $script:RecoverHint = "The old integration is already deleted and the new one was NOT created. Recover with: $recover" }
-  $d = New-Integration
-  $script:RecoverHint = ''  # created: a later failure (a secret write) must not claim the integration is missing
-  $newClient = @([string]$d.client_id, [string]$d.client_secret)
-  Write-Host "==> integration created: $name"
+  $clientId = New-Integration
+  $script:RecoverHint = ''  # created: a later failure must not claim the integration is missing
+  Write-Host "==> integration created (public client): $name"
 } else {
   $cur = $existing[0]
+  $clientId = [string]$cur.client_id
   $curScopes = @(@($cur.scopes) | Sort-Object)
   $drift = (@($cur.redirect_urls) -join '|') -ne $redirect -or (($curScopes -join '|') -ne ((@($Scopes) | Sort-Object) -join '|'))
   foreach ($k in $Policy.Keys) { if ($null -eq $cur.token_access_policy -or $cur.token_access_policy.$k -ne $Policy[$k]) { $drift = $true } }
@@ -180,37 +175,40 @@ if ($existing.Count -eq 0) {
   } else {
     Write-Host '==> integration up to date'
   }
-  if ($have -notcontains 'client-id') { Put-Secret 'client-id' ([string]$cur.client_id) }
-  if ($have -notcontains 'client-secret') { Fail 'the integration exists but the secret client-secret is missing and the CLI cannot show it again: rerun with -RotateClientSecret.' }
-}
-if ($newClient) {
-  Put-Secret 'client-id' $newClient[0]
-  Put-Secret 'client-secret' $newClient[1]
-}
-if ($have -notcontains 'token-keys') {
-  $b = New-Object byte[] 32
-  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-  $rng.GetBytes($b); $rng.Dispose()
-  Put-Secret 'token-keys' ('k1:' + [Convert]::ToBase64String($b))
+  if (-not $clientId) { Fail 'the integration has no client id in the CLI answer; rerun with -RecreateIntegration.' }
 }
 
-# the bundle resources and the app env
-New-Item -ItemType Directory -Force -Path (Split-Path $Yml) | Out-Null
-$wantYml = [System.IO.File]::ReadAllText((Join-Path (Get-Location) "$Yml.example"), $Utf8)
-$curYml = if (Test-Path $Yml) { [System.IO.File]::ReadAllText((Join-Path (Get-Location) $Yml), $Utf8) } else { $null }
-if ($curYml -ne $wantYml) {
-  [System.IO.File]::WriteAllText((Join-Path (Get-Location) $Yml), $wantYml, $Utf8)
-  Write-Host "==> $Yml written"
+# Idempotent: reads the grants first and updates only what is missing. False when it cannot be made.
+function Set-Grant([string]$kind, [string]$fullName, [string[]]$wanted) {
+  $g = Invoke-Cli @('grants', 'get', $kind, $fullName, '-p', $Perfil, '-o', 'json')
+  if ($g.Code -ne 0) { return $false }
+  $have = @()
+  try { $have = @(@(($g.Out | ConvertFrom-Json).privilege_assignments) | Where-Object { $_ -and $_.principal -eq $sp } | ForEach-Object { @($_.privileges) }) } catch { return $false }
+  $missing = @($wanted | Where-Object { $have -notcontains $_ })
+  if ($missing.Count -eq 0) { return $true }
+  $f = Json-Arg ([ordered]@{ changes = @([ordered]@{ principal = $sp; add = @($missing) }) })
+  try { $u = Invoke-Cli @('grants', 'update', $kind, $fullName, '--json', "@$f", '-p', $Perfil) } finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
+  $u.Code -eq 0
 }
+# the app owns its key ring in Unity Catalog; without the grant (or without UC secrets) the schedules stay off (D-7)
+$granted = [bool]$sp -and (Set-Grant 'catalog' $Catalog @('USE_CATALOG')) -and (Set-Grant 'schema' "$Catalog.$Schema" @('USE_SCHEMA', 'CREATE_SECRET'))
+if (-not $granted) {
+  [Console]::Error.WriteLine("WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in $Catalog.$Schema " +
+    '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. ' +
+    "Fix the grant and rerun: $recover")
+  exit 0
+}
+
 $appPath = Join-Path (Get-Location) 'app.yaml'
 $text = [System.IO.File]::ReadAllText($appPath, $Utf8)
 $m = [regex]::Match($text, '(?s)(# BEGIN schedules-oauth\r?\n)(.*?)(\r?\n\s*# END schedules-oauth)')
 if (-not $m.Success) { Fail 'app.yaml has no "# BEGIN schedules-oauth" block.' }
 $inner = $m.Groups[2].Value
-$block = [regex]::Replace($inner, '(?m)^(\s*)# (- name: |  valueFrom: |  value: )', '$1$2')
+$block = [regex]::Replace($inner, '(?m)^(\s*)# (- name: )', '$1$2')
+$block = [regex]::Replace($block, "(?m)^(\s*)(?:# )?(  value: )'[^']*'", { param($x) "$($x.Groups[1].Value)$($x.Groups[2].Value)'$clientId'" })
 if ($block -ne $inner) {
   $text = $text.Substring(0, $m.Groups[2].Index) + $block + $text.Substring($m.Groups[2].Index + $m.Groups[2].Length)
   [System.IO.File]::WriteAllText($appPath, $text, $Utf8)
-  Write-Host '==> app.yaml: schedules-oauth env enabled'
+  Write-Host '==> app.yaml: the schedules client id is set'
 }
-Write-Host "==> schedules: account setup done (secrets are in the scope $Scope; no value was printed)"
+Write-Host '==> schedules: account setup done'
