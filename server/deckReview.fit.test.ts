@@ -1,4 +1,4 @@
-// F4 (deck quality bar, 2.0.0): the deterministic fit is wired into the review loop. FIT0 runs on the first render (a slide the fit makes clean costs 0 model calls),
+// F4 (deck quality bar, 2.0.0): the deterministic fit is wired into the review loop. FIT0 runs on the first render (a slide the fit makes clean costs 0 fix calls),
 // the fit runs again on EVERY fix candidate before it is accepted, round 2 is sent a different input than round 1 (the post-fit best, and a measured target), the vision
 // fix is told the lint findings still open, and DECK_FIT=off is the loop as it was. The render host, the fix and the vision call are stubs (no Chromium, no gateway).
 //   node --test server/deckReview.fit.test.ts
@@ -56,7 +56,7 @@ test('FIT0: the first render asks for the fit, and a slide the fit makes clean c
   let fixCalls = 0
   const { host, calls } = hostOf(() => ({ lint: report(), html: FITTED, fit: FIT(0.88, 'fitted') }))
   const out = await run({ host, fit: {}, fix: async () => (fixCalls++, null) })
-  assert.equal(fixCalls, 0, 'no model call')
+  assert.equal(fixCalls, 0, 'no fix call')
   assert.equal(calls.length, 1, 'one render')
   assert.deepEqual(calls[0]!.fit, {}, 'the render asked for the fit')
   assert.equal(out.html, FITTED, 'the slide the review hands on is the fitted one')

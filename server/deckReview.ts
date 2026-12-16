@@ -712,6 +712,8 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
     }
   }
 
+  // design-deck-generation §5.4 (`clean -> vision (1) -> deliver`): the independent vision pass stays in `full` mode even for a FIT0-clean slide, so "0 model calls" means 0 FIX
+  // calls in every mode, 0 calls in total in lint mode, and exactly 1 vision call in full mode (with no fix after it when it finds nothing).
   // vision: once, on the best render; a high issue earns one fix, kept when it is not worse (acceptVisionCandidate: the lint cannot see what the vision saw)
   if (deps.mode === 'full' && deps.vision && best.png && !signal.aborted) {
     const vres = budget.reserve({ kind: 'vision', inputTokens: VISION_INPUT_TOKENS, minOutput: VISION_OUTPUT_MIN, maxOutput: VISION_OUTPUT_MAX })
