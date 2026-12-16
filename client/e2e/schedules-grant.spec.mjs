@@ -45,7 +45,7 @@ const windowPage = (tab, how) => {
   return `<!doctype html><title>stub</title>${body}`
 }
 
-async function wire(ctx, page, { grant = GRANT(), window: how = 'ok', accept = { status: 201, body: { id: '5', status: 'paused_system', needsActivation: true } }, schedules = [], me = { email: 'ceo@example.com', isAdmin: false } } = {}) {
+async function wire(ctx, page, { grant = GRANT(), afterGrant = () => GRANT({ state: 'active' }), window: how = 'ok', accept = { status: 201, body: { id: '5', status: 'paused_system', needsActivation: true } }, schedules = [], me = { email: 'ceo@example.com', isAdmin: false } } = {}) {
   const s = { grant, accepts: [], starts: [], deletes: 0, grantGets: 0, window: how, writes: 0, schedules: structuredClone(schedules) }
   const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   await ctx.route('**/api/schedules/grant**', async (r) => {
@@ -58,7 +58,7 @@ async function wire(ctx, page, { grant = GRANT(), window: how = 'ok', accept = {
         return r.fulfill({ status: 302, headers: { location: `/?schedules_grant=ok${u.searchParams.get('return') ?? ''}` }, body: '' })
       }
       if (s.window === 'ok') {
-        s.grant = GRANT({ state: 'active' })
+        s.grant = afterGrant()
         // what the real callback does: the schedules the lack of a grant paused resume
         for (const x of s.schedules) if (x.status === 'paused_system' && x.disabledReason === 'not_authorized') Object.assign(x, { status: 'active', disabledReason: null, nextRunAt: '2026-12-21T18:00:00.000Z' })
       }
@@ -234,10 +234,11 @@ const sched = (id, over = {}) => ({
   id, name: `Bitcoin ${id}`, prompt: 'Price?', language: null, cadence: { freq: 'hourly', minute: 0, tz: 'America/Sao_Paulo' }, status: 'active', disabledReason: null,
   nextRunAt: '2026-12-21T18:00:00.000Z', lastRunAt: null, lastRunStatus: null, runCount: 0, unread: 0, ...over,
 })
-async function openPage(browser, { theme = 'dark', uiLang = 'en', schedules = [sched('1')], ...wireOpts } = {}) {
+async function openPage(browser, { theme = 'dark', uiLang = 'en', schedules = [sched('1')], clockAt = null, ...wireOpts } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   const page = await ctx.newPage()
+  if (clockAt) await page.clock.install({ time: new Date(clockAt) }) // the page's own "now" (fake clock); the stubs keep real time
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   const s = await wire(ctx, page, { schedules, ...wireOpts })
@@ -303,7 +304,8 @@ test('banner: expired, revoked, or a changed integration pauses the schedules an
 test('banner: expiring shows only for a known sessionExpiresAt, with the days left', async ({ browser }) => {
   const soon = new Date(Date.now() + 9.5 * 86_400_000).toISOString()
   const a = await openPage(browser, { grant: GRANT({ state: 'expiring', sessionExpiresAt: soon }) })
-  await expect(a.banner).toContainText('Your authorization for schedules expires in 10 days.')
+  await expect(a.banner).toContainText('Your authorization for schedules expires in 10 days (')
+  await expect(a.banner).toContainText('Your schedules keep running until then.')
   await expect(a.banner.getByRole('button', { name: 'Renew now' })).toBeVisible()
   await a.ctx.close()
   const b = await openPage(browser, { grant: GRANT({ state: 'expiring' }) })
@@ -360,6 +362,112 @@ test('the page copy has no job, notebook, workflow, workspace, token or OAuth wo
       expect(await page.getByTestId('schedules-page').innerText(), `${uiLang} ${grant.state}`).not.toMatch(BANNED)
       await ctx.close()
     }
+  }
+})
+
+// ---- D-6′ (design §15.19.2): 365 days from the authorization, a banner in the last 30, one click renews --------------------------------------------------
+const DAY = 86_400_000
+
+test('365 d: at day 335 the banner shows the date and "keep running", [Renew] opens the window, the banner is gone and the toast says the new date', async ({ browser }) => {
+  const t0 = Date.now() // the authorization time; the page's clock is 335 days later
+  const { ctx, page, s, banner } = await openPage(browser, {
+    clockAt: t0 + 335 * DAY,
+    grant: GRANT({ state: 'active', sessionExpiresAt: new Date(t0 + 365 * DAY).toISOString() }),
+    afterGrant: () => GRANT({ state: 'active', sessionExpiresAt: new Date(t0 + 335 * DAY + 365 * DAY).toISOString() }),
+  })
+  await expect(banner).toHaveAttribute('data-kind', 'expiring')
+  await expect(banner).toContainText('expires in 30 days (')
+  await expect(banner).toContainText('Your schedules keep running until then.')
+  await expect(page.getByTestId('schedule-state').first()).toContainText('Active') // they run until the date
+  const popup = page.waitForEvent('popup')
+  await banner.getByRole('button', { name: 'Renew now' }).click()
+  await popup
+  await expect(banner).toHaveCount(0)
+  expect(s.starts).toHaveLength(1)
+  expect(s.starts[0].return).toBe('#/schedules')
+  const toast = page.getByTestId('grant-renewed')
+  await expect(toast).toContainText('Authorization renewed until')
+  const year = new Date(t0 + 700 * DAY).getFullYear()
+  await expect(toast).toContainText(String(year))
+  await ctx.close()
+})
+
+test('365 d: before day 335 there is no banner; the day-364 banner says 1 day; light and dark, axe clean', async ({ browser }) => {
+  const t0 = Date.now()
+  for (const theme of ['dark', 'light']) {
+    const early = await openPage(browser, { theme, clockAt: t0 + 100 * DAY, grant: GRANT({ state: 'active', sessionExpiresAt: new Date(t0 + 365 * DAY).toISOString() }) })
+    await expect(early.page.getByTestId('schedule-row')).toBeVisible()
+    await expect(early.banner).toHaveCount(0)
+    await early.ctx.close()
+    const late = await openPage(browser, { theme, clockAt: t0 + 364.5 * DAY, grant: GRANT({ state: 'active', sessionExpiresAt: new Date(t0 + 365 * DAY).toISOString() }) })
+    await expect(late.banner).toContainText('expires in 1 day (')
+    await page_axe(late.page, `${theme} day 364`)
+    await late.ctx.close()
+  }
+})
+async function page_axe(page, label) {
+  await page.waitForTimeout(400)
+  const r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+  expect(r.violations.map((v) => v.id), label).toEqual([])
+}
+
+test('the 30-day banner in pt, en and es: the date, "continuam até lá", no job/workspace/token/OAuth word', async ({ browser }) => {
+  const t0 = Date.now()
+  const want = { pt: ['vence em 30 dias (', 'continuam até lá'], en: ['expires in 30 days (', 'keep running until then'], es: ['vence en 30 días (', 'siguen funcionando hasta entonces'] }
+  for (const uiLang of ['pt', 'en', 'es']) {
+    const { ctx, banner, page } = await openPage(browser, { uiLang, clockAt: t0 + 335 * DAY, grant: GRANT({ state: 'active', sessionExpiresAt: new Date(t0 + 365 * DAY).toISOString() }) })
+    for (const w of want[uiLang]) await expect(banner).toContainText(w)
+    expect(await page.getByTestId('schedules-page').innerText(), uiLang).not.toMatch(BANNED)
+    await ctx.close()
+  }
+})
+
+// ---- the card's readiness line and the run chat's notice (design §15.19.1; the class comes from T4's shared/schedulesOffline.ts) -------------------------
+test('card readiness: a tool that only works with the app open is named before "Schedule"; none, no line', async ({ browser }) => {
+  const a = await openCard(browser, { block: PROPOSAL({ offline: { interactiveOnly: ['web_search', 'image_generation'] } }) })
+  await expect(a.card.getByTestId('schedule-offline-gap')).toContainText('With AI Prism closed, this question cannot use: web search, image generation. Runs answer without it.')
+  await a.ctx.close()
+  const b = await openCard(browser, { block: PROPOSAL({ offline: { interactiveOnly: ['genie_one'], genieSpaces: true } }) })
+  await expect(b.card.getByTestId('schedule-offline-gap')).toContainText("With AI Prism closed, the company data comes from your Genie spaces.")
+  await b.ctx.close()
+  const c = await openCard(browser, { block: PROPOSAL({ offline: { interactiveOnly: [] } }) })
+  await expect(c.card.getByTestId('schedule-offline-gap')).toHaveCount(0)
+  await c.ctx.close()
+  const d = await openCard(browser)
+  await expect(d.card.getByTestId('schedule-offline-gap')).toHaveCount(0)
+  await d.ctx.close()
+})
+
+test('card readiness in pt/es has no banned word; run chat notice renders per tool in pt, en and es', async ({ browser }) => {
+  for (const uiLang of ['pt', 'es']) {
+    const { ctx, card } = await openCard(browser, { uiLang, block: PROPOSAL({ offline: { interactiveOnly: ['genie_one', 'web_search'] } }) })
+    const t = await card.getByTestId('schedule-offline-gap').innerText()
+    expect(t, uiLang).not.toMatch(BANNED)
+    expect(t).toContain(uiLang === 'pt' ? 'Genie One (dados da empresa), busca na web' : 'Genie One')
+    await ctx.close()
+  }
+})
+
+test('run chat notice: one line per withheld tool, in pt, en and es; an unknown tool name renders nothing', async ({ browser }) => {
+  const cases = [
+    ['pt', 'Nesta execução, busca na web não estava disponível porque só funciona com você no AI Prism.'],
+    ['en', 'In this run, web search was not available because it only works while you are in AI Prism.'],
+    ['es', 'En esta ejecución, búsqueda web no estaba disponible porque solo funciona contigo en AI Prism.'],
+  ]
+  for (const [uiLang, text] of cases) {
+    const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+    await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
+    const page = await ctx.newPage()
+    await wire(ctx, page, {})
+    const body = sessionBody(ids.s3)
+    body.messages = [body.messages[0], assistant(921, 'Resposta.\n\n{{block:0}}\n\n{{block:1}}', { blocks: [{ type: 'schedule-run-notice', tools: ['web_search', 'rm -rf'] }, { type: 'schedule-run-notice', tools: ['unknown_tool'] }] })]
+    await page.route(`**/api/sessions/${ids.s3}/messages`, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }))
+    await page.goto(`/#/chat/${ids.s3}`)
+    const notices = page.getByTestId('schedule-run-notice')
+    await expect(notices).toHaveCount(1)
+    await expect(notices.first()).toContainText(text)
+    expect(await notices.first().innerText()).not.toMatch(BANNED)
+    await ctx.close()
   }
 })
 

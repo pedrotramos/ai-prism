@@ -5,7 +5,7 @@
 //   node --test client/src/lib/scheduleGrant.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { GRANT_CHANNEL, GRANT_RESULT_KEY, RENEW_CODES, awaitGrantResult, classifyGrant, grantStartUrl, newTabId, parseGrantResult, returnHash } from './scheduleGrant.ts'
+import { EXPIRING_BANNER_DAYS, GRANT_CHANNEL, GRANT_RESULT_KEY, RENEW_CODES, awaitGrantResult, classifyGrant, grantStartUrl, newTabId, offlineGaps, parseGrantResult, returnHash } from './scheduleGrant.ts'
 import type { GrantWaitDeps } from './scheduleGrant.ts'
 import type { GrantView } from '../../../shared/schedulesOauth.ts'
 
@@ -39,12 +39,28 @@ test('classify: an expired, revoked or changed grant asks for a renewal; the qui
   assert.deepEqual(classifyGrant(view({ state: 'invalid' })), { kind: 'invalid', code: 'grant_expired' })
 })
 
-test('classify: "expiring" needs a known sessionExpiresAt (D-6: no cap by default, so no yearly banner)', () => {
-  assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: '2026-12-26T12:00:00Z' }), undefined, NOW), { kind: 'expiring', days: 10 })
-  assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: '2026-12-16T12:30:00Z' }), undefined, NOW), { kind: 'expiring', days: 1 })
+test('classify: "expiring" is the last 30 days of a KNOWN sessionExpiresAt (D-6′), measured by the client; no date, no banner', () => {
+  assert.equal(EXPIRING_BANNER_DAYS, 30)
+  const at = (days: number) => new Date(NOW + days * 86_400_000).toISOString()
+  // the server's own window may be shorter (or its state stale): the date decides
+  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(30) }), undefined, NOW), { kind: 'expiring', days: 30, until: at(30) })
+  assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: at(10) }), undefined, NOW), { kind: 'expiring', days: 10, until: at(10) })
+  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(0.02) }), undefined, NOW), { kind: 'expiring', days: 1, until: at(0.02) })
+  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(31) }), undefined, NOW), { kind: 'active' })
+  assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: at(200) }), undefined, NOW), { kind: 'active' })
   assert.deepEqual(classifyGrant(view({ state: 'expiring' }), undefined, NOW), { kind: 'active' })
+  assert.deepEqual(classifyGrant(view({ state: 'active' }), undefined, NOW), { kind: 'active' })
   assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: 'not a date' }), undefined, NOW), { kind: 'active' })
-  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: '2026-12-26T12:00:00Z' }), undefined, NOW), { kind: 'active' })
+  // past the date the grant is over: the server says invalid; a stale "active" with a past date is not a banner of days left
+  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(-1) }), undefined, NOW), { kind: 'active' })
+})
+
+test('offlineGaps: only the tools the proposal says cannot run with the app closed, each once, in a fixed set', () => {
+  assert.deepEqual(offlineGaps({}), { tools: [], genieSpaces: false })
+  assert.deepEqual(offlineGaps({ offline: { interactiveOnly: ['genie_one', 'web_search', 'genie_one', 'rm -rf', 7, 'image_generation'] } }), { tools: ['genie_one', 'web_search', 'image_generation'], genieSpaces: false })
+  assert.deepEqual(offlineGaps({ offline: { interactiveOnly: ['genie_one'], genieSpaces: true } }), { tools: ['genie_one'], genieSpaces: true })
+  assert.deepEqual(offlineGaps({ offline: { interactiveOnly: 'genie_one' } }), { tools: [], genieSpaces: false })
+  assert.deepEqual(offlineGaps(null), { tools: [], genieSpaces: false })
 })
 
 test('the start URL: mode, a hash-route return and the tab id; a bad return is dropped, never sent', () => {

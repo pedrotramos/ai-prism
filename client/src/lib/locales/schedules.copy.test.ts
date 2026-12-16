@@ -38,6 +38,7 @@ const GRANT_KEYS = [
   'schedules.grant.mismatch', 'schedules.grant.authorize', 'schedules.grant.done', 'schedules.grant.doneNoNext', 'schedules.grant.viewSchedules', 'schedules.grant.scopeNote',
   'schedules.grant.expiring', 'schedules.grant.renewNow', 'schedules.grant.expired', 'schedules.grant.renew', 'schedules.grant.off', 'schedules.grant.adminNote',
   'schedules.grant.disabled', 'schedules.grant.pausedNote',
+  'schedules.grant.expiringOne', 'schedules.grant.renewed', 'schedules.grant.gap.intro', 'schedules.grant.gap.genieSpaces', 'schedules.tool.genie_one', 'schedules.tool.web_search', 'schedules.tool.image_generation', 'schedules.runNotice.unavailable',
 ]
 
 test('no schedules string says job, notebook, workflow, workspace, token or OAuth (pt, en, es)', async () => {
@@ -58,7 +59,14 @@ test('the §15.5 copy exists in pt, en and es, and the pt anchors are the design
   assert.equal(pt['schedules.grant.blocked'], 'Seu navegador bloqueou a janela de autorização.')
   assert.equal(pt['schedules.grant.closed'], 'Não concluímos a autorização. O agendamento está salvo e começa assim que você autorizar.')
   assert.equal(pt['schedules.grant.confirmWindow'], 'Confirme na janela que abriu.')
-  assert.equal(pt['schedules.grant.expiring'], 'Sua autorização para agendamentos vence em {days} dias.')
+  assert.equal(pt['schedules.grant.expiring'], 'Sua autorização para agendamentos vence em {days} dias ({date}). Seus agendamentos continuam até lá.')
+  assert.equal(pt['schedules.grant.renewed'], 'Autorização renovada até {date}.')
+  assert.equal(pt['schedules.grant.gap.intro'], 'Com o {app} fechado, esta pergunta não consegue usar: {tools}. As execuções respondem sem isso.')
+  assert.equal(pt['schedules.grant.gap.genieSpaces'], 'Com o {app} fechado, os dados da empresa vêm dos seus espaços do Genie.')
+  assert.equal(pt['schedules.runNotice.unavailable'], 'Nesta execução, {tool} não estava disponível porque só funciona com você no {app}.')
+  assert.equal(pt['schedules.tool.genie_one'], 'Genie One (dados da empresa)')
+  assert.equal(pt['schedules.tool.web_search'], 'busca na web')
+  assert.equal(pt['schedules.tool.image_generation'], 'geração de imagem')
   assert.equal(pt['schedules.grant.expired'], 'Seus agendamentos estão pausados porque a autorização venceu. Renove para continuar.')
   assert.equal(pt['schedules.grant.renew'], 'Renovar')
   assert.equal(pt['schedules.grant.renewNow'], 'Renovar agora')
