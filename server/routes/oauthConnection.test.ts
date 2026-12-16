@@ -17,7 +17,7 @@ import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 import { rateLimit } from '../middleware/rateLimit.ts'
 
 const KEY = Buffer.alloc(32, 9).toString('base64')
-const ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-id-canary', OAUTH_CONNECTION_CLIENT_SECRET: 'secret-canary', AI_PRISM_TOKEN_KEYS: `k1:${KEY}`, DATABRICKS_HOST: 'https://adb-1.example.net' }
+const ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-id-canary', DATABRICKS_HOST: 'https://adb-1.example.net', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.com' }
 const SUPPORTED = { offlineSchedules: true, budgetUsage: false }
 
 function fakeAuth(req: Request, res: Response, next: NextFunction) {
@@ -29,7 +29,7 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 }
 const fakeAdmin = (req: Request, res: Response, next: NextFunction) => (req.headers['x-test-admin'] === '1' ? next() : res.status(403).json({ error: 'admin_required' }))
 
-async function serve(over: { env?: Record<string, string | undefined>; supported?: { offlineSchedules: boolean; budgetUsage: boolean }; stored?: OauthSettings | null; tokenStatus?: number; tokenBody?: unknown } = {}) {
+async function serve(over: { env?: Record<string, string | undefined>; supported?: { offlineSchedules: boolean; budgetUsage: boolean }; stored?: OauthSettings | null; tokenStatus?: number; tokenBody?: unknown; schedules?: () => Promise<unknown> } = {}) {
   const state = { settings: over.stored ?? ({ enabled: false, features: { offlineSchedules: false, budgetUsage: false } } as OauthSettings), health: { lastOkAt: null as number | null, lastErrorAt: null as number | null, lastErrorCode: null as string | null }, writes: [] as string[], tokenCalls: 0, logs: [] as string[] }
   const oc = createOauthConnection({
     env: over.env ?? ENV,
@@ -58,6 +58,7 @@ async function serve(over: { env?: Record<string, string | undefined>; supported
     env: over.env ?? ENV,
     oauth: oc,
     supported: over.supported ?? SUPPORTED,
+    ...(over.schedules ? { schedules: over.schedules as never } : {}),
     db: {
       readSettings: async () => state.settings,
       readHealth: async () => ({ ...state.health }),
@@ -120,7 +121,7 @@ test('admin GET: the view plus presence-only config, settings, supported, redire
   try {
     const r = await s.call('GET', '/api/admin/oauth-connection')
     assert.equal(r.status, 200)
-    assert.deepEqual(r.body.config, { clientId: true, clientSecret: true, tokenKeys: true })
+    assert.deepEqual(r.body.config, { clientId: true, host: true, origin: true })
     assert.deepEqual(r.body.settings, ON)
     assert.deepEqual(r.body.supported, SUPPORTED)
     assert.equal(r.body.redirectUrl, 'https://app.example.com/api/oauth-connection/callback')
@@ -128,7 +129,8 @@ test('admin GET: the view plus presence-only config, settings, supported, redire
     assert.equal(r.body.requestedScopes.includes('billing'), false)
     assert.deepEqual(r.body.health, { lastOkAt: null, lastErrorAt: null, lastErrorCode: null })
     assert.deepEqual(r.body.counts, { consented: 0, refused: 0 })
-    for (const canary of ['client-id-canary', 'secret-canary', KEY]) assert.equal(r.text.includes(canary), false, `no ${canary}`)
+    for (const canary of ['client-id-canary', 'secret-canary', KEY]) assert.equal(r.text.includes(canary), false, `no ${canary}`) // no schedules source injected: no schedules object either
+    assert.equal('schedules' in r.body, false, 'the schedules object is optional: absent until the server reports it')
   } finally {
     await s.close()
   }
@@ -138,7 +140,7 @@ test('admin GET with nothing configured: presence false, org not_configured once
   const s = await serve({ env: {}, stored: ON })
   try {
     const r = await s.call('GET', '/api/admin/oauth-connection')
-    assert.deepEqual(r.body.config, { clientId: false, clientSecret: false, tokenKeys: false })
+    assert.deepEqual(r.body.config, { clientId: false, host: false, origin: false })
     assert.equal(r.body.org, 'not_configured')
     assert.equal(r.body.orgCode, 'missing_client_id')
   } finally {
@@ -246,4 +248,33 @@ test('the write routes name a JSON class; verify has its own rate bucket (6/min)
   }
   const results = Array.from({ length: 7 }, hit)
   assert.deepEqual(results, [200, 200, 200, 200, 200, 200, 429])
+})
+
+test('admin GET: the optional `schedules` object (zero-ops card): integration, key ring state, possibleReuse; never a key, a token or a secret', async () => {
+  const view = { integration: true, clientId: 'client-id-canary', ucSecrets: true, keyRingState: 'ok', keyRing: { primary: 'k2', createdAt: 1_700_000_000_000, nextRotationAt: 1_707_776_000_000, lastResult: 'ok' }, possibleReuse: 3 }
+  let asked: unknown[] = []
+  const s = await serve({ stored: ON, schedules: async function (...a: unknown[]) { asked = a; return view } })
+  try {
+    const r = await s.call('GET', '/api/admin/oauth-connection')
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.body.schedules, view)
+    assert.deepEqual(asked.map((x) => typeof x), ['object'], 'it is asked with the admin’s identity (email, token) for the key table’s admin read')
+    for (const canary of ['secret-canary', KEY]) assert.equal(r.text.includes(canary), false)
+    assert.deepEqual(r.body.config, { clientId: true, host: true, origin: true })
+  } finally {
+    await s.close()
+  }
+})
+
+test('admin GET: a schedules source that fails costs the card its schedules block, never the whole response', async () => {
+  const s = await serve({ stored: ON, schedules: async () => { throw Object.assign(new Error('uc exploded: secret-canary'), { code: 'uc_unavailable' }) } })
+  try {
+    const r = await s.call('GET', '/api/admin/oauth-connection')
+    assert.equal(r.status, 200)
+    assert.equal('schedules' in r.body, false)
+    assert.equal(r.text.includes('secret-canary'), false)
+    assert.equal(r.body.org, 'ready')
+  } finally {
+    await s.close()
+  }
 })
