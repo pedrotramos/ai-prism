@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { checkContent, cleanRejected, GUARD_REASONS, REJECT_REASONS } from './deckReview.ts'
-import { encodeChartAttr } from '../shared/deckChartPlaceholders.ts'
+import { encodeChartAttr, findChartFigures } from '../shared/deckChartPlaceholders.ts'
 
 const fx = (name: string): string => readFileSync(fileURLToPath(new URL(`../scripts/fixtures/deck-review/${name}`, import.meta.url)), 'utf8')
 const WITH = fx('fraud-s3-with-chart.html')
@@ -46,9 +46,9 @@ test('a figure whose numbers change, or whose type changes, is refused as figure
   assert.deepEqual(check(a, slide(fig(spec('bar', [1, 2])))), { ok: false, reason: 'figure_changed' }, 'a dropped data point is a changed figure')
 })
 
-test('formatting that is not data (title, orientation, label text) does not count as a change', () => {
-  const a = slide(fig({ ...spec('bar', [1, 2, 3]), format: { title: 'A' } }))
-  const b = slide(fig({ ...spec('bar', [1, 2, 3]), format: { title: 'B', orientation: 'horizontal' } }))
+test('formatting that is not data (title, orientation, number format, colours) does not count as a change', () => {
+  const a = slide(fig({ ...spec('bar', [1, 2, 3]), format: { title: 'A', numbers: { style: 'percent' }, colors: ['#111'] } }))
+  const b = slide(fig({ ...spec('bar', [1, 2, 3]), format: { title: 'B', orientation: 'horizontal', numbers: { style: 'currency' }, colors: ['#222'] } }))
   assert.deepEqual(check(a, b), { ok: true })
 })
 
@@ -73,4 +73,35 @@ test('the new reasons are guard reasons and may leave the server in the refusal 
     assert.ok((REJECT_REASONS as readonly string[]).includes(r), `${r} in REJECT_REASONS`)
   }
   assert.deepEqual(cleanRejected({ figure_dropped: 2, figure_changed: 1, nope: 3 }), { figure_dropped: 2, figure_changed: 1 })
+})
+
+const series = (name: string, points: Array<[string | number, number]>) => ({ name, data: points.map(([label, value]) => ({ label, value })) })
+const bar = (...ss: unknown[]) => slide(fig({ v: 2, type: 'bar', data: { series: ss } }))
+
+test('what a chart says is its identity: category labels (string or numeric), series names and geo codes; changing any is figure_changed (QA r1 point 2)', () => {
+  const num = bar(series('S', [[2024, 10], [2025, 20]]))
+  assert.deepEqual(check(num, bar(series('S', [[2025, 10], [2026, 20]]))), { ok: false, reason: 'figure_changed' }, 'numeric label')
+  const str = bar(series('S', [['Norte', 10], ['Sul', 20]]))
+  assert.deepEqual(check(str, bar(series('S', [['Norte', 10], ['Leste', 20]]))), { ok: false, reason: 'figure_changed' }, 'string label')
+  assert.deepEqual(check(str, bar(series('Outra', [['Norte', 10], ['Sul', 20]]))), { ok: false, reason: 'figure_changed' }, 'series name')
+  const geo = (code: string) => slide(fig({ v: 2, type: 'choropleth', data: { geo: [['SP', 10], [code, 20]] } }))
+  assert.deepEqual(check(geo('RJ'), geo('MG')), { ok: false, reason: 'figure_changed' }, 'geo code')
+  assert.deepEqual(check(geo('RJ'), geo('RJ')), { ok: true })
+  // the same data with the keys written in another order is the same figure
+  const reordered = slide(`<figure class="prism-chart" data-prism-chart='{"data":{"series":[{"data":[{"value":10,"label":"Norte"},{"value":20,"label":"Sul"}],"name":"S"}]},"type":"bar","v":2}'></figure>`)
+  assert.deepEqual(check(str, reordered), { ok: true })
+})
+
+test('a chart moved to a tag the renderer does not draw counts as no figure: figure_dropped (QA r1 point 1)', () => {
+  const before = slide(fig(spec('bar', [1, 2])))
+  const after = before.replace('<figure', '<span').replace('</figure>', '</span>')
+  assert.equal(findChartFigures(after).length, 0, 'the renderer does not recognize a span placeholder')
+  assert.deepEqual(check(before, after), { ok: false, reason: 'figure_dropped' })
+  // a <div> is drawn, so it is still the figure
+  assert.deepEqual(check(before, before.replace('<figure', '<div').replace('</figure>', '</div>')), { ok: true })
+})
+
+test('a figure relocated between containers is the same figure', () => {
+  const f = fig(spec('bar', [1, 2]))
+  assert.deepEqual(check(`<section><div class="a">${f}</div><div class="b"></div></section>`, `<section><div class="a"></div><div class="b">${f}</div></section>`), { ok: true })
 })
