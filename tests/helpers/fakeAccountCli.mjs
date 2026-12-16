@@ -19,7 +19,12 @@ const argv = process.argv.slice(2)
 const chunks = []
 if (!process.stdin.isTTY) for await (const c of process.stdin) chunks.push(c)
 const stdin = Buffer.concat(chunks).toString('utf8')
-appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ argv, stdinBytes: Buffer.byteLength(stdin) }) + '\\n')
+let json
+{
+  const i = argv.indexOf('--json')
+  if (i >= 0) { try { const v = argv[i + 1]; json = JSON.parse(v.startsWith('@') ? readFileSync(v.slice(1), 'utf8') : v) } catch {} }
+}
+appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ argv, json, stdinBytes: Buffer.byteLength(stdin) }) + '\\n')
 const rd = (f, d) => (existsSync(path.join(state, f)) ? JSON.parse(readFileSync(path.join(state, f), 'utf8')) : d)
 const wr = (f, v) => writeFileSync(path.join(state, f), JSON.stringify(v))
 const out = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
@@ -45,7 +50,7 @@ if (a === 'account' && b === 'custom-app-integration') {
     const body = jsonArg()
     const rec = { ...body, integration_id: 'int-' + n, client_id: 'cid-' + n }
     list.push(rec); wr('integrations.json', list)
-    out({ integration_id: rec.integration_id, client_id: rec.client_id, client_secret: 'SECRET-' + n })
+    out(body.confidential === false ? { integration_id: rec.integration_id, client_id: rec.client_id } : { integration_id: rec.integration_id, client_id: rec.client_id, client_secret: 'SECRET-' + n })
     process.exit(0)
   }
   if (c === 'update') {
@@ -65,6 +70,22 @@ if (a === 'secrets') {
   }
   if (b === 'list-secrets') { out(Object.keys(secrets).filter((k) => k.startsWith(c + '/')).map((k) => ({ key: k.slice(c.length + 1) }))); process.exit(0) }
   if (b === 'put-secret') { secrets[c + '/' + argv[3]] = stdin; wr('secrets.json', secrets); process.exit(0) }
+}
+if (a === 'grants') {
+  // grants get <type> <full_name> -o json  /  grants update <type> <full_name> --json {changes:[{principal, add:[...]}]}
+  const key = b === 'get' || b === 'update' ? argv[2] + ' ' + argv[3] : ''
+  const grants = rd('grants.json', {})
+  if (b === 'get') { out({ privilege_assignments: grants[key] || [] }); process.exit(0) }
+  if (b === 'update') {
+    const body = jsonArg()
+    const cur = grants[key] || []
+    for (const ch of body.changes || []) {
+      let row = cur.find((r) => r.principal === ch.principal)
+      if (!row) { row = { principal: ch.principal, privileges: [] }; cur.push(row) }
+      for (const p of ch.add || []) if (!row.privileges.includes(p)) row.privileges.push(p)
+    }
+    grants[key] = cur; wr('grants.json', grants); out({ privilege_assignments: cur }); process.exit(0)
+  }
 }
 if (a === 'auth' && b === 'token') { out({ access_token: 'fake-oauth-token-never-printed', token_type: 'Bearer' }); process.exit(0) }
 // bundle deploy / apps deploy / anything else: logged, succeeds

@@ -83,7 +83,7 @@ case "$1 $2" in
       create) echo '{"integration_id":"int-1","client_id":"cid-fake","client_secret":"secret-fake-never-printed"}' ;;
       *) echo '{}' ;;
     esac ;;
-  "secrets list-secrets") echo '[]' ;;
+  "grants get") echo '{"privilege_assignments":[]}' ;;
   "--version ") echo "Databricks CLI v\${FAKE_DB_VERSION:-1.20.0}" ;;
   "postgres get-project") exit 1 ;;
   "bundle summary") echo '{"workspace":{"file_path":"/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files"},"resources":{"jobs":{"ai_prism_auto_config":{"id":"42"}}}}' ;;
@@ -245,17 +245,18 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('databricks account') || c.startsWith('databricks secrets')).length, 0)
   })
 
-  t('with an account profile the one-time account setup runs after bundle deploy, redeploys the bundle for the new resources, then publishes', () => {
+  t('with an account profile the one-time account setup runs after bundle deploy and before publishing; no secret, no second bundle deploy', () => {
     const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.ok(!res.out.includes(PT_LINE))
     const firstDeploy = at(res.calls, 'databricks bundle deploy')
     const list = at(res.calls, 'databricks account custom-app-integration list')
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.ai_prism')
     const appsDeploy = at(res.calls, 'databricks apps deploy')
-    assert.ok(firstDeploy >= 0 && list > firstDeploy && list < appsDeploy, res.calls.join('\n'))
-    assert.ok(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length === 2, 'a second bundle deploy picks up bundle/optional/schedules-oauth.yml')
-    assert.ok(res.calls.some((c) => c.startsWith('databricks secrets put-secret ai-prism-schedules client-secret')))
-    assert.ok(!res.calls.some((c) => c.includes('secret-fake-never-printed')) && !res.out.includes('secret-fake-never-printed'))
+    assert.ok(firstDeploy >= 0 && list > firstDeploy && grant > list && grant < appsDeploy, res.calls.join('\n'))
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1, 'zero-ops: there are no new bundle resources, so no second bundle deploy')
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks secrets')).length, 0)
+    assert.ok(!res.out.includes('secret-fake-never-printed'))
   })
 
   t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {

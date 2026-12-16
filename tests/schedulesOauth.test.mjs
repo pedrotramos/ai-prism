@@ -37,13 +37,12 @@ function box() {
   mkdirSync(path.join(work, 'bundle', 'optional'), { recursive: true })
   copyFileSync(path.join(ROOT, 'app.yaml'), path.join(work, 'app.yaml'))
   symlinkSync(path.join(ROOT, 'scripts'), path.join(work, 'scripts'))
-  copyFileSync(path.join(ROOT, 'bundle/optional/schedules-oauth.yml.example'), path.join(work, 'bundle/optional/schedules-oauth.yml.example'))
   return { dir, work, ...fake }
 }
 
 function run(b, flavor, args, env = {}) {
   const script = path.join(b.work, 'scripts', 'schedules-oauth.sh')
-  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--verify-only': '-VerifyOnly' })[x] || x)
+  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--recreate-integration': '-RecreateIntegration', '--catalog': '-Catalog', '--verify-only': '-VerifyOnly' })[x] || x)
   const base = { PATH: b.bin, HOME: b.dir, FAKE_DIR: b.dir, SCHEDULES_OAUTH_SKIP_VERIFY: '1', LANG: 'C.UTF-8', ...env }
   const r = flavor === 'ps1'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(b.work, 'scripts', 'schedules-oauth.ps1'), ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 120_000 })
@@ -56,6 +55,9 @@ const cmd = (c) => c.argv.join(' ')
 const accountCalls = (res, verb) => res.calls.filter((c) => c.argv[0] === 'account' && c.argv[2] === verb)
 const putSecrets = (res) => res.calls.filter((c) => c.argv[0] === 'secrets' && c.argv[1] === 'put-secret')
 
+const SP = '00000000-1111-2222-3333-444444444444' // what the fake `apps get` answers as the app's service principal
+const POLICY = { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: 129600, enable_single_use_refresh_tokens: true }
+
 for (const flavor of ['sh', 'ps1']) {
   const skip = flavor === 'ps1' && !PWSH && 'pwsh not installed'
   const t = (name, fn) => test(`[${flavor}] ${name}`, { skip }, () => {
@@ -63,55 +65,131 @@ for (const flavor of ['sh', 'ps1']) {
     try { fn(b, (args, env) => run(b, flavor, args, env)) } finally { rmSync(b.dir, { recursive: true, force: true }) }
   })
   const ARGS = ['--account-profile', 'ACCT', 'WS']
+  const appYaml = (b) => readFileSync(path.join(b.work, 'app.yaml'), 'utf8')
+  const grantsOf = (res, type, name) => res.calls.filter((c) => c.argv[0] === 'grants' && c.argv[2] === type && c.argv[3] === name)
 
-  t('a first run creates the confidential integration with the scope allowlist and no user_authorized_scopes', (b, go) => {
+  t('a first run creates a PUBLIC integration (confidential:false) with the scope allowlist and the zero-ops token policy', (b, go) => {
     const res = go(ARGS)
     assert.equal(res.code, 0, res.out)
     assert.equal(res.integrations.length, 1)
     const i = res.integrations[0]
     assert.equal(i.name, NAME)
-    assert.equal(i.confidential, true)
+    assert.equal(i.confidential, false)
     assert.deepEqual(i.redirect_urls, [REDIRECT])
     assert.deepEqual([...i.scopes].sort(), WANT_SCOPES)
     assert.equal('user_authorized_scopes' in i, false)
-    assert.deepEqual(i.token_access_policy, { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: 43200, enable_single_use_refresh_tokens: true, absolute_session_lifetime_in_minutes: 525600 })
+    // no absolute cap by default (D-6): the key is not sent at all
+    assert.deepEqual(i.token_access_policy, POLICY)
   })
 
-  t('secrets reach the CLI on stdin only: argv never holds a value, nothing is printed', (b, go) => {
+  t('no secret exists: nothing on stdin, no secret scope, no client secret or token key anywhere', (b, go) => {
     const res = go(ARGS)
     assert.equal(res.code, 0, res.out)
-    assert.equal(res.secrets['ai-prism-schedules/client-id'], 'cid-1')
-    assert.equal(res.secrets['ai-prism-schedules/client-secret'], 'SECRET-1')
-    assert.match(res.secrets['ai-prism-schedules/token-keys'], /^k1:[A-Za-z0-9+/]{43}=$/)
-    assert.equal(putSecrets(res).length, 3)
-    for (const c of putSecrets(res)) {
-      assert.ok(c.stdinBytes > 0, `${cmd(c)} got no stdin`)
-      assert.equal(c.argv.some((a) => a.startsWith('--string-value') || a.startsWith('--bytes-value')), false, cmd(c))
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'secrets').length, 0, 'the schedules need no workspace secret scope')
+    for (const c of res.calls) {
+      assert.equal(c.stdinBytes, 0, `${cmd(c)} got stdin`)
+      assert.equal(c.argv.some((a) => /string-value|bytes-value|client[_-]secret|token-keys/i.test(a)), false, cmd(c))
     }
-    const values = Object.values(res.secrets)
-    for (const c of res.calls) for (const a of c.argv) for (const v of values) assert.ok(!a.includes(v), `a secret value is in argv: ${cmd(c).slice(0, 80)}`)
-    for (const v of values) assert.ok(!res.out.includes(v), 'a secret value was printed')
-    assert.ok(!res.out.includes('SECRET-'), res.out)
+    assert.ok(!/secret/i.test(res.out.replace(/UC secrets/g, '')), res.out)
+    assert.equal(existsSync(path.join(b.work, 'bundle', 'optional', 'schedules-oauth.yml')), false, 'no bundle secret resources are generated')
   })
 
-  if (flavor === 'sh') t('bash xtrace does not print secret values', (b, go) => {
-    const res = go(ARGS, { BASH_XTRACE: '1' })
+  t('the client id (not a secret) is written as a plain app.yaml value; no secret env is enabled', (b, go) => {
+    const res = go(ARGS)
     assert.equal(res.code, 0, res.out)
-    for (const value of Object.values(res.secrets)) assert.ok(!res.out.includes(value), 'a secret value was printed under bash xtrace')
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-1'/m)
+    assert.doesNotMatch(appYaml(b), /OAUTH_CONNECTION_CLIENT_SECRET|AI_PRISM_TOKEN_KEYS|valueFrom: 'schedules-oauth/)
+    const before = appYaml(b)
+    go(ARGS)
+    assert.equal(appYaml(b), before)
   })
 
-  // QA r1 (blocker): the CLI may echo what it was given on stdin. No call that received a secret, or returned one, has its stdout or stderr forwarded.
-  for (const key of ['client-id', 'client-secret', 'token-keys']) {
-    t(`a failed write of ${key} prints a fixed message (step, exit code), never what the CLI echoed`, (b, go) => {
-      const res = go(ARGS, { FAKE_ECHO_STDIN_ON_FAIL: key })
-      assert.notEqual(res.code, 0)
-      const echoed = readFileSync(path.join(b.state, 'echoed.txt'), 'utf8')
-      assert.ok(echoed.length > 0)
-      assert.ok(!res.out.includes(echoed), res.out)
-      assert.ok(!res.out.includes('SECRET-1') && !res.out.includes('fake failure echoed'), res.out)
-      assert.match(res.out, new RegExp(`put-secret ai-prism-schedules ${key}.*exit code 1|${key}.*exit code 1`))
-    })
-  }
+  t('one-time UC grants to the app SP: USE_CATALOG, USE_SCHEMA and CREATE_SECRET, idempotent', (b, go) => {
+    const res = go(['--account-profile', 'ACCT', '--catalog', 'cat1', 'WS'])
+    assert.equal(res.code, 0, res.out)
+    const cat = grantsOf(res, 'catalog', 'cat1').find((c) => c.argv[1] === 'update')
+    const sch = grantsOf(res, 'schema', 'cat1.ai_prism').find((c) => c.argv[1] === 'update')
+    assert.ok(cat && sch, res.calls.map(cmd).join('\n'))
+    const body = (c) => c.json
+    assert.deepEqual(body(cat).changes, [{ principal: SP, add: ['USE_CATALOG'] }])
+    assert.deepEqual(body(sch).changes, [{ principal: SP, add: ['USE_SCHEMA', 'CREATE_SECRET'] }])
+    const n = res.calls.length
+    const again = go(['--account-profile', 'ACCT', '--catalog', 'cat1', 'WS'])
+    assert.equal(again.code, 0, again.out)
+    assert.equal(again.calls.slice(n).filter((c) => c.argv[0] === 'grants' && c.argv[1] === 'update').length, 0, 'a second run grants nothing again')
+  })
+
+  t('D-7: when the grant cannot be made the run still ends 0, says UC secrets are unavailable, and does not enable the schedules', (b, go) => {
+    const res = go(ARGS, { FAKE_FAIL: 'grants' })
+    assert.equal(res.code, 0, res.out)
+    assert.match(res.out, /UC secrets/)
+    assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
+  })
+
+  t('a second run is a no-op: no create, update, delete or grant', (b, go) => {
+    go(ARGS)
+    const n = readFileSync(b.calls, 'utf8').split('\n').filter(Boolean).length
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    const again = res.calls.slice(n)
+    assert.equal(again.filter((c) => ['create', 'update', 'delete'].includes(c.argv[2]) || (c.argv[0] === 'grants' && c.argv[1] === 'update')).length, 0, again.map(cmd).join('\n'))
+    assert.equal(res.integrations.length, 1)
+  })
+
+  t('drift (redirect URL, scopes, policy) is reconciled by one update; nothing is recreated', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: false, redirect_urls: ['https://old.example/cb'], scopes: ['all-apis', 'openid'] }]))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'create').length, 0)
+    assert.equal(accountCalls(res, 'update').length, 1)
+    assert.deepEqual(res.integrations[0].redirect_urls, [REDIRECT])
+    assert.deepEqual([...res.integrations[0].scopes].sort(), WANT_SCOPES)
+    assert.deepEqual(res.integrations[0].token_access_policy, POLICY)
+  })
+
+  t('a policy-only drift is one update with the full desired policy', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: { access_token_ttl_in_minutes: 5 } }]))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'update').length, 1)
+    assert.deepEqual(res.integrations[0].token_access_policy, POLICY)
+  })
+
+  t('a CONFIDENTIAL integration of that name is flagged: update cannot flip it, so the run says to recreate it and changes nothing', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: true, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: POLICY }]))
+    const res = go(ARGS)
+    assert.notEqual(res.code, 0)
+    assert.match(res.out, /--recreate-integration|-RecreateIntegration/)
+    assert.equal(accountCalls(res, 'delete').length + accountCalls(res, 'create').length, 0)
+  })
+
+  t('--rotate-client-secret no longer exists', (b, go) => {
+    const res = go(['--rotate-client-secret', ...ARGS])
+    assert.notEqual(res.code, 0)
+    assert.equal(res.calls.length, 0)
+  })
+
+  t('--recreate-integration (incident only): the warning comes before the delete, then a new public integration and its client id', (b, go) => {
+    go(ARGS)
+    const del = go(['--recreate-integration', ...ARGS], { FAKE_FAIL: 'delete' })
+    assert.notEqual(del.code, 0)
+    assert.match(del.out, /authorize again/i, 'the warning must come before the delete call')
+    const res = go(['--recreate-integration', ...ARGS])
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.integrations.length, 1)
+    assert.equal(res.integrations[0].client_id, 'cid-2')
+    assert.equal(res.integrations[0].confidential, false)
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-2'/m)
+  })
+
+  t('--recreate-integration: a create that fails after the delete prints the exact recovery command', (b, go) => {
+    go(ARGS)
+    const res = go(['--recreate-integration', ...ARGS], { FAKE_FAIL_CREATE_NTH: '2' })
+    assert.notEqual(res.code, 0)
+    assert.ok(!res.out.includes('SECRET-LEAK-PROBE'), res.out)
+    const recover = flavor === 'ps1' ? 'scripts/schedules-oauth.ps1 -AccountProfile ACCT -App ai-prism WS' : 'scripts/schedules-oauth.sh --account-profile ACCT --app ai-prism WS'
+    assert.ok(res.out.includes(recover), res.out)
+  })
 
   t('a failed create prints a fixed message, never the CLI output', (b, go) => {
     const res = go(ARGS, { FAKE_FAIL_CREATE_NTH: '1' })
@@ -120,105 +198,17 @@ for (const flavor of ['sh', 'ps1']) {
     assert.match(res.out, /create.*exit code 1/)
   })
 
-  t('rotation: the warning is printed before the delete, and a create that fails afterwards prints the exact recovery command', (b, go) => {
-    go(ARGS)
-    const del = go(['--rotate-client-secret', ...ARGS], { FAKE_FAIL: 'delete' })
-    assert.notEqual(del.code, 0)
-    assert.match(del.out, /authorize again/i, 'the warning must come before the delete call')
-    const res = go(['--rotate-client-secret', ...ARGS], { FAKE_FAIL_CREATE_NTH: '2' })
-    assert.notEqual(res.code, 0)
-    assert.ok(!res.out.includes('SECRET-LEAK-PROBE'), res.out)
-    const recover = flavor === 'ps1' ? 'scripts/schedules-oauth.ps1 -AccountProfile ACCT -App ai-prism WS' : 'scripts/schedules-oauth.sh --account-profile ACCT --app ai-prism WS'
-    assert.ok(res.out.includes(recover), res.out)
-  })
-
-  t('post-create secret write failure does not claim the rotated integration was not created', (b, go) => {
-    go(ARGS)
-    const res = go(['--rotate-client-secret', ...ARGS], { FAKE_ECHO_STDIN_ON_FAIL: 'client-secret' })
-    assert.notEqual(res.code, 0)
-    assert.ok(!res.out.includes('SECRET-2'), res.out)
-    assert.ok(!res.out.includes('new one was NOT created'), res.out)
-  })
-
-  t('a policy-only drift (redirect and scopes right) is one update with the full desired policy', (b, go) => {
-    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: true, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: { access_token_ttl_in_minutes: 5 } }]))
-    writeFileSync(path.join(b.state, 'secrets.json'), JSON.stringify({ 'ai-prism-schedules/client-id': 'cid-9', 'ai-prism-schedules/client-secret': 'S9', 'ai-prism-schedules/token-keys': 'k1:keep' }))
-    writeFileSync(path.join(b.state, 'scopes.json'), JSON.stringify({ 'ai-prism-schedules': true }))
-    const res = go(ARGS)
-    assert.equal(res.code, 0, res.out)
-    assert.equal(accountCalls(res, 'update').length, 1)
-    assert.deepEqual(res.integrations[0].token_access_policy, { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: 43200, enable_single_use_refresh_tokens: true, absolute_session_lifetime_in_minutes: 525600 })
-  })
-
-  t('a second run is a no-op: no create, no update, no secret rewritten', (b, go) => {
-    go(ARGS)
-    const before = readFileSync(path.join(b.state, 'secrets.json'), 'utf8')
-    const n = readFileSync(b.calls, 'utf8').split('\n').filter(Boolean).length
-    const res = go(ARGS)
-    assert.equal(res.code, 0, res.out)
-    const again = res.calls.slice(n)
-    assert.equal(again.filter((c) => c.argv[2] === 'create' || c.argv[2] === 'update' || c.argv[2] === 'delete').length, 0, again.map(cmd).join('\n'))
-    assert.equal(again.filter((c) => c.argv[1] === 'put-secret').length, 0)
-    assert.equal(readFileSync(path.join(b.state, 'secrets.json'), 'utf8'), before)
-    assert.equal(res.integrations.length, 1)
-  })
-
-  t('drift (redirect URL, scopes) is reconciled by an update; nothing is recreated or rotated', (b, go) => {
-    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: true, redirect_urls: ['https://old.example/cb'], scopes: ['all-apis', 'openid'] }]))
-    // the secrets already exist (a previous run), so only the integration drifted
-    writeFileSync(path.join(b.state, 'secrets.json'), JSON.stringify({ 'ai-prism-schedules/client-id': 'cid-9', 'ai-prism-schedules/client-secret': 'S9', 'ai-prism-schedules/token-keys': 'k1:keep' }))
-    writeFileSync(path.join(b.state, 'scopes.json'), JSON.stringify({ 'ai-prism-schedules': true }))
-    const res = go(ARGS)
-    assert.equal(res.code, 0, res.out)
-    assert.equal(accountCalls(res, 'create').length, 0)
-    assert.equal(accountCalls(res, 'update').length, 1)
-    const i = res.integrations[0]
-    assert.deepEqual(i.redirect_urls, [REDIRECT])
-    assert.deepEqual([...i.scopes].sort(), WANT_SCOPES)
-    assert.equal(putSecrets(res).length, 0)
-    assert.equal(res.secrets['ai-prism-schedules/token-keys'], 'k1:keep')
-  })
-
-  t('--rotate-client-secret replaces the client secret and keeps the token keys', (b, go) => {
-    go(ARGS)
-    const keys = JSON.parse(readFileSync(path.join(b.state, 'secrets.json'), 'utf8'))['ai-prism-schedules/token-keys']
-    const res = go(['--rotate-client-secret', ...ARGS])
-    assert.equal(res.code, 0, res.out)
-    assert.equal(res.integrations.length, 1)
-    assert.equal(res.secrets['ai-prism-schedules/client-secret'], 'SECRET-2')
-    assert.equal(res.secrets['ai-prism-schedules/client-id'], 'cid-2')
-    assert.equal(res.secrets['ai-prism-schedules/token-keys'], keys)
-    assert.ok(!res.out.includes('SECRET-'), res.out)
-  })
-
-  t('writes bundle/optional/schedules-oauth.yml and enables the app.yaml env, once', (b, go) => {
-    const res = go(ARGS)
-    assert.equal(res.code, 0, res.out)
-    const yml = readFileSync(path.join(b.work, 'bundle', 'optional', 'schedules-oauth.yml'), 'utf8')
-    for (const k of ['client-id', 'client-secret', 'token-keys']) assert.match(yml, new RegExp(`key: ${k}\\b`))
-    assert.match(yml, /scope: ai-prism-schedules/)
-    assert.doesNotMatch(yml, /k1:|SECRET|cid-1/)
-    const app = readFileSync(path.join(b.work, 'app.yaml'), 'utf8')
-    assert.match(app, /^\s*- name: AI_PRISM_TOKEN_KEYS\n\s*valueFrom: 'schedules-oauth-token-keys'/m)
-    assert.match(app, /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*valueFrom: 'schedules-oauth-client-id'/m)
-    const first = [yml, app]
-    go(ARGS)
-    assert.deepEqual([readFileSync(path.join(b.work, 'bundle', 'optional', 'schedules-oauth.yml'), 'utf8'), readFileSync(path.join(b.work, 'app.yaml'), 'utf8')], first)
-  })
-
-  t('without an account profile: exit 0, the one pt line, no account call, no secret', (b, go) => {
+  t('without an account profile: exit 0, the one pt line, no account call, no grant', (b, go) => {
     const res = go(['WS'])
     assert.equal(res.code, 0, res.out)
     assert.ok(res.out.includes(PT_LINE), res.out)
-    assert.equal(res.calls.filter((c) => c.argv[0] === 'account' || c.argv[0] === 'secrets').length, 0)
-    assert.equal(existsSync(path.join(b.work, 'bundle', 'optional', 'schedules-oauth.yml')), false)
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'account' || c.argv[0] === 'secrets' || c.argv[0] === 'grants').length, 0)
   })
 
-  t('an account call that fails stops the run non-zero and writes nothing', (b, go) => {
+  t('an account call that fails stops the run non-zero and enables nothing', (b, go) => {
     const res = go(ARGS, { FAKE_FAIL: 'create' })
     assert.notEqual(res.code, 0)
-    assert.equal(putSecrets(res).length, 0)
-    assert.equal(existsSync(path.join(b.work, 'bundle', 'optional', 'schedules-oauth.yml')), false)
+    assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
   })
 
   t('--verify-only never prints the token and a failing verify only warns', (b, go) => {
@@ -229,16 +219,20 @@ for (const flavor of ['sh', 'ps1']) {
   })
 }
 
-test('the example file exists and is a copy of the generated shape', () => {
-  const ex = readFileSync(path.join(ROOT, 'bundle/optional/schedules-oauth.yml.example'), 'utf8')
-  for (const k of ['client-id', 'client-secret', 'token-keys']) assert.match(ex, new RegExp(`key: ${k}\\b`))
-  assert.match(ex, /scope: ai-prism-schedules/)
+test('no secret machinery is left in the scripts or the optional bundle files (zero-ops, design 15.15)', () => {
+  for (const f of ['scripts/schedules-oauth.sh', 'scripts/schedules-oauth.ps1']) {
+    const text = readFileSync(path.join(ROOT, f), 'utf8')
+    assert.doesNotMatch(text, /put-secret|create-scope|token-keys|client-secret|rotate-client-secret|RotateClientSecret/i, f)
+  }
+  assert.equal(existsSync(path.join(ROOT, 'bundle/optional/schedules-oauth.yml.example')), false)
 })
 
-test('app.yaml ships the schedules-oauth env block commented out', () => {
+test('app.yaml ships the schedules-oauth env block commented out, with the client id only', () => {
   const app = readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')
   assert.match(app, /# BEGIN schedules-oauth/)
   assert.match(app, /# END schedules-oauth/)
   const block = app.slice(app.indexOf('# BEGIN schedules-oauth'), app.indexOf('# END schedules-oauth'))
   assert.doesNotMatch(block, /^\s*- name:/m, 'the block must be commented by default')
+  assert.match(block, /OAUTH_CONNECTION_CLIENT_ID/)
+  assert.doesNotMatch(block, /CLIENT_SECRET|TOKEN_KEYS|valueFrom/)
 })

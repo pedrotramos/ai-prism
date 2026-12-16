@@ -90,10 +90,12 @@ test('Verify makes one call and shows its fixed code', async ({ browser }) => {
 
 for (const theme of ['light', 'dark']) {
   test(`status lines (${theme}): not configured names what is missing; unreachable shows the code`, async ({ browser }) => {
-    const nc = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'not_configured', orgCode: 'missing_client_secret', config: { clientId: true, clientSecret: false, tokenKeys: false } })
+    const nc = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'not_configured', orgCode: 'missing_client_secret', config: { clientId: false, clientSecret: false, tokenKeys: false } })
     const a = await open(browser, theme, nc)
     await expect(a.card.getByTestId('oauth-connection-status')).toHaveAttribute('data-status', 'not_configured')
-    await expect(a.card.getByTestId('oauth-connection-status')).toContainText('the client secret, the token encryption key is missing')
+    // zero-ops (design 15.15): the integration is public and the keys are app-owned, so only the client ID can be missing
+    await expect(a.card.getByTestId('oauth-connection-status')).toContainText('the client ID is missing')
+    await expect(a.card.getByTestId('oauth-connection-status')).not.toContainText(/secret|encryption key/i)
     await shot(a.card, `admin-card-${theme}-not-configured`)
     await a.ctx.close()
     const un = admin({ settings: { enabled: true, features: { offlineSchedules: false, budgetUsage: false } }, org: 'unreachable', orgCode: 'http_5xx', health: { lastOkAt: null, lastErrorAt: Date.UTC(2026, 11, 6, 12, 0, 0), lastErrorCode: 'http_5xx' } })
@@ -103,6 +105,26 @@ for (const theme of ['light', 'dark']) {
     await b.ctx.close()
   })
 }
+
+test('zero-ops card: the public integration, the key ring and the audit link; nothing to rotate', async ({ browser }) => {
+  const keyRing = { primary: 'k2', createdAt: Date.UTC(2026, 11, 1), nextRotationAt: Date.UTC(2027, 2, 1), lastResult: 'ok' }
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: true, keyRing } })
+  const { ctx, card } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(card.getByTestId('oauth-integration')).toContainText('cid-abc')
+  await expect(card.getByTestId('oauth-integration')).toContainText(/public/i)
+  await expect(card.getByTestId('oauth-key-ring')).toContainText('k2')
+  await expect(card.getByTestId('oauth-audit-link')).toHaveAttribute('href', /schedules/)
+  await expect(card.getByTestId('oauth-uc-secrets-unavailable')).toHaveCount(0)
+  await expect(card).not.toContainText(/client secret|rotate the secret/i)
+  await ctx.close()
+})
+
+test('D-7: without UC secrets the card says schedules are disabled and why', async ({ browser }) => {
+  const body = admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: false } })
+  const { ctx, card } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(card.getByTestId('oauth-uc-secrets-unavailable')).toContainText('UC secrets')
+  await ctx.close()
+})
 
 for (const theme of ['light', 'dark']) {
   test(`menu notices (${theme}): the shipped notice and the admin line`, async ({ browser }) => {
