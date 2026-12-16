@@ -53,7 +53,8 @@ test('an admin rotates once and gets {primary, createdAt} and nothing else; one 
     assert.equal(r.status, 200)
     assert.deepEqual(await r.json(), { primary: 'k3', createdAt: 1_800_000_000_000 })
     assert.equal(s.state.rotations, 1)
-    assert.equal(s.state.audits.length, 1)
+    // audit BEFORE acting: a 'started' row, then a 'completed' row with the new primary (two rows, same action)
+    assert.deepEqual(s.state.audits, [{ outcome: 'started' }, { outcome: 'completed', primary: 'k3' }])
     assert.ok(!JSON.stringify(s.state.audits).match(/key bytes|secret/i))
   } finally { await s.close() }
 })
@@ -77,7 +78,7 @@ test('CSRF: a cross-site request is refused before the handler runs', async () =
   } finally { await s.close() }
 })
 
-test('a rotation that fails answers a fixed code and logs nothing of the error text; no audit row for a failure', async () => {
+test('a rotation that fails answers a fixed code and logs nothing of the error text; the started row and a failed row are written', async () => {
   const s = await serve({ rotate: async () => { throw Object.assign(new Error('uc said: secret-canary k1 bytes'), { code: 'uc_unavailable' }) } })
   try {
     const r = await s.post(ADMIN)
@@ -85,20 +86,37 @@ test('a rotation that fails answers a fixed code and logs nothing of the error t
     const text = await r.text()
     assert.ok(!text.includes('secret-canary'), text)
     assert.deepEqual(JSON.parse(text), { error: 'rotation_failed', code: 'uc_unavailable' })
+    assert.deepEqual(s.state.audits, [{ outcome: 'started' }, { outcome: 'failed', code: 'uc_unavailable' }])
+  } finally { await s.close() }
+})
+
+test('audit before acting: when the started row cannot be written nothing rotates (0 UC calls) and the answer is the fixed audit_failed', async () => {
+  const s = await serve({ audit: async () => { throw new Error('audit store unavailable: secret-canary') } })
+  try {
+    const r = await s.post(ADMIN)
+    assert.equal(r.status, 503)
+    const text = await r.text()
+    assert.ok(!text.includes('secret-canary'), text)
+    assert.deepEqual(JSON.parse(text), { error: 'audit_failed', code: 'audit_failed' })
+    assert.equal(s.state.rotations, 0, 'no unaudited rotation: the key is not touched')
     assert.equal(s.state.audits.length, 0)
   } finally { await s.close() }
 })
 
-test('a successful rotation is not reported as successful when its required audit write fails', async () => {
-  const s = await serve({ audit: async () => { throw new Error('audit store unavailable') } })
+test('when only the outcome row fails the rotation stands: the started row is there, the answer is 200 with the result', async () => {
+  const s = await serve({
+    audit: async (_who, details) => {
+      if (details.outcome === 'completed') throw new Error('audit store unavailable')
+      s2.push(details)
+    },
+  })
+  const s2: unknown[] = []
   try {
     const r = await s.post(ADMIN)
-    assert.equal(s.state.rotations, 1, 'the key rotation already happened and must not be repeated automatically')
-    assert.equal(s.state.audits.length, 0)
-    assert.notEqual(r.status, 200, 'the route must not claim the required audit was recorded')
-    // the key HAS rotated and the audit row is missing: the answer says exactly that, with fixed codes and no secret
-    const body = (await r.json()) as Record<string, unknown>
-    assert.deepEqual(body, { error: 'audit_failed', code: 'audit_failed', rotated: true, primary: 'k3', createdAt: 1_800_000_000_000 })
+    assert.equal(r.status, 200)
+    assert.deepEqual(await r.json(), { primary: 'k3', createdAt: 1_800_000_000_000 })
+    assert.equal(s.state.rotations, 1)
+    assert.deepEqual(s2, [{ outcome: 'started' }])
   } finally { await s.close() }
 })
 
