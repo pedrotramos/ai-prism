@@ -12,7 +12,7 @@
 //   - no token, refresh token or secret in any log line (log capture)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGrantDispatcher, createScheduleDispatchRouter, grantDisposition, schedulesIdentity } from './grantDispatch.ts'
+import { createGrantDispatcher, createScheduleDispatchRouter, grantClaimGate, grantDisposition, schedulesIdentity } from './grantDispatch.ts'
 import type { GrantDispatchDeps } from './grantDispatch.ts'
 import { runFiredRuns } from './fireRuns.ts'
 import type { ScheduleRunOutcome, StartedTurn, TurnStarter } from './fireRuns.ts'
@@ -110,18 +110,18 @@ test('the envelope off => ZERO mints, nothing started, the claimed dispatch is r
   assert.deepEqual(h.skipped, [[D1]])
 })
 
-test('every GrantCode has a disposition; only the token endpoint outage is transient', () => {
+test('every GrantCode has a disposition; only the token endpoint outage and a lost lease are transient', () => {
   const entries = Object.entries(grantDisposition)
   assert.deepEqual(
     entries.map(([c]) => c).sort(),
     ['app_access_revoked', 'grant_expired', 'grant_identity_mismatch', 'grant_revoked', 'grant_scope_invalid', 'grant_undecryptable', 'lease_lost', 'not_authorized', 'oauth_not_configured', 'owner_inactive', 'token_endpoint_unavailable']
   )
-  assert.deepEqual(entries.filter(([, v]) => v === 'retry').map(([c]) => c), ['token_endpoint_unavailable'])
+  assert.deepEqual(entries.filter(([, v]) => v === 'retry').map(([c]) => c).sort(), ['lease_lost', 'token_endpoint_unavailable'])
 })
 
 for (const code of Object.entries(grantDisposition).filter(([, v]) => v === 'pause').map(([c]) => c)) {
   test(`${code}: the dispatch fails with that code, the owner's schedules pause (paused_system), no turn, never the SP`, async () => {
-    const h = harness({ mintResults: [{ ok: false, code: code as never, transient: code === 'lease_lost' }] })
+    const h = harness({ mintResults: [{ ok: false, code: code as never, transient: false }] })
     await h.d.onDispatch(dispatch())
     assert.deepEqual(h.failed, [{ id: D1, owner: OWNER, code, pauseOwner: true }])
     assert.deepEqual(h.calls, ['mint', 'failDispatch'], 'one mint, no fire claim, no turn, no retry')
@@ -348,4 +348,28 @@ test('log capture: a whole slot (success and a failing turn) writes no token to 
   const all = chunks.join('')
   assert.ok(all.length > 0, 'the capture saw the warnings')
   assert.ok(!all.includes(ACCESS))
+})
+
+test('lease_lost is transient: retried with the same backoff, then the runs fail WITHOUT pausing the owner', async () => {
+  const waits: number[] = []
+  const lost = { ok: false as const, code: 'lease_lost' as const, transient: true }
+  const h = harness({ mintResults: [lost, lost, lost], sleep: async (ms) => void waits.push(ms), backoffMs: [5, 30] })
+  await h.d.onDispatch(dispatch())
+  assert.equal(h.minted.length, 3)
+  assert.deepEqual(waits, [5, 30])
+  assert.deepEqual(h.failed, [{ id: D1, owner: OWNER, code: 'lease_lost', pauseOwner: false }])
+  assert.equal(h.started.length, 0)
+})
+
+test('lease_lost then a good mint: the slot runs, nothing fails', async () => {
+  const h = harness({ mintResults: [{ ok: false, code: 'lease_lost', transient: true }], backoffMs: [1] })
+  await h.d.onDispatch(dispatch())
+  assert.equal(h.started.length, 1)
+  assert.deepEqual(h.failed, [])
+})
+
+test('claim gate: the grant path claims only when the integration is configured; the bridge path is never gated by it', () => {
+  assert.equal(grantClaimGate({ identity: () => 'grant', configured: () => false })(), false)
+  assert.equal(grantClaimGate({ identity: () => 'grant', configured: () => true })(), true)
+  assert.equal(grantClaimGate({ identity: () => 'bridge', configured: () => false })(), true)
 })

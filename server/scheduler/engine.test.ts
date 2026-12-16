@@ -247,3 +247,21 @@ test('stop(): no timer left, and a stopped engine never claims', async () => {
   await clock.advanceTo(start + 40 * 24 * 3600_000)
   assert.equal(f.count('claim'), 0)
 })
+
+test('sched-g-t4: a claim gate that says no => ZERO claims (and no dispatch), no database call but the boot read; it re-checks, and claims once the gate opens', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  const calls: string[] = []
+  let open = false
+  const db: ScheduleDb = {
+    loadState: async () => (calls.push('loadState'), { enabled: true, nextDueAt: new Date(clock.now() - 1000) }),
+    claim: async () => (calls.push('claim'), { dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+  }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, claimGate: () => open })
+  await clock.advanceTo(clock.now() + 10 * 60_000)
+  assert.deepEqual(calls, ['loadState'], 'gate closed: not one claim')
+  open = true
+  await clock.advanceTo(clock.now() + 10 * 60_000)
+  assert.ok(calls.includes('claim'), 'gate open: the due slot is claimed')
+  await eng!.stop()
+})
