@@ -1,0 +1,79 @@
+// A fake `databricks` CLI for the schedules-oauth script tests (sched-g-t6). Nothing here talks to Databricks.
+//
+// installFakeCli(dir) writes <dir>/bin/databricks (a bash shim that execs node on fake.mjs) and returns paths. Every call appends
+// one JSON line {argv, stdinBytes} to <dir>/calls.jsonl (the stdin VALUE is never logged; put-secret stores it in
+// <dir>/state/secrets.json so a test can compare it). Integrations live in <dir>/state/integrations.json.
+//   FAKE_FAIL="<word>"      any call whose argv contains the word exits 1
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+
+export const APP_URL = 'https://ai-prism-1234.aws.databricksapps.com'
+
+const FAKE_MJS = `
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+const dir = process.env.FAKE_DIR
+const state = path.join(dir, 'state')
+mkdirSync(state, { recursive: true })
+const argv = process.argv.slice(2)
+const chunks = []
+if (!process.stdin.isTTY) for await (const c of process.stdin) chunks.push(c)
+const stdin = Buffer.concat(chunks).toString('utf8')
+appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ argv, stdinBytes: Buffer.byteLength(stdin) }) + '\\n')
+const rd = (f, d) => (existsSync(path.join(state, f)) ? JSON.parse(readFileSync(path.join(state, f), 'utf8')) : d)
+const wr = (f, v) => writeFileSync(path.join(state, f), JSON.stringify(v))
+const out = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
+if (process.env.FAKE_FAIL && argv.includes(process.env.FAKE_FAIL)) { process.stderr.write('fake failure: ' + argv.join(' ') + '\\n'); process.exit(1) }
+const jsonArg = () => {
+  const i = argv.indexOf('--json')
+  const v = argv[i + 1]
+  return JSON.parse(v.startsWith('@') ? readFileSync(v.slice(1), 'utf8') : v)
+}
+const [a, b, c] = argv
+if (a === '--version') { console.log('Databricks CLI v1.30.0'); process.exit(0) }
+if (a === 'apps' && b === 'get') { out({ name: argv[2], url: '${APP_URL}', service_principal_client_id: '00000000-1111-2222-3333-444444444444' }); process.exit(0) }
+if (a === 'account' && b === 'custom-app-integration') {
+  const list = rd('integrations.json', [])
+  let n = rd('counter.json', 0)
+  if (c === 'list') { out(list); process.exit(0) }
+  if (c === 'create') {
+    n += 1; wr('counter.json', n)
+    const body = jsonArg()
+    const rec = { ...body, integration_id: 'int-' + n, client_id: 'cid-' + n }
+    list.push(rec); wr('integrations.json', list)
+    out({ integration_id: rec.integration_id, client_id: rec.client_id, client_secret: 'SECRET-' + n })
+    process.exit(0)
+  }
+  if (c === 'update') {
+    const id = argv[3]; const body = jsonArg()
+    const rec = list.find((x) => x.integration_id === id)
+    if (!rec) { process.stderr.write('not found\\n'); process.exit(1) }
+    Object.assign(rec, body); wr('integrations.json', list); out({}); process.exit(0)
+  }
+  if (c === 'delete') { wr('integrations.json', list.filter((x) => x.integration_id !== argv[3])); out({}); process.exit(0) }
+}
+if (a === 'secrets') {
+  const scopes = rd('scopes.json', {})
+  const secrets = rd('secrets.json', {})
+  if (b === 'create-scope') {
+    if (scopes[c]) { process.stderr.write('Error: Scope ' + c + ' already exists\\n'); process.exit(1) }
+    scopes[c] = true; wr('scopes.json', scopes); process.exit(0)
+  }
+  if (b === 'list-secrets') { out(Object.keys(secrets).filter((k) => k.startsWith(c + '/')).map((k) => ({ key: k.slice(c.length + 1) }))); process.exit(0) }
+  if (b === 'put-secret') { secrets[c + '/' + argv[3]] = stdin; wr('secrets.json', secrets); process.exit(0) }
+}
+if (a === 'auth' && b === 'token') { out({ access_token: 'fake-oauth-token-never-printed', token_type: 'Bearer' }); process.exit(0) }
+// bundle deploy / apps deploy / anything else: logged, succeeds
+process.exit(0)
+`
+
+export function installFakeCli(dir) {
+  const bin = path.join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(path.join(dir, 'state'), { recursive: true })
+  const mjs = path.join(dir, 'fake.mjs')
+  writeFileSync(mjs, FAKE_MJS)
+  writeFileSync(path.join(bin, 'databricks'), `#!/bin/bash\nexec "${process.execPath}" "${mjs}" "$@"\n`)
+  chmodSync(path.join(bin, 'databricks'), 0o755)
+  return { bin, calls: path.join(dir, 'calls.jsonl'), state: path.join(dir, 'state') }
+}
