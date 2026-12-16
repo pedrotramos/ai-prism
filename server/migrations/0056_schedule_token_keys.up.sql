@@ -16,6 +16,15 @@
 -- inside a SECURITY DEFINER function (current_user <> session_user, the aipo_definer_read pattern of 0046/0047) under the scheduler identity, and the only function that
 -- uses it, aip_sched_key_carriers(key_id), returns owner e-mails and nothing else (no envelope, no key id, no scope). It RAISES for any other caller instead of returning an
 -- empty set: an empty answer would read as "nobody carries it" and a key would be deleted. The rotation expires the carriers per owner as that owner (the mint pattern).
+--
+-- The fence (r4: the database, not a clock, decides whether a key may still seal). schedule_token_keys is the source of truth for key state: a key is LIVE while its row
+-- exists with retired_at IS NULL.
+--   aip_token_key_fence(key_id)  true when the key is live. It takes SELECT ... FOR SHARE on the key row, so the caller's transaction (the one that writes the grant) holds
+--                                the row until it commits: the leader's UPDATE of retired_at waits for every seal in flight, and no seal that starts after it passes.
+--   aip_token_keys_live()        the ids of the live keys: the provider's choice of the primary (the highest live key)
+-- Both are SECURITY DEFINER and return no key material (a boolean, ids). A grant is written by its OWNER, so the fence has to work for every identity: two definer-only
+-- policies (current_user <> session_user, the aipo_definer_read pattern) let ONLY these functions read the row and lock it (FOR SHARE needs the UPDATE policy too, with
+-- WITH CHECK (false): a definer function can lock, never change). An ordinary statement of anyone still sees no row.
 -- DDL only (after 0003 a migration never writes rows). Idempotent. Down: 0056_schedule_token_keys.down.sql.
 
 CREATE TABLE IF NOT EXISTS ai_prism.schedule_token_keys (
@@ -38,6 +47,11 @@ BEGIN
   EXECUTE 'DROP POLICY IF EXISTS aistk_admin_read ON ai_prism.schedule_token_keys';
   EXECUTE format('CREATE POLICY aistk_admin_read ON ai_prism.schedule_token_keys FOR SELECT USING (%s)', admin);
 
+  EXECUTE 'DROP POLICY IF EXISTS aistk_definer_read ON ai_prism.schedule_token_keys';
+  EXECUTE 'CREATE POLICY aistk_definer_read ON ai_prism.schedule_token_keys FOR SELECT USING (current_user <> session_user)';
+  EXECUTE 'DROP POLICY IF EXISTS aistk_definer_lock ON ai_prism.schedule_token_keys';
+  EXECUTE 'CREATE POLICY aistk_definer_lock ON ai_prism.schedule_token_keys FOR UPDATE USING (current_user <> session_user) WITH CHECK (false)';
+
   EXECUTE 'DROP POLICY IF EXISTS aisg_definer_sched ON ai_prism.schedule_grants';
   EXECUTE format('CREATE POLICY aisg_definer_sched ON ai_prism.schedule_grants FOR SELECT USING (current_user <> session_user AND %s AND owner_email <> '''')', sched);
 END
@@ -56,4 +70,24 @@ BEGIN
   END IF;
   RETURN QUERY SELECT g.owner_email FROM ai_prism.schedule_grants g WHERE g.key_id = p_key AND g.state = 'active' ORDER BY g.owner_email;
 END
+$fn$;
+
+CREATE OR REPLACE FUNCTION ai_prism.aip_token_key_fence(p_key text) RETURNS boolean
+  LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+BEGIN
+  IF p_key IS NULL OR p_key !~ '^k[0-9]{1,3}$' THEN
+    RAISE EXCEPTION 'aip_token_key_fence: not a key id' USING ERRCODE = '22023';
+  END IF;
+  PERFORM 1 FROM ai_prism.schedule_token_keys k WHERE k.key_id = p_key AND k.retired_at IS NULL FOR SHARE;
+  RETURN FOUND;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION ai_prism.aip_token_keys_live() RETURNS TABLE (key_id text)
+  LANGUAGE sql STABLE SECURITY DEFINER
+  SET search_path = ai_prism, pg_temp
+  AS $fn$
+  SELECT k.key_id FROM ai_prism.schedule_token_keys k WHERE k.retired_at IS NULL ORDER BY k.key_id
 $fn$;

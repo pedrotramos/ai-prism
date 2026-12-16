@@ -5,8 +5,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
-import { parseTokenKeys } from '../tokenKeys.ts'
-import { grantAad, sealRefreshToken, openRefreshToken, GRANT_ENVELOPE_MIN_BYTES, GRANT_ENVELOPE_MAX_BYTES } from './scheduleGrants.ts'
+import { buildTokenKeyRing, parseTokenKeys } from '../tokenKeys.ts'
+import { grantAad, sealRefreshToken, sealUnderFence, openRefreshToken, GRANT_ENVELOPE_MIN_BYTES, GRANT_ENVELOPE_MAX_BYTES } from './scheduleGrants.ts'
 
 const b64 = (b: Buffer) => b.toString('base64')
 const KEY0 = randomBytes(32)
@@ -102,4 +102,54 @@ test('r2/2 a decrypt-only ring (a stale key cache) opens existing envelopes and 
   const stale = RING1.decryptOnly()
   assert.equal(openRefreshToken(stale, s.keyId, 'ana@test.invalid', HASH, s.envelope), REFRESH)
   assert.throws(() => sealRefreshToken(stale, 'ana@test.invalid', HASH, REFRESH), { code: 'key_unavailable' })
+})
+
+// ---- r4: sealing under the database fence ------------------------------------------------------------------------------------------------------------------------
+const ring = (primary: string, ids: string[], o: { fenced?: boolean; canEncrypt?: boolean } = {}) =>
+  buildTokenKeyRing(ids.map((id) => ({ id, key: randomBytes(32) })), primary, { fenced: o.fenced ?? true, canEncrypt: o.canEncrypt })
+const W = ['ana@test.invalid', HASH, REFRESH] as const
+
+test('r4 fence: a live key seals on the first try, and the fence is asked about the key that sealed', async () => {
+  const asked: string[] = []
+  const r = ring('k2', ['k1', 'k2'])
+  const s = await sealUnderFence(r, ...W, { fence: async (id) => (asked.push(id), true) })
+  assert.equal(s.keyId, 'k2')
+  assert.deepEqual(asked, ['k2'])
+})
+
+test('r4 fence: a fenced key reloads the ring ONCE and re-seals with the new primary', async () => {
+  const stale = ring('k1', ['k1'])
+  const fresh = ring('k2', ['k1', 'k2'])
+  let reloads = 0
+  const s = await sealUnderFence(stale, ...W, { fence: async (id) => id === 'k2', reload: async () => (reloads++, fresh) })
+  assert.equal(s.keyId, 'k2')
+  assert.equal(reloads, 1)
+  assert.equal(openRefreshToken(fresh, 'k2', ...([W[0], W[1]] as const), s.envelope), REFRESH)
+})
+
+test('r4 fence: still fenced after the reload (or no reload given) is key_unavailable and nothing is returned to write', async () => {
+  const stale = ring('k1', ['k1'])
+  await assert.rejects(sealUnderFence(stale, ...W, { fence: async () => false, reload: async () => ring('k1', ['k1']) }), { code: 'key_unavailable' })
+  await assert.rejects(sealUnderFence(stale, ...W, { fence: async () => false }), { code: 'key_unavailable' })
+})
+
+test('r4 fence: a decrypt-only ring reloads before sealing; if the reload is no better it is key_unavailable and the fence is never asked', async () => {
+  const asked: string[] = []
+  const s = await sealUnderFence(ring('k1', ['k1'], { canEncrypt: false }), ...W, { fence: async (id) => (asked.push(id), true), reload: async () => ring('k2', ['k1', 'k2']) })
+  assert.equal(s.keyId, 'k2')
+  assert.deepEqual(asked, ['k2'])
+  const none: string[] = []
+  await assert.rejects(sealUnderFence(ring('k1', ['k1'], { canEncrypt: false }), ...W, { fence: async (id) => (none.push(id), true), reload: async () => ring('k1', ['k1'], { canEncrypt: false }) }), { code: 'key_unavailable' })
+  assert.deepEqual(none, [])
+})
+
+test('r4 fence: an unfenced ring (the env ring) never asks the fence', async () => {
+  let asked = 0
+  const s = await sealUnderFence(RING1, ...W, { fence: async () => (asked++, false) })
+  assert.equal(s.keyId, 'k1')
+  assert.equal(asked, 0)
+})
+
+test('r4 fence: an error from the fence is not swallowed as "fenced" (no silent re-seal under a guess)', async () => {
+  await assert.rejects(sealUnderFence(ring('k1', ['k1']), ...W, { fence: async () => Promise.reject(new Error('db down')), reload: async () => ring('k2', ['k2']) }), /db down/)
 })

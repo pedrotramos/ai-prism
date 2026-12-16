@@ -1,4 +1,4 @@
-// Where the token key ring comes from (sched-g-t1, design-schedules-jobs.md §15.15.4).
+// Where the token key ring comes from (sched-g-t1, design-schedules-jobs.md §15.15.4; r4: the DATABASE is the fence).
 //
 //   default                       UC secrets: `<catalog>.<schema>.schedules_token_key_k<N>`, listed and read through the app SP (server/ucSecrets.ts), held in memory
 //                                 for 10 minutes. A key the rotation leader adds is picked up at the next refresh: no restart. The secret values never touch env, a
@@ -6,12 +6,14 @@
 //   SCHEDULES_KEY_STORE=secret_scope   the env ring AI_PRISM_TOKEN_KEYS (server/tokenKeys.ts). The operator's explicit choice for a metastore without UC secrets
 //                                 (D-7 b): documented, disclosed on the admin card, never the default. Without the flag AI_PRISM_TOKEN_KEYS is IGNORED.
 //
-// The primary (the key that encrypts) is the highest key every replica has had time to load: a key younger than ADOPT_DELAY_MS is in the ring (it
-// decrypts) but does not encrypt yet, so a replica whose cache is a little stale never meets a row sealed by a key it has not loaded. If it ever does
-// (the clock of a list entry is missing), `ring({ needId })` reloads once.
+// WHICH key encrypts is decided by the database, not by any clock: schedule_token_keys holds one row per key the leader recorded, and a key is the primary only while
+// its row exists with retired_at IS NULL (`live`). The highest such key encrypts; every key in UC decrypts. A UC secret with no live row (the leader has not recorded it
+// yet, or it is retired) never encrypts. SAFETY does not rest on this choice or on how fresh the cache is: every seal is checked again, in the sealing transaction,
+// against the key's row (server/db/scheduleGrants.ts sealUnderFence, aip_token_key_fence), and the leader closes that fence before it deletes anything. A stale
+// replica's seal with a retired key fails there and is redone with the current key. So no create_time, cache TTL, first-seen time or refresh timing matters for safety.
 //
-// Errors are TokenKeysError with a fixed code: key_unavailable (UC unreachable or the schema holds no key yet, with no ring cached: transient, retried) and
-// uc_secrets_unavailable (no grant, no schema, an unreadable value: the admin reason of D-7). With a ring cached a failed refresh keeps serving it.
+// Errors are TokenKeysError with a fixed code: key_unavailable (UC or the database unreachable, no ring cached, no key yet: transient, retried) and
+// uc_secrets_unavailable (no grant, no schema, an unreadable value: the admin reason of D-7). With a ring cached a failed refresh serves it DECRYPT-ONLY.
 import { buildTokenKeyRing, TokenKeysError, tokenKeysFromEnv } from './tokenKeys.ts'
 import type { TokenKeyRing } from './tokenKeys.ts'
 import { createUcSecretsApi, UcSecretsError } from './ucSecrets.ts'
@@ -19,10 +21,8 @@ import type { UcSecretsApi } from './ucSecrets.ts'
 import { logger } from './log.ts'
 
 export const KEY_NAME_PREFIX = 'schedules_token_key_'
-/** The ring is held this long (the design's 10 minutes). */
+/** The ring is held this long (the design's 10 minutes): an optimisation that spares UC calls, not a safety bound. */
 export const KEY_CACHE_TTL_MS = 10 * 60_000
-/** A new key decrypts at once and encrypts only after this: longer than the cache, so every replica has loaded it. */
-export const ADOPT_DELAY_MS = 15 * 60_000
 /** After a failed refresh with a ring cached, how long before the next try. */
 const STALE_RETRY_MS = 60_000
 /** The only value of SCHEDULES_KEY_STORE that selects the env ring. */
@@ -47,9 +47,12 @@ export const keyNumber = (id: string): number => Number(id.slice(1))
 
 export interface TokenKeyProvider {
   readonly kind: 'uc' | 'env'
-  /** The ring. `needId`: a key id a row names; when the cached ring lacks it the ring is reloaded once, even inside the window. */
-  ring(o?: { needId?: string }): Promise<TokenKeyRing>
-  /** Drops the cache: the next call reloads (the rotation leader calls it after it created or deleted a key). */
+  /**
+   * The ring. `needId`: a key id a row names; when the cached ring lacks it the ring is reloaded once, even inside the window. `fresh`: reload now (a seal was
+   * fenced out: the key it used is no longer live).
+   */
+  ring(o?: { needId?: string; fresh?: boolean }): Promise<TokenKeyRing>
+  /** Drops the cache: the next call reloads (the rotation leader calls it after it created or retired a key). */
   invalidate(): void
 }
 
@@ -63,6 +66,8 @@ export interface UcProviderOptions {
   now?: () => Date
   ttlMs?: number
   log?: KeyLog
+  /** The ids of the keys whose row in schedule_token_keys is live (exists, not retired). Without it every key in UC counts as live (unit tests of the loader only). */
+  live?: () => Promise<ReadonlySet<string>>
 }
 
 function toTokenKeysError(e: unknown): TokenKeysError {
@@ -82,41 +87,33 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
   let cached: TokenKeyRing | null = null // the ring of the latest SUCCESSFUL read
   let current: TokenKeyRing | null = null // what callers get inside the window: `cached`, or its decrypt-only view after a failed refresh
   let validUntil = 0
-  // when THIS process first listed a key, for a key whose list entry carries no usable create_time (T0 Q-n): the adoption delay then counts from here
-  const firstSeen = new Map<string, number>()
   let inflight: Promise<TokenKeyRing> | null = null
 
   async function fetchRing(): Promise<TokenKeyRing> {
     const entries = (await o.api.list(o.catalog, o.schema)).flatMap((e) => {
       const id = parseKeySecretName(e.name)
-      return id ? [{ id, name: e.name, createdAt: e.createdAt }] : []
+      return id ? [{ id, name: e.name }] : []
     })
-    const loaded: { id: string; key: Buffer; createdAt: Date | null }[] = []
+    const loaded: { id: string; key: Buffer }[] = []
     for (const e of entries) {
       let value: string
       try {
         value = await o.api.getValue(o.catalog, o.schema, e.name)
       } catch (err) {
-        if (err instanceof UcSecretsError && err.code === 'uc_not_found') continue // retired between the list and the read
+        if (err instanceof UcSecretsError && err.code === 'uc_not_found') continue // deleted between the list and the read
         throw err
       }
       if (!B64_32_RE.test(value)) throw new TokenKeysError('uc_secrets_unavailable', 'a token key secret is not a 32-byte key')
       const key = Buffer.from(value, 'base64')
       if (key.length !== 32) throw new TokenKeysError('uc_secrets_unavailable', 'a token key secret is not a 32-byte key')
-      loaded.push({ id: e.id, key, createdAt: e.createdAt })
+      loaded.push({ id: e.id, key })
     }
     if (loaded.length === 0) throw new TokenKeysError('key_unavailable', 'the token key ring is empty')
-    const t = clock().getTime()
-    for (const id of [...firstSeen.keys()]) if (!loaded.some((k) => k.id === id)) firstSeen.delete(id)
-    for (const k of loaded) if (!firstSeen.has(k.id)) firstSeen.set(k.id, t)
+    const liveIds = o.live ? await o.live() : null
     const byNumber = [...loaded].sort((a, b) => keyNumber(b.id) - keyNumber(a.id))
-    // adoptable = old enough by the secret's own clock when it has a usable one, else by when this process first saw it; a future date (clock skew) is not old
-    const since = (k: { id: string; createdAt: Date | null }) => (k.createdAt && Number.isFinite(k.createdAt.getTime()) ? k.createdAt.getTime() : firstSeen.get(k.id)!)
-    const adopted = byNumber.filter((k) => t - since(k) >= ADOPT_DELAY_MS)
-    // nothing adoptable (the bootstrap, or a boot that sees only untimed keys): the highest. A key that is too new is recoverable (a replica that does not know
-    // it reloads on needId); a key about to be retired is not.
-    const primary = adopted[0] ?? byNumber[0]!
-    return buildTokenKeyRing(loaded.map((k) => ({ id: k.id, key: k.key })), primary.id)
+    const primary = byNumber.find((k) => !liveIds || liveIds.has(k.id))
+    // no key has a live row (the leader has not recorded k1 yet): the ring decrypts, it does not encrypt
+    return buildTokenKeyRing(loaded, (primary ?? byNumber[0]!).id, { canEncrypt: !!primary, fenced: true })
   }
 
   function load(): Promise<TokenKeyRing> {
@@ -132,7 +129,7 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
       } catch (e) {
         const err = toTokenKeysError(e)
         if (cached) {
-          // r2/2: the cached ring may hold a key the leader has retired since: it still DECRYPTS (rows sealed by it open), it never encrypts
+          // the cached ring may hold a key that was retired since: it still DECRYPTS (rows sealed by it open), it never encrypts
           log.warn(`token key ring: refresh failed (${err.code}); serving the cached ring for decrypting only`)
           validUntil = clock().getTime() + STALE_RETRY_MS
           current = cached.decryptOnly()
@@ -150,7 +147,7 @@ export function createUcTokenKeyProvider(o: UcProviderOptions): TokenKeyProvider
   return {
     kind: 'uc',
     async ring(opts) {
-      if (current && clock().getTime() < validUntil && !(opts?.needId && !current.get(opts.needId))) return current
+      if (!opts?.fresh && current && clock().getTime() < validUntil && !(opts?.needId && !current.get(opts.needId))) return current
       return load()
     },
     invalidate() {
@@ -173,6 +170,7 @@ export interface ProviderOptions {
   schema?: string
   now?: () => Date
   log?: KeyLog
+  live?: () => Promise<ReadonlySet<string>>
 }
 
 /** UC secrets, unless SCHEDULES_KEY_STORE is exactly `secret_scope` (then the env ring). */
@@ -190,5 +188,12 @@ export function createTokenKeyProvider(o: ProviderOptions = {}): TokenKeyProvide
     }
   }
   const where = keyStoreLocation(env)
-  return createUcTokenKeyProvider({ api: o.api ?? createUcSecretsApi(), catalog: o.catalog ?? where.catalog, schema: o.schema ?? where.schema, now: o.now, log: o.log })
+  return createUcTokenKeyProvider({
+    api: o.api ?? createUcSecretsApi(),
+    catalog: o.catalog ?? where.catalog,
+    schema: o.schema ?? where.schema,
+    now: o.now,
+    log: o.log,
+    live: o.live ?? (async () => (await import('./db/scheduleTokenKeys.ts')).liveKeyIds())
+  })
 }
