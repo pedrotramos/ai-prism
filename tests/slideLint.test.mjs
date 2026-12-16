@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 import { buildSlideDocument } from '../shared/slideDocument.ts'
 import { lintInPage, score } from '../shared/slideLint/index.ts'
+import { dsBaselineOf } from '../shared/slideLint/dsBaseline.ts'
 import { buildDeckTokenStyle } from '../shared/deckTokenStyle.ts'
 import { importDesignSystemBundle } from '../client/src/lib/dsImport.ts'
 import { attachDsStylesheet } from '../server/dsStylesheet.ts'
@@ -26,7 +27,16 @@ function load(kind) {
     const expect = (html.match(/<!--\s*expect:\s*([^>]*?)\s*-->/)?.[1] || '').split(/\s+/).filter(Boolean)
     const opts = JSON.parse(html.match(/<!--\s*opts:\s*(\{.*?\})\s*-->/)?.[1] || '{}')
     const needsDs = /<!--\s*ds:\s*tokens\s*-->/.test(html)
-    return { file, html, expect, needsDs, opts: { dsFontFamilies: [], ...opts } }
+    const tpl = html.match(/<!--\s*tpl:\s*(\{.*?\})\s*-->/)?.[1]
+    const advisory = (html.match(/<!--\s*advisory:\s*([^>]*?)\s*-->/)?.[1] || '').split(/\s+/).filter(Boolean)
+    return { file, html, expect, needsDs, advisory, tpl: tpl ? JSON.parse(tpl) : null, opts: { dsFontFamilies: [], ...opts } }
+  }).filter((f) => !f.tpl) // `tpl` fixtures (ds-native-*) run under their own DS baseline, below
+}
+function loadDsNative(kind) {
+  return readdirSync(join(ROOT, kind)).filter((f) => f.startsWith('ds-native-')).sort().map((file) => {
+    const html = readFileSync(join(ROOT, kind, file), 'utf8')
+    const list = (k) => (html.match(new RegExp(`<!--\\s*${k}:\\s*([^>]*?)\\s*-->`))?.[1] || '').split(/\s+/).filter(Boolean)
+    return { file, html, expect: list('expect'), advisory: list('advisory'), tpl: JSON.parse(html.match(/<!--\s*tpl:\s*(\{.*?\})\s*-->/)[1]) }
   })
 }
 // Two unrelated, generic token sets (no copy of any real DS): a light look and a dark one.
@@ -334,4 +344,101 @@ test('inkFallback: a slide that measures everything reports zero fallback lines;
   assert.deepEqual(ok.inkFallback, { budget: 0, unavailable: 0, mismatch: 0 })
   const rot = await run({ html: '<section style="width:1280px;height:720px;font:20px Arial,sans-serif"><p style="margin:20px;transform:rotate(90deg);width:300px">Rotated caption text</p></section>', opts: { dsFontFamilies: [], only: ['text_overlap'] } })
   assert.ok(rot.inkFallback.mismatch >= 1, JSON.stringify(rot.inkFallback))
+})
+
+// ---- S1: the DS baseline (design-deck-generation §14.2 D-T1): DS-native findings are advisory, the rest stays blocking
+
+const blocking = (rep) => rep.findings.filter((f) => !f.detail.advisory)
+const advisoryOf = (rep) => rep.findings.filter((f) => f.detail.advisory === 'ds_native')
+async function runDs(fx, withBaseline = true) {
+  const page = await ctx.newPage()
+  try {
+    await page.setContent(buildSlideDocument(fx.html, fx.tpl, { version: 2, mode: 'check' }), { waitUntil: 'load' })
+    await page.evaluate('document.fonts.ready.then(() => true)')
+    return await lintInPage(page, { dsFontFamilies: [], only: ['contrast', 'text_too_small'], ...(withBaseline ? { dsBaseline: dsBaselineOf(fx.tpl) } : {}) })
+  } finally {
+    await page.close()
+  }
+}
+
+test('dsBaselineOf: the floor is the smallest declared px size at or above 9, capped at 13; colours are the palette plus the brand tokens, as #rrggbb', () => {
+  assert.equal(dsBaselineOf({ dsCss: '.a{font-size:12px}.b{font-size:9.5px}.c{font-size:20px}' }).floorPx, 9.5)
+  assert.equal(dsBaselineOf({ dsCss: '.a{font-size:8px}.b{font-size:12px}' }).floorPx, 12, 'sizes under 9 px are ignored (icons, hairlines)')
+  assert.equal(dsBaselineOf({ dsCss: '.a{font-size:15px}.b{font-size:19px}' }).floorPx, 13, 'capped at the engine floor')
+  assert.equal(dsBaselineOf({ dsCss: '.a{font:italic 11px/1.2 Georgia}/* font-size:9px */' }).floorPx, 11, 'the font shorthand counts, comments do not')
+  assert.equal(dsBaselineOf({ dsCss: '.a{font-size:1.2rem}' }).floorPx, 13, 'relative units are not px declarations')
+  assert.equal(dsBaselineOf({}).floorPx, 13)
+  assert.equal(dsBaselineOf(null).floorPx, 13)
+  const b = dsBaselineOf({ palette: [{ varName: '--x', value: '#ABC' }, { varName: '--y', value: 'rgb(10, 20, 30)' }, { varName: '--z', value: 'not-a-colour' }], primaryColor: '#2A5BD7', secondaryColor: null, accentColor: '#112233', backgroundColor: '#ffffff' })
+  assert.deepEqual([...b.colors].sort(), ['#0a141e', '#112233', '#2a5bd7', '#aabbcc', '#ffffff'])
+})
+
+test('without a baseline nothing is advisory: today\'s findings are unchanged', async () => {
+  for (const fx of [...loadDsNative('neg'), ...loadDsNative('pos')]) {
+    const rep = await runDs(fx, false)
+    assert.deepEqual(advisoryOf(rep), [], fx.file)
+    assert.ok(rep.findings.length > 0, `${fx.file} still reports its finding`)
+  }
+})
+
+for (const fx of loadDsNative('neg')) {
+  test(`ds-native negative: ${fx.file} has 0 blocking findings and its ${fx.advisory.join(',')} finding is advisory`, async () => {
+    const rep = await runDs(fx)
+    assert.deepEqual(blocking(rep).map((f) => [f.rule, f.detail]), [])
+    for (const r of fx.advisory) assert.ok(advisoryOf(rep).some((f) => f.rule === r), `advisory ${r}; got ${JSON.stringify(rep.findings.map((f) => [f.rule, f.detail]))}`)
+  })
+}
+for (const fx of loadDsNative('pos')) {
+  test(`ds-native positive: ${fx.file} stays blocking (${fx.expect.join(',')})`, async () => {
+    const rep = await runDs(fx)
+    for (const r of fx.expect) assert.ok(blocking(rep).some((f) => f.rule === r), `blocking ${r}; got ${JSON.stringify(rep.findings.map((f) => [f.rule, f.detail]))}`)
+  })
+}
+
+test('text_too_small under a baseline: 12 px is advisory when the DS declares 12 px, blocking at 11 px, and the finding keeps its evidence', async () => {
+  const tpl = { dsCss: '.k{font-size:12px}', palette: [{ varName: '--ink', value: '#1d2433' }, { varName: '--panel', value: '#f3efe6' }] }
+  const html = (px) => `<section style="position:relative;background:var(--panel);color:var(--ink);font:20px Helvetica,Arial,sans-serif"><p style="margin:80px;font-size:${px}px">Kicker</p></section>`
+  const at12 = await runDs({ html: html(12), tpl })
+  assert.deepEqual(at12.findings.map((f) => [f.rule, f.detail.advisory, f.detail.fontPx, f.detail.minPx]), [['text_too_small', 'ds_native', 12, 13]])
+  const at11 = await runDs({ html: html(11), tpl })
+  assert.deepEqual(at11.findings.map((f) => [f.rule, f.detail.advisory ?? null]), [['text_too_small', null]])
+})
+
+test('anti-overfit: every specimen of control-ds and neutral gives 0 blocking findings under its own DS baseline', { timeout: 180_000 }, async () => {
+  for (const rel of ['../scripts/fixtures/deck-baseline/control-ds', '../scripts/fixtures/ds-specimens/neutral']) {
+    const dir = fileURLToPath(new URL(rel, import.meta.url))
+    const entries = walk(dir).map((full) => ({ path: relative(dir, full).split('\\').join('/'), text: async () => readFileSync(full, 'utf8'), bytes: async () => new Uint8Array(readFileSync(full)) }))
+    const tpl = await importDesignSystemBundle(entries, { onProgress: () => {}, downscaleImage: null })
+    const template = attachDsStylesheet(tpl)
+    const tokens = buildDeckTokenStyle(template)
+    const baseline = dsBaselineOf(template)
+    let measured = 0
+    for (const card of tpl.dsCards || []) {
+      const html = String(card.html || '')
+      if (!['slides', 'templates'].includes(String(card.group || '').toLowerCase())) continue
+      if (/<deck-stage\b/i.test(html) || (html.match(/<section\b/gi) || []).length > 1) continue
+      const base = await ctx.newPage()
+      try {
+        await base.setContent(html.replace(/<head[^>]*>/i, (m) => `${m}<style>${tokens}</style>`), { waitUntil: 'load' })
+        const section = await base.evaluate(() => {
+          const secs = document.querySelectorAll('section')
+          if (secs.length === 1) return secs[0].outerHTML
+          if (secs.length || !document.body) return ''
+          const c = document.body.cloneNode(true)
+          c.querySelectorAll('script,style,link,deck-stage').forEach((n) => n.remove())
+          return c.innerHTML.trim() ? `<section class="slide">${c.innerHTML}</section>` : ''
+        })
+        if (!section) continue
+        const cand = await ctx.newPage()
+        try {
+          await cand.setContent(buildSlideDocument(section, template, { version: 2, mode: 'check' }), { waitUntil: 'load' })
+          await cand.evaluate('document.fonts.ready')
+          const rep = await lintInPage(cand, { dsFontFamilies: [], only: ['contrast', 'text_too_small'], dsBaseline: baseline })
+          measured++
+          assert.deepEqual(blocking(rep).map((x) => [card.title, x.rule, x.path, x.detail]), [], rel)
+        } finally { await cand.close() }
+      } finally { await base.close() }
+    }
+    assert.ok(measured >= 1, `${rel}: a specimen was measured`)
+  }
 })
