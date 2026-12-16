@@ -63,6 +63,7 @@ import registerAdminAgentCatalogRoutes from './routes/adminAgentCatalog.ts'
 import registerA2aOauthRoutes from './routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import { startAgentScheduler, startScheduleEngine } from './scheduler/index.ts'
+import { startScheduleKeyRotation, stopScheduleKeyRotation } from './scheduler/keyRotationWiring.ts'
 import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, wireScheduleFire } from './scheduler/fireWiring.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
@@ -164,6 +165,8 @@ if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
 if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
   wireScheduleFire()
   startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate, keepAlive: scheduleKeepAlive })
+  // the key ring rotates itself (UC key store only): one per process, the leader lock decides who writes
+  startScheduleKeyRotation()
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
@@ -171,6 +174,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 // shutdown budget; on the plain boot Node would not exit once a listener exists, so this one exits when the drain is done.
 if (!process.env.NODE_TEST_CONTEXT) {
   process.once('SIGTERM', () => {
+    stopScheduleKeyRotation()
     const drained = drainTurns(8000).catch(() => {})
     if (process.env.APPKIT_BOOT !== '1') drained.finally(() => process.exit(0))
   })
