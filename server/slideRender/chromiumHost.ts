@@ -206,7 +206,7 @@ async function fitLoop(html: string, fitOpts: FitOptions, paint: (src: string) =
     const stamped = stampForFit(cur)
     await paint(stamped)
     const r = await fitInPage(evaluator, fitOpts)
-    settled = !r.patch.some((e) => e.attrs?.['data-h'])
+    settled = !r.patch.some((e) => e.attrs?.['data-h'] || e.attrs?.['data-w'])
     let merged: FitResult = r
     if (acc) {
       const scale = Math.round(acc.scale * r.scale * 1000) / 1000

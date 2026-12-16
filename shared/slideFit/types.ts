@@ -14,7 +14,7 @@ export interface FitOptions {
 /** The only CSS properties the fit ever writes (px values the engine computed). */
 export type FitStyleProp = 'font-size' | 'line-height' | 'row-gap' | 'column-gap' | 'padding-top' | 'padding-bottom' | 'margin-top' | 'margin-bottom'
 /** The only attributes the fit ever writes: the chart box (F13's `sizeOf` reads them; the figure is redrawn at that size, never scaled). */
-export type FitAttr = 'data-h'
+export type FitAttr = 'data-h' | 'data-w'
 
 export interface FitPatchEntry {
   pf: string

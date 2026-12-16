@@ -7,7 +7,8 @@
 // touched; chrome keeps its bytes. Text inside an svg and anything display:none is never touched. The writes are px values for
 // font-size, line-height, row/column-gap, vertical padding and vertical margin, each from the captured base, and fonts never go below
 // min(own size, floor). A chart figure that spills past its cell is sized by the figure box (`data-h`, redrawn by its own renderer);
-// a measurement boxes the svg to that height for its own length only (nothing in the page can redraw it),
+// a figure wider than its cell (its svg's intrinsic width widens the cell and pushes its siblings off the stage) is sized the same way by `data-w`, to the cell's
+// content width measured with the svg out of the layout; a measurement boxes the svg to that size for its own length only (nothing in the page can redraw it),
 // and the page the fit leaves has the figure's `data-h` and an untouched svg, exactly what `applyFitPatch` renders.
 import type { FitPatchEntry, FitProbe } from './types.ts'
 
@@ -39,6 +40,7 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
     for (const f of st.figs) {
       if (f.svgOrig === null) f.svg.removeAttribute('style'); else f.svg.setAttribute('style', f.svgOrig)
       if (f.hOrig === null) f.el.removeAttribute('data-h'); else f.el.setAttribute('data-h', f.hOrig)
+      if (f.wOrig === null) f.el.removeAttribute('data-w'); else f.el.setAttribute('data-w', f.wOrig)
     }
   }
 
@@ -72,7 +74,7 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       })
       if (el.hasAttribute('data-prism-chart')) {
         const svg = el.querySelector('svg')
-        if (svg) figs.push({ el, pf, svg, svgOrig: svg.getAttribute('style'), hOrig: el.getAttribute('data-h') })
+        if (svg) figs.push({ el, pf, svg, svgOrig: svg.getAttribute('style'), hOrig: el.getAttribute('data-h'), wOrig: el.getAttribute('data-w') })
       }
     }
     win.__prismFit = { rows, figs }
@@ -114,6 +116,35 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
 
   let resized = 0
   if (a.charts) {
+    // width first: the cell a figure sits in, measured with every drawing out of the layout (a flex or grid cell is widened by its svg's intrinsic width), and the
+    // figure sized to it when the drawing is wider. Heights are read after this, from the layout the narrower drawings leave.
+    const cell = new Map<any, number>()
+    const hidden = st.figs.map((f: any) => ({ svg: f.svg, attr: f.svg.getAttribute('style') }))
+    for (const h of hidden) h.svg.style.setProperty('display', 'none', 'important')
+    const rootBox = root.getBoundingClientRect()
+    const rootCs = win.getComputedStyle(root)
+    const rootInner = rootBox.width - px(rootCs.paddingLeft) - px(rootCs.paddingRight) - px(rootCs.borderLeftWidth) - px(rootCs.borderRightWidth)
+    for (const f of st.figs) {
+      let w = 0
+      for (let p: Element | null = f.el; p && p !== root; p = p.parentElement) {
+        const cs = win.getComputedStyle(p)
+        const inner = p.getBoundingClientRect().width - px(cs.paddingLeft) - px(cs.paddingRight) - px(cs.borderLeftWidth) - px(cs.borderRightWidth)
+        if (inner > 0) { w = inner; break }
+      }
+      cell.set(f, Math.floor(Math.min(w || rootInner, rootInner)))
+    }
+    for (const h of hidden) { if (h.attr === null) h.svg.removeAttribute('style'); else h.svg.setAttribute('style', h.attr) }
+    for (const f of st.figs) {
+      const sr = f.svg.getBoundingClientRect()
+      const w = cell.get(f) as number
+      if (sr.width <= 0 || w < MIN_CHART_H || w >= sr.width - 2) continue // fits its cell, or a cell the resolver cannot follow
+      if (a.final) f.el.setAttribute('data-w', String(w))
+      else f.svg.style.setProperty('width', `${w}px`)
+      const own = entries.find((e) => e.pf === f.pf)
+      if (own) own.attrs = { ...own.attrs, 'data-w': String(w) }
+      else entries.push({ pf: f.pf, style: {}, attrs: { 'data-w': String(w) } })
+      resized++
+    }
     for (const f of st.figs) {
       const sr = f.svg.getBoundingClientRect()
       if (sr.height <= 0) continue
@@ -132,7 +163,7 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       if (a.final) f.el.setAttribute('data-h', String(h))
       else f.svg.style.setProperty('height', `${h}px`)
       const own = entries.find((e) => e.pf === f.pf)
-      if (own) own.attrs = { 'data-h': String(h) }
+      if (own) own.attrs = { ...own.attrs, 'data-h': String(h) }
       else entries.push({ pf: f.pf, style: {}, attrs: { 'data-h': String(h) } })
       resized++
     }
