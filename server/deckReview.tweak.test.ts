@@ -303,7 +303,7 @@ test('commit: the tweaked slide is reviewed and fixed; exactly ONE version is wr
     assert.equal(row.meta.review.checked, 1)
     assert.equal(row.meta.review.fixed, 1)
     assert.equal(row.meta.review.mode, 'lint')
-    assert.deepEqual(Object.keys(row.meta.review).sort(), ['checked', 'fixed', 'issues', 'mode', 'remaining', 'skipped'], 'counts only: no slide text in the stored summary')
+    assert.deepEqual(Object.keys(row.meta.review).sort(), ['checked', 'fixed', 'issues', 'mode', 'rejected', 'remaining', 'skipped', 'vision'], 'counts only: no slide text in the stored summary')
     assert.ok(!JSON.stringify(row.meta.review).includes('Tweaked'))
     assert.equal(r.body.deck.meta?.review?.fixed ?? row.meta.review.fixed, 1)
   })

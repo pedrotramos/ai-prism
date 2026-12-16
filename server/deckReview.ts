@@ -93,14 +93,47 @@ export function cleanRejected(r: unknown): Partial<Record<RejectReason, number>>
   return any ? out : undefined
 }
 
+/**
+ * `cleanRejected`'s zero-filled twin (S7b): EVERY reason of REJECT_REASONS, zeros included, so a review that ran and refused nothing says "0" and not nothing.
+ * Same allowlist (never the input's own keys). Used for the summary only; the per-slide events stay positive-only.
+ */
+export function rejectedCounts(r: unknown): Record<RejectReason, number> {
+  const counts = r instanceof Map ? r : r && typeof r === 'object' ? new Map(Object.entries(r)) : new Map<string, unknown>()
+  const out = {} as Record<RejectReason, number>
+  for (const reason of REJECT_REASONS) {
+    const n = counts.get(reason)
+    out[reason] = typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0
+  }
+  return out
+}
+
+/** What the vision pass did over a deck's checked slides (counts only). `failed` (the call or its reply broke) is never counted as `ok`. */
+export interface VisionCounts {
+  ok: number
+  issues: number
+  skipped: number
+  failed: number
+}
+const VISION_VERDICTS = ['ok', 'issues', 'skipped', 'failed'] as const
+export type VisionVerdict = (typeof VISION_VERDICTS)[number]
+/** A vision-counts object as it may leave the server: the four known keys, non-negative integers. Absent when the input is not an object. */
+export function cleanVision(v: unknown): VisionCounts | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const o = v as Record<string, unknown>
+  const n = (k: string): number => (typeof o[k] === 'number' && Number.isInteger(o[k]) && (o[k] as number) > 0 ? (o[k] as number) : 0)
+  return { ok: n('ok'), issues: n('issues'), skipped: n('skipped'), failed: n('failed') }
+}
+
 /** The summary as it may be stored or attached: a copy whose findings are cleaned and capped (the one place the cap lives). */
 export function sealReview(s: DeckReviewSummary): DeckReviewSummary {
   const { findings, ...rest } = s
   const clean = cleanFindings(findings)
-  const { rejected: _rejected, advisory: _advisory, ...base } = rest
-  const rejected = cleanRejected(s.rejected)
+  const { rejected: _rejected, vision: _vision, advisory: _advisory, ...base } = rest
+  // present (even all zeros) means a review ran; absent stays absent
+  const rejected = s.rejected && typeof s.rejected === 'object' ? rejectedCounts(s.rejected) : undefined
+  const vision = cleanVision(s.vision)
   const advisory = Number.isInteger(s.advisory) && (s.advisory as number) > 0 ? (s.advisory as number) : 0
-  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(advisory ? { advisory } : {}), ...(clean.length ? { findings: clean } : {}) }
+  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(vision ? { vision } : {}), ...(advisory ? { advisory } : {}), ...(clean.length ? { findings: clean } : {}) }
 }
 
 /** What a review leaves behind: counts, plus the leftover findings (the user's own text, kept only in the deck's `meta.review`). */
@@ -117,8 +150,10 @@ export interface DeckReviewSummary {
   stop?: 'budget' | 'cancelled'
   /** slides the deterministic fit resized (absent: none, or the fit was off) */
   fitted?: number
-  /** fix candidates the review threw away, by reason, over the deck (counts only; absent: none) */
+  /** fix candidates the review threw away, by reason, over the deck (counts only). A review that ran zero-fills every reason; absent: no review ran (S7b) */
   rejected?: Partial<Record<RejectReason, number>>
+  /** the vision pass over the checked slides: ok / issues / skipped / failed (counts only; absent: no review ran). A `failed` call is not a pass and, in 2.0.0, not an incomplete review (S11) */
+  vision?: VisionCounts
   /**
    * DS-native findings (`detail.advisory === 'ds_native'`, design-deck-generation §14.2 D-T1) over the deck: the brand's own below-AA items. They are counted and
    * shown, never fixed, never `remaining`, and never make the review incomplete. Absent: none (or DECK_REVIEW_DS_ADVISORY=0).
@@ -135,7 +170,10 @@ export interface SlideReview {
   outcome: 'passed' | 'fixed' | 'issues' | 'skipped'
   before: Partial<Record<LintRule, number>>
   after: Partial<Record<LintRule, number>>
-  vision: 'ok' | 'issues' | 'skipped'
+  /** `skipped`: no vision call was made (lint mode, budget, cancel); `failed`: the call threw or its reply was not the JSON asked for. Never `ok` unless the model said so */
+  vision: VisionVerdict
+  /** axe-incomplete contrast nodes of the slide's final render (the lint counts them and nothing else; the vision pass looks at the slide), absent: not rendered */
+  contrastIncomplete?: number
   fixCalls: number
   renderMs: number
   reason?: SkipReason
@@ -704,10 +742,12 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   const signal = AbortSignal.any([deps.signal, budget.signal])
   const stoppedReason = (): SkipReason => (deps.signal.aborted ? 'cancelled' : 'budget')
   const review: SlideReview = { index, outcome: 'passed', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0 }
-  const skip = (reason: SkipReason) => {
+  // every terminal path says its vision verdict (known: `skipped`, no pass ran) and the axe-incomplete count only where the lint actually measured one
+  const skip = (reason: SkipReason, measuredIncomplete?: number) => {
     review.outcome = 'skipped'
     review.reason = reason
-    deps.emit('skipped', { reason, ...(review.rejected ? { rejected: review.rejected } : {}) })
+    if (Number.isInteger(measuredIncomplete) && (measuredIncomplete as number) >= 0) review.contrastIncomplete = measuredIncomplete
+    deps.emit('skipped', { reason, vision: review.vision, ...(review.contrastIncomplete !== undefined ? { contrastIncomplete: review.contrastIncomplete } : {}), ...(review.rejected ? { rejected: review.rejected } : {}) })
     return { html: original, review }
   }
   if (deps.signal.aborted) return skip('cancelled')
@@ -727,7 +767,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   try {
     const { r, best: first } = await render(original)
     // a chart region the check could not draw is not reviewed: the slide is skipped (so the deck is incomplete), never passed
-    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered')
+    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered', r.lint?.contrastIncomplete)
     best = first()
   } catch (e) {
     return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))
@@ -839,6 +879,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
       } finally {
         budget.settle(vres, usage)
       }
+      if (!seen && !blocked && !signal.aborted) review.vision = 'failed'
       if (seen) {
         const high = seen.issues.filter((i) => i.severity === 'high')
         review.vision = high.length ? 'issues' : 'ok'
@@ -860,6 +901,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   }
 
   review.after = countsOf(best.report)
+  review.contrastIncomplete = Number.isInteger(best.report.contrastIncomplete) && best.report.contrastIncomplete > 0 ? best.report.contrastIncomplete : 0
   if (best.advisory > 0) review.advisory = best.advisory
   if (best.fit) review.fit = best.fit
   review.findings = [...best.report.findings.map((f) => ({ rule: f.rule as string, text: f.text ?? '', path: f.path })), ...(review.vision === 'issues' ? (review.visionRules ?? []).map((rule) => ({ rule, text: '' })) : [])]
@@ -869,7 +911,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   } else review.outcome = best.html !== original ? 'fixed' : 'passed'
   // a bound or a cancel that stopped work the slide still wanted is recorded whatever the outcome (a clean slide stays `passed`; the summary still says it stopped)
   if (blocked || signal.aborted) review.reason = stoppedReason()
-  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after), ...(review.rejected ? { rejected: review.rejected } : {}) })
+  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after), vision: review.vision, contrastIncomplete: review.contrastIncomplete, ...(review.rejected ? { rejected: review.rejected } : {}) })
   return { html: best.html, review }
 }
 
@@ -914,6 +956,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   let fitted = 0
   let advisory = 0
   const rejected = new Map<string, number>()
+  const vision: VisionCounts = { ok: 0, issues: 0, skipped: 0, failed: 0 }
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
     for (const [k, n] of Object.entries(cleanRejected(r.rejected) ?? {})) rejected.set(k, (rejected.get(k) ?? 0) + (n ?? 0))
@@ -924,6 +967,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
       continue
     }
     s.checked++
+    if ((VISION_VERDICTS as readonly string[]).includes(r.vision)) vision[r.vision]++
     if (Number.isInteger(r.advisory) && (r.advisory as number) > 0) advisory += r.advisory as number
     if (r.fit && (r.fit.outcome === 'fitted' || (r.fit.outcome === 'over_capacity' && r.fit.scale < 1))) fitted++
     if (r.outcome === 'fixed') s.fixed++
@@ -932,7 +976,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(advisory ? { advisory } : {}), ...(rejected.size ? { rejected: cleanRejected(rejected) } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(advisory ? { advisory } : {}), ...(mode !== 'off' ? { rejected: rejectedCounts(rejected), vision } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
 }
 
 /** DECK_REVIEW_DS_ADVISORY (default on): DS-native findings are advisory (D-T1). `0`/`false`/`off` is strict AA, as before. */
@@ -998,6 +1042,8 @@ export function reviewEventOf(index: number, state: string, extra?: Record<strin
     ...(extra?.counts ? { counts: extra.counts } : {}),
     ...(typeof extra?.reason === 'string' ? { reason: extra.reason } : {}),
     ...(cleanRejected(extra?.rejected) ? { rejected: cleanRejected(extra?.rejected) } : {}),
+    ...(VISION_VERDICTS.includes(extra?.vision as VisionVerdict) ? { vision: extra?.vision } : {}),
+    ...(typeof extra?.contrastIncomplete === 'number' && Number.isInteger(extra.contrastIncomplete) && extra.contrastIncomplete >= 0 ? { contrastIncomplete: extra.contrastIncomplete } : {}),
   }
 }
 
@@ -1106,7 +1152,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
       let out: { html: string; review: SlideReview }
       if (!host) {
         const review: SlideReview = { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'renderer_unavailable' }
-        emit('skipped', { reason: 'renderer_unavailable' })
+        emit('skipped', { reason: 'renderer_unavailable', vision: 'skipped' })
         out = { html, review }
       } else {
         try {
@@ -1114,7 +1160,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
           logger.warn(`deck review: the slide review failed (${errTag(e)})`)
-          emit('skipped', { reason: 'render_failed' })
+          emit('skipped', { reason: 'render_failed', vision: 'skipped' })
           out = { html, review: { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'render_failed' } }
         }
       }

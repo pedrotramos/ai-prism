@@ -565,9 +565,9 @@ test('reviewIncompleteCauses is always on: geometry / contrast / asset / skipped
     sl({ f: [finding('contrast')] }), sl({ f: [finding('broken_asset')] }), sl({ f: [finding('empty_slide')] }),
   ]
   const none = reviewIncompleteCauses(slides, {})
-  assert.deepEqual(none, { geometry: 3, contrast: 2, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count')
+  assert.deepEqual(none, { geometry: 3, contrast: 1, contrast_by_vision: 0, contrast_unverified: 1, asset: 1, skipped: 0, total: 6 }, 'no review ran: the measured slides still count, incomplete contrast is unverified')
   const withSkip = reviewIncompleteCauses([sl({ f: [] })], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 2, remaining: {}, mode: 'full' }, slides: {} } })
-  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, asset: 0, skipped: 2, total: 2 })
+  assert.deepEqual(withSkip, { geometry: 0, contrast: 0, contrast_by_vision: 0, contrast_unverified: 0, asset: 0, skipped: 2, total: 2 })
   const m = deckMetrics(slides, {})
   assert.equal(m.reviewIncompleteDeck, true)
   assert.deepEqual(m.reviewIncomplete, none)
@@ -1124,4 +1124,92 @@ test('S2: the per-deck table has an advisory column (lint-measured DS-native ite
   assert.match(header, /\| advisory \|/)
   const row = md.split('\n').find((l) => l.startsWith('| ctl | p | 1 |'))
   assert.match(row, /\| 2 \/ 2 \|/, 'measured 2 / review 2')
+})
+
+// ---- S11 + S7b + H1 (deck Stage 1.5): the harness reads the server's vision verdicts and zero-filled counters --------------------------------------------
+
+const slOf = (inc, f = []) => ({ html: '<section>x</section>', m: slideMetrics(report(f, {}, inc)) })
+const reviewOf = (verdicts, summary = { checked: 3, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full' }) => ({
+  summary,
+  slides: Object.fromEntries(verdicts.map((v, i) => [i, { state: 'passed', fixes: 0, ...(v ? { vision: v } : {}) }])),
+})
+
+test('H1: axe-incomplete contrast is `contrast_by_vision` when the slide vision verdict is ok, `contrast_unverified` otherwise', () => {
+  const slides = [slOf(11), slOf(11), slOf(11), slOf(11), slOf(0)]
+  const c = reviewIncompleteCauses(slides, { review: reviewOf(['ok', 'failed', 'skipped', undefined, 'ok']) })
+  assert.equal(c.contrast_by_vision, 1, 'only the ok slide is resolved by the vision pass')
+  assert.equal(c.contrast_unverified, 3, 'failed, skipped and absent verdicts are unverified')
+  assert.equal(c.contrast, 0, 'violations stay `contrast`')
+  assert.equal(c.total, 3, 'only contrast_unverified feeds the review-incomplete total')
+})
+
+test('H1: violations still count as `contrast` whatever vision said', () => {
+  const c = reviewIncompleteCauses([slOf(0, [finding('contrast')])], { review: reviewOf(['ok']) })
+  assert.equal(c.contrast, 1)
+  assert.equal(c.total, 1)
+})
+
+test('H1: incomplete contrast is classified independently when the same slide also has a contrast violation', () => {
+  const c = reviewIncompleteCauses([slOf(3, [finding('contrast')])], { review: reviewOf(['ok']) })
+  assert.equal(c.contrast, 1)
+  assert.equal(c.contrast_by_vision, 1)
+  assert.equal(c.contrast_unverified, 0)
+  assert.equal(c.total, 1)
+  const u = reviewIncompleteCauses([slOf(3, [finding('contrast')])], { review: reviewOf(['failed']) })
+  assert.equal(u.contrast_unverified, 1)
+  assert.equal(u.total, 2, 'a violation and an unverified incomplete node are two causes')
+})
+
+test('H1: no review at all (offline measure) leaves incomplete contrast unverified, never resolved', () => {
+  const c = reviewIncompleteCauses([slOf(5)], {})
+  assert.equal(c.contrast_unverified, 1)
+  assert.equal(c.contrast_by_vision, 0)
+  assert.equal(c.total, 1)
+})
+
+test('H1: a deck whose every incomplete slide was seen by vision is not review-incomplete', () => {
+  const m = deckMetrics([slOf(11), slOf(13)], { review: reviewOf(['ok', 'ok']) })
+  assert.equal(m.reviewIncompleteDeck, false)
+  assert.equal(m.reviewIncomplete.contrast_by_vision, 2)
+  const bad = deckMetrics([slOf(11), slOf(13)], { review: reviewOf(['ok', 'failed']) })
+  assert.equal(bad.reviewIncompleteDeck, true)
+})
+
+test('collectTurn keeps the per-slide vision verdict and axe-incomplete count of the terminal event', () => {
+  const turn = collectTurn([
+    { t: 1, event: { type: 'deck_slide_review', index: 0, state: 'checking' } },
+    { t: 2, event: { type: 'deck_slide_review', index: 0, state: 'passed', vision: 'failed', contrastIncomplete: 6 } },
+    { t: 3, event: { type: 'deck_slide_review', index: 1, state: 'passed' } },
+  ])
+  assert.equal(turn.review.slides[0].vision, 'failed')
+  assert.equal(turn.review.slides[0].contrastIncomplete, 6)
+  assert.equal('vision' in turn.review.slides[1], false, 'an event with no verdict leaves it absent')
+})
+
+test('H1: vision `failed` is reported per deck from the events, else the summary; null when the run has no data', () => {
+  assert.equal(deckMetrics([slOf(0)], { review: reviewOf(['ok', 'failed', 'failed']) }).reviewVisionFailed, 2)
+  const fromSummary = deckMetrics([slOf(0)], { review: { summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', vision: { ok: 1, issues: 0, skipped: 0, failed: 1 } }, slides: {} } })
+  assert.equal(fromSummary.reviewVisionFailed, 1)
+  assert.equal(deckMetrics([slOf(0)], {}).reviewVisionFailed, null, 'no review: not measured, never 0')
+  assert.equal(deckMetrics([slOf(0)], { review: reviewOf([undefined]) }).reviewVisionFailed, null, 'a review with no verdict anywhere: not measured')
+})
+
+test('S7b: a zero-filled summary.rejected is a measured 0; an absent one stays "not measured"', async () => {
+  const { REJECT_REASONS } = await import('../server/deckReviewReasons.ts')
+  const zero = Object.fromEntries(REJECT_REASONS.map((r) => [r, 0]))
+  const m = deckMetrics([slOf(0)], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', rejected: zero }, slides: {} } })
+  assert.deepEqual(m.reviewRejected, zero)
+  assert.equal(m.reviewGuardViolations, 0)
+  const none = deckMetrics([slOf(0)], { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full' }, slides: {} } })
+  assert.equal(none.reviewRejected, null)
+  assert.equal(none.reviewGuardViolations, null)
+})
+
+test('H1: the report shows the new causes and the failed vision count, and "not measured" where absent', () => {
+  const inc = { geometry: 0, contrast: 0, contrast_by_vision: 4, contrast_unverified: 1, asset: 0, skipped: 0, total: 1 }
+  const sets = { ctl: { dsHash: 'abc', decks: [deckOf({ reviewIncomplete: inc, reviewIncompleteDeck: true, reviewVisionFailed: 2 }), deckOf({ reviewVisionFailed: null })] } }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets })
+  assert.match(md, /contrast by vision/i)
+  assert.match(md, /contrast unverified/i)
+  assert.match(md, /Vision failed[^\n]*\b2\b/)
 })
