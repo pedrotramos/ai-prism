@@ -14,6 +14,7 @@
 // Provenance: the block records `stagedBy`, the turn's user. Accept requires it to be the caller, so a block copied into another user's chat (a snapshot-share fork)
 // is not acceptable there.
 import crypto from 'node:crypto'
+import { PROPOSAL_TOOL_IDS } from '../shared/schedulesOffline.ts'
 import { describeSchedule } from './agents/schedule.ts'
 import type { AgentSchedule } from './agents/definition.ts'
 import { ScheduleError, countSchedules, nextSlot, parseCadence } from './db/schedules.ts'
@@ -53,10 +54,14 @@ export interface ScheduleProposalBlock {
   refusal?: ProposalRefusal
   /** the turn's user, recorded by the tool: the only user who can accept it */
   stagedBy?: string
+  /** the tools the question used (fixed ids) and the subset a scheduled run cannot use: what the card says before "Agendar" (client/src/lib/scheduleGrant.ts offlineGaps) */
+  tools?: string[]
+  offline?: { interactiveOnly: string[] }
 }
 
 const LANGS = new Set(['pt', 'en', 'es'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const idList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && PROPOSAL_TOOL_IDS.includes(x)))].slice(0, 8) : [])
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 /**
@@ -89,6 +94,9 @@ export function sanitizeScheduleProposal(raw: unknown): ScheduleProposalBlock | 
     ...(typeof r.language === 'string' && LANGS.has(r.language) ? { language: r.language as 'pt' | 'en' | 'es' } : {}),
     ...(refusal ? { refusal } : {}),
     ...(typeof r.stagedBy === 'string' && r.stagedBy ? { stagedBy: r.stagedBy.slice(0, 254).toLowerCase() } : {}),
+    ...(Array.isArray(r.tools) ? { tools: idList(r.tools) } : {}),
+    // `genieSpaces` is never kept: nothing stands in for Genie One offline, so a card never promises it
+    ...(r.offline && typeof r.offline === 'object' ? { offline: { interactiveOnly: idList((r.offline as Record<string, unknown>).interactiveOnly) } } : {}),
   }
 }
 
@@ -169,7 +177,7 @@ function cadenceOf(a: ToolArgs, defaultTz: string): { cadence: AgentSchedule } |
  * Stages the proposal. Always resolves with text for the model (a refusal is a proposal card with a reason, not an exception); throws only when it is not
  * inside a chat turn (no stage) or the per-answer artifact limit is hit.
  */
-export async function invokeScheduleTool(resolver: { tz?: string } | null | undefined, args: unknown, ctx: ToolCtx, deps: ScheduleToolDeps = {}): Promise<{ resultText: string; chartCandidates: never[] }> {
+export async function invokeScheduleTool(resolver: { tz?: string; tools?: string[]; offline?: { interactiveOnly?: string[] } } | null | undefined, args: unknown, ctx: ToolCtx, deps: ScheduleToolDeps = {}): Promise<{ resultText: string; chartCandidates: never[] }> {
   const stage = ctx.artifacts
   if (!stage) throw new Error('propose_schedule runs only inside a chat turn')
   const a = (args && typeof args === 'object' ? args : {}) as ToolArgs
@@ -207,6 +215,8 @@ export async function invokeScheduleTool(resolver: { tz?: string } | null | unde
     language: lang,
     ...(refusal ? { refusal } : {}),
     stagedBy: owner.toLowerCase(),
+    tools: idList(resolver?.tools),
+    offline: { interactiveOnly: idList(resolver?.offline?.interactiveOnly) },
   }
   const { ref } = stage.stage(ctx.toolCallId, block as unknown as Record<string, unknown>, key)
   const text = refusal

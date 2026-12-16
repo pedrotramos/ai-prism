@@ -9,7 +9,7 @@ export type OfflineClass = 'offline_ok' | 'interactive_only'
 export type OfflineReason = 'files' | 'gateway_mcp' | 'unproven'
 /** the boot-time fact the engine's self-check records (server/scheduler/offlineGateway.ts): does the gateway MCP accept the offline grant? */
 export type OfflineGatewayStatus = 'ok' | 'denied' | 'unknown'
-export type OfflineToolId = 'genie_one' | 'web_search' | 'image' | 'skills' | 'external_mcp' | 'other'
+export type OfflineToolId = 'genie_one' | 'web_search' | 'image_generation' | 'skills' | 'external_mcp' | 'other'
 export interface DroppedTool {
   tool: OfflineToolId
   reason: OfflineReason
@@ -23,12 +23,21 @@ type Ref = Record<string, unknown> | string | null | undefined
 
 const kindOf = (ref: Ref): string | null => (ref && typeof ref === 'object' && typeof ref.kind === 'string' ? ref.kind : null)
 
+/** A turn ref as a schedule records it (server/scheduler/admission.ts: 'genie-one', 'web-search', 'image-gen', 'mcp-external:<service>', 'agent:<key>', 'artifact:*') as the object form. */
+function normalize(ref: Ref): Ref {
+  if (typeof ref !== 'string') return ref
+  if (ref === 'genie-one' || ref === 'web-search' || ref === 'image-gen') return { kind: ref }
+  if (ref.startsWith('mcp-external:') && ref.length > 'mcp-external:'.length) return { kind: 'mcp-external', connectionName: ref.slice('mcp-external:'.length) }
+  return ref // an artifact, an agent grant: nothing that rides the gateway or Files
+}
+
 /** which tool a ref is, for the words the user reads */
-function toolOf(ref: Ref): OfflineToolId {
+function toolOf(input: Ref): OfflineToolId {
+  const ref = normalize(input)
   const kind = kindOf(ref)
   if (kind === 'genie-one') return 'genie_one'
   if (kind === 'web-search') return 'web_search'
-  if (kind === 'image-gen') return 'image'
+  if (kind === 'image-gen') return 'image_generation'
   if (kind === 'uc-skill') return 'skills'
   if (kind === 'mcp-external') {
     const name = (ref as Record<string, unknown>).connectionName
@@ -40,8 +49,9 @@ function toolOf(ref: Ref): OfflineToolId {
 }
 
 /** The reason a ref is withheld offline, or null when it is offline_ok. */
-export function offlineToolReason(ref: Ref, gateway: OfflineGatewayStatus = 'unknown'): OfflineReason | null {
-  if (typeof ref === 'string') return null // an artifact or capability id: nothing that rides the gateway or Files
+export function offlineToolReason(input: Ref, gateway: OfflineGatewayStatus = 'unknown'): OfflineReason | null {
+  const ref = normalize(input)
+  if (typeof ref === 'string') return null // an artifact or an agent grant: nothing that rides the gateway or Files
   const kind = kindOf(ref)
   if (kind === null) return 'unproven'
   if (kind === 'image-gen' || kind === 'uc-skill') return 'files'
@@ -74,15 +84,15 @@ export function splitOfflineTools<T>(refs: readonly T[] | null | undefined, gate
 
 /** a tool the turn would offer BY ITSELF (not from a recorded ref), withheld offline: image generation and the skills read through Files */
 export const offlineBuiltinDrops = (): DroppedTool[] => [
-  { tool: 'image', reason: 'files' },
+  { tool: 'image_generation', reason: 'files' },
   { tool: 'skills', reason: 'files' }
 ]
 
 type Lang = 'pt' | 'en' | 'es'
 const NAMES: Record<Lang, Record<OfflineToolId, string>> = {
-  pt: { genie_one: 'Genie One (dados da empresa)', web_search: 'busca na web', image: 'geração de imagem', skills: 'habilidades do catálogo', external_mcp: 'conexões externas', other: 'outra ferramenta' },
-  en: { genie_one: 'Genie One (company data)', web_search: 'web search', image: 'image generation', skills: 'catalog skills', external_mcp: 'external connections', other: 'another tool' },
-  es: { genie_one: 'Genie One (datos de la empresa)', web_search: 'búsqueda en la web', image: 'generación de imágenes', skills: 'habilidades del catálogo', external_mcp: 'conexiones externas', other: 'otra herramienta' }
+  pt: { genie_one: 'Genie One (dados da empresa)', web_search: 'busca na web', image_generation: 'geração de imagem', skills: 'habilidades do catálogo', external_mcp: 'conexões externas', other: 'outra ferramenta' },
+  en: { genie_one: 'Genie One (company data)', web_search: 'web search', image_generation: 'image generation', skills: 'catalog skills', external_mcp: 'external connections', other: 'another tool' },
+  es: { genie_one: 'Genie One (datos de la empresa)', web_search: 'búsqueda en la web', image_generation: 'generación de imágenes', skills: 'habilidades del catálogo', external_mcp: 'conexiones externas', other: 'otra herramienta' }
 }
 const AND: Record<Lang, string> = { pt: ' e ', en: ' and ', es: ' y ' }
 const pickLang = (l: string): Lang => (l === 'en' || l === 'es' ? l : 'pt')
@@ -110,4 +120,45 @@ export function offlineNotice(dropped: readonly DroppedTool[], lang: string = 'p
   if (l === 'en') return `ℹ️ In this run, ${list} was not available because it only works while you are in AI Prism.`
   if (l === 'es') return `ℹ️ En esta ejecución, ${list} no estuvo disponible porque solo funciona con usted en AI Prism.`
   return `ℹ️ Nesta execução, ${list} não estava disponível porque só funciona com você no AI Prism.`
+}
+
+// ---- the shapes the client reads (sched-g-t5, design §15.19.1) -------------------------------------------------------------------------------------------
+/** The ids the client knows how to say (client/src/lib/scheduleGrant.ts OFFLINE_GAP_TOOLS); anything else is never shown. */
+/** The ids a proposal may carry: the three above and the tools that stay offline_ok (kept so the card can say what the question used). */
+export const PROPOSAL_TOOL_IDS: readonly string[] = ['genie_one', 'web_search', 'image_generation', 'genie_spaces', 'vector_search']
+
+// The function names the turn gives the model (server/tools.ts: GENIE_ONE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME); a test pins them.
+export const TOOL_FN_NAMES = Object.freeze({ genieOne: 'ask_genie_one', webSearch: 'web_search', webFetch: 'web_fetch', image: 'generate_image', genieSpacePrefix: 'genie__', vectorSearchPrefix: 'vs__' })
+
+/** The tool ids a turn used, from its tool-call NAMES (in first-use order, deduplicated): only the fixed ids, never a name from the model. */
+export function usedToolIds(names: readonly string[] | null | undefined): string[] {
+  const out: string[] = []
+  const add = (id: string) => {
+    if (!out.includes(id)) out.push(id)
+  }
+  for (const n of Array.isArray(names) ? names : []) {
+    if (typeof n !== 'string') continue
+    if (n === TOOL_FN_NAMES.genieOne) add('genie_one')
+    else if (n === TOOL_FN_NAMES.webSearch || n === TOOL_FN_NAMES.webFetch) add('web_search')
+    else if (n === TOOL_FN_NAMES.image) add('image_generation')
+    else if (n.startsWith(TOOL_FN_NAMES.genieSpacePrefix)) add('genie_spaces')
+    else if (n.startsWith(TOOL_FN_NAMES.vectorSearchPrefix)) add('vector_search')
+  }
+  return out
+}
+
+const refOfId = (id: string): Ref => (id === 'genie_one' ? { kind: 'genie-one' } : id === 'web_search' ? { kind: 'web-search' } : id === 'image_generation' ? { kind: 'image-gen' } : id === 'vector_search' ? { kind: 'vector-search' } : { kind: 'genie' })
+
+/**
+ * What a proposal card carries: `tools` (what the question used) and `offline.interactiveOnly` (the subset a scheduled run cannot use). `genieSpaces` is never set:
+ * there is no Genie-spaces stand-in for Genie One (no ask_genie_spaces), so the card never promises one.
+ */
+export function proposalOffline(used: readonly string[], gateway: OfflineGatewayStatus = 'unknown'): { tools: string[]; offline: { interactiveOnly: string[] } } {
+  const tools = used.filter((id) => PROPOSAL_TOOL_IDS.includes(id))
+  return { tools, offline: { interactiveOnly: tools.filter((id) => offlineToolClass(refOfId(id), gateway) === 'interactive_only') } }
+}
+
+/** The run chat's part: `{ type: 'schedule-run-notice', tools }`, or null when nothing was withheld. */
+export function runNoticeBlock(dropped: readonly DroppedTool[]): { type: 'schedule-run-notice'; tools: OfflineToolId[] } | null {
+  return dropped.length ? { type: 'schedule-run-notice', tools: dropped.map((d) => d.tool) } : null
 }

@@ -8,7 +8,8 @@ import assert from 'node:assert/strict'
 import { scheduleToolDef, invokeScheduleTool, sanitizeScheduleProposal, checkEnvelope, SCHEDULE_TOOL_NAME, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { extractPrismBlocks, detectCapabilities } from './blocks.ts'
-import { buildToolDefs } from './tools.ts'
+import { buildToolDefs, GENIE_ONE_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME } from './tools.ts'
+import { TOOL_FN_NAMES } from '../shared/schedulesOffline.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any
@@ -217,4 +218,11 @@ test('sched-g-t4: with no tools used the proposal carries tools: [] and an empty
   const kept = sanitizeScheduleProposal(raw)
   assert.deepEqual(kept?.tools, ['web_search', 'genie_one'])
   assert.deepEqual(kept?.offline, { interactiveOnly: ['genie_one', 'web_search'] })
+})
+
+test('sched-g-t4: the tool function names shared/schedulesOffline.ts reads are the ones the turn really gives the model', () => {
+  assert.equal(TOOL_FN_NAMES.genieOne, GENIE_ONE_TOOL_FN_NAME)
+  assert.equal(TOOL_FN_NAMES.webSearch, WEB_SEARCH_TOOL_FN_NAME)
+  assert.equal(TOOL_FN_NAMES.webFetch, WEB_FETCH_TOOL_FN_NAME)
+  assert.equal(TOOL_FN_NAMES.image, IMAGE_TOOL_FN_NAME)
 })

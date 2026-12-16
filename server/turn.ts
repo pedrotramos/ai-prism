@@ -102,7 +102,7 @@ import { logger } from './log.ts'
 import { randomUUID } from 'node:crypto'
 import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
 import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
-import { offlineDirective, offlineNotice, splitOfflineTools } from '../shared/schedulesOffline.ts'
+import { offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, usedToolIds } from '../shared/schedulesOffline.ts'
 import type { DroppedTool } from '../shared/schedulesOffline.ts'
 import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
 import type { FiredRun } from './db/scheduleFire.ts'
@@ -647,12 +647,23 @@ export function applyImageFallbackNotice(fallback: ImageFallback | null | undefi
   return content ? `${content}\n\n${message}` : message
 }
 
-/** A scheduled run that had to do without tools says so at the TOP of its chat (never a failure, never a pause): a `notice` event and the line before the answer. */
-export function applyOfflineNotice(offline: { dropped: DroppedTool[] } | null | undefined, content: Loose, send: Loose, lang = 'pt') {
-  const message = offline?.dropped?.length ? offlineNotice(offline.dropped, lang) : ''
-  if (!message) return content
-  send({ type: 'notice', code: 'offline_tools_missing', message, tools: offline!.dropped.map((d) => d.tool) })
-  return content ? `${message}\n\n${content}` : message
+/** The tool-call names of the last assistant message in the history (the answer to the question a schedule is proposed for). */
+function lastAnswerToolNames(history: Loose): string[] {
+  const list = Array.isArray(history) ? history : []
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role === 'assistant') return (Array.isArray(list[i].tool_calls) ? list[i].tool_calls : []).map((t: Loose) => String(t?.name ?? ''))
+  }
+  return []
+}
+
+/** A scheduled run that had to do without tools says so at the TOP of its chat (never a failure, never a pause): a `notice` event, and a `schedule-run-notice` part the client renders. */
+export function applyOfflineNotice(offline: { dropped: DroppedTool[] } | null | undefined, content: Loose, blocks: Loose[], send: Loose, lang = 'pt') {
+  const part = runNoticeBlock(offline?.dropped ?? [])
+  if (!part) return { content, blocks }
+  send({ type: 'notice', code: 'offline_tools_missing', message: offlineNotice(offline!.dropped, lang), tools: part.tools })
+  const next = [...blocks, part]
+  const ph = `{{block:${next.length - 1}}}`
+  return { content: content ? `${ph}\n\n${content}` : ph, blocks: next }
 }
 
 // Deck generation Phase 2 (opção 1 — por slide). When the turn's answer carries a
@@ -1448,7 +1459,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     includeImage: caps.image && !!imageModel && !opts.offline,
     suppressDataTools: caps.suppressDataTools,
     artifacts: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document, known: knownArtifacts(history) },
-    schedule: caps.schedule ? { tz: opts.tz } : null,
+    // the proposal card says what the question used and what a scheduled run cannot use (the assistant message that answered it: the last one before this turn)
+    schedule: caps.schedule ? { tz: opts.tz, ...proposalOffline(usedToolIds(lastAnswerToolNames(history)), offlineGatewayStatus()) } : null,
     toolPolicy,
     webSearch,
     headless: !!headless,
@@ -1460,7 +1472,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
   // an offline (scheduled) run says what it does not have, to the model (one line) and, in finishTurn, to the reader (the notice at the top of the chat)
   const offline: { dropped: DroppedTool[] } | null = opts.offline ? { dropped: [...(opts.offline.dropped ?? []), ...(offlineDropped ?? [])] } : null
-  if (offline && caps.image && !!imageModel) offline.dropped.push({ tool: 'image', reason: 'files' })
+  if (offline && caps.image && !!imageModel) offline.dropped.push({ tool: 'image_generation', reason: 'files' })
   if (offline) {
     offline.dropped = offline.dropped.filter((d, i, all) => all.findIndex((x) => x.tool === d.tool) === i)
     const directive = offlineDirective(offline.dropped, lang)
@@ -1679,7 +1691,7 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
   finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
   finalContent = applyStoppedByRunnerNotice(cancel.stopped, finalContent, lang)
-  finalContent = applyOfflineNotice(offline, finalContent, send, lang)
+  ;({ content: finalContent, blocks } = applyOfflineNotice(offline, finalContent, blocks, send, lang))
   // a router that has answered by now is recorded with the answer (and its ledger row buffered with the turn); one still pending
   // (shadow only, an applied decision already waited) is never waited for: recordRouteLater writes it after the commit
   const routeSettled = routing ? (routing.settled ?? (routing.call ? null : await settleRouting(routing))) : null
