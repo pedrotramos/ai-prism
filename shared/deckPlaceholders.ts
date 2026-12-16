@@ -174,14 +174,15 @@ export function canonicalizeAssetIds(html: string | null | undefined, template: 
     if (exact.has(id)) return id
     const slug = slugOf(id)
     if (!slug) return null
-    const bySlug = candidates.find((c) => c.idSlug === slug) || candidates.find((c) => c.labelSlug && c.labelSlug === slug)
-    if (bySlug) return bySlug.id
+    // the kind the id names (if any) is derived first: every tier below only considers assets of that kind
     const words = foldWords(id)
     const kinds = new Set(words.map((w) => KIND_WORDS[w]).filter(Boolean))
+    const pool = kinds.size ? candidates.filter((c) => kinds.has(c.kind)) : candidates
+    const bySlug = pool.find((c) => c.idSlug === slug) || pool.find((c) => c.labelSlug && c.labelSlug === slug)
+    if (bySlug) return bySlug.id
     const content = words.filter((w) => !KIND_WORDS[w])
     let best: { id: string; n: number } | null = null
-    for (const c of candidates) {
-      if (kinds.size && !kinds.has(c.kind)) continue
+    for (const c of pool) {
       const n = content.filter((w) => c.words.has(w)).length
       if (n > 0 && (!best || n > best.n)) best = { id: c.id, n }
     }
