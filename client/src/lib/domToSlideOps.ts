@@ -379,6 +379,17 @@ function pseudoBullet(el: Element, cs: CSSStyleDeclaration, win: Win, sx: number
   }
 }
 
+// The slide's page background is usually painted by body/html (the slide document's `background:var(--background)`), while the <section> itself is transparent.
+// Composite the root's own background over its ancestors', outermost first: an opaque section wins, a transparent one lets body/html show, and a page with
+// nothing painted stays white (the default). No color is invented.
+function resolveSlideBackground(slideRoot: Element, win: Win): string {
+  const chain: Element[] = []
+  for (let n: Element | null = slideRoot; n; n = n.parentElement) chain.push(n)
+  let bg = 'FFFFFF'
+  for (let i = chain.length - 1; i >= 0; i--) bg = flattenColor(parseColor(win.getComputedStyle(chain[i]!).backgroundColor), bg) || bg
+  return bg
+}
+
 // Walk one slide's root element, producing ops in paint order (DOM order ≈
 // z-order for static flow; absolutely-positioned nodes still come out in tree
 // order, which matches how they were authored).
@@ -761,8 +772,7 @@ export function extractSlideOps(slideRoot: Element, win: Win, { fontMode = 'univ
   // start from the slide root's children (the root itself is the full-bleed bg,
   // handled as its own rect if colored). The root bg is the initial backdrop
   // that translucent descendants composite over.
-  const rootCs = win.getComputedStyle(slideRoot)
-  const rootBg = flattenColor(parseColor(rootCs.backgroundColor), 'FFFFFF') || 'FFFFFF'
+  const rootBg = resolveSlideBackground(slideRoot, win)
   ops.push({ type: 'rect', x: 0, y: 0, w: STAGE_W, h: STAGE_H, fill: rootBg, radius: 0, line: null })
   for (const child of slideRoot.children) visit(child, rootBg)
   return ops
