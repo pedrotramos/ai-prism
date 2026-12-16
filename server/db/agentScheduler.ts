@@ -20,7 +20,7 @@
 // Codes only: an agent_runs.error_code, a disabled_reason and an audit row carry codes and ids, never a message.
 import { withTx } from './pool.ts'
 import crypto from 'node:crypto'
-import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY, schedulesEnvelopeLockName, schedulesLockName } from '../lockKeys.ts'
+import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY, SCHEDULE_KEY_ROTATION_LOCK_KEY, schedulesEnvelopeLockName, schedulesLockName } from '../lockKeys.ts'
 import type { DbClient } from './pool.ts'
 import { recordAdminAction, SYSTEM_ACTOR } from '../audit.ts'
 import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
@@ -823,5 +823,23 @@ export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<stri
     )
     for (const b of r.rows as Raw[]) if (b.error_code) out.set(b.id, b.error_code)
     return out
+  })
+}
+
+
+// ---- the token key ring's rotation leader (sched-g-t1 zero-ops, design-schedules-jobs.md §15.15.4; migration 0056) ----------------------------------------------------
+
+/**
+ * Runs `fn` as the rotation LEADER: the scheduler identity (no user) in one transaction that holds pg_try_advisory_xact_lock(APR9). Returns null, without calling fn,
+ * when another replica leads. The metadata table (schedule_token_keys) and the owners of schedules (schedules, scheduler read policy) are read and written inside
+ * `fn` as this identity; the owners that still carry a key come from aip_sched_key_carriers (a definer function, e-mails only), and a grant row is changed per owner with
+ * withTx(owner) by the caller, never from here.
+ */
+export async function withKeyRotationLeader<T>(fn: (c: DbClient) => Promise<T>): Promise<T | null> {
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [SCHEDULE_KEY_ROTATION_LOCK_KEY])
+    if (!lock.rows[0].ok) return null
+    return fn(c)
   })
 }
