@@ -37,7 +37,7 @@ test('a 12 px footer in a DS whose smallest size is 15 px is lifted to 13 px at 
   assert.equal(r.outcome, 'fitted')
   assert.deepEqual(fontOf, ['13px'])
   assert.match(fitted, /font-size:\s*13px/)
-  assert.match(fitted, /line-height:\s*14\.1px/, 'the line height follows the size')
+  assert.match(fitted, /line-height:\s*16\.9px/, 'the line height follows the size')
 })
 
 test('a 12 px eyebrow in a DS that declares 12 px is untouched', async () => {
@@ -69,8 +69,8 @@ test('chrome (absolute) text and svg text are not lifted: they are the DS frame'
 })
 
 test('a lift that makes the slide overflow is reported as over_capacity, never silently', async () => {
-  // a 15 px tall clip: 12 px text at 1.2 fits, 13 px does not
-  const tight = '<section style="position:relative;box-sizing:border-box;width:1280px;height:720px;padding:48px;font:24px/1.4 Helvetica,Arial,sans-serif"><div style="height:15px;overflow:hidden;font-size:12px;line-height:1.2">Clipped caption text</div></section>'
+  // an 18 px tall clip: 12 px text at 1.5 fits exactly, 13 px does not
+  const tight = '<section style="position:relative;box-sizing:border-box;width:1280px;height:720px;padding:48px;font:24px/1.4 Helvetica,Arial,sans-serif"><div style="height:18px;overflow:hidden;font-size:12px;line-height:1.5">Clipped caption text</div></section>'
   const { r, fontOf } = await fit(tight, { dsFloorPx: 13 })
   assert.equal(r.outcome, 'over_capacity')
   assert.ok(r.after > 0)

@@ -1069,7 +1069,7 @@ export async function loadFitHook(importer = (p) => import(p)) {
      */
     fitLoop: async (raw, tpl, paint, page, onFirstPaint) => {
       // the DS ships no font files: the page measures in a fallback font, so the fit keeps the slack the host would (FitOptions.slackPx)
-      const fitOpts = { slackPx: (tpl.fontAssets || []).length ? 0 : 24 }
+      const fitOpts = { slackPx: (tpl.fontAssets || []).length ? 0 : 24, dsFloorPx: (await import('../shared/slideLint/index.ts')).dsBaselineOf(tpl).floorPx }
       let cur = raw
       let acc = null
       let changed = false

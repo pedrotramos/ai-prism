@@ -16,7 +16,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildSlideDocument, SLIDE_STAGE_H, SLIDE_STAGE_W } from '../../shared/slideDocument.ts'
-import { lintInPage, type LintReport } from '../../shared/slideLint/index.ts'
+import { dsBaselineOf, lintInPage, type LintReport } from '../../shared/slideLint/index.ts'
 import { fitInPage, stampForFit, applyFitPatch, setsChartBox, type FitOptions, type FitResult } from '../../shared/slideFit/index.ts'
 import { logger } from '../log.ts'
 import { resolveSlideCharts } from './charts.ts'
@@ -427,7 +427,7 @@ export function createChromiumHost(o: ChromiumHostOptions = {}): SlideRenderHost
       let painted = false
       if (fitOpts) {
         try {
-          const done = await fitLoop(html, fitOpts, paint, evaluator)
+          const done = await fitLoop(html, { dsFloorPx: dsBaselineOf(opts.template as never).floorPx, ...fitOpts }, paint, evaluator) // the DS's own smallest text bounds the floor lift (D-T2)
           fit = done.fit
           fittedHtml = done.html
           painted = true

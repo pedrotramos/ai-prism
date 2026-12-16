@@ -113,13 +113,13 @@ test('an over-capacity fixture is reported over_capacity, never worse than scale
   assert.ok(!/transform|zoom/i.test(fitted.replace(/data-prism-fit/g, '')), 'no transform or zoom is ever written')
 })
 
-test('the fit never raises a font: a 12 px caption stays 12 px under the 13 px floor', async () => {
+test('the fit raises a 12 px caption to the 13 px floor (S10) and never scales it below that', async () => {
   const { r } = await fit('over-capacity.html')
   const page = await open(stampForFit(fixture('over-capacity.html')))
   const pf = await page.evaluate(() => [...document.querySelectorAll('p')].find((p) => /twelve pixel/.test(p.textContent)).getAttribute('data-pf'))
   await page.close()
   const e = r.patch.find((x) => x.pf === pf)
-  if (e?.style['font-size']) assert.ok(parseFloat(e.style['font-size']) <= 12)
+  assert.equal(parseFloat(e?.style['font-size']), 13)
 })
 
 test('chrome (absolute-positioned) is untouched: its open tags are byte-equal after the patch', async () => {
