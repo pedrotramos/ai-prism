@@ -426,6 +426,14 @@ test('S7: reviewEventOf passes `rejected` through as counts, and only counts', (
   assert.ok(!('rejected' in (reviewEventOf(0, 'passed') as Loose)))
 })
 
+test('S7: rejected counts drop non-reason and prototype keys plus invalid numbers', () => {
+  const rejected = JSON.parse('{"empty":1,"bad-key":2,"constructor":3,"prototype":4,"__proto__":5}') as Loose
+  rejected.nan = Number.NaN
+  rejected.negative = -1
+  const ev = reviewEventOf(2, 'issues', { rejected }) as Loose
+  assert.deepEqual(ev.rejected, { empty: 1 })
+})
+
 test('S7: summarizeReviews sums the refusals of every slide into `rejected`', () => {
   const mk = (index: number, rejected?: Loose) => ({ index, outcome: 'issues', before: {}, after: {}, vision: 'ok', fixCalls: 0, renderMs: 1, ...(rejected ? { rejected } : {}) }) as Loose
   const s = summarizeReviews([mk(0, { empty: 1, not_better: 2 }), mk(1), mk(2, { empty: 2 })], 'lint')
