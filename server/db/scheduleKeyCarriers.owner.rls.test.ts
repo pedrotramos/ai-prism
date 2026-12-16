@@ -122,7 +122,7 @@ test('r2/1 as the real owner role: the scheduler identity gets the carriers (sch
   const env1 = Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])
   for (const [o, key, state] of [['ana@test.invalid', 'k1', 'active'], ['bob@test.invalid', 'k2', 'active'], ['cleo@test.invalid', 'k1', 'active'], ['dan@test.invalid', 'k1', 'invalid']] as const) {
     await asApp(d, { email: o }, (c) =>
-      c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now())`, [o, 'c'.repeat(64), key, env1, state])
+      c.query(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at, session_expires_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now(), now() + interval '365 days')`, [o, 'c'.repeat(64), key, env1, state])
     )
   }
   const rows = await asApp(d, { scheduler: true }, async (c) => (await c.query(`SELECT * FROM aip_sched_key_carriers('k1')`)).rows)

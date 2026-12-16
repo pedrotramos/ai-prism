@@ -33,7 +33,10 @@ export interface GrantMeta {
   version: number
   grantedAt: string
   refreshedAt: string | null
-  sessionExpiresAt: string | null
+  /** the absolute end of the session: always known (the platform requires it, D-6') */
+  sessionExpiresAt: string
+  /** the in-flight marker: a mint is presenting (or presented) the refresh token and has not persisted the rotated one yet */
+  refreshStartedAt: string | null
 }
 
 const normOwner = (owner: string): string => {
@@ -117,8 +120,11 @@ type Row = {
   version: number
   granted_at: Date
   refreshed_at: Date | null
-  session_expires_at: Date | null
+  session_expires_at: Date
+  refresh_started_at: Date | null
 }
+/** every version comes from this sequence (migration 0055): a number is used once, so a compare-and-set can never be fooled by a row that was deleted and re-created (ABA) */
+const NEXT_VERSION = `nextval('ai_prism.schedule_grant_version')`
 const iso = (d: Date | string | null): string | null => (d == null ? null : new Date(d).toISOString())
 const metaOf = (r: Row): GrantMeta => ({
   ownerEmail: r.owner_email,
@@ -131,33 +137,38 @@ const metaOf = (r: Row): GrantMeta => ({
   version: Number(r.version),
   grantedAt: iso(r.granted_at)!,
   refreshedAt: iso(r.refreshed_at),
-  sessionExpiresAt: iso(r.session_expires_at)
+  sessionExpiresAt: iso(r.session_expires_at)!,
+  refreshStartedAt: iso(r.refresh_started_at)
 })
-const COLS = `owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at`
+const COLS = `owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at, refresh_started_at`
 
 /**
- * Stores (or replaces) the owner's grant after the callback: encrypted under the primary key, state active, the code cleared, version + 1 on a replacement.
- * `subject` is what the identity check bound (the SCIM userName): only its hash is kept.
+ * Stores (or replaces) the owner's grant after the callback: encrypted under the primary key, state active, the code cleared, a NEW version from the sequence (also on a
+ * replacement: a re-authorization never repeats a version), the in-flight marker cleared. `sessionExpiresAt` is REQUIRED: the platform requires an absolute session
+ * lifetime (D-6'); the callback computes it as the sealed state's issue time + the lifetime, and a renew writes the new end. `subject` is what the identity check bound
+ * (the SCIM userName): only its hash is kept.
  */
 export async function saveGrant(
   c: DbClient,
   owner: string,
-  g: { refreshToken: string; clientIdHash: string; scopes: string[]; subject: string; sessionExpiresAt?: string | Date | null },
+  g: { refreshToken: string; clientIdHash: string; scopes: string[]; subject: string; sessionExpiresAt: string | Date },
   ring: TokenKeyRing,
   opts: { reload?: () => Promise<TokenKeyRing> } = {}
 ): Promise<{ version: number }> {
   const o = normOwner(owner)
+  const sessionEnd = g.sessionExpiresAt == null ? NaN : new Date(g.sessionExpiresAt).getTime()
+  if (!Number.isFinite(sessionEnd)) throw new Error('a grant needs the end of its session')
   const sealed = await sealUnderFence(ring, o, g.clientIdHash, g.refreshToken, { fence: (id) => fenceKey(c, id), reload: opts.reload })
   const scopes = [...new Set((g.scopes ?? []).map(String))]
   if (scopes.length > MAX_SCOPES) throw new Error('too many scopes')
   const r = await c.query(
-    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'active', NULL, 1, now(), NULL, $7::timestamptz)
+    `INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, version, granted_at, refreshed_at, session_expires_at, refresh_started_at)
+     VALUES ($1, $2, $3, $4, $5, $6, 'active', NULL, ${NEXT_VERSION}, now(), NULL, $7::timestamptz, NULL)
      ON CONFLICT (owner_email) DO UPDATE SET client_id_hash = EXCLUDED.client_id_hash, key_id = EXCLUDED.key_id, enc_refresh = EXCLUDED.enc_refresh,
-       scopes = EXCLUDED.scopes, subject_hash = EXCLUDED.subject_hash, state = 'active', code = NULL, version = schedule_grants.version + 1,
-       granted_at = now(), refreshed_at = NULL, session_expires_at = EXCLUDED.session_expires_at
+       scopes = EXCLUDED.scopes, subject_hash = EXCLUDED.subject_hash, state = 'active', code = NULL, version = ${NEXT_VERSION},
+       granted_at = now(), refreshed_at = NULL, session_expires_at = EXCLUDED.session_expires_at, refresh_started_at = NULL
      RETURNING version`,
-    [o, g.clientIdHash, sealed.keyId, sealed.envelope, scopes, hashOf(g.subject), g.sessionExpiresAt ?? null]
+    [o, g.clientIdHash, sealed.keyId, sealed.envelope, scopes, hashOf(g.subject), new Date(sessionEnd).toISOString()]
   )
   return { version: Number(r.rows[0].version) }
 }
@@ -190,7 +201,7 @@ export async function readGrantSecret(
 }
 
 /**
- * Saves a rotated refresh token (the platform returned a new one) under the PRIMARY key, compare-and-set on `version`: returns the new version, or null when
+ * Saves a rotated refresh token (the platform returned a new one) under the PRIMARY key, compare-and-set on `version` (the new version comes from the sequence; the in-flight marker is cleared): returns the new version, or null when
  * the row changed meanwhile, is not active or belongs to another integration. `sessionExpiresAt` replaces the cap only when given.
  */
 export async function rotateRefreshToken(
@@ -205,7 +216,7 @@ export async function rotateRefreshToken(
   const o = normOwner(owner)
   const sealed = await sealUnderFence(ring, o, clientIdHash, newRefreshToken, { fence: (id) => fenceKey(c, id), reload: opts.reload })
   const r = await c.query(
-    `UPDATE schedule_grants SET key_id = $4, enc_refresh = $5, version = version + 1, refreshed_at = now(), session_expires_at = COALESCE($6::timestamptz, session_expires_at)
+    `UPDATE schedule_grants SET key_id = $4, enc_refresh = $5, version = ${NEXT_VERSION}, refresh_started_at = NULL, refreshed_at = now(), session_expires_at = COALESCE($6::timestamptz, session_expires_at)
       WHERE owner_email = $1 AND version = $2 AND client_id_hash = $3 AND state = 'active' RETURNING version`,
     [o, expectedVersion, clientIdHash, sealed.keyId, sealed.envelope, opts.sessionExpiresAt ?? null]
   )
@@ -215,7 +226,7 @@ export async function rotateRefreshToken(
 /** Marks an active grant invalid with a GrantCode, compare-and-set on `version` (the winner of a race records it once). True when this call did. */
 export async function invalidateGrant(c: DbClient, owner: string, expectedVersion: number, code: string): Promise<boolean> {
   if (!CODE_RE.test(String(code))) throw new Error('the grant code must be a lowercase slug')
-  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = $3, version = version + 1 WHERE owner_email = $1 AND version = $2 AND state = 'active'`, [normOwner(owner), expectedVersion, code])
+  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = $3, version = ${NEXT_VERSION}, refresh_started_at = NULL WHERE owner_email = $1 AND version = $2 AND state = 'active'`, [normOwner(owner), expectedVersion, code])
   return (r.rowCount ?? 0) > 0
 }
 
@@ -230,6 +241,6 @@ export async function deleteGrant(c: DbClient, owner: string): Promise<boolean> 
  * and every mint rewrites the row), so the grant is invalid(grant_expired) and the user renews with one click. Compare-and-set is the state itself.
  */
 export async function expireGrantOfKey(c: DbClient, owner: string, keyId: string): Promise<boolean> {
-  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired', version = version + 1 WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
+  const r = await c.query(`UPDATE schedule_grants SET state = 'invalid', code = 'grant_expired', version = ${NEXT_VERSION}, refresh_started_at = NULL WHERE owner_email = $1 AND key_id = $2 AND state = 'active'`, [normOwner(owner), keyId])
   return (r.rowCount ?? 0) > 0
 }

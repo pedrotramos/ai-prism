@@ -10,13 +10,22 @@
 --   client_id_hash     sha256 hex of the integration's client id: a new integration means a mismatch, the grant is invalid and the user authorizes again.
 --   subject_hash       sha256 hex of the lowercased subject the identity check bound at the callback. Never the subject itself.
 --   state / code       active | invalid, and the GrantCode of an invalid one (a lowercase slug).
---   version            compare-and-set for every rotation and invalidation (two processes never both win).
---   granted_at / refreshed_at / session_expires_at   issued, last rotated, the absolute cap when the platform tells it.
+--   version            compare-and-set for every rotation, invalidation and expiry (two processes never both win). It comes from the SEQUENCE
+--                      ai_prism.schedule_grant_version on insert and on every write, so a number is never used twice: a "Desativar" followed by a re-authorize
+--                      within one mint cannot give the old family's version back (no ABA), and the old family's compare-and-set loses (design §15.19.3 hole 2).
+--   refresh_started_at the in-flight marker (design §15.19.3 hole 1): set when a mint is about to present the refresh token, cleared by the write that persists
+--                      the rotated one. Single-use tokens revoke the whole family on reuse (live T0 Q-k), so a second holder must not present the same token
+--                      within the in-flight window. The mint's logic is sched-g-t2's; every write of the row here clears it.
+--   granted_at / refreshed_at / session_expires_at   issued, last rotated, the absolute end of the session. NOT NULL: the platform REQUIRES an absolute session
+--                      lifetime for single-use refresh tokens (max 365 d, D-6'), and the app computes the end at the callback (state issue time + the lifetime).
 --
 -- Who may do what (FORCE ROW LEVEL SECURITY, one policy): the OWNER (app.user_email) does everything on its own row. There is no admin policy (an admin sees no
 -- content: D48; the admin's view is counts through a health function in a later task) and no scheduler policy: the scheduler sets app.user_email to the claimed
 -- dispatch's owner inside mint's transaction, the same server-trusted pattern as the claim, and then it is the owner.
--- DDL only (after 0003 a migration never writes rows). Idempotent. Down: 0055_schedule_grants.down.sql.
+-- DDL only (after 0003 a migration never writes rows). Idempotent. Down: 0055_schedule_grants.down.sql. The migration is unmerged and holds no real rows, so the
+-- columns are edited in place (no ALTER). The app role reaches the sequence through applyAppGrants (USAGE on all sequences of the schema, and the default privileges).
+
+CREATE SEQUENCE IF NOT EXISTS ai_prism.schedule_grant_version;
 
 CREATE TABLE IF NOT EXISTS ai_prism.schedule_grants (
   owner_email TEXT PRIMARY KEY CHECK (owner_email <> '' AND owner_email = lower(owner_email)),
@@ -27,10 +36,11 @@ CREATE TABLE IF NOT EXISTS ai_prism.schedule_grants (
   subject_hash TEXT NOT NULL CHECK (subject_hash ~ '^[0-9a-f]{64}$'),
   state TEXT NOT NULL CHECK (state IN ('active', 'invalid')),
   code TEXT CHECK (code ~ '^[a-z_]{1,48}$'),
-  version INTEGER NOT NULL DEFAULT 1,
+  version BIGINT NOT NULL DEFAULT nextval('ai_prism.schedule_grant_version'),
   granted_at TIMESTAMPTZ NOT NULL,
   refreshed_at TIMESTAMPTZ,
-  session_expires_at TIMESTAMPTZ
+  session_expires_at TIMESTAMPTZ NOT NULL,
+  refresh_started_at TIMESTAMPTZ
 );
 
 ALTER TABLE ai_prism.schedule_grants ENABLE ROW LEVEL SECURITY;

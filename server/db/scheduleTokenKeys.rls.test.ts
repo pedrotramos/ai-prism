@@ -130,6 +130,7 @@ const clean = async () => {
   await q(`DELETE FROM schedules`)
 }
 const MIN = 60_000
+const FAR = '2099-01-01T00:00:00Z' // a grant's absolute session end (migration 0055: NOT NULL)
 const DAY = 24 * 60 * MIN
 const T0 = new Date('2027-01-01T00:00:00Z')
 function clock() {
@@ -159,7 +160,7 @@ test('schedule_grants has its owner policy and ONE more: a read that only a defi
   assert.deepEqual(r.map((x) => [x.polname, x.polcmd]), [['aisg_definer_sched', 'r'], ['aisg_owner', '*']])
   await clean()
   const ana = owner('ana')
-  await q(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, granted_at) VALUES ($1, $2, 'k1', $3, '{sql}', $2, 'active', now())`, [ana, 'c'.repeat(64), Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])])
+  await q(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, granted_at, session_expires_at) VALUES ($1, $2, 'k1', $3, '{sql}', $2, 'active', now(), now() + interval '365 days')`, [ana, 'c'.repeat(64), Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])])
   for (const who of [{ scheduler: true }, { scheduler: true, admin: true }, { email: owner('adm'), admin: true }, { email: owner('bob') }, {}]) {
     assert.equal(await asApp(who, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_grants`)).rows[0].n as number), 0, JSON.stringify(who))
   }
@@ -170,7 +171,7 @@ test('r2/1 aip_sched_key_carriers: the scheduler identity gets owner e-mails (no
   const [ana, bob, cleo, dan] = [owner('ana'), owner('bob'), owner('cleo'), owner('dan')]
   const env = Buffer.concat([Buffer.from([1]), Buffer.alloc(40, 7)])
   const ins = (o: string, key: string, state: string) =>
-    q(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now())`, [o, 'c'.repeat(64), key, env, state])
+    q(`INSERT INTO schedule_grants (owner_email, client_id_hash, key_id, enc_refresh, scopes, subject_hash, state, code, granted_at, session_expires_at) VALUES ($1, $2, $3, $4, '{sql}', $2, $5, CASE WHEN $5 = 'invalid' THEN 'grant_revoked' END, now(), now() + interval '365 days')`, [o, 'c'.repeat(64), key, env, state])
   await ins(ana, 'k1', 'active')
   await ins(bob, 'k2', 'active')
   await ins(cleo, 'k1', 'active') // no schedule at all
@@ -195,7 +196,7 @@ test('r2/1 REPRO: an owner with a grant on k1 and NO schedule keeps k1 alive; at
   const rot = R.createKeyRotation({ api: fake.api, store: K.createPgKeyRotationStore(), catalog: 'cat', schema: 'sch', now: c.now, log: nolog, onChange: () => provider.invalidate() })
   await rot.tick()
   const ring1 = await provider.ring()
-  await P.withTx(cleo, null, (cl) => G.saveGrant(cl, cleo, { refreshToken: 'refresh-cleo', clientIdHash: 'f'.repeat(64), scopes: ['sql'], subject: cleo }, ring1))
+  await P.withTx(cleo, null, (cl) => G.saveGrant(cl, cleo, { refreshToken: 'refresh-cleo', clientIdHash: 'f'.repeat(64), scopes: ['sql'], subject: cleo, sessionExpiresAt: FAR }, ring1))
   c.advance(90 * DAY)
   await rot.tick()
   c.advance(31 * MIN)
@@ -283,7 +284,7 @@ test('FLOW: k1 -> k2 at 90 days -> k1 retired at 97 days; the re-encrypted row s
   const ring1 = await provider.ring()
   const HASH = 'e'.repeat(64)
   const save = (o: string, token: string, ring: Awaited<ReturnType<typeof provider.ring>>) =>
-    P.withTx(o, null, (cl) => G.saveGrant(cl, o, { refreshToken: token, clientIdHash: HASH, scopes: ['sql'], subject: o }, ring))
+    P.withTx(o, null, (cl) => G.saveGrant(cl, o, { refreshToken: token, clientIdHash: HASH, scopes: ['sql'], subject: o, sessionExpiresAt: FAR }, ring))
   for (const o of [ana, bob, cleo]) await save(o, `refresh-${o}`, ring1)
   assert.deepEqual((await q(`SELECT DISTINCT key_id FROM schedule_grants`)).map((r) => r.key_id), ['k1'])
 
@@ -420,7 +421,7 @@ test('r4 saveGrant under the fence: a ring whose primary was fenced reloads once
   await rot.tick() // (nothing: the gate)
   c.advance(31 * MIN)
   assert.deepEqual((await rot.tick()).fenced, ['k1'])
-  const g = { refreshToken: 'refresh-fenced', clientIdHash: 'e'.repeat(64), scopes: ['sql'], subject: ana }
+  const g = { refreshToken: 'refresh-fenced', clientIdHash: 'e'.repeat(64), scopes: ['sql'], subject: ana, sessionExpiresAt: FAR }
   // a reload that hands back the same stale ring: nothing is written
   await assert.rejects(P.withTx(ana, null, (cl) => G.saveGrant(cl, ana, g, stale, { reload: async () => stale })), { code: 'key_unavailable' })
   assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].n, 0)
@@ -440,6 +441,6 @@ test('r4 an unfenced (env) ring writes without any key row', { skip }, async () 
   await clean()
   const ana = owner('ana')
   const unfenced = (await import('../tokenKeys.ts')).parseTokenKeys(`k1:${b64(randomBytes(32))}`)
-  await P.withTx(ana, null, (cl) => G.saveGrant(cl, ana, { refreshToken: 'env-ring', clientIdHash: 'e'.repeat(64), scopes: ['sql'], subject: ana }, unfenced))
+  await P.withTx(ana, null, (cl) => G.saveGrant(cl, ana, { refreshToken: 'env-ring', clientIdHash: 'e'.repeat(64), scopes: ['sql'], subject: ana, sessionExpiresAt: FAR }, unfenced))
   assert.equal((await q(`SELECT key_id FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].key_id, 'k1')
 })
