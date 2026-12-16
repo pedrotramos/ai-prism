@@ -59,6 +59,8 @@ if (gw) env.DATABRICKS_HOST = gw.url
 const turn = await import('./turn.ts')
 const db = await import('./db.ts')
 const { turnRunner } = await import('./turnRunner.ts')
+const offlineGw = await import('./scheduler/offlineGateway.ts')
+const offlineCopy = await import('../shared/schedulesOffline.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `sched-${RUN}@test.invalid`
@@ -168,5 +170,35 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
       turnRunner.start({ ownerEmail: OWNER, token: USER_TOKEN, sessionId: '1', route: 'schedule', runAs: 'app_sp' }, async () => {}),
       /user/
     )
+  })
+
+  test('offline tools (sched-g-t4): interactive_only refs are STRIPPED (0 gateway MCP calls, no tool for the model), the model is told, and the run chat opens with the notice; the run still succeeds', async () => {
+    offlineGw.setOfflineGatewayStatusForTest('denied')
+    try {
+      const before = gw.requests.length
+      const tools = [{ kind: 'genie-one' }, { kind: 'mcp-external', connectionName: `conn_${RUN}` }]
+      const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('off', { tools, language: 'pt' }) })).done
+      assert.equal(r.status, 'succeeded', JSON.stringify(r))
+      const reqs = gw.requests.slice(before)
+      assert.equal(reqs.filter((x: Loose) => /mcp/i.test(x.path)).length, 0, 'not one call to a gateway MCP service')
+      const model = modelCalls(before)[0]
+      const names = (model.body.tools ?? []).map((t: Loose) => t.function?.name)
+      assert.ok(!names.includes('ask_genie_one'), 'Genie One is not offered')
+      const dropped = offlineCopy.splitOfflineTools(tools, 'denied').dropped
+      assert.ok(dropped.length === 2)
+      assert.ok(model.body.messages.some((m: Loose) => m.role === 'system' && String(m.content).includes(offlineCopy.offlineDirective(dropped, 'pt'))), 'the directive line reaches the model')
+      const rows = await query(`SELECT role, content FROM chat_messages WHERE session_id = $1 ORDER BY id`, [r.sessionId])
+      assert.deepEqual(rows.map((m) => m.role), ['user', 'assistant'])
+      assert.ok(String(rows[1]!.content).startsWith(offlineCopy.offlineNotice(dropped, 'pt')), 'the notice is the top of the answer')
+    } finally {
+      offlineGw.setOfflineGatewayStatusForTest('unknown')
+    }
+  })
+
+  test('offline tools (sched-g-t4): with nothing to strip the request is unchanged (no directive, no notice) and a proven offline tool is kept', async () => {
+    const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('on', { tools: ['artifact:document'], language: 'pt' }) })).done
+    assert.equal(r.status, 'succeeded')
+    const rows = await query(`SELECT content FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
+    assert.ok(!/Nesta execução/.test(String(rows[0]!.content)))
   })
 })

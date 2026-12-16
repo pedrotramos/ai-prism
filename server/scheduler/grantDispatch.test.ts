@@ -390,3 +390,18 @@ test('oauth_not_configured at the mint (the integration was deleted: invalid_cli
   assert.deepEqual(h.skipped, [[D1, 'oauth_not_configured']])
   assert.deepEqual(h.calls, ['mint', 'skip'])
 })
+
+test('the offline gateway self-check is told the minted token (once per dispatch) and a failing check never fails the slot', async () => {
+  const seen: string[] = []
+  const h = harness({ selfCheck: async (t: string) => void seen.push(t) })
+  await h.d.onDispatch(dispatch())
+  assert.deepEqual(seen, [ACCESS])
+  assert.equal(h.started.length, 1)
+  const g = harness({
+    selfCheck: async () => {
+      throw new Error(`boom ${ACCESS}`)
+    },
+  })
+  await g.d.onDispatch(dispatch())
+  assert.equal(g.started.length, 1)
+})

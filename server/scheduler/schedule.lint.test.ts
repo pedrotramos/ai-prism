@@ -113,3 +113,41 @@ test('G-T4 D52: the key rotation is handed to the engine (piggybacked), never st
   const w = read('scheduler/keyRotationWiring.ts')
   assert.doesNotMatch(w, /\.start\(|setInterval|setTimeout/)
 })
+
+// ---- sched-g-t4: the Genie client on the schedule route reads and asks, it never writes a space (§15.18 incident, §15.19.4) ---------------------------------
+function serverFiles(dir: string, out: string[] = []): string[] {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      if (e.name !== 'node_modules') serverFiles(p, out)
+    } else if (/\.(ts|js|mjs)$/.test(e.name) && !/\.test\./.test(e.name) && !/\.qa\./.test(e.name)) out.push(p)
+  }
+  return out
+}
+
+test('G-T4 no server code calls PATCH, PUT or DELETE on /api/2.0/genie/spaces: the app only lists, reads, starts a conversation and asks', () => {
+  let seen = 0
+  for (const f of serverFiles(SERVER)) {
+    const src = code(fs.readFileSync(f, 'utf8'))
+    for (const m of src.matchAll(/genie\/spaces/g)) {
+      seen++
+      const window = src.slice(Math.max(0, m.index! - 200), m.index! + 400)
+      assert.doesNotMatch(window, /method:\s*['"`](PATCH|PUT|DELETE)['"`]/i, `${rel(f)} writes to a Genie space`)
+    }
+  }
+  assert.ok(seen >= 3, 'the lint saw the Genie client')
+})
+
+test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space writer, and offline-tool admission is by shared/schedulesOffline.ts', () => {
+  for (const f of closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))) assert.doesNotMatch(read(f), /genie\/spaces[\s\S]{0,200}(PATCH|PUT|DELETE)/, f)
+  const turn = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
+  const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(turn)
+  assert.ok(m)
+  assert.match(m![1]!, /splitOfflineTools/)
+})
+
+test('G-T4 index.js starts the engine only behind the engine guard', () => {
+  const src = fs.readFileSync(path.join(SERVER, 'index.js'), 'utf8')
+  assert.match(src, /schedulesEngineGuard\(/)
+  assert.match(src, /guard\.ok|\.ok\b/)
+})
