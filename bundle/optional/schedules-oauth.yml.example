@@ -1,0 +1,47 @@
+# Scheduled turns that run as the user while they are offline (design §15.7). scripts/schedules-oauth.sh (or .ps1) copies this file to
+# bundle/optional/schedules-oauth.yml, which databricks.yml includes (the glob matches `.yml`, not this `.example`). You do not write it
+# by hand: `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>` (or `--schedules-oauth-only`) does it, after an ACCOUNT ADMIN
+# created the confidential OAuth app integration and the three secrets in the scope `ai-prism-schedules` (client-id, client-secret,
+# token-keys). The values never appear here: the app only gets READ on the secrets and reads them as environment variables
+# (app.yaml, block `schedules-oauth`). Nothing in this file is a credential.
+targets:
+  dev:
+    resources:
+      apps:
+        ai_prism:
+          resources:
+            - name: schedules-oauth-client-id
+              secret:
+                scope: ai-prism-schedules
+                key: client-id
+                permission: READ
+            - name: schedules-oauth-client-secret
+              secret:
+                scope: ai-prism-schedules
+                key: client-secret
+                permission: READ
+            - name: schedules-oauth-token-keys
+              secret:
+                scope: ai-prism-schedules
+                key: token-keys
+                permission: READ
+  prod:
+    resources:
+      apps:
+        ai_prism:
+          resources:
+            - name: schedules-oauth-client-id
+              secret:
+                scope: ai-prism-schedules
+                key: client-id
+                permission: READ
+            - name: schedules-oauth-client-secret
+              secret:
+                scope: ai-prism-schedules
+                key: client-secret
+                permission: READ
+            - name: schedules-oauth-token-keys
+              secret:
+                scope: ai-prism-schedules
+                key: token-keys
+                permission: READ

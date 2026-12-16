@@ -156,6 +156,8 @@ function sandbox(script, { npm = true, node = true, fakeSleep = false } = {}) {
   copyFileSync(path.join(ROOT, script), path.join(dir, script))
   copyFileSync(path.join(ROOT, 'app.yaml'), path.join(dir, 'app.yaml'))
   symlinkSync(path.join(ROOT, 'scripts'), path.join(dir, 'scripts'))
+  mkdirSync(path.join(dir, 'bundle', 'optional'), { recursive: true })
+  copyFileSync(path.join(ROOT, 'bundle/optional/schedules-oauth.yml.example'), path.join(dir, 'bundle/optional/schedules-oauth.yml.example'))
   const log = path.join(dir, 'calls.log')
   writeFileSync(log, '')
   return { dir, bin, log }

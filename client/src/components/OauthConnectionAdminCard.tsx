@@ -5,6 +5,7 @@ import { getJSON, putJSON } from '../api.ts'
 import { Switch, SaveStatus } from './SettingsControls.tsx'
 import { adminStatus } from '../lib/useOauthConnection.ts'
 import type { CapabilityView, FeatureFlags, OauthSettings } from '../../../shared/oauthConnection.ts'
+import { adminCardFeatures } from '../lib/oauthConnectionUi.ts'
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
@@ -83,6 +84,7 @@ export default function OauthConnectionAdminCard() {
     }
   }
 
+  const cardFeatures = adminCardFeatures()
   const headerId = 'oauth-connection-title'
   const settings = data?.settings
   const status = data ? adminStatus(data) : null
@@ -161,8 +163,8 @@ export default function OauthConnectionAdminCard() {
             <Switch checked={settings.enabled} labelledBy="oauth-enable-label" disabled={save === 'saving'} onChange={(on) => persist({ ...settings, enabled: on })} />
           </div>
           <div className="space-y-2 pl-1">
-            {feature('offlineSchedules', t('admin.oauthConnection.feature.offline'), 'oauth-feature-offline-hint')}
-            {feature('budgetUsage', t('admin.oauthConnection.feature.budget'), 'oauth-feature-budget-hint')}
+            {cardFeatures.includes('offlineSchedules') && feature('offlineSchedules', t('admin.oauthConnection.feature.offline'), 'oauth-feature-offline-hint')}
+            {cardFeatures.includes('budgetUsage') && feature('budgetUsage', t('admin.oauthConnection.feature.budget'), 'oauth-feature-budget-hint')}
           </div>
           <p data-testid="oauth-connection-status" data-status={status} className={`text-label ${tone}`}>
             {statusText()}

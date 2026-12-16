@@ -37,10 +37,12 @@ function box() {
   mkdirSync(path.join(work, 'bundle', 'optional'), { recursive: true })
   copyFileSync(path.join(ROOT, 'app.yaml'), path.join(work, 'app.yaml'))
   symlinkSync(path.join(ROOT, 'scripts'), path.join(work, 'scripts'))
+  copyFileSync(path.join(ROOT, 'bundle/optional/schedules-oauth.yml.example'), path.join(work, 'bundle/optional/schedules-oauth.yml.example'))
   return { dir, work, ...fake }
 }
 
 function run(b, flavor, args, env = {}) {
+  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--verify-only': '-VerifyOnly' })[x] || x)
   const base = { PATH: b.bin, HOME: b.dir, FAKE_DIR: b.dir, SCHEDULES_OAUTH_SKIP_VERIFY: '1', LANG: 'C.UTF-8', ...env }
   const r = flavor === 'ps1'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(b.work, 'scripts', 'schedules-oauth.ps1'), ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 120_000 })

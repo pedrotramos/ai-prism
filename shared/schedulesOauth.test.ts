@@ -9,13 +9,13 @@ const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'u
 
 function shScopes(): string[] {
   const m = /^SCOPES=\(([^)]*)\)/m.exec(read('scripts/schedules-oauth.sh'))
-  assert.ok(m, 'scripts/schedules-oauth.sh must declare SCOPES=( ... )')
-  return m![1].split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean)
+  if (!m) throw new Error('scripts/schedules-oauth.sh must declare SCOPES=( ... )')
+  return (m[1] ?? '').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean)
 }
 function ps1Scopes(): string[] {
   const m = /^\$Scopes\s*=\s*@\(([^)]*)\)/m.exec(read('scripts/schedules-oauth.ps1'))
-  assert.ok(m, 'scripts/schedules-oauth.ps1 must declare $Scopes = @( ... )')
-  return [...m![1].matchAll(/'([^']+)'/g)].map((x) => x[1])
+  if (!m) throw new Error('scripts/schedules-oauth.ps1 must declare $Scopes = @( ... )')
+  return [...(m[1] ?? '').matchAll(/'([^']+)'/g)].map((x) => String(x[1]))
 }
 function bundleScopes(): string[] {
   const yml = read('databricks.yml')
