@@ -1,12 +1,11 @@
 // F4 parity (design-deck-generation §7 F4): the fitted slide is what the deck carries on EVERY path that reviews a deck, not only in the loop's unit tests.
-//   - the three turn routes (/chat, /continue, /regenerate) share ONE path: turn.ts `materializeDeckOutline` -> `generateDeckFromOutline` with the turn's reviewer
+//   - the three turn routes (/chat, /continue, /regenerate) are tested through the real routes in server/turn.test.ts ('F4 fit parity'); the shared generator here
 //   - the artifact tools (create_deck / update_deck) hand the same reviewer to the same generator
 //   - the Studio's AI edit (routes/decks.ts) is covered against the real app in deckReview.tweak.test.ts
 // The render host is a stub that fits when it is asked to (no Chromium); the model is the fake gateway. 0 fix calls are made: a fit-clean slide costs none.
 //   node --test server/deckReview.fit.parity.test.ts
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 
 type Loose = any
@@ -87,13 +86,6 @@ test('turn routes: DECK_FIT=off writes the slides exactly as generated and says 
     assert.equal('fitted' in built.review, false)
     assert.ok(asked.length >= 3 && asked.every((a) => !a))
   })
-})
-
-test('the three turn routes have ONE review path in turn.ts: a single reviewer, built where the deck is materialized (so a change here is on all three)', () => {
-  const src = readFileSync(new URL('./turn.ts', import.meta.url), 'utf8')
-  assert.equal((src.match(/createDeckReviewer\(/g) ?? []).length, 1)
-  assert.equal((src.match(/await materializeDeckOutline\(/g) ?? []).length, 1)
-  assert.equal((src.match(/generateDeckFromOutline\(/g) ?? []).length, 1)
 })
 
 test('tool path: create_deck stages the fitted slides (the same reviewer, the same generator)', async () => {

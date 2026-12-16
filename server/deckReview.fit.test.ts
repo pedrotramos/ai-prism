@@ -52,7 +52,7 @@ const run = (over: Loose, html = BASE) => reviewSlide({ html, brief, index: 0 },
 
 // ---- FIT0 -------------------------------------------------------------------------------------------------------------------------------------------------------
 
-test('FIT0: the first render asks for the fit, and a slide the fit makes clean costs 0 model calls and 1 render', async () => {
+test('FIT0: the first render asks for the fit, and a slide the fit makes clean costs 0 FIX calls and 1 render', async () => {
   let fixCalls = 0
   const { host, calls } = hostOf(() => ({ lint: report(), html: FITTED, fit: FIT(0.88, 'fitted') }))
   const out = await run({ host, fit: {}, fix: async () => (fixCalls++, null) })
@@ -63,6 +63,41 @@ test('FIT0: the first render asks for the fit, and a slide the fit makes clean c
   assert.equal(out.review.outcome, 'fixed')
   assert.equal(out.review.fixCalls, 0)
   assert.deepEqual(out.review.fit, { scale: 0.88, outcome: 'fitted' })
+})
+
+// "0 model calls" is a split (design-deck-generation §5.4: `clean -> vision (1) -> deliver`): a FIT0-clean slide makes 0 FIX calls in every mode, 0 calls IN TOTAL in lint
+// mode, and exactly ONE independent vision call in full mode, with no fix after it when the vision finds nothing. Fix and vision calls are counted apart.
+test('FIT0-clean, lint mode: 0 fix calls and 0 calls in total (no vision pass exists in lint mode)', async () => {
+  let fixCalls = 0
+  let visionCalls = 0
+  const { host } = hostOf(() => ({ lint: report(), html: FITTED, fit: FIT(0.88, 'fitted') }))
+  const out = await run({ host, fit: {}, mode: 'lint', fix: async () => (fixCalls++, null), vision: async () => (visionCalls++, { issues: [] }) })
+  assert.equal(fixCalls, 0)
+  assert.equal(visionCalls, 0)
+  assert.equal(out.review.fixCalls, 0)
+  assert.equal(out.html, FITTED)
+})
+
+test('FIT0-clean, full mode: 0 fix calls and exactly 1 vision call; a vision that finds nothing is followed by no fix', async () => {
+  let fixCalls = 0
+  let visionCalls = 0
+  const { host, calls } = hostOf(() => ({ lint: report(), html: FITTED, fit: FIT(0.88, 'fitted') }))
+  const out = await run({ host, fit: {}, mode: 'full', fix: async () => (fixCalls++, null), vision: async () => (visionCalls++, { issues: [] }) })
+  assert.equal(fixCalls, 0, 'no fix call')
+  assert.equal(visionCalls, 1, 'the one independent vision pass')
+  assert.equal(calls.length, 1, 'and one render: the vision looks at the PNG of the fit render')
+  assert.equal(out.review.fixCalls, 0)
+  assert.equal(out.review.vision, 'ok')
+  assert.equal(out.html, FITTED)
+})
+
+test('FIT0-clean, full mode: a high vision issue earns the ONE vision fix (and nothing else); the lint round never ran', async () => {
+  let fixCalls = 0
+  let visionCalls = 0
+  const { host } = hostOf(() => ({ lint: report(), html: FITTED, fit: FIT(0.88, 'fitted') }))
+  await run({ host, fit: {}, mode: 'full', fix: async () => (fixCalls++, null), vision: async () => (visionCalls++, { issues: [{ rule: 'crowded', severity: 'high' as const }] }) })
+  assert.equal(visionCalls, 1)
+  assert.equal(fixCalls, 1, 'only the vision-driven fix')
 })
 
 test('FIT0: an untouched slide (fit clean, no html back) stays as it was and passes', async () => {
