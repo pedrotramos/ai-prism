@@ -265,3 +265,102 @@ test('a late fire after the watchdog failed the dispatch is gone (410), not star
   await sched.failScheduleDispatch(d.id, ana, 'bridge_run_failed', { onlyUnfired: true })
   assert.deepEqual(await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW }), { kind: 'gone' })
 })
+
+// ---- sched-g-t4: the in-process fire of the offline grant (fromClaimed) -----------------------------------------------------------------------------------
+test('claimFire fromClaimed: a CLAIMED dispatch fires in one transaction (claimed -> fired, runs claimed -> running) and returns each run with its text', { skip }, async () => {
+  const ana = owner('ana')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2, model: 'databricks-claude-sonnet-5-5', tools: ['web_search'] })
+  const r = await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true })
+  assert.equal(r.kind, 'started')
+  if (r.kind !== 'started') return
+  assert.deepEqual(r.runs.map((x) => x.runId).sort(), d.runs.map((x) => x.runId).sort())
+  assert.equal(r.runs[0]!.prompt.startsWith('prompt '), true)
+  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'fired')
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedule_runs WHERE dispatch_id = $1`, [d.id])).map((x) => x.status), ['running'])
+  assert.deepEqual(await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true }), { kind: 'already' })
+})
+
+test('claimFire fromClaimed: another owner and an unknown id get not_found; a failed or expired dispatch is gone; a dispatched one is NOT taken by this path', { skip }, async () => {
+  const ana = owner('ana')
+  const bob = owner('bob')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed' })
+  assert.deepEqual(await fire.claimFire(bob, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true }), { kind: 'not_found' })
+  assert.deepEqual(await fire.claimFire(ana, 'tok', uuid(), { windowMs: WINDOW, fromClaimed: true }), { kind: 'not_found' })
+  for (const st of ['failed', 'expired']) assert.deepEqual(await fire.claimFire(ana, 'tok', (await seedDispatch({ owner: ana, dispatchStatus: st, runStatus: 'failed' })).id, { windowMs: WINDOW, fromClaimed: true }), { kind: 'gone' }, st)
+  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'claimed', 'nothing of ana\'s was touched by bob')
+})
+
+test('claimFire fromClaimed: a run whose schedule was paused since the claim is skipped, never run; the bridge path still refuses a claimed dispatch', { skip }, async () => {
+  const ana = owner('ana')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
+  await q(`UPDATE schedules SET status = 'paused_user', paused_at = now(), next_run_at = NULL WHERE id = $1`, [d.runs[0]!.scheduleId])
+  const r = await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW, fromClaimed: true })
+  assert.equal(r.kind, 'started')
+  if (r.kind !== 'started') return
+  assert.deepEqual(r.runs.map((x) => x.runId), [d.runs[1]!.runId])
+  assert.equal((await q(`SELECT status FROM schedule_runs WHERE id = $1`, [d.runs[0]!.runId]))[0].status, 'skipped')
+  const c = await seedDispatch({ owner: ana, dispatchStatus: 'claimed' })
+  assert.deepEqual(await fire.claimFire(ana, 'tok', c.id, { windowMs: WINDOW }), { kind: 'not_dispatched' })
+})
+
+test('queueManualRun { requireBridge: false } (the offline grant): "Executar agora" needs no bridge; the default still refuses with not_activated', { skip }, async () => {
+  const ana = owner('ana')
+  await setEnvelope(true)
+  const s = await q(
+    `INSERT INTO schedules (owner_email, cadence, status, next_run_at) VALUES ($1, '{"freq":"daily","hour":8,"minute":0,"tz":"UTC"}'::jsonb, 'active', now() + interval '1 day') RETURNING id::text`,
+    [ana]
+  )
+  await q(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt, language) VALUES ($1, $2, 'n', 'p', 'pt')`, [s[0].id, ana])
+  assert.deepEqual(await sched.queueManualRun(ana, s[0].id), { kind: 'not_activated' })
+  const r = await sched.queueManualRun(ana, s[0].id, { requireBridge: false })
+  assert.equal(r.kind, 'queued')
+  if (r.kind !== 'queued') return
+  assert.equal(r.dispatch.bridgeJobId, null)
+  assert.equal(r.dispatch.runs.length, 1)
+  // and the grant's fire claim takes it from claimed
+  assert.equal((await fire.claimFire(ana, 'tok', r.dispatch.dispatchId, { windowMs: WINDOW, fromClaimed: true })).kind, 'started')
+})
+
+test('listKeepAliveOwners: the owners with an ACTIVE schedule, each once, as the scheduler identity (a paused or deleted one is not asked); it reads no grant', { skip }, async () => {
+  const a = owner('ka-a')
+  const b = owner('ka-b')
+  const c = owner('ka-c')
+  for (const [o, st] of [[a, 'active'], [a, 'active'], [b, 'paused_user'], [c, 'paused_system']] as const) {
+    await q(`INSERT INTO schedules (owner_email, cadence, status, paused_at, next_run_at) VALUES ($1, '{"freq":"daily","hour":8,"minute":0,"tz":"UTC"}'::jsonb, $2, CASE WHEN $2 = 'active' THEN NULL ELSE now() END, CASE WHEN $2 = 'active' THEN now() + interval '1 day' END)`, [o, st])
+  }
+  const got = await sched.listKeepAliveOwners(10_000)
+  assert.equal(got.filter((x: string) => x === a).length, 1)
+  assert.ok(!got.includes(b) && !got.includes(c))
+  assert.ok((await sched.listKeepAliveOwners(1)).length <= 1, 'bounded')
+})
+
+test('skipClaimedDispatches with a code: the runs are skipped with THAT code, counted as no failure, and no schedule of the owner is paused', { skip }, async () => {
+  const ana = owner('ana')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
+  assert.equal(await sched.skipClaimedDispatches([d.id], 'oauth_not_configured'), 2)
+  assert.deepEqual(await q(`SELECT DISTINCT status, error_code FROM schedule_runs WHERE dispatch_id = $1`, [d.id]), [{ status: 'skipped', error_code: 'oauth_not_configured' }])
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedules WHERE owner_email = $1`, [ana])).map((x) => x.status), ['active'])
+  assert.equal((await q(`SELECT max(consecutive_failures)::int AS n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 0)
+  assert.equal(await sched.skipClaimedDispatches([d.id], 'Bad Code!'), 0)
+})
+
+test('listKeepAliveOwners pages with a cursor: owner 501 is reached on a later page, and the page after the last one is empty (the engine then wraps)', { skip }, async () => {
+  const owners = Array.from({ length: 501 }, (_, i) => `qa-keepalive-${String(i).padStart(3, '0')}-${stamp}@test.invalid`)
+  await q(
+    `INSERT INTO schedules (owner_email, cadence, status, next_run_at)
+     SELECT owner_email, '{"freq":"daily","hour":8,"minute":0,"tz":"UTC"}'::jsonb, 'active', now() + interval '1 day'
+       FROM unnest($1::text[]) AS owner_email`,
+    [owners]
+  )
+  const mine = (xs: string[]) => xs.filter((x) => x.startsWith('qa-keepalive-') && x.endsWith(`-${stamp}@test.invalid`))
+  const seen = new Set<string>()
+  let after: string | null = null
+  for (let pass = 0; pass < 10_000; pass++) {
+    const page: string[] = await sched.listKeepAliveOwners(50, after)
+    if (!page.length) break
+    for (const o of mine(page)) seen.add(o)
+    after = page[page.length - 1]!
+  }
+  assert.equal(seen.size, 501, 'every owner is visited, including the 501st')
+  assert.deepEqual(await sched.listKeepAliveOwners(50, 'zzzz-after-everything'), [])
+})

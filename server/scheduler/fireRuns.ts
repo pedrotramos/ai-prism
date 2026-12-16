@@ -4,6 +4,9 @@
 // the token's life at the 10 minute TURN_MAX_MS ceiling). They queue under TURN_MAX_ACTIVE_PER_USER: at the cap a run WAITS for a slot (the user may be
 // chatting) instead of failing. When the token is about to run out the rest fail as token_expired, never run with a dead token.
 //
+// The offline grant (sched-g-t4) passes `tokenExpiresAt` (what the mint returned) and `remint`: a run starts only if the token outlives a whole turn
+// (TURN_MARGIN_MS), otherwise the owner's token is minted ONCE more for the batch; a second shortfall, or a failed mint, fails the rest as token_expired.
+//
 // This module knows nothing of the app service principal or the headless turn (server/scheduler/schedule.lint.test.ts): the turn is started through the
 // starter that server/turn.ts registers, which runs it with the caller's own token.
 import type { FiredRun } from '../db/scheduleFire.ts'
@@ -37,6 +40,8 @@ export interface StartedTurn {
 export type TurnStarter = (i: { ownerEmail: string; token: string; run: FiredRun }) => Promise<StartedTurn>
 
 export const TOKEN_TTL_MS = 50 * 60_000
+/** a turn lasts at most this long (TURN_MAX_MS, 10 min): a token with less left than this is renewed before the run starts */
+export const TURN_MARGIN_MS = 10 * 60_000
 const LIMIT_WAIT_MS = 5_000
 const LIMIT_MAX_WAIT_MS = 10 * 60_000
 
@@ -49,6 +54,10 @@ export interface RunFiredOptions {
   wait?: (ms: number) => Promise<void>
   now?: () => number
   tokenTtlMs?: number
+  /** the instant (ms) the token stops working, when known (the offline grant's mint). Without it the fixed `tokenTtlMs` window from the start applies. */
+  tokenExpiresAt?: number
+  /** a fresh token for the same owner (one more mint), or null when none can be had. Called at most once per batch. */
+  remint?: () => Promise<{ token: string; expiresAt: number } | null>
 }
 
 const failed = (errorCode: string): ScheduleRunOutcome => ({ status: 'failed', errorCode })
@@ -58,17 +67,30 @@ export async function runFiredRuns(o: RunFiredOptions): Promise<void> {
   const now = o.now ?? (() => Date.now())
   const ttl = o.tokenTtlMs ?? TOKEN_TTL_MS
   const t0 = now()
+  let token = o.token
+  let expiresAt = o.tokenExpiresAt ?? null
+  let reminted = false
+  const expired = () => (expiresAt !== null ? expiresAt - now() < TURN_MARGIN_MS : now() - t0 >= ttl)
   for (const run of o.runs) {
     let out: ScheduleRunOutcome
     try {
-      if (now() - t0 >= ttl) {
+      if (expired() && o.remint && !reminted) {
+        reminted = true
+        // never the message: a mint's failure can carry what the token endpoint said
+        const fresh = await o.remint().catch(() => null)
+        if (fresh) {
+          token = fresh.token
+          expiresAt = fresh.expiresAt
+        }
+      }
+      if (expired()) {
         out = failed('token_expired')
       } else {
         let started: StartedTurn | null = null
         let waited = 0
         for (;;) {
           try {
-            started = await o.startTurn({ ownerEmail: o.ownerEmail, token: o.token, run })
+            started = await o.startTurn({ ownerEmail: o.ownerEmail, token, run })
             break
           } catch (e) {
             if ((e as { code?: string })?.code === 'turn_limit' && waited < LIMIT_MAX_WAIT_MS) {

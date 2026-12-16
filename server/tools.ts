@@ -58,6 +58,9 @@ interface ToolResolver {
   artifact?: string
   // propose_schedule: the browser zone of the turn, the proposal's default
   tz?: string
+  // propose_schedule: what the question used and what a scheduled run cannot use (shared/schedulesOffline.ts proposalOffline)
+  tools?: string[]
+  offline?: { interactiveOnly?: string[] }
   // MCP Apps: the UI resource this tool declared (set only when the feature was on for the turn)
   ui?: { resourceUri: string } | null
   // agents (T5): the catalog key an `agent` tool calls, and the registry it was resolved through
@@ -111,7 +114,7 @@ interface BuildToolOpts {
   artifacts?: Json
   // propose_schedule (sched-t6): offered only when the turn asks for a recurring task (caps.schedule), SCHEDULES_ENABLED=1 and the org has not turned `schedules` off;
   // `tz` is the browser zone the turn carried (the proposal's default)
-  schedule?: { tz?: string } | null
+  schedule?: { tz?: string; tools?: string[]; offline?: { interactiveOnly?: string[] } } | null
   mcpAdmission?: (name: string) => { ok?: boolean; credentialClass?: string } | null | undefined
   // MCP Apps on for this turn; undefined = read the admin setting (only when an MCP service is in play)
   mcpApps?: boolean
@@ -852,7 +855,7 @@ export async function buildToolDefs(
     const { def, resolver } = scheduleToolDef()
     if (!resolvers.has(def.function.name)) {
       tools.push(def)
-      resolvers.set(def.function.name, { ...resolver, ...(schedule.tz ? { tz: schedule.tz } : {}) })
+      resolvers.set(def.function.name, { ...resolver, ...(schedule.tz ? { tz: schedule.tz } : {}), ...(schedule.tools ? { tools: schedule.tools } : {}), ...(schedule.offline ? { offline: schedule.offline } : {}) })
     }
   }
   // the function name the model calls, for the tool.call span (invokeTool only

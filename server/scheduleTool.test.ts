@@ -8,7 +8,9 @@ import assert from 'node:assert/strict'
 import { scheduleToolDef, invokeScheduleTool, sanitizeScheduleProposal, checkEnvelope, SCHEDULE_TOOL_NAME, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
 import { extractPrismBlocks, detectCapabilities } from './blocks.ts'
-import { buildToolDefs } from './tools.ts'
+import { buildToolDefs, GENIE_ONE_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME } from './tools.ts'
+import { TOOL_FN_NAMES, offlineToolClass, toTurnRef } from '../shared/schedulesOffline.ts'
+import { FIXED_TOOL_REFS } from './scheduler/admission.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any
@@ -196,4 +198,38 @@ test('the tool is offered only when the turn asks for it AND the feature is on (
 
 test('an ordinary question containing a frequency word does not enable schedule capability', () => {
   assert.equal(detectCapabilities('What does weekly mean?', [], {}).schedule, false)
+})
+
+test('sched-g-t4: the proposal carries `tools` (what the question used) and `offline.interactiveOnly` (what a scheduled run cannot use), exactly as the client reads them', async () => {
+  const { artifacts, ctx, deps, resolver } = setup()
+  await invokeScheduleTool({ ...resolver, tools: ['web_search', 'image_generation'], offline: { interactiveOnly: ['image_generation'] } } as Loose, ARGS, ctx, deps)
+  const b = staged(artifacts)
+  assert.deepEqual(b.tools, ['web_search', 'image_generation'])
+  assert.deepEqual(b.offline, { interactiveOnly: ['image_generation'] })
+  const kept = sanitizeScheduleProposal(b)
+  assert.deepEqual(kept?.tools, ['web_search', 'image_generation'])
+  assert.deepEqual(kept?.offline, { interactiveOnly: ['image_generation'] })
+})
+
+test('sched-g-t4: with no tools used the proposal carries tools: [] and an empty gap; a forged or free-text name is dropped by the sanitizer, and genieSpaces is never set from the model', async () => {
+  const { artifacts, ctx, deps, resolver } = setup()
+  await invokeScheduleTool(resolver, ARGS, ctx, deps)
+  assert.deepEqual(staged(artifacts).tools ?? [], [])
+  const raw = { ...staged(artifacts), tools: ['web_search', 'rm -rf /', 7, 'genie_one'], offline: { interactiveOnly: ['genie_one', '<script>', 'web_search'], genieSpaces: true } }
+  const kept = sanitizeScheduleProposal(raw)
+  assert.deepEqual(kept?.tools, ['web_search', 'genie_one'])
+  assert.deepEqual(kept?.offline, { interactiveOnly: ['genie_one', 'web_search'] })
+})
+
+test('sched-g-t4: the tool function names shared/schedulesOffline.ts reads are the ones the turn really gives the model', () => {
+  assert.equal(TOOL_FN_NAMES.genieOne, GENIE_ONE_TOOL_FN_NAME)
+  assert.equal(TOOL_FN_NAMES.webSearch, WEB_SEARCH_TOOL_FN_NAME)
+  assert.equal(TOOL_FN_NAMES.webFetch, WEB_FETCH_TOOL_FN_NAME)
+  assert.equal(TOOL_FN_NAMES.image, IMAGE_TOOL_FN_NAME)
+})
+
+test('sched-g-t4: every turn ref admission.ts can record (FIXED_TOOL_REFS) is understood by the one offline vocabulary: only image generation is withheld, and only Genie One becomes a tool ref', () => {
+  const turn = Object.values(FIXED_TOOL_REFS).map((v) => v.turn)
+  assert.deepEqual(turn.filter((r) => offlineToolClass(r) === 'interactive_only'), ['image-gen'])
+  assert.deepEqual(turn.filter((r) => typeof toTurnRef(r) === 'object' && toTurnRef(r) !== null), ['genie-one'])
 })
