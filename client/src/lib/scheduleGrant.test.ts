@@ -51,8 +51,22 @@ test('classify: "expiring" is the last 30 days of a KNOWN sessionExpiresAt (D-6â
   assert.deepEqual(classifyGrant(view({ state: 'expiring' }), undefined, NOW), { kind: 'active' })
   assert.deepEqual(classifyGrant(view({ state: 'active' }), undefined, NOW), { kind: 'active' })
   assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: 'not a date' }), undefined, NOW), { kind: 'active' })
-  // past the date the grant is over: the server says invalid; a stale "active" with a past date is not a banner of days left
-  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(-1) }), undefined, NOW), { kind: 'active' })
+})
+
+test('classify: a known session expiry in the past uses the expired-grant state (from QA)', () => {
+  assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: '2026-12-16T11:59:59.999Z' }), undefined, NOW), { kind: 'invalid', code: 'grant_expired' })
+})
+
+test('classify: past or AT the end is expired whatever the server state says; the server\'s own invalid code and a missing date keep their meaning', () => {
+  const at = (ms: number) => new Date(NOW + ms).toISOString()
+  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(-86_400_000) }), undefined, NOW), { kind: 'invalid', code: 'grant_expired' })
+  assert.deepEqual(classifyGrant(view({ state: 'active', sessionExpiresAt: at(0) }), undefined, NOW), { kind: 'invalid', code: 'grant_expired' }, 'exactly at the end counts as expired')
+  assert.deepEqual(classifyGrant(view({ state: 'expiring', sessionExpiresAt: at(1) }), undefined, NOW), { kind: 'expiring', days: 1, until: at(1) }, 'one ms before the end is still the banner')
+  // the server's own invalid state wins (its code is the reason shown), and a quiet code stays quiet
+  assert.deepEqual(classifyGrant(view({ state: 'invalid', code: 'grant_revoked', sessionExpiresAt: at(-1000) }), undefined, NOW), { kind: 'invalid', code: 'grant_revoked' })
+  assert.deepEqual(classifyGrant(view({ state: 'invalid', code: 'owner_inactive', sessionExpiresAt: at(-1000) }), undefined, NOW), { kind: 'quiet', code: 'owner_inactive' })
+  // no grant row at all: a stray date means nothing
+  assert.deepEqual(classifyGrant(view({ state: 'none', sessionExpiresAt: at(-1000) }), undefined, NOW), { kind: 'none' })
 })
 
 test('offlineGaps: only the tools the proposal says cannot run with the app closed, each once, in a fixed set', () => {
