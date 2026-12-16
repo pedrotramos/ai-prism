@@ -296,7 +296,7 @@ test('r2/3 a key with no create_time does not encrypt until it has been SEEN for
   assert.equal(first.primaryId, 'k1', 'a timeless k2 is not adoptable on first sight')
   c.advance(KEY_CACHE_TTL_MS + 1)
   assert.equal((await p.ring()).primaryId, 'k1', 'seen for 10 minutes: still inside the 15-minute delay')
-  c.advance(ADOPT_DELAY_MS - KEY_CACHE_TTL_MS)
+  c.advance(KEY_CACHE_TTL_MS) // the next refresh, 20 minutes after it was first seen
   assert.equal((await p.ring()).primaryId, 'k2', 'seen for the full delay: adopted')
 })
 

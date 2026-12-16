@@ -26,8 +26,15 @@ export class TokenKeysError extends Error {
 export interface TokenKeyRing {
   /** The id of the key that encrypts. */
   readonly primaryId: string
-  /** The key that encrypts (a copy: the ring cannot be altered through it). */
+  /**
+   * The key that encrypts (a copy: the ring cannot be altered through it). Throws key_unavailable on a DECRYPT-ONLY ring: a ring served from a stale cache
+   * (the latest read of the key store failed) may hold a key that was retired since, so it must never seal a new row.
+   */
   readonly primary: Buffer
+  /** false for a decrypt-only ring */
+  readonly canEncrypt: boolean
+  /** The same keys, for decrypting only. */
+  decryptOnly(): TokenKeyRing
   /** The key of an id, or undefined when the ring does not hold it. */
   get(id: string): Buffer | undefined
   /** Every id, the primary first. */
@@ -37,7 +44,7 @@ export interface TokenKeyRing {
 const malformed = (n: number, why: string) => new TokenKeysError('token_keys_malformed', `AI_PRISM_TOKEN_KEYS is malformed (entry ${n}: ${why}); expected "k1:<base64 of 32 bytes>,k0:<base64 of 32 bytes>"`)
 
 /** A ring from keys a store already holds: `primaryId` encrypts (it need not be the first), every key decrypts. Checks what parseTokenKeys checks. */
-export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primaryId: string): TokenKeyRing {
+export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primaryId: string, o: { canEncrypt?: boolean } = {}): TokenKeyRing {
   const keys = new Map<string, Buffer>()
   const seen = new Set<string>()
   entries.forEach((e, i) => {
@@ -52,17 +59,22 @@ export function buildTokenKeyRing(entries: { id: string; key: Buffer }[], primar
   })
   if (!keys.has(primaryId)) throw malformed(0, 'the primary is not in the ring')
   const order = [primaryId, ...[...keys.keys()].filter((id) => id !== primaryId)]
-  return {
+  const canEncrypt = o.canEncrypt !== false
+  const ring: TokenKeyRing = {
     primaryId,
     get primary() {
+      if (!canEncrypt) throw new TokenKeysError('key_unavailable', 'the token key ring is read-only until the key store answers again')
       return Buffer.from(keys.get(primaryId)!)
     },
+    canEncrypt,
+    decryptOnly: () => (canEncrypt ? buildTokenKeyRing(entries, primaryId, { canEncrypt: false }) : ring),
     get: (id) => {
       const k = keys.get(id)
       return k ? Buffer.from(k) : undefined
     },
     ids: () => [...order]
   }
+  return ring
 }
 
 export function parseTokenKeys(raw: string | undefined | null): TokenKeyRing {

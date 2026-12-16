@@ -59,7 +59,8 @@ export function hashOf(value: string): string {
 export function sealRefreshToken(ring: TokenKeyRing, owner: string, clientIdHash: string, refreshToken: string): { keyId: string; envelope: Buffer } {
   if (typeof refreshToken !== 'string' || refreshToken.length === 0) throw new Error('a grant needs a refresh token')
   const aad = grantAad(owner, checkHash(clientIdHash))
-  return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, ring.primary, aad) }
+  const key = ring.primary // throws key_unavailable on a decrypt-only ring (a stale key cache)
+  return { keyId: ring.primaryId, envelope: encryptToken(refreshToken, key, aad) }
 }
 
 /** Opens an envelope with the key the row names. A wrong owner, hash, key id, key or tampering all fail the same generic way. */
