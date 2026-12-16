@@ -45,9 +45,14 @@ export function normalizeColor(v: unknown): string | null {
   return null
 }
 
-/** Pure white and black, when the stylesheet gives them as a `color`, a `background` or a custom-property value (named, hex or rgb). Borders, strings and comments do not count. */
+/** The stylesheet without comments and CSS string literals (both quote styles, escaped quotes handled): their text is not a declaration (`content:" color: white"`). */
+function stripCssText(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/g, '""')
+}
+
+/** Pure white and black, when the stylesheet gives them as a `color`, a `background` or a custom-property value (named, hex or rgb). Borders, CSS strings and comments do not count. */
 function declaredInk(css: string): string[] {
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const clean = stripCssText(css)
   const out = new Set<string>()
   for (const d of clean.matchAll(/(?:^|[;{\s])(color|background|background-color|--[\w-]+)\s*:\s*([^;{}]+)/gi)) {
     for (const t of d[2]!.matchAll(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b(?:white|black)\b/gi)) {
@@ -62,7 +67,7 @@ function declaredInk(css: string): string[] {
 /** Every px size the stylesheet declares through `font-size` or the `font` shorthand, comments stripped. */
 function declaredPx(css: string): number[] {
   const out: number[] = []
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const clean = stripCssText(css)
   for (const m of clean.matchAll(/(?:^|[;{\s])font-size\s*:\s*([\d.]+)px\b/gi)) out.push(parseFloat(m[1]!))
   // `font: [style] [weight] 12px/1.4 family`: the size is the first length before the family
   for (const m of clean.matchAll(/(?:^|[;{\s])font\s*:\s*(?:[a-z0-9-]+\s+){0,3}([\d.]+)px\b/gi)) out.push(parseFloat(m[1]!))
