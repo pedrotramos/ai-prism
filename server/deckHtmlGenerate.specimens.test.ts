@@ -79,3 +79,14 @@ test('a surface var() of a name the design system does not define never reaches 
   const built: Loose = await deck.generateDeckFromOutline('t', MODEL, { title: 'D', slides: [{ kind: 'cover', headline: 'Oi' }] }, { template: tpl })
   assert.doesNotMatch(built.slides[0], /remote-background/)
 })
+
+test('S4: a made-up asset id is canonicalized before the slide is recorded: the stored slide has the real id, an unmatched <img> is gone', async () => {
+  const withAssets = { ...TEMPLATE, iconAssets: [{ id: 'illustration_ds_4', kind: 'illustration', label: 'Illustration Network', dataUrl: 'data:image/png;base64,AAAA' }] }
+  const outline = { title: 'D', slides: [{ kind: 'content', headline: 'A [fake:made-up-asset]' }] }
+  const seen: string[] = []
+  const built: Loose = await deck.generateDeckFromOutline('t', MODEL, outline, { template: withAssets, onSlide: (h: string) => seen.push(h) })
+  assert.match(built.slides[0], /data-ds-asset-id="illustration_ds_4"/)
+  assert.doesNotMatch(built.slides[0], /Illustration Network|rocket-launch/)
+  assert.equal((built.slides[0].match(/<img\b/g) || []).length, 1)
+  assert.deepEqual(seen, built.slides, 'the slide shown live is the canonicalized one')
+})

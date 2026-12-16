@@ -11,6 +11,7 @@ import { readStudioWrite } from '../lib/studioWrite.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
 import { cleanStoredSlides } from '../sanitizeDsHtml.ts'
+import { canonicalizeAssetIds } from '../../shared/deckPlaceholders.ts'
 import { sanitizeHtmlDeck, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../blocks.ts'
 import { buildDsStyleContract } from '../deckHtmlPolicy.ts'
 import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
@@ -331,7 +332,9 @@ export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {
         const reviewer = await createDeckReviewer({ token: authed(req).token, model, template, docVersion: deckDocVersion(deck), locale: langOfRequest(req), signal: gone.signal })
         let review: DeckReviewSummary | null = null
         let reviewOutcome: 'passed' | 'fixed' | 'incomplete' | undefined // the version the commit makes records it
-        const reviewHtmls = async (htmls: string[]): Promise<string[]> => {
+        const reviewHtmls = async (htmlsIn: string[]): Promise<string[]> => {
+          // a made-up asset id the model wrote snaps to the DS's real asset (or the <img> goes) before the review renders it (S4)
+          const htmls = htmlsIn.map((h) => canonicalizeAssetIds(h, template))
           if (!reviewer) return htmls
           const lease = held ? { email: String(authed(req).email), token: authed(req).token, kind: 'deck' as const, id: String(req.params.id), claim: held.claim as string, revision: held.revision as number } : null
           // a lease that is gone is the database's own busy answer: the edit is refused, nothing is written
