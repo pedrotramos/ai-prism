@@ -189,9 +189,14 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
       assert.equal(dropped.length, 3)
       const text = (c: Loose) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: Loose) => p?.text ?? '').join('') : '')
       assert.ok(model.body.messages.some((m: Loose) => m.role === 'system' && text(m.content).includes(offlineCopy.offlineDirective(dropped, 'pt'))), 'the directive line reaches the model')
-      const rows = await query(`SELECT role, content FROM chat_messages WHERE session_id = $1 ORDER BY id`, [r.sessionId])
+      const rows = await query(`SELECT role, content, blocks FROM chat_messages WHERE session_id = $1 ORDER BY id`, [r.sessionId])
       assert.deepEqual(rows.map((m) => m.role), ['user', 'assistant'])
-      assert.ok(String(rows[1]!.content).startsWith(offlineCopy.offlineNotice(dropped, 'pt')), 'the notice is the top of the answer')
+      // the notice is a PART of the answer, as the client reads it: { type: 'schedule-run-notice', tools: [...] }, placed at the top
+      const blocks = rows[1]!.blocks as Loose[]
+      const at = blocks.findIndex((b) => b?.type === 'schedule-run-notice')
+      assert.ok(at >= 0, 'the answer carries the schedule-run-notice block')
+      assert.deepEqual(blocks[at], offlineCopy.runNoticeBlock(dropped))
+      assert.ok(String(rows[1]!.content).startsWith(`{{block:${at}}}`), 'and its placeholder is the first thing in the content')
     } finally {
       offlineGw.setOfflineGatewayStatusForTest('unknown')
     }
@@ -200,7 +205,8 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
   test('offline tools (sched-g-t4): with nothing to strip the request is unchanged (no directive, no notice) and a proven offline tool is kept', async () => {
     const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('on', { tools: ['artifact:document'], language: 'pt' }) })).done
     assert.equal(r.status, 'succeeded')
-    const rows = await query(`SELECT content FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
+    const rows = await query(`SELECT content, blocks FROM chat_messages WHERE session_id = $1 AND role = 'assistant'`, [r.sessionId])
+    assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'))
     assert.ok(!/Nesta execução/.test(String(rows[0]!.content)))
   })
 })

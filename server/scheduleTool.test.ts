@@ -197,3 +197,24 @@ test('the tool is offered only when the turn asks for it AND the feature is on (
 test('an ordinary question containing a frequency word does not enable schedule capability', () => {
   assert.equal(detectCapabilities('What does weekly mean?', [], {}).schedule, false)
 })
+
+test('sched-g-t4: the proposal carries `tools` (what the question used) and `offline.interactiveOnly` (what a scheduled run cannot use), exactly as the client reads them', async () => {
+  const { artifacts, ctx, deps, resolver } = setup()
+  await invokeScheduleTool({ ...resolver, tools: ['web_search', 'image_generation'], offline: { interactiveOnly: ['image_generation'] } } as Loose, ARGS, ctx, deps)
+  const b = staged(artifacts)
+  assert.deepEqual(b.tools, ['web_search', 'image_generation'])
+  assert.deepEqual(b.offline, { interactiveOnly: ['image_generation'] })
+  const kept = sanitizeScheduleProposal(b)
+  assert.deepEqual(kept?.tools, ['web_search', 'image_generation'])
+  assert.deepEqual(kept?.offline, { interactiveOnly: ['image_generation'] })
+})
+
+test('sched-g-t4: with no tools used the proposal carries tools: [] and an empty gap; a forged or free-text name is dropped by the sanitizer, and genieSpaces is never set from the model', async () => {
+  const { artifacts, ctx, deps, resolver } = setup()
+  await invokeScheduleTool(resolver, ARGS, ctx, deps)
+  assert.deepEqual(staged(artifacts).tools ?? [], [])
+  const raw = { ...staged(artifacts), tools: ['web_search', 'rm -rf /', 7, 'genie_one'], offline: { interactiveOnly: ['genie_one', '<script>', 'web_search'], genieSpaces: true } }
+  const kept = sanitizeScheduleProposal(raw)
+  assert.deepEqual(kept?.tools, ['web_search', 'genie_one'])
+  assert.deepEqual(kept?.offline, { interactiveOnly: ['genie_one', 'web_search'] })
+})

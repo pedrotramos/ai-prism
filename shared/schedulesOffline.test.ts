@@ -2,7 +2,7 @@
 //   node --test shared/schedulesOffline.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { offlineToolClass, offlineToolReason, splitOfflineTools, offlineDirective, offlineNotice, OFFLINE_GENIE_ONE_SERVICE, OFFLINE_WEB_SEARCH_SERVICE } from './schedulesOffline.ts'
+import { offlineToolClass, offlineToolReason, splitOfflineTools, offlineDirective, offlineNotice, OFFLINE_GENIE_ONE_SERVICE, OFFLINE_WEB_SEARCH_SERVICE, usedToolIds, proposalOffline, runNoticeBlock } from './schedulesOffline.ts'
 
 test('Q-r: Genie One and web search (the gateway MCP services T0 proved with the offline token) are offline_ok; Genie spaces, Vector Search, UC functions and artifacts too', () => {
   for (const ref of [{ kind: 'genie-one' }, { kind: 'web-search' }, { kind: 'genie', spaceId: 's1' }, { kind: 'vector-search', indexName: 'a.b.c' }, { kind: 'uc', catalog: 'a', schema: 'b', name: 'f' }, 'artifact:document']) {
@@ -37,7 +37,7 @@ test('splitOfflineTools keeps the offline_ok refs in order, names what was dropp
   const copy = JSON.parse(JSON.stringify(refs))
   const r = splitOfflineTools(refs)
   assert.deepEqual(r.kept, [refs[0], refs[2]])
-  assert.deepEqual(r.dropped.map((d) => [d.tool, d.reason]), [['external_mcp', 'gateway_mcp'], ['image', 'files']])
+  assert.deepEqual(r.dropped.map((d) => [d.tool, d.reason]), [['external_mcp', 'gateway_mcp'], ['image_generation', 'files']])
   assert.deepEqual(refs, copy)
   assert.deepEqual(splitOfflineTools([]).dropped, [])
   assert.deepEqual(splitOfflineTools(undefined as never).kept, [])
@@ -60,4 +60,35 @@ test('the directive and the run-chat notice: empty when nothing is missing; othe
   assert.match(offlineNotice(dropped, 'es'), /búsqueda en la web/)
   assert.notEqual(offlineNotice(dropped, 'pt'), offlineNotice(dropped, 'en'))
   assert.match(offlineDirective(dropped, 'en'), /not available/i)
+})
+
+test('the turn tool REFS a schedule records are strings (admission.ts FIXED_TOOL_REFS): they are classified by the same rules', () => {
+  for (const ref of ['genie-one', 'web-search', 'artifact:deck', 'agent:k1', `mcp-external:${OFFLINE_WEB_SEARCH_SERVICE}`]) assert.equal(offlineToolClass(ref), 'offline_ok', ref)
+  assert.equal(offlineToolClass('image-gen'), 'interactive_only')
+  assert.equal(offlineToolReason('image-gen'), 'files')
+  assert.equal(offlineToolClass('mcp-external:some_conn'), 'interactive_only')
+  assert.equal(offlineToolClass('genie-one', 'denied'), 'interactive_only')
+  assert.equal(offlineToolClass('web-search', 'denied'), 'interactive_only')
+  assert.deepEqual(splitOfflineTools(['web-search', 'image-gen', 'artifact:deck'], 'unknown').dropped.map((d) => d.tool), ['image_generation'])
+})
+
+test('usedToolIds: the tools the question used, from the tool names of an assistant message, as the fixed ids the client knows (never a free name)', () => {
+  assert.deepEqual(usedToolIds(['web_search', 'web_fetch', 'ask_genie_one', 'generate_image', 'genie__abc123', 'vs__idx', 'python', 'rm -rf', 'ask_genie_one']), ['web_search', 'genie_one', 'image_generation', 'genie_spaces', 'vector_search'])
+  assert.deepEqual(usedToolIds([]), [])
+  assert.deepEqual(usedToolIds(undefined as never), [])
+})
+
+test('proposalOffline: block.tools is what the question used and block.offline.interactiveOnly the subset a scheduled run cannot use; Genie One and web search are offline_ok (Q-r) unless the gateway is denied', () => {
+  const used = ['web_search', 'genie_one', 'image_generation', 'genie_spaces']
+  assert.deepEqual(proposalOffline(used, 'ok'), { tools: used, offline: { interactiveOnly: ['image_generation'] } })
+  assert.deepEqual(proposalOffline(used, 'unknown').offline, { interactiveOnly: ['image_generation'] })
+  assert.deepEqual(proposalOffline(used, 'denied').offline, { interactiveOnly: ['web_search', 'genie_one', 'image_generation'] })
+  assert.deepEqual(proposalOffline([], 'ok'), { tools: [], offline: { interactiveOnly: [] } })
+  assert.equal('genieSpaces' in proposalOffline(used, 'denied').offline, false, 'no ask_genie_spaces fallback: the flag is never set')
+})
+
+test('runNoticeBlock: { type: schedule-run-notice, tools } of the withheld tools, null when nothing was withheld', () => {
+  assert.equal(runNoticeBlock([]), null)
+  const dropped = splitOfflineTools([{ kind: 'genie-one' }, { kind: 'image-gen' }, { kind: 'mcp-external', connectionName: 'c' }], 'denied').dropped
+  assert.deepEqual(runNoticeBlock(dropped), { type: 'schedule-run-notice', tools: ['genie_one', 'image_generation', 'external_mcp'] })
 })
