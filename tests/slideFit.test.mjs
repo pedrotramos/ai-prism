@@ -164,6 +164,43 @@ test('chart fitting leaves the live SVG unchanged while returning figure data-h'
   }
 })
 
+// S5 (design-deck-generation §14.3): a full-size figure (1120 px) in a flex:1.7 cell next to a flex:1 callout column widens its cell by the svg's intrinsic
+// width and pushes the callouts off the stage (neutral/pt-bar-chart-r1, slides 2 and 3). The fit sizes the figure's WIDTH to its cell (`data-w`).
+for (const [name, callouts] of [['chart-row-2.html', 3], ['chart-row-3.html', 2]]) {
+  test(`${name}: the callout column is off the stage before the fit; the fit writes data-w = the cell width and ends with 0 out_of_bounds`, async () => {
+    const before = await geometryOf(fixture(name))
+    assert.ok(before.filter((f) => f.rule === 'out_of_bounds').length >= callouts, `the defect is real before the fit (${before.map((f) => f.rule).join(',')})`)
+    const { r, fitted } = await fit(name)
+    assert.equal(r.outcome, 'fitted')
+    assert.equal(r.after, 0)
+    const chart = r.patch.find((e) => e.attrs?.['data-w'])
+    assert.ok(chart, 'the patch carries data-w for the figure')
+    const w = Number(chart.attrs['data-w'])
+    assert.ok(w >= 160 && w < 1120, `data-w ${w} is inside [160, base)`)
+    assert.match(fitted, /<figure[^>]*data-w="\d+"/)
+    assert.deepEqual((await geometryOf(fitted)).filter((f) => f.rule === 'out_of_bounds'), [], 'painted fresh: no out_of_bounds')
+    // the callouts are untouched: no patch entry touches the side column's text, and its bytes are kept
+    const side = fixture(name).match(/<div class="s[23]-side">[\s\S]*?<\/div>\s*<\/div>\s*(?:<p class="s3-sowhat">[\s\S]*?<\/p>\s*<\/div>)?/)[0]
+    assert.ok(fitted.includes(side.slice(0, 120)), 'callout column markup is intact')
+    assert.ok(r.scale === 1, `the width fix alone is enough, text keeps its size (scale ${r.scale})`)
+    assert.ok(!/data-pf/.test(fitted))
+    assert.deepEqual(checkContent({ before: fixture(name), after: fitted, briefText: '' }), { ok: true })
+  })
+}
+
+test('a figure that already fits its cell gets no data-w', async () => {
+  const { r } = await fit('chart-axis-overlap.html')
+  assert.ok(!r.patch.some((e) => e.attrs?.['data-w']), 'the half-size figure sits inside its cell: only data-h')
+})
+
+test('applyFitPatch writes a digit-only data-w and nothing else', () => {
+  const html = '<section data-pf="1"><figure data-pf="2" data-size="full" data-w="900"></figure></section>'
+  const mk = (w) => ({ scale: 1, outcome: 'fitted', steps: 1, before: 10, after: 0, patch: [{ pf: '2', style: {}, attrs: { 'data-w': w } }] })
+  assert.match(applyFitPatch(html, mk('700')), /<figure[^>]*data-w="700"/)
+  assert.ok(!/data-w="900"/.test(applyFitPatch(html, mk('700'))), 'an existing data-w is replaced')
+  assert.match(applyFitPatch(html, mk('7x0" onload="x')), /data-w="900"/, 'a non-digit value is dropped')
+})
+
 /** What a painted slide is, for equality: every element's tag, rounded box and font size, plus each svg's markup and each figure's data-h. */
 const paintedState = (page) => page.evaluate(() => ({
   boxes: [...document.querySelectorAll('section, section *')].filter((e) => e.namespaceURI === 'http://www.w3.org/1999/xhtml').map((e) => {
@@ -172,9 +209,10 @@ const paintedState = (page) => page.evaluate(() => ({
   }),
   svgs: [...document.querySelectorAll('svg')].map((e) => e.outerHTML.replace(/ data-pf="\d+"/g, '')), // the stamps exist only in the page the fit measured
   figureH: [...document.querySelectorAll('[data-prism-chart]')].map((e) => e.getAttribute('data-h')),
+  figureW: [...document.querySelectorAll('[data-prism-chart]')].map((e) => e.getAttribute('data-w')),
 }))
 
-for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overlap.html', 'over-capacity.html', 'chart-cell-too-small.html', 'fits-clean.html']) {
+for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overlap.html', 'over-capacity.html', 'chart-cell-too-small.html', 'fits-clean.html', 'chart-row-2.html', 'chart-row-3.html']) {
   test(`${name}: the page fitInPage leaves is exactly what applyFitPatch renders fresh (boxes, font sizes, svg markup, data-h, lint)`, async () => {
     const html = stampForFit(fixture(name))
     const page = await open(html)
@@ -191,6 +229,7 @@ for (const name of ['overflow-list.html', 'chrome-mixed.html', 'chart-axis-overl
       const got = await paintedState(fresh)
       assert.deepEqual(got.svgs, left.svgs, 'svg markup identical')
       assert.deepEqual(got.figureH, left.figureH, 'figure data-h identical')
+    assert.deepEqual(got.figureW, left.figureW, 'figure data-w identical')
       assert.deepEqual(got.boxes, left.boxes, 'every box and font size identical')
       assert.deepEqual(geometry(await lintOf(fresh)).map((f) => `${f.rule}|${f.path}`), leftLint, 'same lint')
     } finally {
