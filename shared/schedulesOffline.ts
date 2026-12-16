@@ -46,6 +46,11 @@ export function toTurnRef(input: unknown): Record<string, unknown> | string | nu
   return null
 }
 
+/** Whether a schedule recorded native web search (the turn's own tool, not a ref buildToolDefs reads): a scheduled turn offers it ONLY then, so it never offers what the card did not disclose. */
+export function hasRecordedWebSearch(refs: readonly unknown[] | null | undefined): boolean {
+  return (Array.isArray(refs) ? refs : []).some((r) => r === 'web-search' || (!!r && typeof r === 'object' && (r as Record<string, unknown>).kind === 'web-search' && (r as Record<string, unknown>).off !== true))
+}
+
 /** which tool a ref is, for the words the user reads */
 function toolOf(input: Ref): OfflineToolId {
   const ref = normalize(input)

@@ -102,7 +102,7 @@ import { logger } from './log.ts'
 import { randomUUID } from 'node:crypto'
 import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
 import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
-import { offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, toTurnRef, usedToolIds } from '../shared/schedulesOffline.ts'
+import { hasRecordedWebSearch, offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, toTurnRef, usedToolIds } from '../shared/schedulesOffline.ts'
 import type { DroppedTool } from '../shared/schedulesOffline.ts'
 import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
 import type { FiredRun } from './db/scheduleFire.ts'
@@ -501,7 +501,8 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
   )
   // an OFFLINE (scheduled) turn admits only what the offline grant can reach (shared/schedulesOffline.ts): the user's adopted connections and any ref that is
   // interactive_only are withheld, and named so the turn can say so
-  const adopted = await withAdoptedMcp(req, enabledToolRefs)
+  // (an offline run takes ONLY the recorded refs: the user's other adopted connections are never added, so it offers exactly what the card disclosed)
+  const adopted = offline ? (Array.isArray(enabledToolRefs) ? enabledToolRefs : []).filter((r: Loose) => !(r?.kind === 'mcp-external' && r.off)) : await withAdoptedMcp(req, enabledToolRefs)
   const offlineSplit = offline ? splitOfflineTools(adopted, offlineGatewayStatus()) : null
   const refs = offlineSplit ? offlineSplit.kept : adopted
   const offlineDropped: DroppedTool[] = offlineSplit ? offlineSplit.dropped : []
@@ -1380,7 +1381,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   const toolPolicy = await toolPolicyP
   const webSearch = headless && !headless.webSearch
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
-    : !headless && (webSearchOptedOut(opts.enabledToolRefs) || opts.offline?.dropped?.some((d: DroppedTool) => d.tool === 'web_search'))
+    : !headless && (webSearchOptedOut(opts.enabledToolRefs) || (opts.offline && (!opts.offline.webSearch || opts.offline.dropped?.some((d: DroppedTool) => d.tool === 'web_search'))))
       ? { registered: false, shadowedServices: new Set<string>(), reason: opts.offline ? 'offline' : 'conversation off' }
       : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, env: await webSearchEngine.env(req.email, req.token) })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
@@ -1959,18 +1960,18 @@ export async function startScheduledTurn(input: { ownerEmail: string; token: str
   // the tools an OFFLINE run may use: what the offline grant can reach (shared/schedulesOffline.ts); the rest is withheld and disclosed, never attempted
   const gateway = offlineGatewayStatus()
   const split = splitOfflineTools(run.tools, gateway)
-  // the native web search rides the gateway too: with the gateway denied it is withheld even when no ref names it
-  if (gateway === 'denied' && !split.dropped.some((d) => d.tool === 'web_search')) split.dropped.push({ tool: 'web_search', reason: 'gateway_mcp' })
-  // A schedule that recorded web search must HAVE it: the user is not here to retry a turn that started with a cold availability cache (the decision reads cached state only),
-  // so the probe is awaited once, with the owner's token, before the turn decides.
-  if (gateway !== 'denied' && split.kept.some((r) => r === 'web-search' || (r as Loose)?.kind === 'web-search')) {
+  // A scheduled turn offers EXACTLY what its schedule recorded (what the card disclosed): native web search only when 'web-search' was recorded and the gateway accepts the
+  // offline grant, never from the general default-on availability. A schedule that recorded it must HAVE it: the user is not here to retry a turn that started with a cold
+  // availability cache (the decision reads cached state only), so the probe is awaited once, with the owner's token, before the turn decides.
+  const webSearchOffered = gateway !== 'denied' && hasRecordedWebSearch(split.kept)
+  if (webSearchOffered) {
     await warmWebSearch({ token, email: ownerEmail, env: await webSearchEngine.env(ownerEmail, token) }).catch(() => {})
   }
   // the recorded refs (strings like 'genie-one', or objects) become the refs the turn builds its tools from; an unknown one is ignored
   const payload: Loose = { prompt: run.prompt, enabledTools: split.kept.map(toTurnRef).filter((r) => r !== null) }
   if (run.model) payload.model = run.model
   if (run.language) Object.assign(payload, { responseLang: run.language, uiLang: run.language })
-  const opts: Loose = { ...(await turnOptionsFor(req, payload)), noScheduleTool: true, offline: { dropped: split.dropped } } // an unattended run never proposes another schedule
+  const opts: Loose = { ...(await turnOptionsFor(req, payload)), noScheduleTool: true, offline: { dropped: split.dropped, webSearch: webSearchOffered } } // an unattended run never proposes another schedule
   // the owner's cap, BEFORE a chat exists: at the cap nothing is created and the caller waits for a slot
   await turnRunner.checkLimit(ownerEmail, token)
   const title = run.name
