@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 
 import { parseTokenKeys } from '../tokenKeys.ts'
+import { holdScheduleGrantLock } from '../db/pool.ts'
 import { scheduleGrantLockName } from '../lockKeys.ts'
 import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
@@ -135,10 +136,10 @@ const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
 const events: Array<object> = []
 const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, clientSecret: fake.state.clientSecret, redirectBase: 'http://127.0.0.1:9' })
-function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx'] } = {}): OfflineGrant {
+function make(over: { ring?: ReturnType<typeof parseTokenKeys>; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock'] } = {}): OfflineGrant {
   return OG.createOfflineGrant({
     tx: over.tx ?? asOwner,
-    lock: testLock,
+    lock: over.lock ?? testLock,
     persistRetryDelayMs: 0,
     ring: () => over.ring ?? RING1,
     config: over.config ?? baseCfg,
@@ -157,6 +158,13 @@ const reset = () => {
   fake.state.onScim = null
   fake.state.scope = null
   fake.state.rotate = true
+}
+async function waitFor(condition: () => boolean, description: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${description}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
 }
 const row = async (o: string) => (await raw.query(`SELECT * FROM schedule_grants WHERE owner_email = $1`, [o])).rows[0]
 const ALL_SCOPES = [...OFFLINE_SCOPES, ...BASE_SCOPES].join(' ')
@@ -376,6 +384,43 @@ test('mint: two processes (two instances, two sessions) mint at once: the row lo
   assert.equal(presented[1], issuedOrder[issuedOrder.indexOf(first) + 1], 'the second used the first one’s rotated token')
   assert.equal((await row(o)).state, 'active')
   assert.equal((await row(o)).version, 3)
+})
+
+test('mint: a lost lock connection cannot let another process present the same refresh token while the first request is in flight', { skip }, async () => {
+  reset()
+  const o = owner('lock-loss')
+  const firstRefresh = await seed(o)
+  fake.state.delayMs = 400
+  const admin = new pg.Client(conn(ADMIN_DB))
+  await admin.connect()
+  let first: Promise<unknown> | undefined
+  let second: Promise<unknown> | undefined
+  const connectionErrors: unknown[] = []
+  const captureConnectionError = (error: unknown) => connectionErrors.push(error)
+  process.on('uncaughtException', captureConnectionError)
+  try {
+    first = make({ lock: holdScheduleGrantLock }).mint(o)
+    await waitFor(() => fake.state.tokenCalls.length === 1, 'first refresh request')
+    const holder = await admin.query(
+      `SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+       WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 AND a.datname = $2
+         AND l.classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid
+         AND l.objid = (hashtextextended($1, 0) & 4294967295)::oid`,
+      [scheduleGrantLockName(o), ADMIN_DB],
+    )
+    assert.equal(holder.rowCount, 1, 'the first mint holds the per-owner transaction lock')
+    await admin.query('SELECT pg_terminate_backend($1)', [holder.rows[0].pid])
+    await waitFor(() => connectionErrors.length > 0, 'the lost pooled client error')
+    second = make({ lock: holdScheduleGrantLock }).mint(o)
+    await waitFor(() => fake.state.tokenCalls.length === 2, 'second refresh request after lock-session loss')
+    const presented = fake.state.tokenCalls.map((call) => call.refresh)
+    assert.deepEqual(presented, [firstRefresh, firstRefresh], 'demonstrate the duplicate single-use refresh token')
+    assert.equal(new Set(presented).size, presented.length, 'a refresh token must never be presented twice')
+  } finally {
+    await Promise.allSettled([first, second].filter((run): run is Promise<unknown> => Boolean(run)))
+    process.off('uncaughtException', captureConnectionError)
+    await admin.end().catch(() => {})
+  }
 })
 
 test('mint: a transaction retry after a successful refresh does not present the single-use refresh token twice', { skip }, async () => {
