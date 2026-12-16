@@ -113,3 +113,14 @@ test('S4: idempotent, and the result resolves to real art', () => {
   assert.match(resolved, /ILL_NETWORK/)
   assert.doesNotMatch(resolved, /data-ds-missing/)
 })
+
+test('S4: an explicit kind also constrains label-slug matches', () => {
+  // an image whose label starts with the word "Illustration": the id names the illustration kind, so it must not take the image
+  const t = { iconAssets: [{ id: 'image_ds_9', kind: 'image', label: 'Illustration Skyline', dataUrl: D('IMG_SKYLINE') }, { id: 'illustration_ds_5', kind: 'illustration', label: 'Dunes', dataUrl: D('ILL_DUNES') }] }
+  assert.doesNotMatch(canonicalizeAssetIds(img('illustration-skyline'), t), /image_ds_9/)
+  assert.doesNotMatch(canonicalizeAssetIds(img('Illustration Skyline'), t), /image_ds_9/)
+  // without a kind word the label slug still matches
+  assert.equal(idOf(canonicalizeAssetIds(img('skyline'), t)), 'image_ds_9')
+  // the matching kind still takes it
+  assert.equal(idOf(canonicalizeAssetIds(img('image-illustration-skyline'), t)), 'image_ds_9')
+})
