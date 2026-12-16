@@ -480,6 +480,12 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.keyRing': 'Chaves: principal {primary}, criada em {created}, próxima rotação em {next}. Último resultado: {result}. O app cria e rotaciona as próprias chaves; não há nada a fazer.',
   'admin.oauthConnection.keyRing.pending': 'Chaves: ainda não criadas. O app as cria sozinho no primeiro uso dos agendamentos.',
   'admin.oauthConnection.auditLink': 'Como auditar o uso das chaves e dos tokens',
+  'admin.oauthConnection.rotate': 'Rotacionar chave agora',
+  'admin.oauthConnection.rotateConfirmText': 'Cria uma chave nova; as autorizações migram sozinhas. Use só depois de uma suspeita de vazamento de chave.',
+  'admin.oauthConnection.rotateConfirm': 'Rotacionar',
+  'admin.oauthConnection.rotateCancel': 'Cancelar',
+  'admin.oauthConnection.rotateOk': 'Chave nova criada. As autorizações estão migrando para ela.',
+  'admin.oauthConnection.rotateFailed': 'Não foi possível rotacionar a chave ({code}).',
   'admin.oauthConnection.ucUnavailable': 'UC secrets indisponível para o app, então os agendamentos estão desativados. Dê ao service principal do app o privilégio CREATE SECRET no schema dele (rode o deploy de novo com o perfil da conta) ou use um metastore com UC secrets.',
 
   // white-label UI branding admin

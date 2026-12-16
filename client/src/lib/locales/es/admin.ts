@@ -480,6 +480,12 @@ const catalog: Record<keyof typeof en, string> = {
   'admin.oauthConnection.keyRing': 'Claves: principal {primary}, creada el {created}, próxima rotación el {next}. Último resultado: {result}. La app crea y rota sus claves sola; no hay nada que hacer.',
   'admin.oauthConnection.keyRing.pending': 'Claves: aún no creadas. La app las crea sola al usar por primera vez las programaciones.',
   'admin.oauthConnection.auditLink': 'Cómo auditar el uso de las claves y los tokens',
+  'admin.oauthConnection.rotate': 'Rotar clave ahora',
+  'admin.oauthConnection.rotateConfirmText': 'Crea una clave nueva; las autorizaciones migran solas. Úsalo solo ante una sospecha de filtración de clave.',
+  'admin.oauthConnection.rotateConfirm': 'Rotar',
+  'admin.oauthConnection.rotateCancel': 'Cancelar',
+  'admin.oauthConnection.rotateOk': 'Clave nueva creada. Las autorizaciones se están moviendo a ella.',
+  'admin.oauthConnection.rotateFailed': 'No se pudo rotar la clave ({code}).',
   'admin.oauthConnection.ucUnavailable': 'UC secrets no está disponible para la app, así que las programaciones están desactivadas. Dale al service principal de la app el privilegio CREATE SECRET en su schema (ejecuta el deploy de nuevo con el perfil de la cuenta) o usa un metastore con UC secrets.',
 
   // white-label UI branding admin

@@ -28,12 +28,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Scopes = @(
-  'serving.serving-endpoints'
+  'model-serving'
   'sql'
-  'dashboards.genie'
   'genie'
-  'vectorsearch.vector-search-endpoints'
-  'vectorsearch.vector-search-indexes'
+  'vector-search'
   'ai-gateway'
   'iam.current-user:read'
   'openid'
@@ -41,8 +39,10 @@ $Scopes = @(
   'offline_access'
 )
 $PtLine = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
-# public client, single-use refresh tokens, a 90-day sliding refresh TTL kept alive by the app, NO absolute cap (D-6): the key is not sent
-$Policy = [ordered]@{ access_token_ttl_in_minutes = 60; refresh_token_ttl_in_minutes = 129600; enable_single_use_refresh_tokens = $true }
+# the FULL policy (design 15.19.2, T0 Q-l): public client, single-use refresh tokens, a 90-day sliding refresh TTL kept alive by the app, an absolute
+# lifetime of 365 days (single-use requires one, max 525600, unset is rejected). Every update sends all four fields, or the API fails. The two
+# numbers equal REFRESH_TTL_MINUTES and SESSION_LIFETIME_MINUTES of shared/schedulesOauth.ts (a lint keeps them equal).
+$Policy = [ordered]@{ access_token_ttl_in_minutes = 60; refresh_token_ttl_in_minutes = 129600; enable_single_use_refresh_tokens = $true; absolute_session_lifetime_in_minutes = 525600 }
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 
 if (-not (Test-Path 'app.yaml')) { Write-Error 'run scripts\schedules-oauth.ps1 from the repository root (app.yaml not found)'; exit 2 }

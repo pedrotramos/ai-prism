@@ -28,12 +28,10 @@
 set -euo pipefail
 
 SCOPES=(
-  serving.serving-endpoints
+  model-serving
   sql
-  dashboards.genie
   genie
-  vectorsearch.vector-search-endpoints
-  vectorsearch.vector-search-indexes
+  vector-search
   ai-gateway
   iam.current-user:read
   openid
@@ -74,8 +72,11 @@ profile, account, app, recreate, verify_only, scopes_csv, catalog, schema = sys.
 recreate, verify_only = recreate == '1', verify_only == '1'
 scopes = scopes_csv.split(',')
 PT_LINE = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
-# public client, single-use refresh tokens, a 90-day sliding refresh TTL kept alive by the app, NO absolute cap (D-6): the key is not sent
-POLICY = {'access_token_ttl_in_minutes': 60, 'refresh_token_ttl_in_minutes': 129600, 'enable_single_use_refresh_tokens': True}
+# the FULL policy (design §15.19.2, T0 Q-l): public client, single-use refresh tokens, a 90-day sliding refresh TTL kept alive by the app, an absolute
+# lifetime of 365 days (single-use requires one, max 525600, unset is rejected). Every update sends all four fields, or the API fails. The two
+# numbers equal REFRESH_TTL_MINUTES and SESSION_LIFETIME_MINUTES of shared/schedulesOauth.ts (a lint keeps them equal).
+POLICY = {'access_token_ttl_in_minutes': 60, 'refresh_token_ttl_in_minutes': 129600, 'enable_single_use_refresh_tokens': True,
+          'absolute_session_lifetime_in_minutes': 525600}
 ENV_RE = re.compile(r'(?s)(# BEGIN schedules-oauth\n)(.*?)(\n\s*# END schedules-oauth)')
 
 

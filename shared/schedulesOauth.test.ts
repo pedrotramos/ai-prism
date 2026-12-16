@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { AUTHORIZE_ENDPOINT_PATH, BASE_SCOPES, FORBIDDEN_SCOPES, OFFLINE_SCOPES, SCIM_ME_PATH, isForbiddenScope, TOKEN_ENDPOINT_PATH } from './schedulesOauth.ts'
+import { AUTHORIZE_ENDPOINT_PATH, BASE_SCOPES, FORBIDDEN_SCOPES, OFFLINE_SCOPES, REFRESH_TTL_MINUTES, SCIM_ME_PATH, SCOPE_ALIASES, SESSION_LIFETIME_MINUTES, isForbiddenScope, normalizeScope, TOKEN_ENDPOINT_PATH } from './schedulesOauth.ts'
 
 const forbids = isForbiddenScope
 

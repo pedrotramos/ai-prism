@@ -13,6 +13,8 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 // Where an account admin creates the custom OAuth app integration. A plain documentation link: the client does not know the workspace host.
 const OAUTH_DOCS_URL = 'https://docs.databricks.com/aws/en/integrations/enable-disable-oauth'
 // The audit query for key and token use (docs/schedules.md, section "Audit").
+// the ring rotates every 90 days (server/scheduler/keyRotation.ts ROTATE_AFTER_MS): shown as the next rotation after a manual one
+const ROTATE_EVERY_MS = 90 * 24 * 3600 * 1000
 const SCHEDULES_AUDIT_URL = 'https://github.com/pedrotramos/ai-prism/blob/main/docs/schedules.md#audit'
 
 interface AdminView extends CapabilityView {
@@ -47,6 +49,9 @@ export default function OauthConnectionAdminCard() {
   const [save, setSave] = useState<SaveState>('idle')
   const [verify, setVerify] = useState<Verify>({ state: 'idle' })
   const inFlight = useRef(false)
+  // "Rotacionar chave agora" (incidents only, design 15.19.5): a click opens a confirm step; only the confirm posts, once
+  const [rotate, setRotate] = useState<{ step: 'idle' | 'confirm' | 'running'; result?: { ok: boolean; code?: string } }>({ step: 'idle' })
+  const [ringNow, setRingNow] = useState<{ primary: string; createdAt: number } | null>(null)
 
   const load = () =>
     getJSON<AdminView>('/api/admin/oauth-connection').then(
@@ -76,6 +81,19 @@ export default function OauthConnectionAdminCard() {
       setSave('error')
     } finally {
       inFlight.current = false
+    }
+  }
+
+  const runRotate = async () => {
+    setRotate({ step: 'running' })
+    try {
+      const r = await fetch('/api/admin/schedules/rotate-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const v = (await r.json().catch(() => ({}))) as { primary?: string; createdAt?: number; code?: string }
+      if (!r.ok || !v.primary) return setRotate({ step: 'idle', result: { ok: false, code: String(v.code || 'rotation_failed').slice(0, 40) } })
+      setRingNow({ primary: v.primary, createdAt: Number(v.createdAt) || Date.now() })
+      setRotate({ step: 'idle', result: { ok: true } })
+    } catch {
+      setRotate({ step: 'idle', result: { ok: false, code: 'rotation_failed' } })
     }
   }
 
@@ -180,9 +198,37 @@ export default function OauthConnectionAdminCard() {
               <p data-testid="oauth-integration">{t('admin.oauthConnection.integration', { clientId: data.schedules.clientId || '—' })}</p>
               <p data-testid="oauth-key-ring">
                 {data.schedules.keyRing
-                  ? t('admin.oauthConnection.keyRing', { primary: data.schedules.keyRing.primary, created: time(data.schedules.keyRing.createdAt), next: time(data.schedules.keyRing.nextRotationAt), result: data.schedules.keyRing.lastResult })
+                  ? t('admin.oauthConnection.keyRing', {
+                      primary: ringNow?.primary ?? data.schedules.keyRing.primary,
+                      created: time(ringNow?.createdAt ?? data.schedules.keyRing.createdAt),
+                      next: time(ringNow ? ringNow.createdAt + ROTATE_EVERY_MS : data.schedules.keyRing.nextRotationAt),
+                      result: ringNow ? 'ok' : data.schedules.keyRing.lastResult,
+                    })
                   : t('admin.oauthConnection.keyRing.pending')}
               </p>
+              {data.schedules.ucSecrets !== false && data.schedules.keyRing && (
+                <div className="space-y-1.5">
+                  {rotate.step === 'idle' ? (
+                    <button type="button" data-testid="oauth-rotate-key" onClick={() => setRotate({ step: 'confirm' })} className="rounded-control border border-[var(--border)] bg-raised hover:bg-[var(--surface-3)] text-label font-semibold px-3 min-h-11 transition duration-fast">
+                      {t('admin.oauthConnection.rotate')}
+                    </button>
+                  ) : (
+                    <div role="group" aria-label={t('admin.oauthConnection.rotate')} className="flex flex-wrap items-center gap-2">
+                      <span>{t('admin.oauthConnection.rotateConfirmText')}</span>
+                      <button type="button" data-testid="oauth-rotate-confirm" disabled={rotate.step === 'running'} onClick={runRotate} className="rounded-control border border-[var(--border)] bg-raised hover:bg-[var(--surface-3)] disabled:opacity-40 text-label font-semibold px-3 min-h-11 transition duration-fast">
+                        {t('admin.oauthConnection.rotateConfirm')}
+                      </button>
+                      <button type="button" data-testid="oauth-rotate-cancel" disabled={rotate.step === 'running'} onClick={() => setRotate({ step: 'idle' })} className="rounded-control border border-[var(--border)] bg-raised hover:bg-[var(--surface-3)] disabled:opacity-40 text-label px-3 min-h-11 transition duration-fast">
+                        {t('admin.oauthConnection.rotateCancel')}
+                      </button>
+                    </div>
+                  )}
+                  <p role="status" data-testid="oauth-rotate-result">
+                    {rotate.result?.ok === true && t('admin.oauthConnection.rotateOk')}
+                    {rotate.result?.ok === false && t('admin.oauthConnection.rotateFailed', { code: rotate.result.code ?? 'rotation_failed' })}
+                  </p>
+                </div>
+              )}
               {data.schedules.ucSecrets === false && (
                 <p role="alert" data-testid="oauth-uc-secrets-unavailable" className="text-[var(--danger)]">
                   {t('admin.oauthConnection.ucUnavailable')}

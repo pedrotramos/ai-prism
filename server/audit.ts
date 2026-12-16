@@ -245,6 +245,8 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'PUT /api/admin/agents/settings': 'agents.settings',
   // sched-t7 (scheduled tasks): server/db/schedulesAdmin.ts writes each row in the mutation's own transaction (ids, counts and lengths, never a reason or a name)
   'PUT /api/admin/schedules/settings': 'schedules.settings',
+  // sched-g-t6: "Rotacionar chave agora" (incidents only); the route writes the row right after the rotation, never a key or a token
+  'POST /api/admin/schedules/rotate-key': 'schedules.rotate_key',
   'POST /api/admin/schedules/:id/pause': 'schedule.pause',
   'POST /api/admin/schedules/:id/resume': 'schedule.resume',
   'POST /api/admin/schedule-owners/pause': 'schedule.pause_owner',

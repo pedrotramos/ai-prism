@@ -5,17 +5,37 @@
 
 /** The exact set of scopes a scheduled turn needs, in the integration's scope vocabulary. T0 Q-d pins the strings: change them here and nowhere else. */
 export const OFFLINE_SCOPES: readonly string[] = Object.freeze([
-  // the strings the app already proves with OBO (databricks.yml `user_api_scopes`), never the aliases `model-serving` / `vector-search`
-  'serving.serving-endpoints',
+  // The canonical vocabulary (design §15.19.4): the strings on the integration T0 created, and the ones the token echoes back. `dashboards.genie`
+  // is dropped: `genie` alone lists and asks Genie spaces, and both scopes allow a PATCH on a space, so the narrower set is the safer one.
+  'model-serving',
   'sql',
-  'dashboards.genie',
   'genie',
-  'vectorsearch.vector-search-endpoints',
-  'vectorsearch.vector-search-indexes',
+  'vector-search',
   'ai-gateway',
   // implicit in every app token, so not in `user_api_scopes`; the identity check of a scheduled turn (SCIM Me)
   'iam.current-user:read',
 ])
+
+/**
+ * The bundle's `user_api_scopes` (the Apps vocabulary) onto the canonical one above. FOR COMPARISON ONLY: the callback's "granted ⊇ allowlist" check, after
+ * normalizing an echo that came back in the other vocabulary, and the lint of OFFLINE_SCOPES against `databricks.yml`. Never sent to Databricks.
+ */
+export const SCOPE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  'serving.serving-endpoints': 'model-serving',
+  'vectorsearch.vector-search-endpoints': 'vector-search',
+  'vectorsearch.vector-search-indexes': 'vector-search',
+  'dashboards.genie': 'genie',
+})
+
+/** A scope in the canonical vocabulary (a scope with no alias is its own). */
+export function normalizeScope(scope: string): string {
+  return SCOPE_ALIASES[scope] ?? scope
+}
+
+/** The integration's refresh-token TTL: 90 days, sliding (the app's keep-alive renews it). The deploy scripts carry this number; a lint keeps them equal. */
+export const REFRESH_TTL_MINUTES = 129600
+/** The integration's absolute session lifetime: 365 days (D-6′; single-use refresh tokens require it, it is at most 525600, and unset is rejected). Renewed by one click. */
+export const SESSION_LIFETIME_MINUTES = 525600
 
 /** What the OIDC flow itself needs: the identity token (`openid email`) and the refresh token (`offline_access`). */
 export const BASE_SCOPES: readonly string[] = Object.freeze(['openid', 'email', 'offline_access'])

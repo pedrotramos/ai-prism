@@ -477,6 +477,12 @@ export default {
   'admin.oauthConnection.keyRing': 'Key ring: primary {primary}, created {created}, next rotation {next}. Last result: {result}. The app creates and rotates its keys itself; there is nothing to do.',
   'admin.oauthConnection.keyRing.pending': 'Key ring: not created yet. The app creates it on its own when schedules are first used.',
   'admin.oauthConnection.auditLink': 'How to audit key and token use',
+  'admin.oauthConnection.rotate': 'Rotate key now',
+  'admin.oauthConnection.rotateConfirmText': 'This creates a new key; the authorizations move to it on their own. Use it only after a suspected key leak.',
+  'admin.oauthConnection.rotateConfirm': 'Rotate',
+  'admin.oauthConnection.rotateCancel': 'Cancel',
+  'admin.oauthConnection.rotateOk': 'New key created. The authorizations are moving to it.',
+  'admin.oauthConnection.rotateFailed': 'Could not rotate the key ({code}).',
   'admin.oauthConnection.ucUnavailable': 'UC secrets are unavailable for the app, so schedules are disabled. Give the app\'s service principal CREATE SECRET on its schema (run the deploy again with the account profile), or use a metastore that has UC secrets.',
 
   // white-label UI branding admin
