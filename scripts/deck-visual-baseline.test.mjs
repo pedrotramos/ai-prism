@@ -767,6 +767,18 @@ test('--budget: finite positive numbers only; TurnMeter cuts a turn the moment i
   assert.ok(Math.abs(TURN_BOUND_USD - MODEL_LIMITS.maxRounds * ((MODEL_LIMITS.contextTokens * 2 + MODEL_LIMITS.maxOutTokens * 10) / 1e6)) < 1e-9)
 })
 
+test('the harness guard classifier is derived from the server reason lists: it cannot drift (S7 QA r2)', async () => {
+  const { GUARD_REASONS, REJECT_REASONS } = await import('../server/deckReviewReasons.ts')
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  const count = (reason) => deckMetrics(slides, { review: { summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, mode: 'full', rejected: { [reason]: 1 } }, slides: {} } }).reviewGuardViolations
+  for (const r of REJECT_REASONS) {
+    const guard = GUARD_REASONS.includes(r) && r !== 'no_section'
+    assert.equal(count(r), guard ? 1 : 0, `${r}: ${guard ? 'a guard violation' : 'not a guard violation'}`)
+  }
+  for (const r of ['figure_dropped', 'figure_changed', 'asset_dropped']) assert.equal(count(r), 1, r)
+  for (const r of ['empty', 'fix_failed', 'cancelled', 'no_section']) assert.equal(count(r), 0, r)
+})
+
 test('the §6 rows come from the review events: fix calls per slide, content-guard violations, condensed, rejected by reason', () => {
   const slides = [{ html: 'x', m: slideMetrics(report([])) }]
   const rev = { tailMs: 1000, summary: { checked: 4, fixed: 2, issues: 0, skipped: 0, remaining: {}, mode: 'full', condensed: 1 }, slides: { 0: { state: 'fixed', fixes: 2, rejected: { not_better: 1, numbers_changed: 2 } }, 1: { state: 'fixed', fixes: 1 }, 2: { state: 'passed', fixes: 0 }, 3: { state: 'passed', fixes: 0 } } }
@@ -1009,6 +1021,21 @@ test('fitLoop paints the chart replay before the second fit, and the final resul
   assert.match(result.html, /chart-height/)
 })
 
+test('offline fitLoop replays a width-only chart patch before the second fit (F4 parity)', async () => {
+  const paints = []
+  let pass = 0
+  const fitModule = {
+    stampForFit: (html) => html,
+    applyFitPatch: (html, result) => result.patch.length ? `${html}|chart-width` : html,
+    fitInPage: async () => pass++ === 0
+      ? { scale: 1, outcome: 'fitted', steps: 1, before: 1, after: 0, patch: [{ pf: 'chart', attrs: { 'data-w': '680' }, style: {} }] }
+      : { scale: 1, outcome: 'clean', steps: 1, before: 0, after: 0, patch: [] },
+  }
+  const hook = await loadFitHook(async () => fitModule)
+  await hook.fitLoop('raw', { fontAssets: [{}] }, async (html) => paints.push(html), {}, async () => {})
+  assert.deepEqual(paints, ['raw', 'raw|chart-width'], 'width-only sizing follows the same redraw pass as height sizing')
+})
+
 test('a finding the chart redraw leaves is the last pass\'s verdict: over_capacity, counted as residual, never clean (QA r2)', async () => {
   let pass = 0
   const fitModule = {
@@ -1028,4 +1055,73 @@ test('a finding the chart redraw leaves is the last pass\'s verdict: over_capaci
   // and the Tier 1 count: the final lint still sees the overlap, so the slide is a residual that is over_capacity, not a clean one
   const m = deckMetrics([{ html: 'x', m: slideMetrics(report([finding('text_overlap')])), fit: { outcome: fit.outcome, scale: fit.scale, before: fit.before, after: fit.after, pre: 1 } }], {})
   assert.deepEqual(m.fitTier1, { slides: 1, withFinding: 1, cleaned: 0, residual: 1, residualNotOverCapacity: 0, residualSlackOnly: 0, introduced: 0 })
+})
+
+// ---- S1: blocking and advisory (DS-native) findings are reported apart (design-deck-generation §14.2 D-T1)
+
+const adv = (rule, severity = 'warn') => ({ ...finding(rule, severity), detail: { advisory: 'ds_native' } })
+
+test('slideMetrics counts DS-native findings apart: advisory ones leave the blocking buckets, errors and warns', () => {
+  const m = slideMetrics(report([finding('text_too_small', 'warn'), adv('text_too_small'), adv('text_too_small'), finding('contrast'), adv('contrast', 'error')]))
+  assert.equal(m.textTooSmall, 1, 'blocking only')
+  assert.equal(m.advisoryTextTooSmall, 2)
+  assert.equal(m.contrast, 1)
+  assert.equal(m.advisoryContrast, 1)
+  assert.equal(m.errors, 1)
+  assert.equal(m.warns, 1)
+  for (const k of ['advisoryContrast', 'advisoryTextTooSmall']) assert.ok(METRIC_KEYS.includes(k), k)
+})
+
+test('a slide with only advisory findings has no blocking geometry, no contrast cause and a clean error count', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), adv('contrast', 'error')])) }
+  const d = deckMetrics([s])
+  assert.equal(d.geometryFindings, 0)
+  assert.equal(d.geometrySlides, 0)
+  assert.equal(d.zeroErrors, true)
+  assert.equal(d.reviewIncomplete.total, 0)
+  assert.equal(d.advisoryTextTooSmall, 1)
+  assert.equal(d.advisoryContrast, 1)
+})
+
+test('the report carries the advisory rows beside the blocking ones, never hidden', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), finding('text_too_small', 'warn')])) }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [{ id: 'p', run: 1, ...deckMetrics([s]) }] } } })
+  assert.match(md, /Text too small \(blocking\)/)
+  assert.match(md, /Text too small, DS-native \(advisory\)/)
+  assert.match(md, /Contrast, DS-native \(advisory\)/)
+})
+
+test('rejected counts are read from the review summary when the slides carry none', () => {
+  const rev = { tailMs: 1, summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, rejected: { not_better: 1, numbers_changed: 2 } }, slides: { 0: { state: 'passed', fixes: 0 }, 1: { state: 'passed', fixes: 0 } } }
+  const m = deckMetrics([{ html: 'x', m: slideMetrics(report([])) }], { review: rev })
+  assert.deepEqual(m.reviewRejected, { not_better: 1, numbers_changed: 2 })
+  assert.equal(m.reviewGuardViolations, 2)
+})
+
+test('measure wires the DS baseline into the lint (and --no-ds-baseline turns it off)', () => {
+  const src = readFileSync(join(root, 'deck-visual-baseline.mjs'), 'utf8')
+  assert.match(src, /dsBaselineOf\(tpl\)/)
+  assert.match(src, /dsBaseline/)
+  assert.match(src, /--no-ds-baseline/)
+})
+
+// ---- S2: the review's advisory count is reported per deck (design-deck-generation §14.4)
+
+test('S2: reviewAdvisory is read from the review summary (null: no review ran, never a fake 0); advisory is not a remaining finding', () => {
+  const rev = (extra) => ({ tailMs: 1, summary: { checked: 2, fixed: 0, issues: 0, skipped: 0, remaining: {}, ...extra }, slides: { 0: { state: 'passed', fixes: 0 }, 1: { state: 'passed', fixes: 0 } } })
+  const slides = [{ html: 'x', m: slideMetrics(report([])) }]
+  assert.equal(deckMetrics(slides, { review: rev({ advisory: 5 }) }).reviewAdvisory, 5)
+  assert.equal(deckMetrics(slides, { review: rev({}) }).reviewAdvisory, 0)
+  assert.equal(deckMetrics(slides, {}).reviewAdvisory, null)
+  assert.equal(deckMetrics(slides, { review: rev({ advisory: 5 }) }).reviewOutcome, 'passed')
+})
+
+test('S2: the per-deck table has an advisory column (lint-measured DS-native items + the review summary)', () => {
+  const s = { html: 'x', m: slideMetrics(report([adv('text_too_small'), adv('contrast')])) }
+  const rev = { tailMs: 1, summary: { checked: 1, fixed: 0, issues: 0, skipped: 0, remaining: {}, advisory: 2 }, slides: { 0: { state: 'passed', fixes: 0 } } }
+  const md = renderReport({ doc: 'v2', model: 'm', generatedAt: 'x', sets: { ctl: { dsHash: 'h', decks: [{ id: 'p', run: 1, ...deckMetrics([s], { review: rev }) }] } } })
+  const header = md.split('\n').find((l) => l.startsWith('| DS | prompt | run'))
+  assert.match(header, /\| advisory \|/)
+  const row = md.split('\n').find((l) => l.startsWith('| ctl | p | 1 |'))
+  assert.match(row, /\| 2 \/ 2 \|/, 'measured 2 / review 2')
 })

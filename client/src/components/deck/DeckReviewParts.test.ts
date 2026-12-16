@@ -62,3 +62,13 @@ test('F4: the summary says how many slides were resized to fit, in pt, en and es
   assert.doesNotMatch(html('en', review()), /data-review-fitted/)
   assert.doesNotMatch(html('en', review({ fitted: 0 })), /data-review-fitted/)
 })
+
+test('S2: advisory DS-native items show once, in pt, en and es; none, no line; a passed review shows it too', () => {
+  assert.match(html('pt', review({ issues: 0, remaining: {}, advisory: 3 })), /data-review-advisory="3"[^>]*>[^<]*3 itens herdados do design system abaixo do AA/)
+  assert.match(html('pt', review({ issues: 0, remaining: {}, advisory: 1 })), /data-review-advisory="1"[^>]*>[^<]*1 item herdado do design system abaixo do AA/)
+  assert.match(html('en', review({ issues: 0, remaining: {}, advisory: 3 })), /data-review-advisory="3"[^>]*>[^<]*3 items inherited from the design system below AA/)
+  assert.match(html('es', review({ issues: 0, remaining: {}, advisory: 3 })), /data-review-advisory="3"[^>]*>[^<]*3 elementos heredados del sistema de diseño por debajo de AA/)
+  assert.match(html('pt', review({ issues: 0, remaining: {}, advisory: 3 })), /data-deck-review="passed"/, 'advisory alone never makes the review incomplete')
+  assert.doesNotMatch(html('pt', review()), /data-review-advisory/)
+  assert.doesNotMatch(html('pt', review({ advisory: 0 })), /data-review-advisory/)
+})

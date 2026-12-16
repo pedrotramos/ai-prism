@@ -113,23 +113,25 @@ function mergeStyle(css: string, values: Array<[string, string]>): string {
   return decls.join(';')
 }
 
-const cleanEntry = (e: FitPatchEntry): { style: Array<[string, string]>; h: string | null } | null => {
+const cleanEntry = (e: FitPatchEntry): { style: Array<[string, string]>; h: string | null; w: string | null } | null => {
   if (!e || typeof e.pf !== 'string' || !PF.test(e.pf)) return null
   const style: Array<[string, string]> = []
   for (const [k, v] of Object.entries(e.style || {})) if (STYLE_PROPS.has(k) && typeof v === 'string' && PX.test(v)) style.push([k, v])
   const hRaw = e.attrs?.['data-h']
   const h = typeof hRaw === 'string' && ATTR_H.test(hRaw) ? hRaw : null
-  return style.length || h ? { style, h } : null
+  const wRaw = e.attrs?.['data-w']
+  const w = typeof wRaw === 'string' && ATTR_H.test(wRaw) ? wRaw : null
+  return style.length || h || w ? { style, h, w } : null
 }
 
 /**
  * The original slide with the fit's values merged into the `style` attributes of the stamped elements, `data-prism-fit="<scale>"` on the
- * first `<section>` and every `data-pf` removed. Whatever is not a whitelisted px value (or a digit-only `data-h`) is dropped, so no
+ * first `<section>` and every `data-pf` removed. Whatever is not a whitelisted px value (or a digit-only `data-h` / `data-w`) is dropped, so no
  * model or user string can reach the CSS; a stamp the html lacks drops its entry. Idempotent for one patch.
  */
 export function applyFitPatch(stampedHtml: string, r: FitResult): string {
   const html = String(stampedHtml ?? '')
-  const byPf = new Map<string, { style: Array<[string, string]>; h: string | null }>()
+  const byPf = new Map<string, { style: Array<[string, string]>; h: string | null; w: string | null }>()
   for (const e of r.patch || []) {
     const c = cleanEntry(e)
     if (c) byPf.set(e.pf, c)
@@ -162,6 +164,11 @@ export function applyFitPatch(stampedHtml: string, r: FitResult): string {
       const ex = ps.attrs.find((a) => a.name === 'data-h')
       if (ex) edits.push([ex.start, ex.end, ` data-h="${entry.h}"`])
       else add += ` data-h="${entry.h}"`
+    }
+    if (entry?.w) {
+      const ex = ps.attrs.find((a) => a.name === 'data-w')
+      if (ex) edits.push([ex.start, ex.end, ` data-w="${entry.w}"`])
+      else add += ` data-w="${entry.w}"`
     }
     if (isSection && mark) {
       const ex = ps.attrs.find((a) => a.name === 'data-prism-fit')

@@ -330,8 +330,16 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
         const el = doc.querySelector(n.target?.[0])
         if (!el) continue
         const data = n.any?.[0]?.data || {}
+        const ratio = Number(data.contrastRatio) || 0
+        const fg = String(data.fgColor || '')
+        const bg = String(data.bgColor || '')
+        // DS-native (design-deck-generation §14.2 D-T1): both colours are the design system's own tokens (opaque #rrggbb: a blended colour is not a token) and the text is still legible (3:1, the large-text AA level).
+        // D-T1 accepts that "both colours are tokens" does not prove the DS pairs them (white on a DS accent at 4.48:1 is advisory though the DS may never set that pair): the 3:1 floor bounds the risk.
+        // Do not tighten this to "the DS uses this exact pair" without revising D-T1; tests/qa-s1-policy-regressions.test.mjs pins it.
+        const dsColors = opts.dsBaseline?.colors
+        const native = !!dsColors && ratio >= 3 && dsColors.includes(fg.toLowerCase()) && dsColors.includes(bg.toLowerCase())
         add('contrast', 'error', el, rectOf(el.getBoundingClientRect()), {
-          ratio: Number(data.contrastRatio) || 0, expected: String(data.expectedContrastRatio || ''), fg: String(data.fgColor || ''), bg: String(data.bgColor || ''),
+          ratio, expected: String(data.expectedContrastRatio || ''), fg, bg, ...(native ? { advisory: 'ds_native' } : {}),
         })
       }
     }
@@ -462,7 +470,9 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
       work++
       const px = parseFloat(styleOf.get(it.el)!.fontSize)
       if (!(px < floor - 0.05) || it.el === root || isChrome(it.el)) continue
-      add('text_too_small', 'warn', it.el, rectOf({ left: it.rect.x, top: it.rect.y, width: it.rect.w, height: it.rect.h }), { fontPx: r1(px), minPx: floor })
+      // DS-native: the design system itself declares text of exactly this size (±0.5 px). Under 10 px is always blocking, whatever the DS declares
+      const native = !!opts.dsBaseline && px >= 10 && opts.dsBaseline.sizes.some((s) => Math.abs(s - px) <= 0.5)
+      add('text_too_small', 'warn', it.el, rectOf({ left: it.rect.x, top: it.rect.y, width: it.rect.w, height: it.rect.h }), { fontPx: r1(px), minPx: floor, ...(native ? { advisory: 'ds_native' } : {}) })
     }
   }
 

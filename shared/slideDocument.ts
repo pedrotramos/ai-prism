@@ -112,7 +112,7 @@ export function buildSlideDocument(sectionHtml: string | null | undefined, templ
   // `data-ds-resolved` is ours alone: drop any the model wrote (any tag, any spelling of the
   // value) so only the resolver below can set it, and only on <img> it filled from the asset map.
   const input = check ? (sectionHtml || '').replace(/data-ds-resolved(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, '') : sectionHtml
-  const body = stripRemoteCustomProps(resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check }))
+  const body = stripRemoteCustomProps(resolveDeckAssets(input, buildDeckAssetMap(template), { keepMarker: opts.mode === 'edit' || check, resolvedMark: check, dropMissingLogo: opts.mode !== 'edit' }))
   // v2: the DS's own slide CSS, in a cascade layer BELOW the unlayered stage rules and the model's section styles
   const dsCss = opts.version === 2 && typeof template?.dsCss === 'string' && template.dsCss.trim() && dsCssEmbeddable(template.dsCss) ? stripRemoteCustomPropsCss(template.dsCss) : ''
   const dsLayer = dsCss ? `<style>${STAGE_GUARD}</style>\n<style data-ds-css${template?.dsCssHash ? `="${String(template.dsCssHash).replace(/[^\w-]/g, '')}"` : ''}>@layer ds{${dsCss}}</style>\n` : ''
