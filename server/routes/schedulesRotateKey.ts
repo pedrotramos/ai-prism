@@ -32,7 +32,7 @@ export default function registerSchedulesRotateKeyRoutes(app: Express, deps: Sch
   const auth = deps.auth || realAuth
   const requireAdmin = deps.requireAdmin || realRequireAdmin
 
-  app.post('/api/admin/schedules/rotate-key', auth, requireAdmin, async function schedulesRotateKey(req, res) {
+  app.post('/api/admin/schedules/rotate-key', auth, requireAdmin, async (req, res) => {
     const who: Who = { email: authed(req).email, token: authed(req).token ?? null }
     let result: RotateKeyResult
     try {

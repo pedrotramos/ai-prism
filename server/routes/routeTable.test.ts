@@ -215,6 +215,7 @@ const EXPECTED_ROUTES = [
   'POST /api/admin/schedule-owners/resume [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/schedules/:id/pause [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/schedules/:id/resume [auth,requireAdmin,<anonymous>]',
+  'POST /api/admin/schedules/rotate-key [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/shares/:id/revoke [noStore,auth,requireAdmin,<anonymous>]',
   'POST /api/admin/uc-skills/release [auth,requireAdmin,<anonymous>]',
   'POST /api/admin/uc-skills/resync [auth,requireAdmin,<anonymous>]',
