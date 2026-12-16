@@ -419,6 +419,18 @@ test('365 d: at day 335 the banner shows the date and "keep running", [Renew] op
   await ctx.close()
 })
 
+test('365 d: past the end the server may still say "expiring", but the expired banner shows and [Renew] opens the window', async ({ browser }) => {
+  const t0 = Date.now()
+  const { ctx, page, s, banner } = await openPage(browser, { clockAt: t0 + 366 * DAY, grant: GRANT({ state: 'expiring', sessionExpiresAt: new Date(t0 + 365 * DAY).toISOString() }), schedules: PAUSED })
+  await expect(banner).toHaveAttribute('data-kind', 'renew')
+  await expect(banner).toContainText('the authorization expired')
+  const popup = page.waitForEvent('popup')
+  await banner.getByRole('button', { name: 'Renew', exact: true }).click()
+  await popup
+  expect(s.starts).toHaveLength(1)
+  await ctx.close()
+})
+
 test('365 d: before day 335 there is no banner; the day-364 banner says 1 day; light and dark, axe clean', async ({ browser }) => {
   const t0 = Date.now()
   for (const theme of ['dark', 'light']) {

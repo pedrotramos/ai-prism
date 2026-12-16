@@ -5,3 +5,5 @@
 ### Fixed
 
 - **The first "Agendar" opens the authorization window even while the page is still reading the user's authorization**, and closes it again if she turns out to be authorized already. The proposal card now reads "Agendamento", "Pergunta:", "Frequência:", "Próxima execução:" and "Cada execução consome IA no seu nome." (plus "Usa busca na web." when the proposal's turn used web search); en and es follow.
+
+- **A grant past its known end date now shows the expired/renew banner**, whatever state the server still reports: at or after `sessionExpiresAt` the page says the schedules are paused because the authorization expired and offers [Renovar].

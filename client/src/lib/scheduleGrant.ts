@@ -57,7 +57,9 @@ export function classifyGrant(view: GrantView | null, failure?: FetchFailure, no
   }
   // `expiring` and `active` both run until the date: the banner is a function of the date alone
   const end = view.sessionExpiresAt ? Date.parse(view.sessionExpiresAt) : NaN
-  if (Number.isFinite(end) && end > now && end - now <= EXPIRING_BANNER_DAYS * DAY_MS) return { kind: 'expiring', days: Math.max(1, Math.ceil((end - now) / DAY_MS)), until: view.sessionExpiresAt! }
+  // at or past the end the grant is over, whatever state the server still reports: the existing expired/renew banner applies (§15.19.2). The end itself counts as expired.
+  if (Number.isFinite(end) && end <= now) return { kind: 'invalid', code: 'grant_expired' }
+  if (Number.isFinite(end) && end - now <= EXPIRING_BANNER_DAYS * DAY_MS) return { kind: 'expiring', days: Math.max(1, Math.ceil((end - now) / DAY_MS)), until: view.sessionExpiresAt! }
   return { kind: 'active' }
 }
 
