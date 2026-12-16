@@ -63,7 +63,7 @@ import registerAdminAgentCatalogRoutes from './routes/adminAgentCatalog.ts'
 import registerA2aOauthRoutes from './routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import { startAgentScheduler, startScheduleEngine } from './scheduler/index.ts'
-import { onScheduleDispatch, scheduleClaimGate, wireScheduleFire } from './scheduler/fireWiring.ts'
+import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, wireScheduleFire } from './scheduler/fireWiring.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -163,7 +163,7 @@ if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
 // fire route (wired here) runs the turns as the user. No stop(), like the agent scheduler: a dispatch that dies with the process is failed by the next claim.
 if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
   wireScheduleFire()
-  startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate })
+  startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate, keepAlive: scheduleKeepAlive })
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit

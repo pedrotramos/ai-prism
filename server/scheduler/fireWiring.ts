@@ -2,7 +2,7 @@
 // so the fire route itself never reaches the scheduler's database module or the SP (server/scheduler/schedule.lint.test.ts).
 import { claimFire } from '../db/scheduleFire.ts'
 import * as owned from '../db/schedules.ts'
-import { failScheduleDispatch, finishScheduleRun, markDispatching, queueManualRun, recordJobRun, skipClaimedDispatches } from '../db/agentScheduler.ts'
+import { failScheduleDispatch, finishScheduleRun, markDispatching, queueManualRun, recordJobRun, skipClaimedDispatches, listKeepAliveOwners } from '../db/agentScheduler.ts'
 import type { ClaimedDispatch } from '../db/agentScheduler.ts'
 import { createDispatcher, createWatchdog, defaultSpRunner, WATCHDOG_MS } from './dispatch.ts'
 import { schedulesDegraded } from './degraded.ts'
@@ -57,6 +57,11 @@ const grantDispatcher = createGrantDispatcher({
 /** The engine's `onDispatch`: the grant path by default, the bridge's run-now while `SCHEDULES_IDENTITY=bridge` (the rollback until T8). */
 /** The engine's `claimGate`: under the grant, no claim while the integration's secrets are missing. */
 export const scheduleClaimGate = grantClaimGate({ identity: () => schedulesIdentity(), configured: () => configFromEnv() !== null })
+/** The engine's `keepAlive` (grant path only, §15.15.4): who to ask is the owners with an active schedule; the grant decides whether to mint, and never returns a token. */
+export const scheduleKeepAlive = {
+  owners: async () => (schedulesIdentity() === 'bridge' ? [] : listKeepAliveOwners(500)),
+  run: async (owner: string) => sharedOfflineGrant().keepAlive(owner),
+}
 const router = createScheduleDispatchRouter({ identity: () => schedulesIdentity(), bridge: dispatcher, grant: grantDispatcher })
 export const onScheduleDispatch = (d: ClaimedDispatch) => router.onDispatch(d)
 

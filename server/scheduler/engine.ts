@@ -49,6 +49,12 @@ export interface ScheduleEngineOptions {
   onDispatch: (d: ClaimedDispatch) => unknown
   /** false = claim nothing this tick (memory only; re-checked every minute). The offline grant's "integration not configured" (sched-g-t4, §15.8). */
   claimGate?: () => boolean
+  /**
+   * The offline grant's keep-alive (§15.15.4): `owners` lists whom to ask (owners with an enabled schedule), `run(owner)` mints once for a grant not refreshed for
+   * 7 days and discards the token (a grant that is not stale costs one read, no mint). At most hourly, only while the database is awake anyway (a boot read, a claim
+   * or a user's touch) and at least once a day otherwise; an owner is asked again only after 24 h. Failures are logged by code and never reach the claim.
+   */
+  keepAlive?: { owners: () => Promise<string[]>; run: (ownerEmail: string) => Promise<unknown> }
   db?: Partial<ScheduleDb>
 }
 export interface ScheduleEngine {
@@ -79,6 +85,10 @@ const RETRY_MS = 60_000
 const LOCKED_RETRY_MS = 5_000
 /** the opportunistic refresh on a user request */
 const TOUCH_EVERY_MS = 5 * 60_000
+/** the keep-alive: at most this often while the database is awake, forced this often when it is not; an owner is asked again after the latter */
+const KEEP_ALIVE_EVERY_MS = 60 * 60_000
+const KEEP_ALIVE_FORCE_MS = 24 * 60 * 60_000
+const KEEP_ALIVE_OWNERS_MAX = 500
 const FINISH_ATTEMPTS = 3
 const FINISH_RETRY_MS = 50
 
@@ -110,6 +120,42 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
   // what signals told us while a read or a claim was in flight: applied on top of its (older) answer
   let during: { at: number | null; enabled: boolean | undefined } = { at: null, enabled: undefined }
   const inflight = new Set<Promise<unknown>>()
+  let lastKeepAlive = Number.NEGATIVE_INFINITY
+  let keeping = false
+  const askedAt = new Map<string, number>()
+
+  function maybeKeepAlive(): void {
+    const ka = o.keepAlive
+    if (!ka || stopped || keeping) return
+    if (o.claimGate && !o.claimGate()) return
+    const since = now() - lastKeepAlive
+    const awake = now() - lastRefresh < KEEP_ALIVE_EVERY_MS
+    if (!(since >= KEEP_ALIVE_FORCE_MS || (since >= KEEP_ALIVE_EVERY_MS && awake))) return
+    keeping = true
+    lastKeepAlive = now() // set first: a failing list is retried at the next hour, never in a loop
+    const p = (async () => {
+      try {
+        const owners = (await ka.owners()).slice(0, KEEP_ALIVE_OWNERS_MAX)
+        for (const owner of owners) {
+          if (stopped) return
+          if (now() - (askedAt.get(owner) ?? Number.NEGATIVE_INFINITY) < KEEP_ALIVE_FORCE_MS) continue
+          askedAt.set(owner, now())
+          try {
+            await ka.run(owner)
+          } catch {
+            log.warn('schedule engine: a keep-alive failed', { code: 'keep_alive_failed' }) // never the message
+          }
+        }
+        for (const [k, t] of askedAt) if (now() - t >= KEEP_ALIVE_FORCE_MS) askedAt.delete(k)
+      } catch {
+        log.warn('schedule engine: could not list the keep-alive owners', { code: 'keep_alive_list_failed' })
+      } finally {
+        keeping = false
+      }
+    })()
+    inflight.add(p)
+    void p.finally(() => inflight.delete(p))
+  }
 
   const disarm = () => {
     if (handle !== null) clearTimer(handle)
@@ -143,6 +189,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     if (stopped) return
     if (cache.dirty) return reload()
     if (cache.enabled && cache.nextDueAt !== null && now() >= cache.nextDueAt) return tick()
+    maybeKeepAlive()
     arm() // nothing due: a pure in-memory re-arm
   }
 
@@ -167,6 +214,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         reloading = null
       }
+      maybeKeepAlive()
       arm(retry)
     })()
     return reloading
@@ -221,6 +269,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         ticking = null
       }
+      maybeKeepAlive()
       arm(retry)
     })()
     return ticking

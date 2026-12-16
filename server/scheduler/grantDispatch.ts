@@ -31,9 +31,11 @@ export type GrantMint = { ok: true; token: string; expiresAt: number } | { ok: f
  * What each GrantCode does to a due slot. EVERY code is listed (the type makes the compiler refuse a new one that is not): a permanent one fails the dispatch
  * and pauses the owner's schedules; only the token endpoint being down is retried, and it then fails the runs WITHOUT pausing anything.
  * `lease_lost` is transient (another holder was refreshing the grant): it retries like the outage and never pauses.
- * `oauth_not_configured` is listed for completeness: the engine claims nothing while the integration is missing (`grantClaimGate`), so it is not expected here.
+ * `key_unavailable` (the key ring could not be had) retries too: never the user's fault.
+ * `oauth_not_configured` (the integration is gone: `invalid_client`, §15.15.4) is a HOLD, admin-level: the slot is skipped with that code, nothing is counted as a
+ * failure and NO user's schedule is paused. (The engine also claims nothing while the integration is missing: `grantClaimGate`; this covers it vanishing in between.)
  */
-export const grantDisposition: Record<GrantCode, 'pause' | 'retry'> = {
+export const grantDisposition: Record<GrantCode, 'pause' | 'retry' | 'skip'> = {
   not_authorized: 'pause',
   grant_expired: 'pause',
   grant_revoked: 'pause',
@@ -42,8 +44,9 @@ export const grantDisposition: Record<GrantCode, 'pause' | 'retry'> = {
   grant_identity_mismatch: 'pause',
   grant_scope_invalid: 'pause',
   grant_undecryptable: 'pause',
-  oauth_not_configured: 'pause',
+  oauth_not_configured: 'skip',
   token_endpoint_unavailable: 'retry',
+  key_unavailable: 'retry',
   lease_lost: 'retry',
 }
 
@@ -87,7 +90,7 @@ export interface GrantDispatchDeps {
     /** the dispatch and its runs fail with `code`; pauseOwner also pauses every active schedule of the owner (paused_system, reason = code) in the same transaction */
     failDispatch(dispatchId: string, ownerEmail: string, code: string, o: { pauseOwner: boolean }): Promise<unknown>
     /** releases a claimed dispatch that will not run (the envelope is off): its runs are skipped, never failed */
-    skipDispatches(dispatchIds: string[]): Promise<unknown>
+    skipDispatches(dispatchIds: string[], code?: string): Promise<unknown>
   }
   startTurn: TurnStarter
   finish: (ownerEmail: string, runId: string, out: ScheduleRunOutcome) => Promise<unknown>
@@ -130,6 +133,11 @@ export function createGrantDispatcher(o: GrantDispatchDeps): { onDispatch(d: Dis
       }
       if (!m.ok) {
         const code: GrantCode = m.code in grantDisposition ? m.code : 'not_authorized'
+        if (grantDisposition[code] === 'skip') {
+          log.warn('schedule grant dispatch: held, the slot is skipped', { dispatch_id: d.dispatchId, code })
+          await o.db.skipDispatches([d.dispatchId], code)
+          return
+        }
         const pause = grantDisposition[code] === 'pause'
         log.warn('schedule grant dispatch: no token for the owner', { dispatch_id: d.dispatchId, code, paused: pause })
         await o.db.failDispatch(d.dispatchId, d.ownerEmail, code, { pauseOwner: pause })

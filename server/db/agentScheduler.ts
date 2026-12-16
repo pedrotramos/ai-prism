@@ -794,13 +794,13 @@ export async function failScheduleDispatch(
  * `skipped` with the code `envelope_off` and the dispatches `expired`: the slot is missed, not back-filled (the same as a slot missed during downtime), and
  * nothing is counted as a failure. Only rows still `claimed` change. Returns the number of runs skipped.
  */
-export async function skipClaimedDispatches(dispatchIds: string[]): Promise<number> {
-  if (!dispatchIds.length) return 0
+export async function skipClaimedDispatches(dispatchIds: string[], code = 'envelope_off'): Promise<number> {
+  if (!dispatchIds.length || !/^[a-z_]{1,48}$/.test(code)) return 0
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
     const r = await c.query(
-      `UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = ANY($1::uuid[]) AND status = 'claimed'`,
-      [dispatchIds]
+      `UPDATE schedule_runs SET status = 'skipped', error_code = $2, finished_at = now() WHERE dispatch_id = ANY($1::uuid[]) AND status = 'claimed'`,
+      [dispatchIds, code]
     )
     await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = ANY($1::uuid[]) AND status = 'claimed'`, [dispatchIds])
     return r.rowCount ?? 0
@@ -824,5 +824,19 @@ export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<stri
     )
     for (const b of r.rows as Raw[]) if (b.error_code) out.set(b.id, b.error_code)
     return out
+  })
+}
+
+
+/**
+ * The owners the keep-alive asks (sched-g-t4, §15.15.4): those with at least one ACTIVE schedule, each once. Read as the scheduler identity (a grant is
+ * owner-only: the app cannot see which grants are stale without being each owner, so the engine asks the owners and each owner's own read answers). Bounded.
+ */
+export async function listKeepAliveOwners(limit = 500): Promise<string[]> {
+  const n = Math.max(1, Math.min(10_000, Math.floor(limit)))
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT DISTINCT owner_email FROM schedules WHERE status = 'active' ORDER BY owner_email LIMIT $1`, [n])
+    return (r.rows as Raw[]).map((x) => String(x.owner_email))
   })
 }

@@ -333,3 +333,13 @@ test('listKeepAliveOwners: the owners with an ACTIVE schedule, each once, as the
   assert.ok(!got.includes(b) && !got.includes(c))
   assert.ok((await sched.listKeepAliveOwners(1)).length <= 1, 'bounded')
 })
+
+test('skipClaimedDispatches with a code: the runs are skipped with THAT code, counted as no failure, and no schedule of the owner is paused', { skip }, async () => {
+  const ana = owner('ana')
+  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
+  assert.equal(await sched.skipClaimedDispatches([d.id], 'oauth_not_configured'), 2)
+  assert.deepEqual(await q(`SELECT DISTINCT status, error_code FROM schedule_runs WHERE dispatch_id = $1`, [d.id]), [{ status: 'skipped', error_code: 'oauth_not_configured' }])
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedules WHERE owner_email = $1`, [ana])).map((x) => x.status), ['active'])
+  assert.equal((await q(`SELECT max(consecutive_failures)::int AS n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 0)
+  assert.equal(await sched.skipClaimedDispatches([d.id], 'Bad Code!'), 0)
+})
