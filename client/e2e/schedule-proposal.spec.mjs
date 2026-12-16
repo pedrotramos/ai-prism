@@ -109,6 +109,23 @@ test('light theme and Portuguese copy render the same card', async ({ browser })
   await ctx.close()
 })
 
+test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA)', async ({ browser }) => {
+  const { ctx, card } = await open(browser, {
+    uiLang: 'pt-BR',
+    block: PROPOSAL({
+      name: 'Preço do bitcoin',
+      prompt: 'Qual o preço do bitcoin agora? Devo comprar ou vender?',
+      cadenceLabel: 'A cada hora',
+      language: 'pt',
+    }),
+  })
+  expect.soft(await card.getByText('Agendamento', { exact: true }).count()).toBe(1)
+  expect.soft(await card.getByText('Pergunta:', { exact: true }).count()).toBe(1)
+  expect.soft(await card.getByText('Frequência:', { exact: true }).count()).toBe(1)
+  await expect.soft(card.getByTestId('schedule-proposal-notice')).toHaveText('Usa busca na web. Cada execução consome IA no seu nome.')
+  await ctx.close()
+})
+
 test('the click with an active authorization saves it once and the card says it is scheduled', async ({ browser }) => {
   const { ctx, page, card, s } = await open(browser)
   await card.getByRole('button', { name: 'Schedule', exact: true }).click()

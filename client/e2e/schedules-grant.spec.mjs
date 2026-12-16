@@ -45,7 +45,7 @@ const windowPage = (tab, how) => {
   return `<!doctype html><title>stub</title>${body}`
 }
 
-async function wire(ctx, page, { grant = GRANT(), afterGrant = () => GRANT({ state: 'active' }), window: how = 'ok', accept = { status: 201, body: { id: '5', status: 'paused_system', needsActivation: true } }, schedules = [], me = { email: 'ceo@example.com', isAdmin: false } } = {}) {
+async function wire(ctx, page, { grant = GRANT(), grantGate, afterGrant = () => GRANT({ state: 'active' }), window: how = 'ok', accept = { status: 201, body: { id: '5', status: 'paused_system', needsActivation: true } }, schedules = [], me = { email: 'ceo@example.com', isAdmin: false } } = {}) {
   const s = { grant, accepts: [], starts: [], deletes: 0, grantGets: 0, window: how, writes: 0, schedules: structuredClone(schedules) }
   const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   await ctx.route('**/api/schedules/grant**', async (r) => {
@@ -71,6 +71,7 @@ async function wire(ctx, page, { grant = GRANT(), afterGrant = () => GRANT({ sta
       return json(r, s.grant)
     }
     s.grantGets++
+    if (grantGate) await new Promise((resolve) => { grantGate.release = resolve })
     if (s.grant === 'fail') return json(r, { error: 'internal_error', code: 'internal_error' }, 500)
     return json(r, s.grant)
   })
@@ -138,6 +139,18 @@ test('the first "Schedule" opens one window inside the click, the window answers
   expect(s.starts[0].return).toMatch(/^#\/chat\//)
   expect(s.starts[0].tab).toMatch(/^[A-Za-z0-9_-]{6,40}$/)
   expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('confirming while the initial grant check is pending still opens authorization in that click (from QA)', async ({ browser }) => {
+  const grantGate = {}
+  const { ctx, page, card, s } = await openCard(browser, { grantGate })
+  await expect.poll(() => s.grantGets).toBe(1)
+  const popup = page.waitForEvent('popup', { timeout: 1500 }).then(() => true, () => false)
+  await card.getByRole('button', { name: SCHEDULE }).click()
+  const opened = await popup
+  grantGate.release()
+  expect(opened).toBe(true)
   await ctx.close()
 })
 
