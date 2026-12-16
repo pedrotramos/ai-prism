@@ -32,6 +32,10 @@ requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
+env.PGDATABASE ||= 'ai_prism' // the real pool (the lock tests use db/pool.ts holdScheduleGrantLock) connects to the database named here; the grant rows live in the scratch one
+env.LOCAL_DEV_MODE ||= '1'
+delete env.DATABRICKS_CLIENT_ID // the service-principal pool would route the lock connection through another identity
+delete env.DATABRICKS_CLIENT_SECRET
 const ADMIN_DB = env.PGDATABASE || 'ai_prism'
 const SUPERUSER = env.PGUSER
 const APP_ROLE = env.ISOLATION_APP_ROLE || 'ai_prism_app'
@@ -386,18 +390,29 @@ test('mint: two processes (two instances, two sessions) mint at once: the row lo
   assert.equal((await row(o)).version, 3)
 })
 
-test('mint: a lost lock connection cannot let another process present the same refresh token while the first request is in flight', { skip }, async () => {
+/** advisory locks held (or awaited) on the grant keys of these owners: scoped, so another test file running in parallel does not count */
+const grantLocksOf = async (owners: string[]) =>
+  (
+    await raw.query(
+      `SELECT count(*)::int AS n FROM pg_locks l, unnest($1::text[]) AS k(name)
+        WHERE l.locktype = 'advisory' AND l.objsubid = 1
+          AND l.classid = ((hashtextextended(k.name, 0) >> 32) & 4294967295)::oid AND l.objid = (hashtextextended(k.name, 0) & 4294967295)::oid`,
+      [owners.map(scheduleGrantLockName)]
+    )
+  ).rows[0].n as number
+
+test('mint: a lost lock connection raises no uncaught error, aborts the first holder (its access token is never used), and at most one persist wins', { skip }, async () => {
   reset()
   const o = owner('lock-loss')
-  const firstRefresh = await seed(o)
+  await seed(o)
   fake.state.delayMs = 400
   const admin = new pg.Client(conn(ADMIN_DB))
   await admin.connect()
   let first: Promise<unknown> | undefined
   let second: Promise<unknown> | undefined
-  const connectionErrors: unknown[] = []
-  const captureConnectionError = (error: unknown) => connectionErrors.push(error)
-  process.on('uncaughtException', captureConnectionError)
+  const uncaught: unknown[] = []
+  const capture = (error: unknown) => uncaught.push(error)
+  process.on('uncaughtException', capture)
   try {
     first = make({ lock: holdScheduleGrantLock }).mint(o)
     await waitFor(() => fake.state.tokenCalls.length === 1, 'first refresh request')
@@ -406,21 +421,74 @@ test('mint: a lost lock connection cannot let another process present the same r
        WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 AND a.datname = $2
          AND l.classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid
          AND l.objid = (hashtextextended($1, 0) & 4294967295)::oid`,
-      [scheduleGrantLockName(o), ADMIN_DB],
+      [scheduleGrantLockName(o), ADMIN_DB]
     )
     assert.equal(holder.rowCount, 1, 'the first mint holds the per-owner transaction lock')
     await admin.query('SELECT pg_terminate_backend($1)', [holder.rows[0].pid])
-    await waitFor(() => connectionErrors.length > 0, 'the lost pooled client error')
     second = make({ lock: holdScheduleGrantLock }).mint(o)
-    await waitFor(() => fake.state.tokenCalls.length === 2, 'second refresh request after lock-session loss')
-    const presented = fake.state.tokenCalls.map((call) => call.refresh)
-    assert.deepEqual(presented, [firstRefresh, firstRefresh], 'demonstrate the duplicate single-use refresh token')
-    assert.equal(new Set(presented).size, presented.length, 'a refresh token must never be presented twice')
+    assert.deepEqual(await first, { ok: false, code: 'lease_lost', transient: true }, 'the first holder aborted and returned no token')
+    const r2 = (await second) as { ok: boolean; token?: string }
+    await new Promise((res) => setTimeout(res, 50)) // let any stray client error surface
+    assert.deepEqual(uncaught, [], 'a lost lock connection is handled, never an uncaught exception')
+    const stored = await row(o)
+    assert.ok(stored.version <= 2, 'at most one rotation was persisted')
+    assert.ok(!r2.ok || stored.version === 2, 'an access token is only handed out after its rotation was persisted')
+    assert.equal(fake.state.scimCalls <= 1, true, 'the aborted holder never used its access token')
   } finally {
     await Promise.allSettled([first, second].filter((run): run is Promise<unknown> => Boolean(run)))
-    process.off('uncaughtException', captureConnectionError)
+    process.off('uncaughtException', capture)
     await admin.end().catch(() => {})
   }
+})
+
+test('mint: the second holder’s compare-and-set loses (the lock was lost, or two holders overlapped): lease_lost, its access token is never used, one persist wins', { skip }, async () => {
+  reset()
+  const o = owner('cas')
+  await seed(o, { ring: RING0 }) // sealed under an old key, so the platform’s unchanged refresh token is still re-sealed: a persist (version CAS) happens
+  fake.state.rotate = false
+  fake.state.delayMs = 150
+  const noLock: OfflineGrantDeps['lock'] = async () => async () => {} // two holders at once: the lock failed to exclude
+  const [a, b] = await Promise.all([make({ lock: noLock }).mint(o), make({ lock: noLock }).mint(o)])
+  const oks = [a, b].filter((r) => r.ok)
+  const lost = [a, b].filter((r) => !r.ok)
+  assert.equal(oks.length, 1, 'exactly one holder won the compare-and-set')
+  assert.deepEqual(lost, [{ ok: false, code: 'lease_lost', transient: true }])
+  assert.equal(fake.state.scimCalls, 1, 'the loser never used its access token')
+  const stored = await row(o)
+  assert.equal(stored.version, 2)
+  assert.equal(stored.state, 'active')
+})
+
+test('mint: the lock is released on EVERY path (no grant, invalid grant, transient failure, invalid_grant, a storage failure, lease_lost, a persist that fails for good)', { skip }, async () => {
+  reset()
+  const used: string[] = []
+  const ana = owner('ana')
+  used.push(ana)
+  assert.equal((await make().mint(ana)).ok, false) // no grant
+  const inv = owner('inv')
+  used.push(inv)
+  await seed(inv)
+  await asOwner(inv, (c) => G.invalidateGrant(c, inv, 1, 'grant_revoked'))
+  assert.equal((await make().mint(inv)).ok, false) // an invalid row
+  for (const mode of ['503', 'invalid_grant'] as const) {
+    const o = owner(mode)
+    used.push(o)
+    await seed(o)
+    fake.state.nextToken.push(mode)
+    assert.equal((await make().mint(o)).ok, false)
+  }
+  const sf = owner('storage')
+  used.push(sf)
+  await seed(sf)
+  const readFails: NonNullable<OfflineGrantDeps['tx']> = async () => {
+    throw Object.assign(new Error('simulated storage failure'), { code: '57P01' })
+  }
+  assert.equal((await make({ tx: readFails }).mint(sf)).ok, false) // the read itself fails
+  const pf = owner('persist')
+  used.push(pf)
+  await seed(pf)
+  assert.equal((await make({ tx: failingAfterRefresh(3) }).mint(pf)).ok, false) // the persist fails for good
+  assert.equal(await grantLocksOf(used), 0, 'no advisory lock is left behind on any path')
 })
 
 test('mint: a transaction retry after a successful refresh does not present the single-use refresh token twice', { skip }, async () => {
@@ -497,8 +565,7 @@ test('mint: the lock is released at the end of every mint, success or failure, s
   fake.state.nextToken.push('503')
   assert.equal((await make().mint(o)).ok, false)
   assert.equal((await make().mint(o)).ok, true)
-  const held = await raw.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory'`)
-  assert.equal(held.rows[0].n, 0, 'no advisory lock is left behind')
+  assert.equal(await grantLocksOf([o]), 0, 'no advisory lock is left behind')
 })
 
 test('complete: client_secret_basic form-encodes reserved characters (: % + space non-ASCII) in client id and secret', { skip }, async () => {

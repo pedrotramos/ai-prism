@@ -58,7 +58,8 @@ export type GrantCode =
   | 'grant_scope_invalid'
   | 'grant_undecryptable'
   | 'oauth_not_configured'
-  | 'token_endpoint_unavailable' // the only transient code
+  | 'token_endpoint_unavailable' // transient
+  | 'lease_lost' // transient: the per-owner lock was lost, or another holder rotated the grant first; the next slot re-reads
 
 export interface GrantView {
   state: 'none' | 'active' | 'expiring' | 'invalid'
