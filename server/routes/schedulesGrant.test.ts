@@ -55,7 +55,7 @@ function harness(over: { complete?: CompleteResult; enabled?: boolean; begin?: O
     async keepAlive() {
       throw new Error('a route never keeps alive')
     },
-    counters: () => ({ possibleReuse: 0 }),
+    counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }),
     async state(owner) {
       rec('state', owner)
       return over.views?.[owner] ?? { state: 'none', capability: 'ok' }
@@ -361,7 +361,7 @@ test('callback: a resume that fails does not turn a stored grant into an error p
     grant: {
       begin: async () => ({ authorizeUrl: 'https://ws.example.test/x', nonceCookie: NONCE }),
       complete: async () => ({ ok: true, mode: 'popup', returnTo: null }),
-      mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0 }),
+      mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }),
       state: async () => ({ state: 'active', capability: 'ok' }),
       revoke: async () => {}
     },
@@ -410,7 +410,7 @@ test('GET /api/schedules/grant: the capability follows the feature flag and the 
   const app = express()
   registerScheduleGrantRoutes(app, {
     auth: fakeAuth,
-    grant: { begin: async () => Promise.reject(new Error('no')), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0 }), state: async () => ({ state: 'active', capability: 'ok' }), revoke: async () => {} },
+    grant: { begin: async () => Promise.reject(new Error('no')), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }), state: async () => ({ state: 'active', capability: 'ok' }), revoke: async () => {} },
     schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => 0 },
     env: { SCHEDULES_ENABLED: '1' },
     envelopeEnabled: () => false
@@ -436,7 +436,7 @@ test('DELETE: a pause that fails after the revoke is a 500 the client can retry;
   const calls: string[] = []
   registerScheduleGrantRoutes(app, {
     auth: fakeAuth,
-    grant: { begin: async () => ({ authorizeUrl: 'https://x.test/', nonceCookie: NONCE }), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0 }), state: async () => ({ state: 'none', capability: 'ok' }), revoke: async () => void calls.push('revoke') },
+    grant: { begin: async () => ({ authorizeUrl: 'https://x.test/', nonceCookie: NONCE }), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }), state: async () => ({ state: 'none', capability: 'ok' }), revoke: async () => void calls.push('revoke') },
     schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => Promise.reject(new Error('db down')) },
     env: { SCHEDULES_ENABLED: '1' },
     envelopeEnabled: () => true

@@ -565,3 +565,80 @@ test('the resume needs an ACTIVE grant: an invalid grant row does not resume a p
   await q(`UPDATE schedule_grants SET state = 'active', code = NULL WHERE owner_email = $1`, [o])
   assert.equal(await S.resumeSchedulesAfterGrant(o), 1, 'the same row, active again, resumes')
 })
+
+const DAY = 86_400_000
+const sessionEnd = async (o: string) => new Date((await q(`SELECT session_expires_at FROM schedule_grants WHERE owner_email = $1`, [o]))[0].session_expires_at).getTime()
+
+test('T3 §15.19: the stored session end is the BEGIN time + 365 d (± 10 min), not the time of the return', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  clock = Date.now()
+  const t0 = clock
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    clock += 7 * 60_000 // the user takes 7 minutes on the sign-in page
+    assert.equal((await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })).status, 200)
+  })
+  const end = await sessionEnd(o)
+  assert.ok(Math.abs(end - (t0 + 365 * DAY)) <= 10 * 60_000, 'begin + 365 d')
+  assert.equal(end, t0 + 365 * DAY, 'anchored on the state’s issue time, so never later than the platform’s own end')
+  clock = Date.now()
+})
+
+test('renew: a new authorization restarts the 365 days from ITS begin, and an expiring grant is active again', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  clock = Date.now()
+  const t0 = clock
+  await serve(async (base) => {
+    const a = await begin(base, o)
+    assert.equal((await send(base, a.callback, o, { cookie: `${COOKIE}=${a.nonce}` })).status, 200)
+    assert.equal(await sessionEnd(o), t0 + 365 * DAY)
+    // 335 days later the grant is expiring (the session end is 30 days away): the row is aged here because the state ledger refuses a state more than an hour ahead
+    await q(`UPDATE schedule_grants SET session_expires_at = now() + interval '20 days' WHERE owner_email = $1`, [o])
+    clock = Date.now() + 30 * 60_000 // [Renovar]: a new begin, later than the first
+    const t1 = clock
+    assert.equal((await (await send(base, '/api/schedules/grant', o)).json()).state, 'expiring')
+    const b = await begin(base, o)
+    assert.equal((await send(base, b.callback, o, { cookie: `${COOKIE}=${b.nonce}` })).status, 200)
+    assert.equal(await sessionEnd(o), t1 + 365 * DAY, 'restarted from the renew’s own begin')
+    const view = await (await send(base, '/api/schedules/grant', o)).json()
+    assert.equal(view.state, 'active')
+    assert.equal(new Date(view.sessionExpiresAt).getTime(), t1 + 365 * DAY)
+  })
+  clock = Date.now()
+})
+
+test('scopes: dashboards.genie is not requested; an echo in the bundle’s vocabulary (aliases) is accepted; a forbidden scope in the echo is refused', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await serve(async (base) => {
+    const start = await send(base, '/api/schedules/grant/start', o)
+    const requested = new URL(start.headers.get('location')!).searchParams.get('scope')!.split(' ')
+    assert.ok(!requested.includes('dashboards.genie'), '`genie` suffices')
+    assert.deepEqual(new Set(requested), new Set(ALL))
+  })
+  // an echo in the other vocabulary: every canonical scope replaced by one of its aliases
+  const { SCOPE_ALIASES } = await import('../../shared/schedulesOauth.ts')
+  const inverse = new Map<string, string>()
+  for (const [alias, canonical] of Object.entries(SCOPE_ALIASES)) if (!inverse.has(canonical)) inverse.set(canonical, alias)
+  fake.state.scope = ALL.map((x) => inverse.get(x) ?? x).join(' ')
+  assert.notEqual(fake.state.scope, ALL.join(' '), 'the echo really uses aliases')
+  await serve(async (base) => {
+    const f = await begin(base, o)
+    assert.equal((await send(base, f.callback, o, { cookie: `${COOKIE}=${f.nonce}` })).status, 200)
+  })
+  assert.equal((await grantRow(o)).state, 'active')
+  // the same alias echo plus a forbidden scope
+  for (const extra of ['jobs.jobs', 'workspace', 'files.files', 'sandbox']) {
+    const bad = owner('mallory')
+    fake.state.scope = `${ALL.map((x) => inverse.get(x) ?? x).join(' ')} ${extra}`
+    await serve(async (base) => {
+      const f = await begin(base, bad)
+      const res = await send(base, f.callback, bad, { cookie: `${COOKIE}=${f.nonce}` })
+      assert.equal(res.status, 400, extra)
+      assert.ok((await res.text()).includes('"code":"grant_scope_invalid"'))
+    })
+    assert.equal(await grantRow(bad), undefined, `${extra}: nothing stored`)
+  }
+})
