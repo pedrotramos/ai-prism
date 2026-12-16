@@ -127,6 +127,37 @@ for (const flavor of ['sh', 'ps1']) {
     assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
   })
 
+  t('D-7 also disables a previously enabled schedules client id when the grants fail', (b, go) => {
+    const app = appYaml(b)
+      .replace('  # - name: OAUTH_CONNECTION_CLIENT_ID', '  - name: OAUTH_CONNECTION_CLIENT_ID')
+      .replace("  #   value: ''", "    value: 'cid-existing'")
+    writeFileSync(path.join(b.work, 'app.yaml'), app)
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
+    const res = go(ARGS, { FAKE_FAIL: 'grants' })
+    assert.equal(res.code, 0, res.out)
+    assert.match(res.out, /UC secrets/)
+    assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
+    assert.doesNotMatch(appYaml(b), /cid-existing/)
+  })
+
+  t('D-7: once disabled, a later successful run enables the client id again', (b, go) => {
+    go(ARGS)
+    go(ARGS, { FAKE_FAIL: 'grants' })
+    assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-1'/m)
+  })
+
+  t('a create whose answer has no client id does not claim the integration was not created', (b, go) => {
+    go(ARGS)
+    const res = go(['--recreate-integration', ...ARGS], { FAKE_CREATE_NO_CLIENT_ID: '1' })
+    assert.notEqual(res.code, 0)
+    assert.equal(res.integrations.length, 1, 'the integration exists')
+    assert.ok(!/NOT created/.test(res.out), res.out)
+    assert.match(res.out, /created/i)
+  })
+
   t('a second run is a no-op: no create, update, delete or grant', (b, go) => {
     go(ARGS)
     const n = readFileSync(b.calls, 'utf8').split('\n').filter(Boolean).length

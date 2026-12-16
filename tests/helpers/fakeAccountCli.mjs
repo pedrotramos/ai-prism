@@ -52,6 +52,8 @@ if (a === 'account' && b === 'custom-app-integration') {
     const body = jsonArg()
     const rec = { ...body, integration_id: 'int-' + n, client_id: 'cid-' + n }
     list.push(rec); wr('integrations.json', list)
+    // FAKE_CREATE_NO_CLIENT_ID=1: the integration IS created but the answer omits its client id (a malformed answer)
+    if (process.env.FAKE_CREATE_NO_CLIENT_ID === '1') { out({ integration_id: rec.integration_id }); process.exit(0) }
     out(body.confidential === false ? { integration_id: rec.integration_id, client_id: rec.client_id } : { integration_id: rec.integration_id, client_id: rec.client_id, client_secret: 'SECRET-' + n })
     process.exit(0)
   }
