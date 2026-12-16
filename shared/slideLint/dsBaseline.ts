@@ -6,8 +6,10 @@
 export interface DsBaseline {
   /** min(13, the smallest px `font-size` the DS stylesheet declares at or above 9). A smaller text is the model's, not the DS's. */
   floorPx: number
-  /** The palette and brand tokens as lowercase `#rrggbb`, plus pure white and black: the ink and paper every brand sets its own colours on without declaring them. */
+  /** The palette and brand tokens as lowercase `#rrggbb`, plus pure white or black when (and only when) the DS stylesheet declares them as a colour, a background or a token value. */
   colors: string[]
+  /** Every px text size the DS stylesheet declares (`font-size` and the `font` shorthand), ascending and unique. A `text_too_small` finding is DS-native only at one of these (±0.5 px). */
+  sizes: number[]
 }
 
 /** The slice of a DS template the baseline reads. */
@@ -43,6 +45,20 @@ export function normalizeColor(v: unknown): string | null {
   return null
 }
 
+/** Pure white and black, when the stylesheet gives them as a `color`, a `background` or a custom-property value (named, hex or rgb). Borders, strings and comments do not count. */
+function declaredInk(css: string): string[] {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const out = new Set<string>()
+  for (const d of clean.matchAll(/(?:^|[;{\s])(color|background|background-color|--[\w-]+)\s*:\s*([^;{}]+)/gi)) {
+    for (const t of d[2]!.matchAll(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b(?:white|black)\b/gi)) {
+      const word = t[0].toLowerCase()
+      const c = normalizeColor(word === 'white' ? '#ffffff' : word === 'black' ? '#000000' : word)
+      if (c === '#ffffff' || c === '#000000') out.add(c)
+    }
+  }
+  return [...out]
+}
+
 /** Every px size the stylesheet declares through `font-size` or the `font` shorthand, comments stripped. */
 function declaredPx(css: string): number[] {
   const out: number[] = []
@@ -54,12 +70,14 @@ function declaredPx(css: string): number[] {
 }
 
 export function dsBaselineOf(template?: DsBaselineTemplate | null): DsBaseline {
-  const sizes = declaredPx(typeof template?.dsCss === 'string' ? template.dsCss : '').filter((n) => n >= MIN_DECLARED_PX)
-  const floorPx = sizes.length ? Math.min(ENGINE_FLOOR_PX, ...sizes) : ENGINE_FLOOR_PX
+  const css = typeof template?.dsCss === 'string' ? template.dsCss : ''
+  const sizes = [...new Set(declaredPx(css))].sort((a, b) => a - b)
+  const text = sizes.filter((n) => n >= MIN_DECLARED_PX)
+  const floorPx = text.length ? Math.min(ENGINE_FLOOR_PX, ...text) : ENGINE_FLOOR_PX
   const raw: unknown[] = [
     ...(template?.palette || []).map((p) => p?.value),
     template?.primaryColor, template?.secondaryColor, template?.accentColor, template?.backgroundColor,
   ]
-  const colors = [...new Set([...raw.map(normalizeColor).filter((c): c is string => !!c), '#ffffff', '#000000'])]
-  return { floorPx, colors }
+  const colors = [...new Set([...raw.map(normalizeColor).filter((c): c is string => !!c), ...declaredInk(css)])]
+  return { floorPx, colors, sizes }
 }

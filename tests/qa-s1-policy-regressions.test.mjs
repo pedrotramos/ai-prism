@@ -67,7 +67,7 @@ test('the font shorthand counts as a DS size declaration (the DS declares 12 px,
 test('white and black are in the set only when the DS CSS declares them', () => {
   assert.deepEqual(dsBaselineOf({ palette: [{ varName: '--a', value: '#d1491c' }] }).colors, ['#d1491c'])
   const decl = (css) => dsBaselineOf({ dsCss: css }).colors
-  assert.deepEqual(decl('.x{color:#fff;background:#d1491c}').sort(), ['#d1491c', '#ffffff'])
+  assert.deepEqual(decl('.x{color:#fff;background:#d1491c}'), ['#ffffff'], 'only white and black are added from the stylesheet; other colours come from the tokens')
   assert.deepEqual(decl('.x{background-color:black}'), ['#000000'])
   assert.deepEqual(decl(':root{--paper:white;--ink:rgb(0,0,0)}').sort(), ['#000000', '#ffffff'])
   assert.deepEqual(decl('.x{border:1px solid #fff}.y{content:"#000"}/* color:#000 */'), [], 'borders, strings and comments do not declare ink')

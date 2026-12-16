@@ -468,8 +468,8 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
       work++
       const px = parseFloat(styleOf.get(it.el)!.fontSize)
       if (!(px < floor - 0.05) || it.el === root || isChrome(it.el)) continue
-      // DS-native: the design system itself declares text this small (a size below its own smallest one stays blocking)
-      const native = opts.dsBaseline && px >= opts.dsBaseline.floorPx - 0.05
+      // DS-native: the design system itself declares text of exactly this size (±0.5 px). Under 10 px is always blocking, whatever the DS declares
+      const native = !!opts.dsBaseline && px >= 10 && opts.dsBaseline.sizes.some((s) => Math.abs(s - px) <= 0.5)
       add('text_too_small', 'warn', it.el, rectOf({ left: it.rect.x, top: it.rect.y, width: it.rect.w, height: it.rect.h }), { fontPx: r1(px), minPx: floor, ...(native ? { advisory: 'ds_native' } : {}) })
     }
   }
