@@ -4,6 +4,7 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 
+import { scheduleGrantLockName } from '../lockKeys.ts'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
 
 const env = process.env
@@ -37,8 +38,27 @@ after(async () => {
   await raw.end().catch(() => {})
 })
 const owner = () => `hal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}@test.invalid`
-const advisory = async () => (await raw.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND granted`)).rows[0].n as number
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const onKey = (granted: boolean) => `SELECT count(*)::int AS n FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted = ${granted} AND l.objsubid = 1
+  AND l.classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid AND l.objid = (hashtextextended($1, 0) & 4294967295)::oid`
+/** locks on ONE owner's key: another test file running in parallel does not count */
+const advisory = async (owner: string) => (await raw.query(onKey(true), [scheduleGrantLockName(owner)])).rows[0].n as number
+async function poll(condition: () => Promise<boolean> | boolean, what: string, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!(await condition())) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((r) => setTimeout(r, 10))
+  }
+}
+const waiting = async (owner: string) => (await raw.query(onKey(false), [scheduleGrantLockName(owner)])).rows[0].n as number
+const holderPid = async (owner: string) =>
+  (
+    await raw.query(
+      `SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+        WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+          AND l.classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid AND l.objid = (hashtextextended($1, 0) & 4294967295)::oid`,
+      [scheduleGrantLockName(owner)]
+    )
+  ).rows[0]?.pid as number | undefined
 
 test('a second holder of the same key waits until the first releases; another key does not wait', { skip }, async () => {
   const k = owner()
@@ -47,7 +67,7 @@ test('a second holder of the same key waits until the first releases; another ke
   const p2 = P.holdScheduleGrantLock(k).then((r: () => Promise<void>) => ((second = true), r))
   const other = await P.holdScheduleGrantLock(owner())
   await other()
-  await sleep(300)
+  await poll(async () => (await waiting(k)) === 1, 'the second holder to queue on the lock') // observed, not slept
   assert.equal(second, false, 'blocked while the first holds it')
   await release1()
   const release2 = await p2
@@ -56,9 +76,32 @@ test('a second holder of the same key waits until the first releases; another ke
 })
 
 test('release frees the lock: nothing advisory is left on the connection the pool keeps', { skip }, async () => {
-  const before = await advisory()
-  const release = await P.holdScheduleGrantLock(owner())
-  assert.equal(await advisory(), before + 1)
+  const k = owner()
+  const release = await P.holdScheduleGrantLock(k)
+  assert.equal(await advisory(k), 1)
   await release()
-  assert.equal(await advisory(), before)
+  assert.equal(await advisory(k), 0)
+})
+
+test('a lost lock connection: no uncaught error, the lease signal aborts, the key is free for the next holder', { skip }, async () => {
+  const uncaught: unknown[] = []
+  const capture = (e: unknown) => uncaught.push(e)
+  process.on('uncaughtException', capture)
+  try {
+    const k = owner()
+    const lease = await P.holdScheduleGrantLock(k)
+    assert.equal(lease.signal.aborted, false)
+    const pid = await holderPid(k)
+    assert.ok(pid, 'the lock is held by a backend')
+    await raw.query('SELECT pg_terminate_backend($1)', [pid])
+    await poll(() => lease.signal.aborted, 'the lease to report its loss')
+    const next = await P.holdScheduleGrantLock(k) // the database freed it
+    assert.equal(next.signal.aborted, false)
+    await next()
+    await lease() // releasing a lost lease is harmless
+    await new Promise((r) => setTimeout(r, 50))
+    assert.deepEqual(uncaught, [], 'the connection error is handled, not thrown as an uncaught exception')
+  } finally {
+    process.off('uncaughtException', capture)
+  }
 })

@@ -469,14 +469,22 @@ export function withSchemaClient(userEmail: Ident, userToken: Ident, fn: (client
   return withClient(userEmail, userToken, fn)
 }
 
+/** What `holdScheduleGrantLock` hands back: the release function, and a signal that aborts if the lock's connection is lost while it is held. */
+export type GrantLease = (() => Promise<void>) & { readonly signal: AbortSignal }
+
 /**
- * The offline grant's per-owner lock: one that outlives no transaction of the caller's and is never inside a callback `withClient` may re-run (sched-g-t2): it holds a TRANSACTION-level advisory
- * lock (`pg_advisory_xact_lock`, so a crash, a lost connection or a failed rollback frees it by itself, and a pooled connection never keeps one) on a connection
- * of its own, until the returned release function runs. The caller's work happens OUTSIDE this function, so a connection error handled by `withClient` can
- * re-run only the lock-taking callback, which then never takes the lock a second time. Used where a remote side effect (a single-use refresh token) must be
- * serialized across replicas: one lock per owner (lockKeys.ts scheduleGrantLockName). Resolves when the lock is held; rejects when it could not be taken.
+ * The offline grant's per-owner lock (sched-g-t2): one that outlives no transaction of the caller's and is never inside a callback `withClient` may re-run.
+ * It holds a TRANSACTION-level advisory lock (`pg_advisory_xact_lock`, so a crash, a lost connection or a failed rollback frees it by itself, and a pooled
+ * connection never keeps one) on a connection of its own, until the returned lease is released. The caller's work happens OUTSIDE this function, so a connection
+ * error handled by `withClient` can re-run only the lock-taking callback, which then never takes the lock a second time. Used where a remote side effect (a
+ * single-use refresh token) must be serialized across replicas: one lock per owner (lockKeys.ts scheduleGrantLockName). Resolves when the lock is held;
+ * rejects when it could not be taken.
+ *
+ * LOSS. When the connection holding the lock is lost (PG 57P01, an administrator's terminate, the network), the database has already released the lock.
+ * The client's `error` is handled here (never an uncaught exception that would take the process down) and the lease's `signal` aborts, so the holder stops
+ * what it was doing under the lock. The lock itself cannot be kept alive, so a holder must ALSO fence its writes (compare-and-set on the grant's version).
  */
-export async function holdScheduleGrantLock(userEmail: string): Promise<() => Promise<void>> {
+export async function holdScheduleGrantLock(userEmail: string): Promise<GrantLease> {
   let release!: () => void
   const released = new Promise<void>((r) => (release = r))
   let held!: () => void
@@ -485,24 +493,36 @@ export async function holdScheduleGrantLock(userEmail: string): Promise<() => Pr
     held = ok
     failed = err
   })
+  const lost = new AbortController()
   let taken = false
   const holder = withClient(userEmail, null, async (c) => {
     if (taken) return // a re-run of this callback never takes the lock again
-    await c.query('BEGIN')
+    const raw = c as unknown as { on?: (ev: string, f: () => void) => void; removeListener?: (ev: string, f: () => void) => void }
+    const onLost = () => {
+      lost.abort() // the lease is lost: whoever holds it aborts
+      release() // and this callback ends instead of waiting for a release that may never come
+    }
+    raw.on?.('error', onLost) // a checked-out client with no listener throws its connection error as an uncaught exception
+    raw.on?.('end', onLost)
     try {
+      await c.query('BEGIN')
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [scheduleGrantLockName(userEmail)])
       taken = true
       held()
       await released
     } finally {
       await c.query('ROLLBACK').catch(() => {})
+      raw.removeListener?.('error', onLost)
+      raw.removeListener?.('end', onLost)
     }
   }).catch((e: unknown) => failed(e))
   await acquired
-  return async () => {
+  const lease = (async () => {
     release()
     await holder
-  }
+  }) as GrantLease
+  Object.defineProperty(lease, 'signal', { value: lost.signal })
+  return lease
 }
 
 // ---- identity per transaction (row-level security, migration 0003) -----------

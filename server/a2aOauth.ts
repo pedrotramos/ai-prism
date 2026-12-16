@@ -19,7 +19,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { A2aError, a2aConfig, checkUrl, createGuardedFetch, isLoopbackHost, isStrictHostPattern, parsePattern, urlMatchesPattern } from './a2aGuard.ts'
 import { decryptToken, encryptToken, tokenKeyFromEnv } from './db/agentCatalog.ts'
 import type { OAuthConnection, OAuthTokens } from './db/agentCatalog.ts'
-import { basicAuthorization } from './oauthBasic.ts'
 import { parseSecretRef, sharedSecretReader } from './a2aSecrets.ts'
 import type { SecretReader } from './a2aSecrets.ts'
 import type { Who } from './db/studioAgentsApi.ts'
@@ -253,7 +252,7 @@ export function createOAuthService(deps: OAuthServiceDeps): OAuthService {
     if (p.clientSecretRef) secret = await secretsOf().read(p.clientSecretRef) // a UC failure is the reader's code and nothing else
     const params = new URLSearchParams(form)
     let authorization: string | null = null
-    if (secret && p.clientAuth === 'basic') authorization = basicAuthorization(p.clientId, secret)
+    if (secret && p.clientAuth === 'basic') authorization = `Basic ${Buffer.from(`${encodeURIComponent(p.clientId)}:${encodeURIComponent(secret)}`).toString('base64')}`
     else {
       params.set('client_id', p.clientId)
       if (secret) params.set('client_secret', secret)

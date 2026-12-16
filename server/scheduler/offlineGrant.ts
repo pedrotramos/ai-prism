@@ -78,6 +78,9 @@ export interface GrantEvent {
   sqlstate?: string
 }
 
+/** The lock on one owner's mint: the release function, and (when the lock can be lost mid-flight) a signal that aborts when it is. */
+export type OwnerLease = (() => Promise<void>) & { readonly signal?: AbortSignal }
+
 export interface OfflineGrantDeps {
   /** one transaction as `owner` (app.user_email = owner): the scheduler's identity for the claimed dispatch, or the owner's own request */
   tx?: <T>(owner: string, fn: (c: DbClient) => Promise<T>) => Promise<T>
@@ -94,7 +97,7 @@ export interface OfflineGrantDeps {
    * Serializes mints of one owner across processes with a lock that is NOT part of any retryable transaction (default: db/pool.ts holdScheduleGrantLock).
    * Resolves with the release function once the lock is held.
    */
-  lock?: (owner: string) => Promise<() => Promise<void>>
+  lock?: (owner: string) => Promise<OwnerLease>
   scimTimeoutMs?: number
 }
 
@@ -115,7 +118,7 @@ const CODE_MAX = 4096
 const TOKEN_MAX = 8192 // an access or refresh token: well under the envelope's 16384-byte ceiling
 const BODY_MAX = 64 * 1024
 const MAX_TTL_SECONDS = 86_400
-const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable']
+const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'lease_lost']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const lower = (s: unknown): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
@@ -154,7 +157,7 @@ export function isForbiddenScope(scope: string): boolean {
 // ---- the platform ----------------------------------------------------------------------------------------------------------------------------------
 
 type TokenReply = { accessToken: string; refreshToken: string | null; expiresInSeconds: number; scope: string | null; idTokenEmail: string | null }
-type TokenOutcome = { kind: 'ok'; reply: TokenReply } | { kind: 'invalid_grant'; revoked: boolean } | { kind: 'invalid_client' } | { kind: 'unavailable' }
+type TokenOutcome = { kind: 'ok'; reply: TokenReply } | { kind: 'invalid_grant'; revoked: boolean } | { kind: 'invalid_client' } | { kind: 'unavailable' } | { kind: 'aborted' }
 
 function idTokenEmail(idToken: unknown): string | null {
   if (typeof idToken !== 'string') return null
@@ -215,7 +218,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
   }
 
-  async function post(cfg: OfflineGrantConfig, form: Record<string, string>): Promise<TokenOutcome> {
+  async function post(cfg: OfflineGrantConfig, form: Record<string, string>, lease?: AbortSignal): Promise<TokenOutcome> {
     let res: Response
     let text: string
     try {
@@ -224,11 +227,11 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
         redirect: 'manual', // the client secret is never replayed to a redirect target
         headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuthorization(cfg.clientId, cfg.clientSecret) },
         body: new URLSearchParams(form),
-        signal: AbortSignal.timeout(tokenTimeout)
+        signal: lease ? AbortSignal.any([AbortSignal.timeout(tokenTimeout), lease]) : AbortSignal.timeout(tokenTimeout)
       })
       text = await res.text()
     } catch {
-      return { kind: 'unavailable' } // network, timeout, abort: the platform is not answering
+      return lease?.aborted ? { kind: 'aborted' } : { kind: 'unavailable' } // the lock was lost, or the platform is not answering (network, timeout)
     }
     let json: Record<string, unknown> = {}
     if (text.length <= BODY_MAX) {
@@ -383,7 +386,10 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
    * database work only, so a transaction the pool re-runs can never present a consumed single-use refresh token again. The order is the contract:
    * read the envelope, call the endpoint, persist the rotated refresh token in its own short commit (retrying the PERSIST only), and only then use the access token.
    */
-  async function mintLocked(owner: string, cfg: OfflineGrantConfig, r: TokenKeyRing): Promise<MintResult> {
+  /** What `mintLocked` leaves for after the lock: the fenced access token, not yet checked against the platform's identity. */
+  type Pending = { pending: true; accessToken: string; expiresInSeconds: number }
+  async function mintLocked(owner: string, cfg: OfflineGrantConfig, r: TokenKeyRing, lease: AbortSignal | undefined): Promise<MintResult | Pending> {
+    const leaseLost = () => lease?.aborted === true
     let g: Awaited<ReturnType<typeof readGrantSecret>>
     try {
       g = await tx(owner, (c) => readGrantSecret(c, owner, r))
@@ -398,42 +404,62 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const clientHash = hashOf(cfg.clientId)
     /** compare-and-set on version: the winner records it once; a storage failure here leaves the row as it was (the next mint reads the same facts) */
     const invalidate = async (code: GrantCode): Promise<MintResult> => {
+      let applied = false
       try {
-        await tx(owner, (c) => invalidateGrant(c, owner, version, code))
+        applied = await tx(owner, (c) => invalidateGrant(c, owner, version, code))
+      } catch (e) {
+        storageFailure(e)
+        return fail(code)
+      }
+      if (applied) return fail(code)
+      // The compare-and-set missed: the row is no longer the one we read. Another holder rotated it (or the user authorized again, or deleted it) while we
+      // held a refresh token that is now spent or stale: that is not this grant's death. Say what the row says now, and let the next slot re-read it.
+      try {
+        const now2 = await tx(owner, (c) => getGrantMeta(c, owner))
+        if (!now2) return fail('not_authorized')
+        if (now2.state === 'invalid') return fail(GRANT_CODES.includes(String(now2.code)) ? (now2.code as GrantCode) : code)
       } catch (e) {
         storageFailure(e)
       }
-      return fail(code)
+      return fail('lease_lost', true)
     }
     if (g.meta.clientIdHash !== clientHash) return invalidate('grant_revoked') // a new integration: the user authorizes again
     if (g.meta.sessionExpiresAt && Date.parse(g.meta.sessionExpiresAt) <= now()) return invalidate('grant_expired')
-    const out = await post(cfg, { grant_type: 'refresh_token', refresh_token: g.refreshToken! }) // the one and only call
+    if (leaseLost()) return fail('lease_lost', true) // checked immediately before the call: a lost lock means another holder may be refreshing this very token
+    const out = await post(cfg, { grant_type: 'refresh_token', refresh_token: g.refreshToken! }, lease) // the one and only call; the lock's loss aborts it
+    if (out.kind === 'aborted') return fail('lease_lost', true)
     if (out.kind === 'invalid_grant') return invalidate(out.revoked ? 'grant_revoked' : 'grant_expired')
     if (out.kind === 'invalid_client') return invalidate('grant_revoked')
     if (out.kind !== 'ok') return fail('token_endpoint_unavailable', true)
     // The rotation, in its own commit and before the access token is used (a missing one keeps the stored token; a row sealed under an old key is re-sealed
     // under the primary one). A failed persist is retried, the PERSIST only: the token above is already spent.
-    const next = out.reply.refreshToken ?? (g.needsReencrypt ? g.refreshToken : null)
-    if (next !== null) {
-      let saved: number | null | undefined
-      for (let attempt = 1; attempt <= PERSIST_ATTEMPTS && saved === undefined; attempt++) {
-        try {
-          saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, r))
-        } catch (e) {
-          storageFailure(e)
-          if (attempt < PERSIST_ATTEMPTS && persistRetryDelay > 0) await new Promise((res) => setTimeout(res, persistRetryDelay * attempt))
-        }
+    // The lease is checked here too, but a lost one does NOT skip the persist: the refresh token above is already spent, and saving its successor is fenced by
+    // the compare-and-set on `version` (at most one holder's persist wins), so it can only help. What a lost lease forbids is USING the access token.
+    // EVERY successful refresh is fenced: the persist below is a compare-and-set on `version` whether or not the platform rotated the token (without a
+    // rotation the stored refresh token is re-sealed as it is: same value, new nonce, `version` + 1, `refreshed_at` = now). So of two holders that both got
+    // through (a lost lock, an overlap) exactly one wins the compare-and-set and the other is `lease_lost`; the cost is one short write per mint.
+    // A lost lease does NOT skip the persist: a spent refresh token's successor can only be saved this way, and the compare-and-set makes it safe.
+    // What a lost lease forbids is USING the access token.
+    const rotated = out.reply.refreshToken !== null
+    const next = out.reply.refreshToken ?? g.refreshToken!
+    let saved: number | null | undefined
+    for (let attempt = 1; attempt <= PERSIST_ATTEMPTS && saved === undefined; attempt++) {
+      try {
+        saved = await tx(owner, (c) => rotateRefreshToken(c, owner, clientHash, version, next, r))
+      } catch (e) {
+        storageFailure(e)
+        if (attempt < PERSIST_ATTEMPTS && persistRetryDelay > 0) await new Promise((res) => setTimeout(res, persistRetryDelay * attempt))
       }
-      if (saved === undefined) {
-        // definitively failed: the platform has consumed the stored refresh token and we cannot keep the new one. The grant is over; say so if the database lets us
-        emit({ event: 'storage_error', code: 'rotation_lost' })
-        return invalidate('grant_expired')
-      }
-      if (saved === null) return fail('not_authorized') // the row changed under the lock (deleted or replaced): this access token is not used
     }
-    const who = await identity(cfg, out.reply.accessToken, owner) // after the commit, still under the lock
-    if (!who.ok) return who
-    return { ok: true, token: out.reply.accessToken, expiresAt: now() + out.reply.expiresInSeconds * 1000 }
+    if (saved === undefined) {
+      if (!rotated) return fail('token_endpoint_unavailable', true) // nothing was spent: the stored token still works, and this holder is unfenced, so it hands nothing out
+      // definitively failed: the platform has consumed the stored refresh token and we cannot keep the new one. The grant is over; say so if the database lets us
+      emit({ event: 'storage_error', code: 'rotation_lost' })
+      return invalidate('grant_expired')
+    }
+    if (saved === null) return fail('lease_lost', true) // fenced out: another holder's rotation (or the user) changed the row first. This access token is not used
+    if (leaseLost()) return fail('lease_lost', true) // the lease was lost through the compare-and-set: the access token is not used
+    return { pending: true, accessToken: out.reply.accessToken, expiresInSeconds: out.reply.expiresInSeconds }
   }
 
   async function mintOnce(owner: string): Promise<MintResult> {
@@ -444,17 +470,32 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const cfg = config()
     const r = ring()
     if (!cfg || !r) return finish(fail('oauth_not_configured'))
-    let release: () => Promise<void>
+    let release: OwnerLease
     try {
       release = await lock(owner)
     } catch (e) {
       storageFailure(e)
       return finish(fail('token_endpoint_unavailable', true))
     }
+    let released = false
+    const letGo = async () => {
+      if (released) return
+      released = true
+      await release().catch(() => {})
+    }
     try {
-      return finish(await mintLocked(owner, cfg, r))
+      const locked = await mintLocked(owner, cfg, r, release.signal)
+      if (!('pending' in locked)) return finish(locked)
+      // The access token was fenced by the compare-and-set. The lock is released BEFORE it is used, and the lease is looked at again once the release has
+      // completed: a lease that was lost through the release (or the connection that ended it) hands no token out. SCIM `Me` is the first use.
+      await letGo()
+      if (release.signal?.aborted) return finish(fail('lease_lost', true))
+      const who = await identity(cfg, locked.accessToken, owner)
+      if (!who.ok) return finish(who)
+      if (release.signal?.aborted) return finish(fail('lease_lost', true))
+      return finish({ ok: true, token: locked.accessToken, expiresAt: now() + locked.expiresInSeconds * 1000 })
     } finally {
-      await release().catch(() => {}) // the lock goes last
+      await letGo() // every other path: the lock goes last
     }
   }
 
