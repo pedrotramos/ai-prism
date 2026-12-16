@@ -71,7 +71,8 @@ export function fitSlide(doc: Document, a: FitSlideArgs): FitProbe {
       // the floor lift (design-deck-generation §14.2 D-T2): text the model wrote under the floor (and over MIN_LIFT_FROM, below which it is an icon or a hairline) enters
       // the search already at the floor, line height in proportion, so every scale of the lattice starts from the lifted size and none goes under it
       const fs0 = px(cs.fontSize)
-      const lift = text && fs0 >= MIN_LIFT_FROM && fs0 < liftTo - 0.05
+      // Never an ancestor of a drawing: svg text and em-sized icons inherit the wrapper's size, so lifting it would grow what is not text. That wrapper keeps its size (the lint still reports it).
+      const lift = text && fs0 >= MIN_LIFT_FROM && fs0 < liftTo - 0.05 && !el.querySelector('svg, [data-prism-chart]')
       rows.push({
         el, pf, text, orig: el.getAttribute('style'), fs0,
         base: {
