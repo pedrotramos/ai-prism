@@ -742,10 +742,12 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   const signal = AbortSignal.any([deps.signal, budget.signal])
   const stoppedReason = (): SkipReason => (deps.signal.aborted ? 'cancelled' : 'budget')
   const review: SlideReview = { index, outcome: 'passed', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0 }
-  const skip = (reason: SkipReason) => {
+  // every terminal path says its vision verdict (known: `skipped`, no pass ran) and the axe-incomplete count only where the lint actually measured one
+  const skip = (reason: SkipReason, measuredIncomplete?: number) => {
     review.outcome = 'skipped'
     review.reason = reason
-    deps.emit('skipped', { reason, ...(review.rejected ? { rejected: review.rejected } : {}) })
+    if (Number.isInteger(measuredIncomplete) && (measuredIncomplete as number) >= 0) review.contrastIncomplete = measuredIncomplete
+    deps.emit('skipped', { reason, vision: review.vision, ...(review.contrastIncomplete !== undefined ? { contrastIncomplete: review.contrastIncomplete } : {}), ...(review.rejected ? { rejected: review.rejected } : {}) })
     return { html: original, review }
   }
   if (deps.signal.aborted) return skip('cancelled')
@@ -765,7 +767,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   try {
     const { r, best: first } = await render(original)
     // a chart region the check could not draw is not reviewed: the slide is skipped (so the deck is incomplete), never passed
-    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered')
+    if (r.charts && r.charts.unrendered > 0) return skip('chart_unrendered', r.lint?.contrastIncomplete)
     best = first()
   } catch (e) {
     return skip(signal.aborted ? stoppedReason() : skipReasonOf(e, signal))
@@ -1150,7 +1152,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
       let out: { html: string; review: SlideReview }
       if (!host) {
         const review: SlideReview = { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'renderer_unavailable' }
-        emit('skipped', { reason: 'renderer_unavailable' })
+        emit('skipped', { reason: 'renderer_unavailable', vision: 'skipped' })
         out = { html, review }
       } else {
         try {
@@ -1158,7 +1160,7 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
         } catch (e) {
           // a bug or a surprise here is a lost review, never a lost slide
           logger.warn(`deck review: the slide review failed (${errTag(e)})`)
-          emit('skipped', { reason: 'render_failed' })
+          emit('skipped', { reason: 'render_failed', vision: 'skipped' })
           out = { html, review: { index, outcome: 'skipped', before: {}, after: {}, vision: 'skipped', fixCalls: 0, renderMs: 0, reason: 'render_failed' } }
         }
       }

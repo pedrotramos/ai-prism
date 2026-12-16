@@ -96,7 +96,8 @@ export function reviewIncompleteCauses(slides, meta = {}) {
   slides.forEach((s, i) => {
     if (geometryOf(s.m) > 0) c.geometry++
     if ((s.m.contrast || 0) > 0) c.contrast++
-    else if ((s.m.contrastIncomplete || 0) > 0) {
+    // independent of the violations: a slide can carry both, and each is its own cause
+    if ((s.m.contrastIncomplete || 0) > 0) {
       // S11/H1: axe could not decide; the vision pass looked at the slide. Only the slides it did NOT verify (failed, skipped, absent, no review) are incomplete
       if (meta.review?.slides?.[s.index ?? i]?.vision === 'ok') c.contrast_by_vision++
       else c.contrast_unverified++

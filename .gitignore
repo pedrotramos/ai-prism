@@ -28,6 +28,3 @@ scratch-decks/
 
 # Written by deploy.sh / deploy.ps1 / the installer before `bundle deploy` (the app name the activation writes into bridge.py)
 bundle/schedules/_app.json
-
-# kilobrain orchestration notes (never committed)
-.kilobrain/
