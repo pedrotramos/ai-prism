@@ -151,10 +151,29 @@ test('a reply that ended by the cap (finish_reason=length) with an issue that pa
   assert.equal(summary.visionRecovered, 1)
 })
 
-test('a complete empty reply is `ok` whatever the finish_reason says', async () => {
-  const { out, summary } = await reviewWith({ content: '{"issues":[]}', finish: 'length' })
+test('a complete empty reply that ended normally is `ok`', async () => {
+  const { out, summary } = await reviewWith({ content: '{"issues":[]}', finish: 'stop' })
   assert.equal(out.review.vision, 'ok')
   assert.equal('visionRecovered' in summary, false)
+})
+
+test('finish_reason length with no usable issue is `failed`, truncated, even when empty JSON parses', async () => {
+  const { out, summary } = await reviewWith({ content: '{"issues":[]}', finish: 'length' })
+  assert.equal(out.review.vision, 'failed')
+  assert.equal(out.review.visionReason, 'truncated')
+  assert.equal(summary.visionReasons.truncated, 1)
+})
+
+test('structurally truncated reply with no usable issue is `failed`, truncated even if finish_reason is stop', async () => {
+  const { out, summary } = await reviewWith({ content: '{"issues":[{"rule":"contrast","severity":"high"', finish: 'stop' })
+  assert.equal(out.review.vision, 'failed')
+  assert.equal(out.review.visionReason, 'truncated')
+  assert.equal(summary.visionReasons.truncated, 1)
+})
+
+test('prose with no issues array stays `parse`, also when it ends by `stop`', async () => {
+  const { out } = await reviewWith({ content: 'Não consigo analisar a imagem {', finish: 'stop' })
+  assert.equal(out.review.visionReason, 'parse')
 })
 
 test('a cut reply whose only complete objects are unknown rules recovers nothing: `failed`, truncated', async () => {
