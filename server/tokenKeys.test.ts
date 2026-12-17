@@ -1,11 +1,12 @@
-// The multi-key ring behind AI_PRISM_TOKEN_KEYS (sched-g-t1, design-schedules-jobs.md §15.4, §15.6): `k1:<base64 32 bytes>,k0:<base64 32 bytes>`.
-// The FIRST key encrypts, every key decrypts: rotation is "put a new key first, keep the old ones until every row was rewritten".
+// The key ring value object (sched-g-t1, design-schedules-jobs.md §15.4, §15.6; sched-k-secret-scope): `buildTokenKeyRing` is what the key stores build. `parseTokenKeys`
+// (`k1:<base64 32 bytes>,k0:<...>`) survives only as a test fixture parser: NOTHING in production reads AI_PRISM_TOKEN_KEYS any more (design §15.20.4).
 //   node --test server/tokenKeys.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
-import { buildTokenKeyRing, parseTokenKeys, tokenKeysFromEnv, TokenKeysError } from './tokenKeys.ts'
+import * as tokenKeys from './tokenKeys.ts'
+import { buildTokenKeyRing, parseTokenKeys, TokenKeysError } from './tokenKeys.ts'
 
 const k = () => randomBytes(32)
 const b64 = (b: Buffer) => b.toString('base64')
@@ -30,8 +31,6 @@ test('whitespace around entries is tolerated and a single key is a ring of one',
 
 test('unset or blank is refused with a stable code', () => {
   for (const v of [undefined, '', '   ']) assert.throws(() => parseTokenKeys(v), { code: 'token_keys_unset' })
-  assert.throws(() => tokenKeysFromEnv({}), { code: 'token_keys_unset' })
-  assert.deepEqual(tokenKeysFromEnv({ AI_PRISM_TOKEN_KEYS: `k1:${b64(k())}` }).primaryId, 'k1')
 })
 
 test('malformed rings are refused and the message never carries any of the input', () => {
@@ -100,4 +99,28 @@ test('r4 buildTokenKeyRing: fenced is an explicit property (default false); decr
   assert.equal(f.fenced, true)
   assert.equal(f.decryptOnly().fenced, true)
   assert.equal(parseTokenKeys(`k1:${b64(a)}`).fenced, false, 'the env ring has no database rows to fence on')
+})
+
+test('sched-k: the env ring is gone from production code: no tokenKeysFromEnv export; "old code" that still read AI_PRISM_TOKEN_KEYS fails CLOSED on an unset value (token_keys_unset)', () => {
+  assert.equal('tokenKeysFromEnv' in tokenKeys, false)
+  // what the previous release did with SCHEDULES_KEY_STORE=secret_scope: parse AI_PRISM_TOKEN_KEYS, which a new deploy never sets
+  assert.throws(() => parseTokenKeys(undefined), { code: 'token_keys_unset' })
+  assert.throws(() => parseTokenKeys(''), { code: 'token_keys_unset' })
+})
+
+test('sched-k: a ring carries the keys it could not read: `unreadable` (a set of ids, never in ids() or get()), kept by decryptOnly, empty by default', () => {
+  const a = k()
+  const plain = buildTokenKeyRing([{ id: 'k1', key: a }], 'k1')
+  assert.deepEqual([...plain.unreadable], [])
+  const r = buildTokenKeyRing([{ id: 'k2', key: k() }], 'k2', { unreadable: ['k1', 'k1'] })
+  assert.deepEqual([...r.unreadable], ['k1'])
+  assert.equal(r.get('k1'), undefined)
+  assert.deepEqual([...r.ids()], ['k2'])
+  assert.deepEqual([...r.decryptOnly().unreadable], ['k1'])
+  assert.throws(() => buildTokenKeyRing([{ id: 'k2', key: k() }], 'k2', { unreadable: ['k2'] }), { code: 'token_keys_malformed' }, 'a key cannot be both loaded and unreadable')
+  assert.throws(() => buildTokenKeyRing([{ id: 'k2', key: k() }], 'k2', { unreadable: ['nope'] }), { code: 'token_keys_malformed' })
+})
+
+test('sched-k: the new store codes exist: key_store_unavailable (the admin reason for a scope), key_store_exposed and key_store_misconfigured', () => {
+  for (const code of ['key_store_unavailable', 'key_store_exposed', 'key_store_misconfigured'] as const) assert.equal(new TokenKeysError(code, 'x').code, code)
 })

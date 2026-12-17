@@ -720,7 +720,7 @@ test('AC7 the down migration round-trips: 0054 down drops all five tables and th
   assert.deepEqual(await exists(), [...TABLES].sort())
   assert.equal(await guard(), 1)
   const down = await migrateDown(raw, { log: grantsLog, to: 53 })
-  assert.deepEqual(down.reverted, [56, 55, 54], '0056 and 0055 sit above 0054 and go first')
+  assert.deepEqual(down.reverted, [57, 56, 55, 54], '0057, 0056 and 0055 sit above 0054 and go first')
   assert.deepEqual(await exists(), [])
   assert.equal(await guard(), 0)
   await migrateUp(raw, { log: grantsLog })

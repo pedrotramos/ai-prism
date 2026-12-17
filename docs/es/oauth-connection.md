@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/oauth-connection.md source-hash=a3994e76fad75886209e6d969eb84625a3eb9ddd status=current -->
+<!-- i18n: source=docs/oauth-connection.md source-hash=f38b84ddd90e22dc3f22106050bdb55d1f5b7175 status=current -->
 # Conexión OAuth de la app (opcional)
 
 [English](../oauth-connection.md) · [Português (Brasil)](../pt-BR/oauth-connection.md) · **Español**
@@ -57,21 +57,22 @@ plano: el estado cambia solo con una llamada real al token o cuando pulsas Verif
 
 ## Configurar la app (operador)
 
-Tres valores llegan a la app como variables de entorno, desde recursos de secret, nunca como literales en `app.yaml`
+Dos valores llegan a la app como variables de entorno, desde recursos de secret, nunca como literales en `app.yaml`
 (mira las entradas comentadas allí y `bundle/optional/oauth-connection.yml.example`):
 
 | Variable | Contenido |
 |---|---|
 | `OAUTH_CONNECTION_CLIENT_ID` | el client ID de la integración |
 | `OAUTH_CONNECTION_CLIENT_SECRET` | el client secret de la integración |
-| `AI_PRISM_TOKEN_KEYS` | `k1:<base64 de 32 bytes aleatorios>[,k0:<…>]`: la primera clave cifra los tokens guardados, todas descifran |
 
 La tarjeta de administración muestra solo si cada uno está presente, nunca su valor. Un valor ausente o mal formado
 aparece como *incompleta* y todos los usuarios quedan en el modo sin conexión.
 
 **Rotar el client secret** significa crear una nueva integración (nuevo client ID y secret) y actualizar las dos
-variables; todos los usuarios autorizan de nuevo (su autorización anterior pertenece al cliente anterior). Para rotar
-las claves de token, pon la nueva primero y conserva la anterior hasta que los usuarios renueven.
+variables; todos los usuarios autorizan de nuevo (su autorización anterior pertenece al cliente anterior).
+
+La clave que cifra los tokens guardados no es un valor que tú proporcionas: la app la crea y la rota sola. Mira
+[schedules.md](schedules.md).
 
 ## Qué ven los usuarios
 
