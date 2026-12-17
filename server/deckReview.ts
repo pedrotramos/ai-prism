@@ -668,6 +668,19 @@ export function parseVisionReply(text: string): { issues: VisionFinding[]; recov
   if (recovered && !issues.length) return null // a cut reply with nothing usable in it: nothing was recovered
   return { issues, recovered }
 }
+/** True when the reply has the `"issues": [` shape but is not valid JSON: it was cut short (the output cap, or the provider stopping early). Prose is not. */
+export function isCutIssuesReply(text: string): boolean {
+  let s = String(text ?? '').trim()
+  const fenced = /^```[a-z]*\s*([\s\S]*?)\s*```$/i.exec(s)
+  if (fenced) s = fenced[1]!.trim()
+  if (!/"issues"\s*:\s*\[/.test(s)) return false
+  try {
+    JSON.parse(s)
+    return false
+  } catch {
+    return true
+  }
+}
 /** The issues of a vision reply, or null when there is none to read (the vision pass is then `failed`). */
 export function parseVisionIssues(text: string): VisionFinding[] | null {
   return parseVisionReply(text)?.issues ?? null
@@ -1235,9 +1248,12 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
           const { text, usage, finishReason } = await completeWithUsage(opts.token as string, visionModel, buildVisionMessages(`data:image/png;base64,${png.toString('base64')}`) as never, { maxTokens: Math.min(maxTokens, VISION_MAX_TOKENS), temperature: 0, signal: guard, usageKind: USAGE_KIND })
           add(usage)
           const parsed = parseVisionReply(text)
-          // a reply that ended by the cap is partial even when what it holds parses whole (an empty one is complete: nothing was cut)
-          if (parsed) return { issues: parsed.issues, usage, recovered: parsed.recovered || (finishReason === 'length' && parsed.issues.length > 0) }
-          return failed(finishReason === 'length' ? 'truncated' : 'parse', '', usage)
+          // a reply that ended by the cap is never clean: with nothing usable in it the slide is `failed`, truncated (an empty JSON that parses is no exception)
+          if (parsed && !(finishReason === 'length' && !parsed.issues.length)) {
+            // partial even when what it holds parses whole
+            return { issues: parsed.issues, usage, recovered: parsed.recovered || finishReason === 'length' }
+          }
+          return failed(finishReason === 'length' || isCutIssuesReply(text) ? 'truncated' : 'parse', '', usage)
         } catch (e) {
           if (timer.aborted && !sig.aborted) return failed('timeout')
           if (sig.aborted) throw e // the deck was cancelled: not this call's failure
