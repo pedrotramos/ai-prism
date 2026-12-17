@@ -341,7 +341,7 @@ test('the down migration round-trips: 0056 down drops schedule_token_keys and le
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n
   assert.deepEqual([await has('schedule_token_keys'), await policies()], [1, 4])
   const down = await migrateDown(raw, { log: quiet, to: 55 })
-  assert.deepEqual(down.reverted, [58, 57, 56])
+  assert.deepEqual(down.reverted, [59, 58, 57, 56])
   assert.deepEqual([await has('schedule_token_keys'), await has('schedule_grants'), await has('schedules')], [0, 1, 1])
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
@@ -602,7 +602,7 @@ test('0057 down REFUSES while any secret_scope row exists (the refs would be los
   assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_token_keys`))[0].n, 2)
   await q(`DELETE FROM schedule_token_keys WHERE backend = 'secret_scope'`)
   const down = await migrateDown(raw, { log: quiet, to: 56 })
-  assert.deepEqual(down.reverted, [57], "0058 already went in the refused first attempt")
+  assert.deepEqual(down.reverted, [57], "0059 and 0058 already went in the refused first attempt")
   const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_token_keys' ORDER BY ordinal_position`)).map((r) => r.column_name)
   assert.deepEqual(cols, ['key_id', 'created_at', 'retired_at'])
   assert.equal((await q(`SELECT 1 FROM pg_proc WHERE proname = 'aip_token_key_refs' AND pronamespace = 'ai_prism'::regnamespace`)).length, 0)

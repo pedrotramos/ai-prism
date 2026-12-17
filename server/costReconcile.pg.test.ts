@@ -220,12 +220,12 @@ test('legacy ledger rows for chats deleted after migration stay in the deleted-c
 
 // ---- r2 (mine): the migration itself, and the index the footer lookup needs -------------------------------------------
 
-test('0058 up backfills session_ref for rows of live chats, and a second run changes nothing (idempotent)', { skip: SKIP }, async () => {
+test('0059 up backfills session_ref for rows of live chats, and a second run changes nothing (idempotent)', { skip: SKIP }, async () => {
   const owner = `recon-backfill-${RUN}@test.invalid`
   await db.ensureSchema(owner, 'x')
   const session = String(await db.createSession(owner, 'x', 'backfill', 'm1'))
   const fs = await import('node:fs')
-  const up = fs.readFileSync(new URL('./migrations/0058_cost_reconcile.up.sql', import.meta.url), 'utf8')
+  const up = fs.readFileSync(new URL('./migrations/0059_cost_reconcile_refs.up.sql', import.meta.url), 'utf8')
   const raw = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
   await raw.connect()
   try {

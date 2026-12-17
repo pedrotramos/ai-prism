@@ -122,7 +122,7 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
             <span className="text-[var(--muted)]">{t('meter.monthLabel')}</span>
             <span data-amount title={monthRecon.total.exact} className="text-title font-semibold tabular-nums">
               {approx}
-              {shown.length ? monthRecon.total.text : fmtMonthTotal(month.usd ?? 0, buckets)}
+              {shown.length ? monthRecon.total.text : fmtMonthTotal(month.usd ?? 0)}
             </span>
           </div>
         </div>

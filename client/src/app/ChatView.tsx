@@ -26,7 +26,8 @@ import { friendlyError } from '../lib/errors.ts'
 import { isRefusalCode, refusalText } from '../lib/folderBundle.ts'
 import { getJSON } from '../api.ts'
 import CostDialog from '../components/CostDialog.tsx'
-import type { UsageSummary } from '../components/CostMeter.tsx'
+import { useChatCost, type UsageSummary } from '../components/CostMeter.tsx'
+import { reconcileFooters } from '../../../shared/costRecon.ts'
 import { useI18n, useT } from '../lib/i18n.tsx'
 import { normalizeSlash } from '../lib/slashCommands.ts'
 import { latestArtifact } from './artifacts.ts'
@@ -128,6 +129,17 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
   // the released Unity Catalog skills of this chat (SK2): the "/" menu, the per-chat picker and what travels with a send
   const uc = useUcSkills(s.currentId)
   const slashSkills = useMemo(() => slashSkillsFrom(uc.list), [uc.list])
+  // the footers of this chat are ONE table at the chat's precision (largest remainder; what no footer carries is a hidden line), so
+  // they add up to the header chip. Only answers the ledger priced take part; a local or older answer keeps its own estimate.
+  const chatCost = useChatCost(s.currentId != null ? String(s.currentId) : null)
+  const footers = useMemo(() => {
+    const items = messages.flatMap((m) => {
+      const mm = m as { id?: string | number | null; role?: string; streaming?: boolean; turn_cost_usd?: number | null; cost_usd?: number | null }
+      const usd = typeof mm.turn_cost_usd === 'number' ? mm.turn_cost_usd : mm.cost_usd
+      return mm.role === 'assistant' && !mm.streaming && mm.id != null && typeof usd === 'number' ? [{ id: mm.id, usd }] : []
+    })
+    return reconcileFooters(items, { decimals: chatCost?.decimals, outsideUsd: chatCost?.outsideUsd })
+  }, [messages, chatCost])
   // the agents this user can run: the `@` list and the picker section (none when the org policy turns the group off)
   const catalogAgents = useAgentCatalog(cfg.toolPolicy?.agents !== false)
 
@@ -431,6 +443,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                         <Message
                           msg={m as unknown as ComponentProps<typeof Message>['msg']} // type-only: a local row may lack the numeric id; callers guard it
                           models={cfg.models}
+                          costText={m.id != null ? footers.get(m.id as string | number) : undefined}
                           streaming={m.streaming}
                           onSpeak={speakText}
                           // a local row (failed before the server stored it) has no id to regenerate

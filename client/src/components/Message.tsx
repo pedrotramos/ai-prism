@@ -32,7 +32,7 @@ import { shortMessageDate } from '../lib/date.ts'
 import RefusalNotices from './message/RefusalNotice.tsx'
 import type { EditRefusal } from './studio/versionsLogic.ts'
 import CostBadge, { fmtCost, estimateCost } from './CostBadge.tsx'
-import { fmtExactUsd, fmtUsdSolo } from '../../../shared/costRecon.ts'
+import { fmtExactUsd } from '../../../shared/costRecon.ts'
 import { routeChipOf, routeChipLevel } from '../lib/modelRouting.ts'
 
 // message/NoticeCard types its callbacks as optional (undefined); the row passes null when there is none (a runtime no-op).
@@ -135,6 +135,8 @@ interface MessageProps {
   msg: MessageData
   models: MessageModel[]
   onSpeak: (text: string) => void
+  /** the footer's figure, reconciled with the other footers of the chat (ChatView): they add up to the chat's total */
+  costText?: string
   onRegenerate: (id: number) => void
   onRetry?: (msg: MessageData) => void
   onContinue?: (msg: MessageData) => void
@@ -344,7 +346,7 @@ function errorInfo(error: MessageData['error']): { message: string; prompt: stri
  * `onContinue(msg)` continues a turn that stopped early. Without them, Retry
  * falls back to `onRegenerate(msg.id)` for persisted rows.
  */
-function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSwitchVariant, onEditUser, onOpenDeck, onOpenSpreadsheet, onOpenDocument, canRegenerate, streaming, isLatest, onSubmitAnswers, author }: MessageProps) {
+function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onContinue, onSwitchVariant, onEditUser, onOpenDeck, onOpenSpreadsheet, onOpenDocument, canRegenerate, streaming, isLatest, onSubmitAnswers, author }: MessageProps) {
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
   const assistantName = useAssistantName()
@@ -724,13 +726,15 @@ function Message({ msg, models, onSpeak, onRegenerate, onRetry, onContinue, onSw
                   · {pt ?? '–'}↑ {ct ?? '–'}↓
                 </span>
               )}
-              {turnCost != null ? (
+              {costText && turnCost != null ? (
                 <span
                   data-testid="msg-cost"
                   title={`${t('message.turnCost', { answer: fmtExactUsd(Math.max(0, turnCost - (msg.turn_overhead_usd ?? 0))), overhead: fmtExactUsd(msg.turn_overhead_usd ?? 0) })}${msg.turn_unpriced_calls ? ` ${t('message.turnUnpriced', { n: msg.turn_unpriced_calls })}` : ''}`}
                 >
-                  · ~{fmtUsdSolo(turnCost)}
+                  · ~{costText}
                 </span>
+              ) : costText ? (
+                <span data-testid="msg-cost" title={t('message.estimatedCost')}>· ~{costText}</span>
               ) : (
                 cost != null && <span data-testid="msg-cost" title={t('message.estimatedCost')}>· ~{fmtCost(cost)}</span>
               )}

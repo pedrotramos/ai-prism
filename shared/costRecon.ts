@@ -123,7 +123,7 @@ export function reconcileCosts(parts: ReconPart[], opts: { decimals?: 2 | 3 | 4 
   }
 }
 
-/** One standalone amount (a message footer): 2 decimals from $0.10, 3 from $0.001, 4 below; zero reads $0.00. */
+/** @deprecated the app no longer formats footers one by one (see reconcileFooters); kept only for QA's r1 test file. One standalone amount: 2 decimals from $0.10, 3 from $0.001, 4 below; zero reads $0.00. */
 export function fmtUsdSolo(usd: number): string {
   const m = micros(usd)
   if (m === 0) return '$0.00'
@@ -143,13 +143,13 @@ export interface BucketLike {
 }
 
 /**
- * The precision of the MONTH's figures. It must not depend on which chat is open (the sidebar does not know it), so this chat and
- * the other chats are one line here: the sidebar's total and the dialog's total are then the same string.
+ * The precision of the month dialog's table: from EVERY displayed bucket (this chat and the other chats are separate lines), so no
+ * nonzero line reads as zero and the displayed lines add up to the displayed total. Only the dialog uses it: the sidebar is always
+ * 2 decimals (fmtMonthTotal) and is the same value at its precision.
  */
 export function monthDecimals(buckets: readonly BucketLike[] | null | undefined): 2 | 3 | 4 | undefined {
   if (!buckets?.length) return undefined
-  const chats = buckets.filter((b) => b.key === 'thisChat' || b.key === 'otherChats').reduce((a, b) => a + (b.usd || 0), 0)
-  return pickDecimals([{ key: 'chats', usd: chats }, ...buckets.filter((b) => b.key !== 'thisChat' && b.key !== 'otherChats').map((b) => ({ key: b.key, usd: b.usd || 0 }))])
+  return pickDecimals(buckets.map((b) => ({ key: b.key, usd: b.usd || 0 })))
 }
 
 /** What a chat's table is made of: Answers, then ONE Overhead line whose children are the other kinds (unknown ones as 'other'). */
@@ -181,13 +181,35 @@ export function sessionParts(
 /** The ledger kinds the dialog gives a label of its own, in the order the overhead lists them (anything else is "other"). */
 export const COST_KINDS: readonly string[] = ['tweak', 'artifact', 'image', 'media', 'intent', 'title', 'embedding', 'asset_label', 'web_search', 'deck_review', 'scheduled']
 
-/** The month figure as the sidebar prints it: the same string as the dialog's total (same precision rule, see monthDecimals). */
-export function fmtMonthTotal(usd: number, buckets?: readonly BucketLike[] | null): string {
-  return reconcileCosts([{ key: 'month', usd }], { decimals: monthDecimals(buckets) }).total.text
+/** The month figure as the sidebar prints it: always 2 decimals (the dialog's total is the same value at its own, possibly finer, precision). */
+export function fmtMonthTotal(usd: number): string {
+  const r = reconcileCosts([{ key: 'month', usd }], { decimals: 2 })
+  return r.totalUnits === 0 && usd > 0 ? '<$0.01' : r.total.text // a nonzero month never reads as $0.00
+}
+
+/** The precision of a chat's table (Answers + Overhead and its parts): the footers of the chat use the same unit. */
+export function chatDecimals(byKind: Record<string, { usd: number; unpricedCalls?: number }> | null | undefined): 2 | 3 | 4 {
+  return reconcileCosts(sessionParts(byKind, COST_KINDS)).decimals
 }
 
 /** A chat's figure as the header chip prints it: the same string as the dialog's "Chat total". */
 export function fmtSessionTotal(session: { usd: number; byKind?: Record<string, { usd: number; unpricedCalls?: number }> | null }): string {
   if (!session.byKind) return reconcileCosts([{ key: 'chat', usd: session.usd }]).total.text
   return reconcileCosts(sessionParts(session.byKind, COST_KINDS)).total.text
+}
+
+/**
+ * The footers of ONE chat as one table: the visible footers are apportioned by largest remainder to the chat's precision (`decimals`:
+ * the dialog's chat table, so footers and chip are the same unit), with what no footer carries (`outsideUsd`: studio edits, removed
+ * answers) as a hidden line. Footers + that line = the chat total, so the displayed footers never add up to more than the chip and
+ * each is within one unit of its exact amount. Without `decimals` the precision is the one the footers themselves need.
+ */
+export function reconcileFooters<Id extends string | number>(
+  items: readonly { id: Id; usd: number }[],
+  opts: { decimals?: 2 | 3 | 4; outsideUsd?: number } = {}
+): Map<Id, string> {
+  const outside = opts.outsideUsd && opts.outsideUsd > 0 ? [{ key: '\u0000outside', usd: opts.outsideUsd }] : []
+  const parts = [...items.map((i) => ({ key: String(i.id), usd: i.usd })), ...outside]
+  const recon = reconcileCosts(parts, { decimals: opts.decimals ?? pickDecimals(parts) })
+  return new Map(items.map((i, k) => [i.id, recon.rows[k]!.text]))
 }

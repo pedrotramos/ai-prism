@@ -36,7 +36,7 @@ test('footers: three turns of $0.0052 add up to the chat total shown at the chat
   const t = reconcileFooters(items, { decimals: 3 })
   const chatTotal = reconcileCosts([{ key: 'chat', usd: 0.0156 }], { decimals: 3 }).total.text
   assert.equal(sum(items.map((i) => micros(t.get(i.id)!))), micros(chatTotal))
-  assert.deepEqual(items.map((i) => t.get(i.id)), ['$0.005', '$0.005', '$0.006'])
+  assert.deepEqual(items.map((i) => t.get(i.id)), ['$0.006', '$0.005', '$0.005'] /* a tie: the extra unit goes to the earlier footer */)
 })
 
 test('footers: what no footer carries is a hidden line, so footers + it = the chat total', () => {
@@ -57,8 +57,13 @@ test('footers: property — for any chat the visible footers never exceed the ch
     const t = reconcileFooters(items, { decimals, outsideUsd })
     const unit = 10 ** (6 - decimals)
     const total = Math.round((sum(items.map((i) => Math.round(i.usd * 1e6))) + Math.round(outsideUsd * 1e6)) / unit)
-    const shown = sum(items.map((i) => Math.round(micros(t.get(i.id)!) / unit)))
+    // '<$0.001' marks an amount under one unit: it reads as "less than a unit", not as a unit
+    const shown = sum(items.map((i) => (t.get(i.id)!.startsWith('<') ? 0 : Math.round(micros(t.get(i.id)!) / unit))))
     assert.ok(shown <= total, `footers (${shown}) never exceed the chat total (${total})`)
-    for (const i of items) assert.ok(Math.abs(micros(t.get(i.id)!) - Math.round(i.usd * 1e6)) <= unit + 1, 'each footer is within one unit of its exact amount')
+    for (const i of items) {
+      const text = t.get(i.id)!
+      if (text.startsWith('<')) assert.ok(Math.round(i.usd * 1e6) < unit + 1, 'a "<" footer is under one unit')
+      else assert.ok(Math.abs(micros(text) - Math.round(i.usd * 1e6)) <= unit + 1, 'each footer is within one unit of its exact amount')
+    }
   }
 })
