@@ -422,6 +422,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     try {
       g = await tx(owner, (c) => readGrantSecret(c, owner, r))
     } catch (e) {
+      if ((e as { code?: unknown })?.code === 'key_unavailable') return fail('key_unavailable', true) // the key's STORE is failing right now (it is in the ring's `unreadable`): transient, nothing is touched
       if (/decrypt/.test(String((e as Error)?.message))) return fail('grant_undecryptable') // the key is gone or wrong: the row stays for the right key
       storageFailure(e)
       return fail('token_endpoint_unavailable', true)
