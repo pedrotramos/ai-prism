@@ -22,7 +22,9 @@ const which = (bin) => {
 const PWSH = process.env.PWSH || which('pwsh')
 const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head', 'cp', 'cmp', 'diff', 'sleep']
 const PT_LINE = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
-const NAME = 'AI Prism · ai-prism · agendamentos'
+// the integration name is PURE ASCII: the Databricks consent page mangles a non-ASCII name (the middle dot showed as "Â·") and refuses the authorization ("Unexpected consent data received")
+const NAME = 'AI Prism - ai-prism - agendamentos'
+const LEGACY_NAME = 'AI Prism \u00b7 ai-prism \u00b7 agendamentos'
 const REDIRECT = `${APP_URL}/api/schedules/grant/callback`
 const WANT_SCOPES = [...OFFLINE_SCOPES, ...BASE_SCOPES].sort()
 
@@ -423,6 +425,64 @@ for (const flavor of ['sh', 'ps1']) {
     assert.notEqual(res.code, 0)
     assert.match(res.out, /--recreate-integration|-RecreateIntegration/)
     assert.equal(accountCalls(res, 'delete').length + accountCalls(res, 'create').length, 0)
+  })
+
+  t('sched-k5: the integration name is pure ASCII, in the constant and in what the script creates (sh and ps1)', (b, go) => {
+    assert.match(NAME, /^[\x20-\x7e]+$/, 'the test constant itself')
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.match(res.integrations[0].name, /^[\x20-\x7e]+$/)
+    assert.equal(res.integrations[0].name, NAME)
+    for (const f of ['scripts/schedules-oauth.sh', 'scripts/schedules-oauth.ps1']) {
+      const src = readFileSync(path.join(ROOT, f), 'utf8')
+      assert.ok(!src.includes('\u00b7') && !/\\u00b7|0x00B7/i.test(src), `${f} no longer builds the name from the middle dot`)
+    }
+  })
+
+  const LEGACY = (over = {}) => JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: LEGACY_NAME, confidential: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: POLICY, ...over }])
+
+  t('sched-k5: a workspace that still has the legacy "·" integration: it is RECOGNIZED, no second integration is created, nothing is deleted, and the run says to rerun with --recreate-integration because consent fails on that name', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), LEGACY())
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'create').length + accountCalls(res, 'delete').length, 0, 'no second integration, no delete')
+    assert.equal(res.integrations.length, 1)
+    assert.equal(res.integrations[0].name, LEGACY_NAME, 'left as it was')
+    assert.match(res.out, /--recreate-integration|-RecreateIntegration/)
+    assert.match(res.out, /consent/i)
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-9'/m, 'the legacy integration still serves the existing authorizations')
+  })
+
+  t('sched-k5: the legacy integration with drift is still reconciled by one update (never recreated) and still warned about', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), LEGACY({ redirect_urls: ['https://old.example/cb'] }))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'update').length, 1)
+    assert.equal(accountCalls(res, 'create').length, 0)
+    assert.match(res.out, /--recreate-integration|-RecreateIntegration/)
+  })
+
+  t('sched-k5: --recreate-integration on the legacy name deletes it (after the warning) and creates the ASCII-named one', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), LEGACY())
+    const res = go(['--recreate-integration', ...ARGS])
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.integrations.length, 1)
+    assert.equal(res.integrations[0].name, NAME)
+    assert.equal(accountCalls(res, 'delete').length, 1)
+    assert.match(res.out, /authorize again/i)
+  })
+
+  t('sched-k5: both names exist: the ASCII one is used, the legacy one is NOT touched, and the run says it can be deleted', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), JSON.stringify([
+      { integration_id: 'int-8', client_id: 'cid-8', name: LEGACY_NAME, confidential: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: POLICY },
+      { integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: POLICY },
+    ]))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'create').length + accountCalls(res, 'delete').length, 0)
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-9'/m)
+    assert.match(res.out, /legacy/i)
+    assert.equal(res.integrations.length, 2)
   })
 
   t('--rotate-client-secret no longer exists', (b, go) => {
