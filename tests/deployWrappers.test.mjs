@@ -130,7 +130,7 @@ exit $rc
 
 const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head', 'sleep']
 
-function sandbox(script, { npm = true, node = true, fakeSleep = false } = {}) {
+function sandbox(script, { npm = true, node = true, fakeSleep = false, appYaml = null } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-deploy-'))
   const bin = path.join(dir, 'bin')
   mkdirSync(bin)
@@ -154,7 +154,8 @@ function sandbox(script, { npm = true, node = true, fakeSleep = false } = {}) {
     chmodSync(path.join(bin, 'node'), 0o755)
   }
   copyFileSync(path.join(ROOT, script), path.join(dir, script))
-  copyFileSync(path.join(ROOT, 'app.yaml'), path.join(dir, 'app.yaml'))
+  // appYaml: (text) => text lets a test set TOOLS_SCHEMA / SCHEDULES_KEY_SCHEMA the way an operator would
+  writeFileSync(path.join(dir, 'app.yaml'), appYaml ? appYaml(readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')) : readFileSync(path.join(ROOT, 'app.yaml'), 'utf8'))
   symlinkSync(path.join(ROOT, 'scripts'), path.join(dir, 'scripts'))
   const log = path.join(dir, 'calls.log')
   writeFileSync(log, '')
@@ -167,8 +168,8 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false } = {}) {
-  const box = sandbox('deploy.sh', { npm, node, fakeSleep })
+function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false, appYaml = null } = {}) {
+  const box = sandbox('deploy.sh', { npm, node, fakeSleep, appYaml })
   const r = spawnSync(path.join(box.bin, 'bash'), [path.join(box.dir, 'deploy.sh'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
@@ -178,8 +179,8 @@ function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_00
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000 } = {}) {
-  const box = sandbox('deploy.ps1', { npm, node })
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null } = {}) {
+  const box = sandbox('deploy.ps1', { npm, node, appYaml })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
@@ -243,18 +244,46 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('databricks account') || c.startsWith('databricks secrets')).length, 0)
   })
 
-  t('with an account profile the one-time account setup runs after bundle deploy and before publishing; no secret, no second bundle deploy', () => {
+  // K1a (design §15.20.6): the account step needs the app (it exists after `bundle deploy`) AND the schema (the auto-config creates it), and still runs before
+  // `apps deploy`, so the app.yaml it edits is what gets published. A first deploy is ONE pass.
+  t('first deploy is one pass: the UC grant comes after the auto-config and before apps deploy, on <catalog>.default; no second bundle deploy, no secrets', () => {
     const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.ok(!res.out.includes(PT_LINE))
     const firstDeploy = at(res.calls, 'databricks bundle deploy')
+    const autoConfig = at(res.calls, 'databricks bundle run')
     const list = at(res.calls, 'databricks account custom-app-integration list')
-    const grant = at(res.calls, 'databricks grants update schema ai_prism.ai_prism')
+    const catalogGrant = at(res.calls, 'databricks grants update catalog ai_prism ')
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.default ')
     const appsDeploy = at(res.calls, 'databricks apps deploy')
-    assert.ok(firstDeploy >= 0 && list > firstDeploy && grant > list && grant < appsDeploy, res.calls.join('\n'))
+    assert.ok(firstDeploy >= 0 && autoConfig > firstDeploy, res.calls.join('\n'))
+    assert.ok(list > autoConfig, `the account step must run AFTER the auto-config (it creates the schema):\n${res.calls.join('\n')}`)
+    assert.ok(catalogGrant > autoConfig && grant > list && grant < appsDeploy, res.calls.join('\n'))
+    assert.equal(at(res.calls, 'databricks grants update schema ai_prism.ai_prism'), -1, 'the app schema is `default`, never ai_prism')
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks account custom-app-integration list')).length, 1, 'one pass, not a second --schedules-oauth-only run')
     assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1, 'zero-ops: there are no new bundle resources, so no second bundle deploy')
     assert.equal(res.calls.filter((c) => c.startsWith('databricks secrets')).length, 0)
     assert.ok(!res.out.includes('secret-fake-never-printed'))
+  })
+
+  t('the account step runs before the database hand-off opens (a failure there leaves nothing open)', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.default ')
+    assert.ok(grant >= 0 && grant < at(res.calls, 'node scripts/migrate.mjs prepare'), res.calls.join('\n'))
+  })
+
+  t('the grant targets the schema of app.yaml: TOOLS_SCHEMA, and SCHEDULES_KEY_SCHEMA / SCHEDULES_KEY_CATALOG win when set (what keyStoreLocation() reads)', () => {
+    const tools = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' }, appYaml: (t) => t.replace(/(name: TOOLS_SCHEMA\r?\n\s*value: )'[^']*'/, "$1'myschema'") })
+    assert.equal(tools.code, 0, tools.out)
+    assert.ok(at(tools.calls, 'databricks grants update schema ai_prism.myschema ') >= 0, tools.calls.join('\n'))
+    const key = sh.run([...sh.account, 'ACCT', 'DEV'], {
+      env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' },
+      appYaml: (t) => t.replace(/(name: TOOLS_SCHEMA\r?\n\s*value: )'[^']*'/, "$1'myschema'").replace('  - name: TOOLS_CATALOG', "  - name: SCHEDULES_KEY_CATALOG\n    value: 'keycat'\n  - name: SCHEDULES_KEY_SCHEMA\n    value: 'keyschema'\n  - name: TOOLS_CATALOG"),
+    })
+    assert.equal(key.code, 0, key.out)
+    assert.ok(at(key.calls, 'databricks grants update schema keycat.keyschema ') >= 0, key.calls.join('\n'))
+    assert.equal(at(key.calls, 'databricks grants update schema ai_prism.myschema '), -1)
   })
 
   t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {

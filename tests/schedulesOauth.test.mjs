@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { keyStoreLocation } from '../server/tokenKeyStore.ts'
 import { BASE_SCOPES, OFFLINE_SCOPES, REFRESH_TTL_MINUTES, SESSION_LIFETIME_MINUTES } from '../shared/schedulesOauth.ts'
 import { APP_URL, installFakeCli } from './helpers/fakeAccountCli.mjs'
 
@@ -42,7 +43,7 @@ function box() {
 
 function run(b, flavor, args, env = {}) {
   const script = path.join(b.work, 'scripts', 'schedules-oauth.sh')
-  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--recreate-integration': '-RecreateIntegration', '--catalog': '-Catalog', '--verify-only': '-VerifyOnly' })[x] || x)
+  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--recreate-integration': '-RecreateIntegration', '--catalog': '-Catalog', '--schema': '-Schema', '--verify-only': '-VerifyOnly' })[x] || x)
   const base = { PATH: b.bin, HOME: b.dir, FAKE_DIR: b.dir, SCHEDULES_OAUTH_SKIP_VERIFY: '1', LANG: 'C.UTF-8', ...env }
   const r = flavor === 'ps1'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(b.work, 'scripts', 'schedules-oauth.ps1'), ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 120_000 })
@@ -109,7 +110,7 @@ for (const flavor of ['sh', 'ps1']) {
     const res = go(['--account-profile', 'ACCT', '--catalog', 'cat1', 'WS'])
     assert.equal(res.code, 0, res.out)
     const cat = grantsOf(res, 'catalog', 'cat1').find((c) => c.argv[1] === 'update')
-    const sch = grantsOf(res, 'schema', 'cat1.ai_prism').find((c) => c.argv[1] === 'update')
+    const sch = grantsOf(res, 'schema', 'cat1.default').find((c) => c.argv[1] === 'update')
     assert.ok(cat && sch, res.calls.map(cmd).join('\n'))
     const body = (c) => c.json
     assert.deepEqual(body(cat).changes, [{ principal: SP, add: ['USE_CATALOG'] }])
@@ -118,6 +119,23 @@ for (const flavor of ['sh', 'ps1']) {
     const again = go(['--account-profile', 'ACCT', '--catalog', 'cat1', 'WS'])
     assert.equal(again.code, 0, again.out)
     assert.equal(again.calls.slice(n).filter((c) => c.argv[0] === 'grants' && c.argv[1] === 'update').length, 0, 'a second run grants nothing again')
+  })
+
+  t('the schema defaults to `default` (the key ring\'s schema); --schema overrides it', (b, go) => {
+    const def = go(['--account-profile', 'ACCT', '--catalog', 'cat1', 'WS'])
+    assert.equal(def.code, 0, def.out)
+    assert.ok(grantsOf(def, 'schema', 'cat1.default').some((c) => c.argv[1] === 'update'), def.calls.map(cmd).join('\n'))
+    assert.equal(grantsOf(def, 'schema', 'cat1.ai_prism').length, 0, 'no grant on the old default schema')
+  })
+
+  t('--schema picks the schema, and a re-run grants nothing again', (b, go) => {
+    const res = go(['--account-profile', 'ACCT', '--catalog', 'cat1', '--schema', 'custom', 'WS'])
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(grantsOf(res, 'schema', 'cat1.custom').filter((c) => c.argv[1] === 'update').map((c) => c.json.changes), [[{ principal: SP, add: ['USE_SCHEMA', 'CREATE_SECRET'] }]])
+    const n = res.calls.length
+    const again = go(['--account-profile', 'ACCT', '--catalog', 'cat1', '--schema', 'custom', 'WS'])
+    assert.equal(again.code, 0, again.out)
+    assert.equal(again.calls.slice(n).filter((c) => c.argv[0] === 'grants' && c.argv[1] === 'update').length, 0)
   })
 
   t('D-7: when the grant cannot be made the run still ends 0, says UC secrets are unavailable, and does not enable the schedules', (b, go) => {
@@ -326,4 +344,24 @@ test('the fake account CLI enforces the live policy limits on create AND update 
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// K1a parity (design §15.20.6): the schema the script grants on, the schema in app.yaml and the schema the app reads its key ring from are ONE value.
+test('parity: the script default (sh and ps1) = app.yaml TOOLS_SCHEMA = keyStoreLocation().schema; same for the catalog', () => {
+  const app = readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')
+  const yamlValue = (name) => new RegExp(`^\\s*- name: ${name}\\r?\\n\\s*value: '([^']*)'`, 'm').exec(app)?.[1]
+  const shText = readFileSync(path.join(ROOT, 'scripts/schedules-oauth.sh'), 'utf8')
+  const ps1Text = readFileSync(path.join(ROOT, 'scripts/schedules-oauth.ps1'), 'utf8')
+  const shSchema = /^SCHEMA=(\S+)$/m.exec(shText)?.[1]
+  const ps1Schema = /\[string\]\$Schema = '([^']+)'/.exec(ps1Text)?.[1]
+  const shCatalog = /^CATALOG=(\S+)$/m.exec(shText)?.[1]
+  const ps1Catalog = /\[string\]\$Catalog = '([^']+)'/.exec(ps1Text)?.[1]
+  const where = keyStoreLocation({ TOOLS_CATALOG: yamlValue('TOOLS_CATALOG'), TOOLS_SCHEMA: yamlValue('TOOLS_SCHEMA') })
+  assert.equal(shSchema, ps1Schema)
+  assert.equal(shSchema, yamlValue('TOOLS_SCHEMA'))
+  assert.equal(shSchema, where.schema)
+  assert.equal(shSchema, keyStoreLocation({}).schema, 'and the app\'s own default when app.yaml says nothing')
+  assert.equal(shCatalog, ps1Catalog)
+  assert.equal(shCatalog, yamlValue('TOOLS_CATALOG'))
+  assert.equal(shCatalog, where.catalog)
 })
