@@ -67,6 +67,9 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { z } from 'zod'
 
 export const EMBEDDING_DIM = 1024 // chat_messages.embedding is vector(1024)
 
@@ -342,7 +345,7 @@ async function readBody(req) {
  * `requests` records { method, path, body, authorization } for every call (newest last).
  */
 export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = false } = {}) {
-  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [], failures: [] }
+  const state = { requests: [], lastStreamChunks: [], holds: [], aborted: [], failures: [], mcpServices: false }
 
   // Parks the request while a matching hold is closed. Resolves true when the
   // hold opens, false when the caller went away first (recorded in `aborted`).
@@ -414,6 +417,35 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
         usage: { prompt_tokens: tokens, total_tokens: tokens },
       })
     }
+    // the managed MCP services of the AI Gateway the app reaches with the caller's bearer: Genie One (genie_ask) and web search (web_search). Every JSON-RPC call is
+    // already in `requests` (path, body.method, authorization), so a test counts the `tools/call`s and asks WHOSE token made each.
+    const mcpService = /^\/ai-gateway\/mcp-services\/(system\.ai\.(genie_one_mcp|web_search))$/.exec(url.pathname)
+    // off by default (a managed web search that answers changes what every turn offers); a test that needs the services turns them on with `mcpServices(true)`
+    if (req.method === 'POST' && mcpService && state.mcpServices) {
+      const server = new McpServer({ name: mcpService[1], version: '1.0.0' })
+      if (mcpService[2] === 'genie_one_mcp') {
+        server.registerTool('genie_ask', { inputSchema: { question: z.string(), conversation_id: z.string().optional() } }, async () => ({
+          content: [{ type: 'text', text: 'Fake Genie One answer.' }],
+          structuredContent: { status: 'COMPLETED' },
+        }))
+      } else {
+        server.registerTool('web_search', { description: 'Search the web', inputSchema: { query: z.string(), count: z.number().optional() } }, async () => ({
+          content: [{ type: 'text', text: JSON.stringify({ results: [{ title: 'Fake result', url: 'https://example.com/fake', snippet: 'A fake search result.' }] }) }],
+        }))
+      }
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+      res.on('close', () => {
+        transport.close().catch(() => {})
+        server.close().catch(() => {})
+      })
+      try {
+        await server.connect(transport)
+        await transport.handleRequest(req, res, body)
+      } catch {
+        if (!res.headersSent) res.writeHead(500).end()
+      }
+      return
+    }
     if (req.method === 'POST' && url.pathname === '/ai-gateway/typesafe/v1/systemone') {
       const message = String(body?.state?.message || '')
       if (/\[fake:openjev:error\]/.test(message)) return sendJson(res, 422, { error_code: 'INVALID_PARAMETER_VALUE', message: 'fake gateway: invalid questions' })
@@ -442,6 +474,10 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
     },
     get lastStreamChunks() {
       return state.lastStreamChunks
+    },
+    /** Turns the managed MCP services (Genie One, web search) on or off; off answers 404 like any unknown path. */
+    mcpServices(on) {
+      state.mcpServices = on === true
     },
     /** Callers that went away while their request was held (newest last). */
     get aborted() {

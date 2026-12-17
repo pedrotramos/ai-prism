@@ -21,6 +21,12 @@ export type FireClaim = { kind: 'started'; runs: FiredRun[] } | { kind: 'already
 export interface FireOptions {
   /** a dispatch older than this is expired (the watchdog's 30 minutes) */
   windowMs: number
+  /**
+   * The offline grant's in-process fire (sched-g-t4): the dispatch is still `claimed` (no bridge hop, so nothing marked it dispatched) and its runs `claimed`. It
+   * fires from there in the SAME transaction that reads the text, so a slot costs one owner-side call. The bridge path (false) is unchanged and still refuses a
+   * claimed dispatch.
+   */
+  fromClaimed?: boolean
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -37,15 +43,16 @@ export async function claimFire(ownerEmail: string, token: string, dispatchId: s
     ).rows[0]
     if (!d) return { kind: 'not_found' }
     if (d.status === 'fired') return { kind: 'already' }
-    if (d.status === 'claimed') return { kind: 'not_dispatched' }
-    if (d.status !== 'dispatched' || d.late) return { kind: 'gone' }
+    const from = o.fromClaimed === true ? 'claimed' : 'dispatched'
+    if (d.status === 'claimed' && from !== 'claimed') return { kind: 'not_dispatched' }
+    if (d.status !== from || d.late) return { kind: 'gone' }
 
     const moved = (await c.query(`UPDATE schedule_runs r SET status = 'running', fired_at = now()
-        WHERE r.dispatch_id = $1::uuid AND r.owner_email = $2 AND r.status = 'dispatched'
+        WHERE r.dispatch_id = $1::uuid AND r.owner_email = $2 AND r.status = $3::text
           AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = r.schedule_id AND s.owner_email = r.owner_email AND s.status = 'active')
-        RETURNING r.id::text AS id, r.schedule_id::text AS schedule_id`, [dispatchId, ownerEmail])).rows
+        RETURNING r.id::text AS id, r.schedule_id::text AS schedule_id`, [dispatchId, ownerEmail, from])).rows
     // a run whose schedule was paused or deleted since the claim does not run: it is skipped (a deleted one is already gone with its schedule)
-    await c.query(`UPDATE schedule_runs SET status = 'skipped', error_code = 'schedule_paused', finished_at = now() WHERE dispatch_id = $1::uuid AND owner_email = $2 AND status = 'dispatched'`, [dispatchId, ownerEmail])
+    await c.query(`UPDATE schedule_runs SET status = 'skipped', error_code = 'schedule_paused', finished_at = now() WHERE dispatch_id = $1::uuid AND owner_email = $2 AND status = $3::text`, [dispatchId, ownerEmail, from])
     if (!moved.length) {
       await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = $1::uuid AND owner_email = $2`, [dispatchId, ownerEmail])
       return { kind: 'gone' }
