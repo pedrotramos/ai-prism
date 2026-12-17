@@ -229,6 +229,34 @@ for (const flavor of ['sh', 'ps1']) {
     assert.deepEqual(blockEnv(appYaml(b)).SCHEDULES_KEY_SCHEMA, OWNED)
   })
 
+  const RUNG2_CFG = { ok: true, backend: 'uc', location: `ai_prism.${OWNED}`, reason: 'privilege_model_1_0' }
+
+  t('rung 2 UC is not downgraded when a later deploy omits the opt-in flag (QA r1 B1)', (b, go) => {
+    const first = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' })
+    assert.equal(first.code, 0, first.out)
+    assert.deepEqual(appConfig(appYaml(b)), RUNG2_CFG)
+    const second = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(second.code, 0, second.out)
+    assert.deepEqual(appConfig(appYaml(b)), RUNG2_CFG)
+  })
+
+  t('a rung 2 uc that can no longer be verified (no opt-in) disables the schedules: never secret_scope', (b, go) => {
+    assert.equal(go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' }).code, 0)
+    const again = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', FAKE_FAIL: 'schemas' })
+    assert.equal(again.code, 0, again.out)
+    assert.deepEqual(blockEnv(appYaml(b)), {}, 'disabled, not downgraded')
+    assert.ok(!clientIdOn(b))
+    assert.match(again.out, /DISABLED/)
+  })
+
+  t('rung 2 uc + an explicit --key-store secret_scope: the operator override still moves it', (b, go) => {
+    assert.equal(go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' }).code, 0)
+    const res = go([...GRANT_ARGS, '--key-store', 'secret_scope'], { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'operator' })
+    assert.ok(!('SCHEDULES_KEY_SCHEMA' in blockEnv(appYaml(b))), 'the owned-schema location does not survive the move')
+  })
+
   t('rung 2 failing (the deployer cannot create the schema) falls to rung 3', (b, go) => {
     const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1', FAKE_FAIL: 'schemas' })
     assert.equal(res.code, 0, res.out)
