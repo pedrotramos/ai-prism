@@ -57,13 +57,13 @@ test('detectCapabilities: the classifier verdict decides the schedule capability
 })
 
 test('the classifier is authoritative: a regex hit does not override its "no", a regex miss does not override its "yes"', () => {
-  assert.equal(detectCapabilities('agende isso', [], { classifier: fake(false) }).schedule, false)
+  assert.equal(detectCapabilities('agende isso todo dia', [], { classifier: fake(false) }).schedule, false)
   assert.equal(detectCapabilities('analise as vendas a cada hora', [], { classifier: fake(false) }).schedule, false)
   assert.equal(detectCapabilities('Me responda isso a cada hora', [], { classifier: fake(true) }).schedule, true)
 })
 
 test('a classifier without a schedule verdict (older reply) leaves the regex fast-path in charge', () => {
-  assert.equal(detectCapabilities('agende isso', [], { classifier: fake(undefined) }).schedule, true)
+  assert.equal(detectCapabilities('agende isso todo dia', [], { classifier: fake(undefined) }).schedule, true)
   assert.equal(detectCapabilities('quanto é 2+2?', [], { classifier: fake(undefined) }).schedule, false)
 })
 
@@ -141,4 +141,49 @@ test('routeIntent race: a cadence turn waits for the classifier and carries its 
     globalThis.fetch = real
     if (prev !== undefined) process.env.INTENT_ROUTER = prev
   }
+})
+
+// ---- QA r1 (sched-g-journey-fix): with NO classifier verdict the fallback is narrow and high-precision -------------------------------------------------------------------
+// kilobrain's decision: an imperative request verb + a cadence, or nothing. A missed proposal is acceptable (the user asks again); a false one is not.
+
+test('routeIntent fallback: OpenJev confidence does not turn schedule topics, data cadence or one-off requests into schedules when Haiku fails', async () => {
+  router.resetIntentRouterForTests()
+  const real = globalThis.fetch
+  globalThis.fetch = (async (u: string, init: Loose) => {
+    if (String(u).includes('systemone')) {
+      const answers = Object.fromEntries(Object.keys(JSON.parse(init.body).questions).map((k) => [k, { noul: 0.01 }]))
+      return new Response(JSON.stringify({ answers }), { status: 200 })
+    }
+    return new Response('unavailable', { status: 503 })
+  }) as Loose
+  const prev = process.env.INTENT_ROUTER
+  delete process.env.INTENT_ROUTER
+  try {
+    const results = []
+    for (const text of ['O que é um agendamento recorrente?', 'Analise as vendas a cada hora do último dia.', 'Agende isso só uma vez amanhã.']) {
+      router.resetIntentRouterForTests()
+      const routed: Loose = await router.routeIntent({ token: 'tok' }, text, [], {})
+      results.push(detectCapabilities(text, [], { classifier: routed }).schedule)
+    }
+    assert.deepEqual(results, [false, false, false])
+  } finally {
+    globalThis.fetch = real
+    if (prev !== undefined) process.env.INTENT_ROUTER = prev
+  }
+})
+
+test('regex fallback (no verdict): never proposes on a topic, a data question, a one-off, a bare cadence or a bare "schedule this"', () => {
+  for (const t of [
+    'O que é um agendamento recorrente?', 'como funciona o agendamento?', 'what is a recurring schedule?', 'qué es una tarea programada?',
+    'Analise as vendas a cada hora do último dia.', 'compare as vendas toda semana', 'analyze sales every hour', 'verifica las ventas cada hora',
+    'Agende isso só uma vez amanhã.', 'schedule this just once tomorrow', 'agéndame esto solo una vez', 'me avise uma única vez amanhã às 9h',
+    'vendas a cada hora', 'toda segunda', 'daily', 'agende isso', 'schedule this', 'agéndame esto', 'quanto vendemos a cada hora ontem?',
+  ]) assert.equal(detectCapabilities(t, [], {}).schedule, false, t)
+})
+
+test('regex fallback (no verdict): an imperative request verb + a cadence still proposes (pt, en, es)', () => {
+  for (const t of [
+    'repita a cada hora', 'Me responda isso a cada hora', 'me avise toda segunda às 8h', 'me mande o dólar todo dia', 'repeat this every hour', 'send me the price every Monday', 'remind me daily',
+    'repite esto cada hora', 'avísame cada semana', 'mándame un resumen todos los lunes', 'agende essa análise para todo dia útil', 'schedule this report weekly',
+  ]) assert.equal(detectCapabilities(t, [], {}).schedule, true, t)
 })

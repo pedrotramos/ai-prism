@@ -171,6 +171,21 @@ export function usedToolIds(names: readonly string[] | null | undefined): string
   return out
 }
 
+/**
+ * A proposal's tool ids (what the card promised) -> the refs a schedule RECORDS (the vocabulary of server/scheduler/admission.ts FIXED_TOOL_REFS that the run reads back through
+ * toTurnRef / hasRecordedWebSearch). Only the fixed list is understood: any other string is dropped, and ids with no fixed ref (Genie spaces and vector search need a specific
+ * space/index the card never names) are not recordable. Pure and deterministic, so the server's own staged record is the only input.
+ */
+const RECORDED_REF_OF_ID: Readonly<Record<string, string>> = { web_search: 'web-search', genie_one: 'genie-one', image_generation: 'image-gen' }
+export function recordedRefsOfProposalTools(ids: unknown): string[] {
+  const out: string[] = []
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const ref = typeof id === 'string' && Object.hasOwn(RECORDED_REF_OF_ID, id) ? RECORDED_REF_OF_ID[id]! : null
+    if (ref && !out.includes(ref)) out.push(ref)
+  }
+  return out
+}
+
 const refOfId = (id: string): Ref => (id === 'genie_one' ? { kind: 'genie-one' } : id === 'web_search' ? { kind: 'web-search' } : id === 'image_generation' ? { kind: 'image-gen' } : id === 'vector_search' ? { kind: 'vector-search' } : { kind: 'genie' })
 
 /**
