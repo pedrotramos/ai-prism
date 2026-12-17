@@ -1220,6 +1220,17 @@ test('mint: a key that is gone -> grant_undecryptable; a client id that changed 
   assert.equal(fake.state.tokenCalls.length, 0)
 })
 
+test('mint: a key that is UNREADABLE right now (its store failed; the ring names it in `unreadable`) -> the transient key_unavailable: the row stays, nothing is invalidated, the platform is not called (sched-k)', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  const ring = buildTokenKeyRing([{ id: 'k9', key: randomBytes(32) }], 'k9', { unreadable: ['k1'] }) // the row is sealed with k1
+  assert.deepEqual(await make({ ring }).mint(o), { ok: false, code: 'key_unavailable', transient: true })
+  assert.equal((await row(o)).state, 'active')
+  assert.equal(fake.state.tokenCalls.length, 0)
+  assert.deepEqual(await make({ ring: RING1 }).mint(o).then((r) => r.ok), true, 'when the store answers again the same grant mints')
+})
+
 test('mint without the integration configured -> oauth_not_configured, no call', { skip }, async () => {
   reset()
   const o = owner('ana')

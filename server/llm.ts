@@ -1052,7 +1052,8 @@ interface ClassifyOpts {
   signal?: AbortSignal
 }
 interface IntentResult {
-  intents: { deck: boolean; spreadsheet: boolean; image: boolean; document: boolean; data: boolean }
+  /** `schedule` is absent when the reply did not carry a boolean for it (the regex then decides) */
+  intents: { deck: boolean; spreadsheet: boolean; image: boolean; document: boolean; data: boolean; schedule?: boolean }
   usage: Payload | null
 }
 export function classifyIntent(token: string, userText: string, opts: ClassifyOpts = {}): Promise<IntentResult | null> {
@@ -1079,7 +1080,7 @@ async function classifyIntentRaw(token: string, userText: string, { timeoutMs = 
             'You are an intent router for a multimodel AI workspace. Decide what the user wants ' +
             'PRODUCED in THIS message, and whether answering needs their OWN company data.\n' +
             'Return ONLY the JSON object and NOTHING before or after it (no prose, no code fence): ' +
-            '{"deck":bool,"spreadsheet":bool,"image":bool,"document":bool,"data":bool}.\n' +
+            '{"deck":bool,"spreadsheet":bool,"image":bool,"document":bool,"data":bool,"schedule":bool}.\n' +
             '- deck: a slide deck / presentation / pitch.\n' +
             '- spreadsheet: an .xlsx / sheet / financial model / budget.\n' +
             '- image: a generated picture / illustration / logo / icon as an image.\n' +
@@ -1088,6 +1089,11 @@ async function classifyIntentRaw(token: string, userText: string, { timeoutMs = 
             'metrics, revenue, customers, etc. via a data tool. TRUE only when the answer requires ' +
             'pulling/analyzing their real internal data, NOT when business terms merely appear as ' +
             'narrative or as the SUBJECT of a deck/document.\n' +
+            '- schedule: the user asks to REPEAT or RECUR something on a cadence, so it keeps running without them asking again ' +
+            '(every hour, daily, every Monday, "repita a cada hora", "me avise toda segunda", "cada semana dime...") — ' +
+            'in any language and with any verb. FALSE for a question ABOUT schedules or calendars, for a cadence that is merely ' +
+            'part of the data asked about now ("vendas a cada hora", "weekly report template") and for a one-off request. ' +
+            'It is independent of the other flags and may be true together with them.\n' +
             'CRITICAL: set a flag TRUE only for what the user asks to CREATE now. If they ask for a deck ' +
             'and the deck\'s CONTENT happens to describe spreadsheets, documents, images or business ' +
             'metrics, those are NOT separate requests — only "deck" is true. Multiple flags are true ' +
@@ -1128,6 +1134,8 @@ async function classifyIntentRaw(token: string, userText: string, { timeoutMs = 
         image: b(parsed.image),
         document: b(parsed.document),
         data: b(parsed.data),
+        // absent (not false) when the reply has no boolean for it: the regex fast-path then decides
+        ...(typeof parsed.schedule === 'boolean' ? { schedule: parsed.schedule } : {}),
       },
       usage: json.usage || null,
     }

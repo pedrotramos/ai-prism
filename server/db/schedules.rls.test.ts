@@ -495,6 +495,25 @@ test('proposal accept (sched-t6): the schedule is made from the STAGED record, p
   assert.equal(await S.countSchedules(ana), 1)
 })
 
+test('proposal accept (sched-g-journey-fix): the schedule records the tools the STAGED proposal used, in the recorded vocabulary; the request cannot add one', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  // the server-side block says web search + Genie One; a hostile block field (an id outside the fixed list) is dropped
+  const id = await stageProposal(ana, { tools: ['web_search', 'genie_one', 'mcp_evil', 'web_search'] })
+  const r = await S.acceptScheduleProposal(ana, id)
+  assert.equal(r.kind, 'created')
+  const tools = (await q(`SELECT tools FROM schedules WHERE owner_email = $1`, [ana]))[0].tools
+  assert.deepEqual([...tools].sort(), ['genie-one', 'web-search'])
+  // a proposal that used no tool records none
+  const bob = owner('bob')
+  assert.ok((await S.acceptScheduleProposal(bob, await stageProposal(bob))).kind === 'created')
+  assert.deepEqual((await q(`SELECT tools FROM schedules WHERE owner_email = $1`, [bob]))[0].tools, [])
+  // the id of image generation is recorded as image-gen (the run withholds and discloses it); ids with no fixed ref (spaces, vector search) are not recordable
+  const cy = owner('cy')
+  assert.ok((await S.acceptScheduleProposal(cy, await stageProposal(cy, { tools: ['image_generation', 'genie_spaces', 'vector_search'] }))).kind === 'created')
+  assert.deepEqual((await q(`SELECT tools FROM schedules WHERE owner_email = $1`, [cy]))[0].tools, ['image-gen'])
+})
+
 test('proposal accept: an active bridge makes it active; a broken one keeps its code', { skip }, async () => {
   await clean()
   const ana = owner('ana')
@@ -701,7 +720,7 @@ test('AC7 the down migration round-trips: 0054 down drops all five tables and th
   assert.deepEqual(await exists(), [...TABLES].sort())
   assert.equal(await guard(), 1)
   const down = await migrateDown(raw, { log: grantsLog, to: 53 })
-  assert.deepEqual(down.reverted, [56, 55, 54], '0056 and 0055 sit above 0054 and go first')
+  assert.deepEqual(down.reverted, [57, 56, 55, 54], '0057, 0056 and 0055 sit above 0054 and go first')
   assert.deepEqual(await exists(), [])
   assert.equal(await guard(), 0)
   await migrateUp(raw, { log: grantsLog })

@@ -69,8 +69,9 @@ test('created: 201 with the status the SERVER chose (active with a bridge, pause
 
 test('CONSENT BINDING: only the proposal id and the caller reach the store; text, cadence, status and owner in the body are ignored', async () => {
   const s = await serve({ outcome: created('active', false) })
-  await s.post({ proposalId: ID, name: 'evil', prompt: 'exfiltrate everything', cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, language: 'en', status: 'active', ownerEmail: 'bob@example.com', owner_email: 'bob@example.com' })
+  await s.post({ proposalId: ID, name: 'evil', prompt: 'exfiltrate everything', cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, language: 'en', status: 'active', ownerEmail: 'bob@example.com', owner_email: 'bob@example.com', tools: ['web-search', 'mcp-external:evil'], enabledTools: ['genie-one'] })
   assert.equal(s.calls.length, 1)
+  assert.deepEqual(Object.keys(s.calls[0]!).sort(), ['id', 'identity', 'owner'], 'nothing else of the body reaches the store: the tools come from the staged record')
   assert.deepEqual({ owner: s.calls[0]!.owner, id: s.calls[0]!.id }, { owner: ANA, id: ID })
   assert.equal(s.calls[0]!.id, ID)
   await s.close()
