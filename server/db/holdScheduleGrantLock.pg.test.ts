@@ -105,3 +105,14 @@ test('a lost lock connection: no uncaught error, the lease signal aborts, the ke
     process.off('uncaughtException', capture)
   }
 })
+
+test('the callback lock is never waited for: a second holder is refused with lock_busy, the mint lock of the same owner is a different key, release frees it', { skip }, async () => {
+  const k = owner()
+  const first = await P.holdScheduleGrantLock(k, { callback: true })
+  await assert.rejects(P.holdScheduleGrantLock(k, { callback: true }), (e: { code?: string }) => e.code === 'lock_busy')
+  const mint = await P.holdScheduleGrantLock(k) // a refresh in flight never refuses a callback, and a callback never delays a refresh
+  await mint()
+  await first()
+  const again = await P.holdScheduleGrantLock(k, { callback: true })
+  await again()
+})

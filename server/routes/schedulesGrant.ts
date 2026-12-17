@@ -21,6 +21,7 @@ import { auth as defaultAuth } from '../middleware/auth.ts'
 import { schedulesEnvelopeEnabled } from '../scheduler/envelope.ts'
 import { OfflineGrantError, sharedOfflineGrant } from '../scheduler/offlineGrant.ts'
 import type { BeginMode, OfflineGrant } from '../scheduler/offlineGrant.ts'
+import { readEnvelopePersisted } from '../db/agentScheduler.ts'
 import { pauseSchedulesNotAuthorized, resumeSchedulesAfterGrant } from '../db/schedules.ts'
 import { logger } from '../log.ts'
 import type { GrantView } from '../../shared/schedulesOauth.ts'
@@ -41,6 +42,8 @@ export interface ScheduleGrantRouteDeps {
   env?: Env
   /** the admin's envelope switch as the engine cache holds it, with no database read (tests); production: schedulesEnvelopeEnabled */
   envelopeEnabled?: () => boolean
+  /** the admin's switch as the database holds it, read at the moment an authorization starts (another replica's OFF is not in this process's cache); a failed read is OFF. Production: readEnvelopePersisted */
+  envelopeGate?: () => Promise<boolean>
 }
 
 const NONCE_COOKIE = '__Host-aip_schedules_grant'
@@ -139,6 +142,14 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
   const auth = deps.auth ?? defaultAuth
   const env = deps.env ?? process.env
   const envelopeEnabled = deps.envelopeEnabled ?? schedulesEnvelopeEnabled
+  const envelopeGate = deps.envelopeGate ?? readEnvelopePersisted
+  const persistedOn = async (): Promise<boolean> => {
+    try {
+      return (await envelopeGate()) === true
+    } catch {
+      return false // an unreadable switch is OFF
+    }
+  }
   let grant = deps.grant
   const g = () => (grant ??= sharedOfflineGrant())
   const sched: GrantSchedules = deps.schedules ?? { resumeAfterGrant: resumeSchedulesAfterGrant, pauseAfterRevoke: pauseSchedulesNotAuthorized }
@@ -179,7 +190,7 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
       if (returnTo === null || (returnTo !== undefined && !RETURN_RE.test(returnTo))) return fail(res, 'start', 400, 'invalid_return')
       if (tab === null || (tab !== undefined && !TAB_RE.test(tab))) return fail(res, 'start', 400, 'invalid_request')
       // the admin's switch is off: no authorization starts (nothing is exchanged later either: the callback and `complete` refuse the same way)
-      if (!envelopeEnabled()) return fail(res, 'start', 403, 'admin_off')
+      if (!envelopeEnabled() || !(await persistedOn())) return fail(res, 'start', 403, 'admin_off')
       const b = await g().begin(authed(req).email, (mode ?? 'popup') as BeginMode, returnTo)
       noStore(res)
       setCookie(res, NONCE_COOKIE, b.nonceCookie)

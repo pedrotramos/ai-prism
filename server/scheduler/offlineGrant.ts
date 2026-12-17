@@ -112,6 +112,12 @@ export interface OfflineGrantDeps {
    */
   lock?: (owner: string) => Promise<OwnerLease>
   /**
+   * The owner's callback lock (default: db/pool.ts holdScheduleGrantLock with `callback`): NOT waited for. Rejects with `code: 'lock_busy'` when another callback
+   * of the same owner holds it; that callback is refused (`state_used`) and exchanges nothing. Held across the envelope read, the state consumption, the code
+   * exchange and the save, so two callbacks of one owner never exchange codes at the same time on any replica.
+   */
+  callbackLock?: (owner: string) => Promise<OwnerLease>
+  /**
    * A fresh ring, for a seal whose key the database fence refused (the leader retired it after this ring was read). Default (when `ring` is not injected):
    * the shared provider's `ring({ fresh: true })`. Without one a fenced seal is the transient key_unavailable.
    */
@@ -211,6 +217,12 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     (async (owner) => {
       const { holdScheduleGrantLock } = await import('../db/pool.ts')
       return holdScheduleGrantLock(owner)
+    })
+  const callbackLock: NonNullable<OfflineGrantDeps['callbackLock']> =
+    deps.callbackLock ??
+    (async (owner) => {
+      const { holdScheduleGrantLock } = await import('../db/pool.ts')
+      return holdScheduleGrantLock(owner, { callback: true })
     })
   const emit = (e: GrantEvent) => {
     try {
@@ -382,7 +394,6 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (r === 'key_unavailable') return done('key_unavailable')
     if (!cfg || !r) return done('oauth_not_configured')
     if (!r.canEncrypt) return done('key_unavailable') // before the state is consumed and before the code reaches the platform: the user can simply try again
-    if (!(await envelopeOn())) return done('admin_off') // the admin's switch is off: no code is exchanged and the state is not consumed
     if (typeof i?.code !== 'string' || !i.code || i.code.length > CODE_MAX) return done('invalid_state')
     const st = readState(r, i.state)
     if (!st) return done('invalid_state')
@@ -390,6 +401,25 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (typeof i.nonceCookie !== 'string' || !same(st.nonce, i.nonceCookie)) return done('invalid_state')
     const owner = st.email
     if (lower(i.forwardedEmail) !== owner) return done('grant_identity_mismatch')
+    // One callback per owner at a time, on every replica: a second one is refused here (its state stays unspent) and exchanges nothing.
+    let release: OwnerLease
+    try {
+      release = await callbackLock(owner)
+    } catch (e) {
+      if ((e as { code?: unknown })?.code === 'lock_busy') return done('state_used')
+      storageFailure(e)
+      return done('token_endpoint_unavailable')
+    }
+    try {
+      return await completeLocked(cfg, r, i, st, owner, done)
+    } finally {
+      await release().catch(() => {})
+    }
+  }
+
+  async function completeLocked(cfg: OfflineGrantConfig, r: TokenKeyRing, i: { code: string }, st: NonNullable<ReturnType<typeof readState>>, owner: string, done: (code: CompleteFailure) => CompleteResult): Promise<CompleteResult> {
+    // the admin's switch, read from the database with the lock held: off, and no code is exchanged and the state is not consumed
+    if (!(await envelopeOn())) return done('admin_off')
     // single use on every replica: one statement against the shared ledger. A refused attempt above neither burns the state nor reaches the platform
     let first: boolean
     try {

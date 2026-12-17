@@ -122,3 +122,43 @@ test('a stale local ON cache cannot start authorization after the persisted enve
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
   }
 })
+
+for (const [name, gate, status] of [
+  ['an unreadable persisted envelope is OFF for the start route', async () => { throw new Error('db down') }, 403],
+  ['a persisted ON envelope lets the start route begin', async () => true, 302],
+]) {
+  test(name, async () => {
+    let beginCalls = 0
+    const app = express()
+    registerScheduleGrantRoutes(app, {
+      auth: (req, _res, next) => {
+        authed(req).email = EMAIL
+        authed(req).token = 'fake-user-token'
+        next()
+      },
+      grant: {
+        begin: async () => (beginCalls++, { authorizeUrl: 'https://oidc.example.test/authorize', nonceCookie: 'nonce_ABCDEFGHIJKLMNOP' }),
+        complete: async () => ({ ok: true, mode: 'popup', returnTo: null }),
+        mint: async () => ({ ok: false, code: 'not_authorized', transient: false }),
+        keepAlive: async () => ({ ok: true, minted: false }),
+        counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }),
+        state: async () => ({ state: 'none', capability: 'ok' }),
+        revoke: async () => {},
+      },
+      schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => 0 },
+      env: { SCHEDULES_ENABLED: '1' },
+      envelopeEnabled: () => true,
+      envelopeGate: gate,
+    })
+    const server = await new Promise((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener))
+    })
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/schedules/grant/start?mode=popup`, { redirect: 'manual' })
+      assert.equal(response.status, status)
+      assert.equal(beginCalls, status === 302 ? 1 : 0)
+    } finally {
+      await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+    }
+  })
+}
