@@ -227,3 +227,51 @@ test('every state-changing admin schedule route has a body-limit class (small JS
     assert.equal(hit.class, 'default', w)
   }
 })
+
+// ---- sched-k4 D2: the settings answer says WHY schedules cannot run yet (readiness), and a pre-enable is still saved -------------------------------------------------
+const READY_ENV = { SCHEDULES_ENABLED: '1', DATABRICKS_HOST: 'https://dbc-1.cloud.databricks.com', DATABRICKS_APP_URL: 'https://app.example.com', OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'uc' }
+
+test('sched-k4 D2: GET settings reports readiness: integration and key store, with the same checks the grant capability uses', async () => {
+  const cases: Array<[string, Record<string, string | undefined>, { integration: boolean; keyStore: boolean; ready: boolean }]> = [
+    ['nothing configured', { SCHEDULES_ENABLED: '1' }, { integration: false, keyStore: true, ready: false }],
+    ['integration only', { ...READY_ENV, SCHEDULES_KEY_STORE: 'secret-scope' }, { integration: true, keyStore: false, ready: false }],
+    ['both', READY_ENV, { integration: true, keyStore: true, ready: true }],
+    ['secret scope', { ...READY_ENV, SCHEDULES_KEY_STORE: 'secret_scope', SCHEDULES_KEY_SCOPE: 'aiprism-x-schedule-keys' }, { integration: true, keyStore: true, ready: true }],
+    ['a client id of blanks', { ...READY_ENV, OAUTH_CONNECTION_CLIENT_ID: '   ' }, { integration: false, keyStore: true, ready: false }],
+  ]
+  for (const [label, env, want] of cases) {
+    const s = await serve(env)
+    try {
+      const r = await s.call('GET', '/api/admin/schedules/settings', ADMIN)
+      assert.equal(r.status, 200, label)
+      assert.deepEqual(r.body.readiness, want, label)
+    } finally {
+      await s.close()
+    }
+  }
+})
+
+test('sched-k4 D2: the readiness carries no value of the deploy (no client id, no host, no scope name), only booleans', async () => {
+  const s = await serve({ ...READY_ENV, SCHEDULES_KEY_STORE: 'secret_scope', SCHEDULES_KEY_SCOPE: 'aiprism-secretname-schedule-keys' })
+  try {
+    const r = await s.call('GET', '/api/admin/schedules/settings', ADMIN)
+    assert.deepEqual(Object.values(r.body.readiness).map((v) => typeof v), ['boolean', 'boolean', 'boolean'])
+    const text = JSON.stringify(r.body)
+    for (const v of ['cid-1', 'dbc-1', 'secretname']) assert.ok(!text.includes(v), v)
+  } finally {
+    await s.close()
+  }
+})
+
+test('sched-k4 D2: an admin may PRE-ENABLE: enabled=true is saved with nothing configured, and the answer still says it is not ready', async () => {
+  const s = await serve({ SCHEDULES_ENABLED: '1' })
+  try {
+    const r = await s.call('PUT', '/api/admin/schedules/settings', ADMIN, { enabled: true })
+    assert.equal(r.status, 200)
+    assert.equal(r.body.readiness.ready, false)
+    assert.ok(s.db.calls.some((c) => c.fn === 'writeEnvelope'), 'the write reached the data layer')
+    assert.deepEqual(s.signals, [{ enabled: true }])
+  } finally {
+    await s.close()
+  }
+})
