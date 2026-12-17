@@ -7,7 +7,7 @@ import type { ClaimedDispatch } from '../db/agentScheduler.ts'
 import { createDispatcher, createWatchdog, defaultSpRunner, WATCHDOG_MS } from './dispatch.ts'
 import { schedulesDegraded } from './degraded.ts'
 import { schedulesEnvelopeEnabled } from './envelope.ts'
-import { scheduleKeyRotation } from './keyRotationWiring.ts'
+import { tickKeyRotation } from './keyRotationWiring.ts'
 import { createGrantDispatcher, createScheduleDispatchRouter, grantClaimGate, schedulesIdentity } from './grantDispatch.ts'
 import { sharedOfflineGateway } from './offlineGateway.ts'
 import { configFromEnv, sharedOfflineGrant } from './offlineGrant.ts'
@@ -68,7 +68,7 @@ export const scheduleKeepAlive = {
   run: async (owner: string) => sharedOfflineGrant().keepAlive(owner),
 }
 /** The engine's `rotation` (grant path, UC key store): the key ring's self-rotation check, piggybacked on a database wake that happens anyway (D52). */
-export const scheduleRotation = { tick: async () => scheduleKeyRotation()?.tick() }
+export const scheduleRotation = { tick: async () => tickKeyRotation() }
 const router = createScheduleDispatchRouter({ identity: () => schedulesIdentity(), bridge: dispatcher, grant: grantDispatcher })
 export const onScheduleDispatch = (d: ClaimedDispatch) => router.onDispatch(d)
 

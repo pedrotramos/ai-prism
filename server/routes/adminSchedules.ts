@@ -1,7 +1,7 @@
 // Scheduled tasks, the administrator's side (sched-t7). Design: design-schedules-jobs.md §5.5 (admin envelope and pause, D48), design-runner.md D.5.
 //
 //   GET  /api/admin/schedules?status&owner&cursor&limit   { items, nextCursor }  every owner's schedules: the D.5 allowlist plus bridgeState/bridgeCode
-//   GET  /api/admin/schedules/settings                    { enabled, maxRunCostUsd, maxPerUser, minFrequency, ranges, frequencies, featureFlag }
+//   GET  /api/admin/schedules/settings                    { enabled, maxRunCostUsd, maxPerUser, minFrequency, ranges, frequencies, featureFlag, readiness: { integration, keyStore, ready } }
 //   PUT  /api/admin/schedules/settings                    { enabled?, maxRunCostUsd?, maxPerUser?, minFrequency? } → the stored settings | 400 invalid_setting
 //   POST /api/admin/schedules/:id/pause    { reason }     → { ok } | 400 reason_required | 404 | 409 not_active
 //   POST /api/admin/schedules/:id/resume                  → { ok } | 404 | 409 not_paused
@@ -21,6 +21,8 @@ import { SCHEDULE_FREQUENCIES, SCHEDULE_SETTING_RANGES, ADMIN_PAGE_MAX } from '.
 import { ScheduleError } from '../db/schedules.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import type { ScheduleSignal } from '../scheduler/scheduleEvents.ts'
+import { configFromEnv } from '../scheduler/offlineGrant.ts'
+import { keyStoreConfig } from '../keyStores.ts'
 import { logger } from '../log.ts'
 
 type Env = Record<string, string | undefined>
@@ -46,6 +48,17 @@ const REASON_MAX = 500
 const EMAIL_RE = /^[^\s@]{1,128}@[^\s@]{1,255}$/
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const code = (res: Response, status: number, c: string) => res.status(status).json({ error: c, code: c })
+
+/**
+ * Why schedules cannot run yet (sched-k4 D2), for the admin's panel: the SAME checks the user's grant uses for its capability (the integration the deploy configured:
+ * offlineGrant configFromEnv) and the key store the app can read (keyStoreConfig). Booleans only: no client id, host or scope name leaves here. It never blocks a save: an
+ * admin may pre-enable the envelope before the account step has run.
+ */
+function readiness(env: Env): { integration: boolean; keyStore: boolean; ready: boolean } {
+  const integration = configFromEnv(env) !== null
+  const keyStore = keyStoreConfig(env).ok
+  return { integration, keyStore, ready: integration && keyStore }
+}
 
 const REFUSALS: Record<string, number> = { invalid_setting: 400, bad_status: 400, bad_cursor: 400, bad_limit: 400 }
 
@@ -74,6 +87,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
     ranges: SCHEDULE_SETTING_RANGES,
     frequencies: SCHEDULE_FREQUENCIES,
     featureFlag: env.SCHEDULES_ENABLED === '1',
+    readiness: readiness(env),
   })
   const reasonOf = (body: unknown): string | { code: string } => {
     const r = isObj(body) && typeof body.reason === 'string' ? body.reason.trim() : ''

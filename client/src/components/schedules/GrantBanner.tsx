@@ -4,7 +4,6 @@ import type { GrantUi } from '../../lib/scheduleGrant.ts'
 import type { AuthorizeState } from '../../lib/useScheduleGrant.ts'
 
 const WARN = 'rounded-control border border-[color-mix(in_srgb,var(--warning)_50%,transparent)] bg-[var(--warning-soft)] px-3 py-2 text-label'
-const NOTE = 'rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-label text-[var(--muted)]'
 const btn = 'min-h-10 max-md:min-h-11 px-3 rounded-control bg-action text-on-action text-label font-semibold hover:opacity-90 disabled:opacity-50'
 
 /** A date for the user's own locale (the day, in her time zone). */
@@ -35,18 +34,16 @@ export function authorizeMessageKey(s: AuthorizeState): string | null {
 //   renew     the authorization is over (expired, revoked, the integration changed): schedules are paused, one click renews
 //   off       she turned it off ("Desativar"): her tasks wait for a new authorization
 // owner_inactive / app_access_revoked have no banner (nobody to click it); "not configured" is the page's disabled state, never a banner, and never blames her.
-// The administrator's note is its own element so it can never be mistaken for something she must do.
+// The administrator's setup note is NOT a banner: it is the page's one off card (SchedulesPage, lib/scheduleOffCard.ts), so it never renders beside the hover.
 export default function GrantBanner({
   ui,
   hasPaused,
-  isAdmin,
   auth,
   onAuthorize,
 }: {
   ui: GrantUi | null
   /** at least one of her schedules is paused by the system (what makes "off" worth a banner) */
   hasPaused: boolean
-  isAdmin: boolean
   auth: AuthorizeState
   onAuthorize: () => void
 }) {
@@ -57,11 +54,6 @@ export default function GrantBanner({
   const kind = ui?.kind === 'expiring' ? 'expiring' : ui?.kind === 'invalid' ? 'renew' : ui?.kind === 'none' && hasPaused ? 'off' : null
   return (
     <>
-      {ui?.kind === 'not_configured' && isAdmin && (
-        <p data-testid="grant-admin-note" role="note" className={NOTE}>
-          {t('schedules.grant.adminNote')}
-        </p>
-      )}
       {kind && (
         <div data-testid="grant-banner" data-kind={kind} role={kind === 'renew' ? 'alert' : 'status'} className={`mt-2 flex flex-wrap items-center justify-between gap-2 ${WARN}`}>
           <span>
