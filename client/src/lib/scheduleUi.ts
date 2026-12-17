@@ -30,6 +30,55 @@ export function cadenceLabel(c: Cadence, t: T): string {
   }
 }
 
+/** The proposal card's frequency line: "A cada hora" (minute 0 needs no words), the other presets as in the page. The zone is said once, in the next-run line. */
+export function proposalCadenceLine(c: Cadence, t: T): string {
+  return c.freq === 'hourly' && !c.minute ? t('schedules.freq.hourly') : cadenceLabel(c, t)
+}
+
+/** the zone's calendar day number, to tell today from tomorrow in the SCHEDULE's zone and not the browser's */
+const dayNumber = (d: Date, tz: string) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(d).map((x) => [x.type, x.value]))
+  return Math.floor(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day)) / 86400000)
+}
+/** "horário de Brasília", "Brasilia Time": Intl's generic zone name without the standard/daylight qualifier, which means nothing to the reader. */
+function zoneName(d: Date, tz: string, locale: string): string {
+  const name = (style: 'longGeneric' | 'long') => new Intl.DateTimeFormat(locale, { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? ''
+  let n = name('longGeneric')
+  if (!n || /^(GMT|UTC)[+-−]/.test(n)) n = name('long')
+  n = n.replace(/\s+(?:padr[ãa]o|standard|est[áa]ndar)\b/i, '').replace(/\s+/g, ' ').trim()
+  // pt and es write the name in lower case inside the parentheses ("horário de Brasília"); en keeps its own ("Brasilia Time")
+  return /^(pt|es)/i.test(locale) ? n.charAt(0).toLocaleLowerCase(locale) + n.slice(1) : n
+}
+/**
+ * §15.5: "hoje às 15:00 (horário de Brasília)". The relative day ("hoje", "amanhã"; a weekday and date further out), the time and a human zone name, from Intl in the
+ * user's locale and the schedule's zone. `withZone: false` drops the parentheses (the "Agendado. Próxima execução hoje às 15:00" line). Never throws: a zone Intl cannot read
+ * is shown by its id.
+ */
+export function nextRunText(iso: string, tz: string, locale: string, t: T, now: Date = new Date(), withZone = true): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return iso
+  let zone = tz || 'UTC'
+  let loc = locale || 'en'
+  try {
+    new Intl.DateTimeFormat(loc, { timeZone: zone })
+  } catch {
+    try {
+      new Intl.DateTimeFormat(loc)
+      zone = 'UTC'
+    } catch {
+      loc = 'en'
+      zone = 'UTC'
+    }
+  }
+  const time = new Intl.DateTimeFormat(loc, { timeZone: zone, hour: /^en/i.test(loc) ? 'numeric' : '2-digit', minute: '2-digit' }).format(at)
+  const diff = dayNumber(at, zone) - dayNumber(now, zone)
+  let day: string
+  if (diff === 0 || diff === 1) day = new Intl.RelativeTimeFormat(loc, { numeric: 'auto' }).format(diff, 'day')
+  else day = new Intl.DateTimeFormat(loc, { timeZone: zone, weekday: 'long', day: 'numeric', month: 'long' }).format(at)
+  const zoneLabel = tz === zone ? zoneName(at, zone, loc) : tz
+  return withZone ? t('schedules.proposal.when', { day, time, zone: zoneLabel }) : t('schedules.proposal.whenNoZone', { day, time })
+}
+
 export interface StateInfo {
   key: string
   canPause: boolean

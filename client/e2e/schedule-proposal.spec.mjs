@@ -1,5 +1,5 @@
 // Scheduled tasks, the proposal card in the chat (sched-t6, design-schedules-jobs.md 14.3 T6): the card shows the cadence label, the next run and the prompt,
-// carries the financial notice (R12-4) and has "Schedule" and "Dismiss". NOTHING is written until the click (counted as requests). While the owner is not
+// carries the financial notice (R12-4) and has "Schedule" and "Not now". NOTHING is written until the click (counted as requests). While the owner is not
 // authorized the click opens the sign-in window and saves the schedule (sched-g-t5; the window, the banners and "Turn off" are proven in schedules-grant.spec.mjs). The block is served from a persisted message with page.route, which is
 // the same render path a streamed, a continued and a regenerated answer reach (the three server routes are proven in server/turnScheduleProposal.test.ts).
 //
@@ -72,13 +72,16 @@ const noJobWords = (text) => expect(text).not.toMatch(/\b(jobs?|notebooks?|workf
 test('the card shows the label, the next run, the prompt and the financial notice; nothing is written on render', async ({ browser }) => {
   const { ctx, page, card, s, errors } = await open(browser)
   await expect(card).toContainText('Weekly sales summary')
-  await expect(card).toContainText('Every Monday at 08:00 (America/Sao_Paulo)')
+  await expect(card).toContainText('Every Monday at 08:00')
   await expect(card).toContainText('Next run')
+  // sched-g-journey-fix: the next run is a human line (a day, a time, a zone name), never the zone id
+  await expect(card).toContainText(/8:00 AM \(Brasilia Time\)/)
+  expect(await card.innerText()).not.toMatch(/America\/Sao_Paulo/)
   await expect(card).toContainText('Summarise last week sales by region')
   await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/uses AI/i)
   await expect(card.getByTestId('schedule-proposal-notice')).toContainText(/your name/i)
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Not now', exact: true })).toBeVisible()
   noJobWords(await card.innerText())
   await expect(card.getByRole('button', { name: 'Schedule', exact: true })).toBeEnabled() // the card has settled
   expect(s.accepts).toHaveLength(0)
@@ -102,20 +105,23 @@ test('the full prompt remains visible before the user confirms it', async ({ bro
 test('light theme and Portuguese copy render the same card', async ({ browser }) => {
   const { ctx, page, card, s } = await open(browser, { theme: 'light', uiLang: 'pt-BR', block: PROPOSAL({ cadenceLabel: 'Toda segunda-feira às 08:00 (America/Sao_Paulo)', language: 'pt' }) })
   await expect(card.getByRole('button', { name: 'Agendar', exact: true })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Dispensar', exact: true })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Agora não', exact: true })).toBeVisible()
   noJobWords(await card.innerText())
   expect(s.accepts).toHaveLength(0)
   await shot(page, 'card-light-pt')
   await ctx.close()
 })
 
-test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA)', async ({ browser }) => {
-  const { ctx, card } = await open(browser, {
+test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA), light and dark', async ({ browser }) => {
+ for (const theme of ['light', 'dark']) {
+  const { ctx, page, card } = await open(browser, {
+    theme,
     uiLang: 'pt-BR',
     block: PROPOSAL({
       name: 'Preço do bitcoin',
       prompt: 'Qual o preço do bitcoin agora? Devo comprar ou vender?',
-      cadenceLabel: 'A cada hora',
+      cadence: { freq: 'hourly', minute: 0, tz: 'America/Sao_Paulo' },
+      cadenceLabel: 'A cada hora no minuto 00 (America/Sao_Paulo)', // the server's long label: the card must not print it
       language: 'pt',
       tools: ['web_search'], // §15.5's example question uses web search; the line is said only then (the cost line is always said)
     }),
@@ -123,8 +129,17 @@ test('pt-BR proposal card uses the exact §15.5 labels and notice (from QA)', as
   expect.soft(await card.getByText('Agendamento', { exact: true }).count()).toBe(1)
   expect.soft(await card.getByText('Pergunta:', { exact: true }).count()).toBe(1)
   expect.soft(await card.getByText('Frequência:', { exact: true }).count()).toBe(1)
+  await expect.soft(card.getByText('A cada hora', { exact: true })).toBeVisible()
+  const text = await card.innerText()
+  expect.soft(text).toMatch(/Próxima execução:\s*(hoje|amanhã|[a-zç-]+-feira|sábado|domingo)[^\n]* às \d\d:\d\d \(horário de Brasília\)/)
+  expect.soft(text).not.toMatch(/no minuto|America\/Sao_Paulo/)
+  await expect.soft(card.getByRole('button', { name: 'Agora não', exact: true })).toBeVisible()
   await expect.soft(card.getByTestId('schedule-proposal-notice')).toHaveText('Usa busca na web. Cada execução consome IA no seu nome.')
+  noJobWords(text)
+  await expect(card.getByRole('button', { name: 'Agendar', exact: true })).toBeEnabled()
+  if (SHOTS) await shot(page, `card-bitcoin-pt-${theme}`)
   await ctx.close()
+ }
 })
 
 test('the notice names web search only when the turn used it; the cost line is always there', async ({ browser }) => {
@@ -189,7 +204,7 @@ test('a forked copy (readOnly) shows the proposal with no Schedule or Dismiss bu
 
 test('Dismiss hides the card and writes nothing', async ({ browser }) => {
   const { ctx, page, card, s } = await open(browser)
-  await card.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await card.getByRole('button', { name: 'Not now', exact: true }).click()
   await expect(page.getByTestId('schedule-proposal')).toHaveCount(0)
   await page.waitForTimeout(200)
   expect(s.accepts).toHaveLength(0)

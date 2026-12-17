@@ -110,10 +110,10 @@ test('classifier prompt: the schema carries "schedule" with the recurring-reques
 })
 
 test('classifier parse: schedule true / false / absent', async () => {
-  assert.equal((await ask('{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false,"schedule":true')).out.intents.schedule, true)
-  assert.equal((await ask('{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false,"schedule":false')).out.intents.schedule, false)
-  assert.equal((await ask('{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false')).out.intents.schedule, undefined)
-  assert.equal((await ask('{"deck":false,"schedule":"yes"')).out.intents.schedule, undefined)
+  assert.equal((await ask('{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false,"schedule":true')).out!.intents.schedule, true)
+  assert.equal((await ask('{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false,"schedule":false')).out!.intents.schedule, false)
+  assert.equal((await ask('{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false')).out!.intents.schedule, undefined)
+  assert.equal((await ask('{"deck":false,"schedule":"yes"')).out!.intents.schedule, undefined)
 })
 
 // ---- the router (race is the default: a confident OpenJev verdict must not drop the schedule verdict) ------------------------------------------------------------------
@@ -128,6 +128,7 @@ test('routeIntent race: a cadence turn waits for the classifier and carries its 
       const answers = Object.fromEntries(Object.keys(JSON.parse(init.body).questions).map((k) => [k, { noul: 0.01 }]))
       return new Response(JSON.stringify({ answers }), { status: 200 })
     }
+    await new Promise((r) => setTimeout(r, 40)) // OpenJev answers first, so its confident verdict is what the turn would use
     return new Response(JSON.stringify({ choices: [{ message: { content: '{"deck":false,"spreadsheet":false,"image":false,"document":false,"data":false,"schedule":true' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 })
   }) as Loose
   const prev = process.env.INTENT_ROUTER
