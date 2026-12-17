@@ -156,3 +156,124 @@ test('another user never sees these rows', { skip: SKIP }, async () => {
   assert.equal(sum((t.month.buckets as Loose[]).map((b) => b.calls)), 0)
   assert.equal(((await db.listMessages(other, 'x', open)) as Loose[]).length, 0)
 })
+
+test('legacy answer rows are not repeated in the no-footer amount', { skip: SKIP }, async () => {
+  const owner = `recon-legacy-${RUN}@test.invalid`
+  await db.ensureSchema(owner, 'x')
+  const session = String(await db.createSession(owner, 'x', 'legacy', 'm1'))
+  try {
+    await query(`INSERT INTO usage_ledger (user_email, session_id, kind, model, cost_usd) VALUES ($1, $2, 'chat', 'm1', 0.25), ($1, $2, 'title', 'm1', 0.05)`, [owner, session])
+    await query(`INSERT INTO chat_messages (session_id, role, content, cost_usd) VALUES ($1, 'assistant', 'legacy answer', 0.25)`, [session])
+
+    const [answer] = (await db.listMessages(owner, 'x', session)) as Loose[]
+    const totals = (await db.usageTotals(owner, 'x', { since, sessionId: session })).session as Loose
+    assert.equal(answer.cost_usd, 0.25)
+    assert.equal(answer.turn_cost_usd, null)
+    near(totals.usd, 0.30)
+    near(totals.outsideTurnsUsd, 0.05, 'the answer already has a legacy footer; only its title overhead has no footer')
+  } finally {
+    await query(`DELETE FROM usage_ledger WHERE user_email = $1`, [owner]).catch(() => {})
+    await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [owner]).catch(() => {})
+  }
+})
+
+test('an inactive regenerated answer is included in the no-footer amount', { skip: SKIP }, async () => {
+  const owner = `recon-removed-${RUN}@test.invalid`
+  await db.ensureSchema(owner, 'x')
+  const session = String(await db.createSession(owner, 'x', 'removed variant', 'm1'))
+  try {
+    const removed = await db.addMessage(owner, 'x', { sessionId: session, role: 'assistant', content: 'removed answer', model: 'm1', costUsd: 0.25, turnId: 'removed-turn' })
+    await db.insertUsageLedger(owner, 'x', { sessionId: session, kind: 'chat', model: 'm1', costUsd: 0.25, turnId: 'removed-turn' })
+    const visible = await db.addMessage(owner, 'x', { sessionId: session, role: 'assistant', content: 'visible regenerated answer', model: 'm1', costUsd: 0.35, turnId: 'visible-turn', variantGroup: removed.id })
+    await db.insertUsageLedger(owner, 'x', { sessionId: session, kind: 'chat', model: 'm1', costUsd: 0.35, turnId: 'visible-turn' })
+
+    const messages = (await db.listMessages(owner, 'x', session)) as Loose[]
+    const totals = (await db.usageTotals(owner, 'x', { since, sessionId: session })).session as Loose
+    assert.deepEqual(messages.map((message) => message.id), [visible.id], 'the prior answer is inactive and has no visible footer')
+    near(totals.outsideTurnsUsd, 0.25, 'the inactive answer has no visible footer')
+    near(messages[0]!.turn_cost_usd + totals.outsideTurnsUsd, totals.usd, 'visible footers plus uncarried cost reconcile to the chat')
+  } finally {
+    await query(`DELETE FROM usage_ledger WHERE user_email = $1`, [owner]).catch(() => {})
+    await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [owner]).catch(() => {})
+  }
+})
+
+test('legacy ledger rows for chats deleted after migration stay in the deleted-chat bucket', { skip: SKIP }, async () => {
+  const owner = `recon-old-deleted-${RUN}@test.invalid`
+  await db.ensureSchema(owner, 'x')
+  const session = String(await db.createSession(owner, 'x', 'legacy deleted chat', 'm1'))
+  try {
+    // A pre-0058 row has session_id but no session_ref. Migration 0058 should backfill the reference before deletion.
+    await query(`INSERT INTO usage_ledger (user_email, session_id, kind, model, cost_usd) VALUES ($1, $2, 'chat', 'm1', 0.23)`, [owner, session])
+    await db.deleteSession(owner, 'x', session)
+
+    const totals = await db.usageTotals(owner, 'x', { since })
+    const buckets = Object.fromEntries((totals.month.buckets as Loose[]).map((bucket) => [bucket.key, bucket])) as Record<string, Loose>
+    near(buckets.deleted.usd, 0.23, 'a legacy row whose chat was deleted is still labelled deleted')
+    assert.equal(buckets.deleted.chats, 1)
+    near(buckets.other.usd, 0, 'deleted legacy spend is not mislabeled as no-chat spend')
+  } finally {
+    await query(`DELETE FROM usage_ledger WHERE user_email = $1`, [owner]).catch(() => {})
+    await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [owner]).catch(() => {})
+  }
+})
+
+// ---- r2 (mine): the migration itself, and the index the footer lookup needs -------------------------------------------
+
+test('0058 up backfills session_ref for rows of live chats, and a second run changes nothing (idempotent)', { skip: SKIP }, async () => {
+  const owner = `recon-backfill-${RUN}@test.invalid`
+  await db.ensureSchema(owner, 'x')
+  const session = String(await db.createSession(owner, 'x', 'backfill', 'm1'))
+  const fs = await import('node:fs')
+  const up = fs.readFileSync(new URL('./migrations/0058_cost_reconcile.up.sql', import.meta.url), 'utf8')
+  const raw = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
+  await raw.connect()
+  try {
+    await query(`INSERT INTO usage_ledger (user_email, session_id, kind, model, cost_usd) VALUES ($1, $2, 'chat', 'm1', 0.1)`, [owner, session])
+    await query(`UPDATE usage_ledger SET session_ref = NULL WHERE user_email = $1`, [owner]) // the shape of a row written before 0058
+    await raw.query(up)
+    await raw.query(up)
+    const r = await query(`SELECT session_id::text AS sid, session_ref::text AS ref FROM usage_ledger WHERE user_email = $1`, [owner])
+    assert.equal(r[0].ref, session, 'session_ref was copied from session_id')
+    assert.equal(r[0].sid, session)
+    await db.deleteSession(owner, 'x', session)
+    const t = await db.usageTotals(owner, 'x', { since })
+    near((t.month.buckets as Loose[]).find((b) => b.key === 'deleted')!.usd, 0.1)
+  } finally {
+    await raw.end().catch(() => {})
+    await query(`DELETE FROM usage_ledger WHERE user_email = $1`, [owner]).catch(() => {})
+    await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [owner]).catch(() => {})
+  }
+})
+
+test('a ledger row written by any writer (an older app version included) gets session_ref from session_id', { skip: SKIP }, async () => {
+  const owner = `recon-trigger-${RUN}@test.invalid`
+  await db.ensureSchema(owner, 'x')
+  const session = String(await db.createSession(owner, 'x', 'trigger', 'm1'))
+  try {
+    await query(`INSERT INTO usage_ledger (user_email, session_id, kind, model, cost_usd) VALUES ($1, $2, 'chat', 'm1', 0.1), ($1, NULL, 'embedding', 'm1', 0.2)`, [owner, session])
+    const r = await query(`SELECT kind, session_ref::text AS ref FROM usage_ledger WHERE user_email = $1 ORDER BY kind`, [owner])
+    assert.deepEqual(r.map((x) => [x.kind, x.ref]), [['chat', session], ['embedding', null]])
+  } finally {
+    await query(`DELETE FROM usage_ledger WHERE user_email = $1`, [owner]).catch(() => {})
+    await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [owner]).catch(() => {})
+  }
+})
+
+test('the footer lookup by (session, turn) on chat_messages is indexed', { skip: SKIP }, async () => {
+  const owner = `recon-index-${RUN}@test.invalid`
+  await db.ensureSchema(owner, 'x')
+  const session = String(await db.createSession(owner, 'x', 'index', 'm1'))
+  const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
+  await c.connect()
+  try {
+    await c.query(`INSERT INTO chat_messages (session_id, role, content, turn_id) SELECT $1, 'assistant', 'm' || g, 'turn-' || g FROM generate_series(1, 3000) g`, [session])
+    await c.query(`INSERT INTO chat_messages (session_id, role, content) SELECT s.id, 'assistant', 'o' FROM chat_sessions s, generate_series(1, 20) WHERE s.user_email = $1 AND s.id <> $2`, [owner, session])
+    await c.query('ANALYZE chat_messages')
+    const plan = (await c.query(`EXPLAIN SELECT id FROM chat_messages m WHERE m.session_id = $1 AND m.turn_id = 'turn-1500'`, [session])).rows.map((r) => r['QUERY PLAN']).join('\n')
+    assert.match(plan, /idx_chat_messages_session_turn/, plan)
+  } finally {
+    await c.end().catch(() => {})
+    await query(`DELETE FROM chat_sessions WHERE user_email = $1`, [owner]).catch(() => {})
+  }
+})

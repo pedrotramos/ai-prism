@@ -11,16 +11,16 @@ const SID = String(ids.s1)
 const mills = (text) => Math.round(Number(text.replace(/[^0-9.]/g, '')) * 1000)
 
 const MONTH = {
-  usd: 0.11,
+  usd: 0.1103,
   estimated: false,
   unpriced: true,
-  answersUsd: 0.0409,
+  answersUsd: 0.0412,
   overheadUsd: 0.0691,
   unattributedUsd: 0.0551,
   resetsAt: '2027-01-01T00:00:00.000Z',
   timezone: 'UTC',
   buckets: [
-    { key: 'thisChat', usd: 0.0485, calls: 9 },
+    { key: 'thisChat', usd: 0.0488, calls: 9 },
     { key: 'otherChats', usd: 0, calls: 0, chats: 0 },
     { key: 'deleted', usd: 0, calls: 0, chats: 0 },
     { key: 'scheduled', usd: 0, calls: 0 },
@@ -31,16 +31,16 @@ const MONTH = {
 }
 const SESSION = {
   id: SID,
-  usd: 0.0485,
-  monthUsd: 0.0485,
-  answersUsd: 0.0409,
+  usd: 0.0488,
+  monthUsd: 0.0488,
+  answersUsd: 0.0412,
   overheadUsd: 0.0076,
   outsideTurnsUsd: 0,
   estimated: false,
   unpriced: true,
   unpricedItems: [{ kind: 'web_search', model: 'brave', calls: 2 }],
   byKind: {
-    chat: { calls: 2, usd: 0.0409, unpricedCalls: 0 },
+    chat: { calls: 2, usd: 0.0412, unpricedCalls: 0 },
     intent: { calls: 2, usd: 0.0021, unpricedCalls: 0 },
     title: { calls: 1, usd: 0.0019, unpricedCalls: 0 },
     embedding: { calls: 2, usd: 0.0024, unpricedCalls: 0 },
@@ -49,8 +49,9 @@ const SESSION = {
   },
 }
 const TURNS = [
-  { turn_cost_usd: 0.0236, turn_overhead_usd: 0.0036, turn_unpriced_calls: 0 },
-  { turn_cost_usd: 0.0249, turn_overhead_usd: 0.004, turn_unpriced_calls: 2 },
+  // each rounds DOWN on its own (0.0244 -> 0.024) while the chat is 0.0488 -> 0.049: only a table reconciles them
+  { turn_cost_usd: 0.0244, turn_overhead_usd: 0.0036, turn_unpriced_calls: 0 },
+  { turn_cost_usd: 0.0244, turn_overhead_usd: 0.004, turn_unpriced_calls: 2 },
 ]
 
 async function open(page, baseURL, { pt = false } = {}) {
@@ -84,7 +85,8 @@ for (const theme of ['light', 'dark']) {
       await open(page, baseURL)
       const sidebar = page.getByTestId('sidebar-spend')
       const chip = page.getByTestId('session-cost-chip')
-      await expect(sidebar).toContainText('$0.110')
+      // the sidebar is always 2 decimals; the dialog may show 3
+      await expect(sidebar).toContainText(/\$0\.11(?!\d)/)
       await expect(chip).toContainText('$0.049')
       const box = page.getByRole('textbox', { name: 'Message' })
       await box.fill('/cost')
@@ -95,6 +97,7 @@ for (const theme of ['light', 'dark']) {
       // the month: the lines the user can read add up to the total, and the total is the sidebar's
       const total = mills(await page.getByTestId('meter-month').innerText())
       expect(total).toBe(mills(await sidebar.innerText()))
+      expect(await sidebar.innerText()).not.toMatch(/\$0\.11\d/)
       const lines = dialog.locator('[data-testid^="meter-bucket-"]')
       const shown = await lines.evaluateAll((els) => els.map((e) => [e.getAttribute('data-testid'), e.querySelector('[data-amount]').textContent]))
       expect(shown.map(([k]) => k)).toEqual(['meter-bucket-thisChat', 'meter-bucket-deploy', 'meter-bucket-other'])
@@ -141,7 +144,7 @@ test('the footers carry their turn, and the footers of the chat add up to the ch
     const shown = await footers.allInnerTexts()
     expect(shown.reduce((a, t) => a + mills(t), 0)).toBe(mills(await page.getByTestId('session-cost-chip').innerText()))
     // the split sits in the tooltip: answer + that turn's overhead
-    await expect(footers.first()).toHaveAttribute('title', /answer \$0\.0200.*overhead \$0\.0036/i)
+    await expect(footers.first()).toHaveAttribute('title', /answer \$0\.0208.*overhead \$0\.0036/i)
   } finally {
     await ctx.close()
   }
@@ -153,7 +156,7 @@ test('the sidebar keeps its one line; clicking it opens the dialog whose total i
   try {
     await open(page, baseURL)
     const card = page.getByTestId('sidebar-spend')
-    await expect(card).toContainText('$0.110')
+    await expect(card).toContainText(/\$0\.11(?!\d)/)
     await card.getByRole('button').click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
@@ -181,7 +184,7 @@ for (const theme of ['light', 'dark']) {
     const page = await ctx.newPage()
     try {
       await open(page, baseURL, { pt: true })
-      await expect(page.getByTestId('sidebar-spend')).toContainText('$0.110')
+      await expect(page.getByTestId('sidebar-spend')).toContainText(/\$0\.11(?!\d)/)
       await shot(page, page.getByTestId('sidebar-spend'), `${dir}/sidebar-${theme}-pt.png`)
       await shot(page, page.getByTestId('msg-cost').last().locator('..'), `${dir}/footer-${theme}-pt.png`, 12)
       await page.getByTestId('session-cost-chip').click()
@@ -196,3 +199,31 @@ for (const theme of ['light', 'dark']) {
     }
   })
 }
+
+
+test('sub-cent buckets: every displayed line is addable and none reads as zero (month precision from each bucket)', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  try {
+    const month = { ...MONTH, usd: 0.015, unpriced: false, unpricedItems: [], buckets: [
+      { key: 'thisChat', usd: 0.014, calls: 3 },
+      { key: 'otherChats', usd: 0.001, calls: 1, chats: 1 },
+      { key: 'deleted', usd: 0, calls: 0, chats: 0 },
+      { key: 'scheduled', usd: 0, calls: 0 },
+      { key: 'deploy', usd: 0, calls: 0 },
+      { key: 'other', usd: 0, calls: 0 },
+    ] }
+    await page.route(/\/api\/usage\/summary(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ month, session: null }) }))
+    await page.goto(`${baseURL}/#/chat`)
+    await page.getByTestId('sidebar-spend').getByRole('button').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    const lines = await dialog.locator('[data-testid^="meter-bucket-"] [data-amount]').allInnerTexts()
+    expect(lines).toEqual(['$0.014', '$0.001'])
+    await expect(page.getByTestId('meter-month')).toHaveText(/\$0\.015/)
+    await expect(dialog).not.toContainText('<$0.01')
+    await expect(page.getByTestId('sidebar-spend')).toContainText('$0.02')
+  } finally {
+    await ctx.close()
+  }
+})
