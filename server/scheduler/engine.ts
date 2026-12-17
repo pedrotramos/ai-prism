@@ -133,9 +133,12 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
 
   // The maintenance (the keep-alive and the key-rotation check) NEVER wakes the database on its own (D52): it runs only right after a read or a claim that
   // happened anyway (boot, a due slot, a user's touch), each at most hourly. An engine with nothing due makes no database call, however long it idles.
+  // The admin's envelope is a FULL kill switch: with it OFF no user's token is presented for any reason, so the keep-alive (which mints with refresh tokens) does not even
+  // list whom to ask. The key rotation uses no user token and continues. Turning the envelope back on resumes the keep-alive at the next database wake that already
+  // happens (the throttle is not consumed while off), never from a new timer.
   function maybeMaintain(): void {
     if (stopped || (o.claimGate && !o.claimGate())) return
-    maybeKeepAlive()
+    if (cache.enabled) maybeKeepAlive()
     maybeRotate()
   }
 
@@ -169,7 +172,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
         const owners = await ka.owners(cursor)
         cursor = owners.length >= size ? owners[owners.length - 1]! : null
         for (const owner of owners) {
-          if (stopped) return
+          if (stopped || !cache.enabled) return // switched off mid-page: not one more owner
           if (now() - (askedAt.get(owner) ?? Number.NEGATIVE_INFINITY) < KEEP_ALIVE_REASK_MS) continue
           askedAt.set(owner, now())
           try {
