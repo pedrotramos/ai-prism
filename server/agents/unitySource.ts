@@ -13,6 +13,7 @@
 // invocation route, set it in AGENT_SERVICE_INVOCATION and add the adapter; the key shape and the tool name are already in place.
 import { workspaceHostOf } from '../citations.ts'
 import { logger } from '../log.ts'
+import { fetchTagged } from '../llm.ts'
 import { errCode } from './sources.ts'
 import { AGENT_RESULT_CAP, agentToolFnName } from '../../shared/agents.ts'
 import type { AgentCard, AgentKey, AgentToolResult } from '../../shared/agents.ts'
@@ -118,14 +119,16 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
   }
 
   // The only HTTP call of this module: the caller's token, the workspace origin, no redirect. Never throws on a status; throws on a network error.
-  const call = (c: UserCtx, origin: string, method: 'GET' | 'POST', path: string, signal: AbortSignal, body?: unknown) =>
-    fetchImpl(`${origin}${path}`, {
+  // a POST body is a model call: it carries the usage_context tag (sched-obs), so the agent's spend is AI Prism's like every other gateway call
+  const call = (c: UserCtx, origin: string, method: 'GET' | 'POST', path: string, signal: AbortSignal, body?: Record<string, unknown>) => {
+    const init: RequestInit = {
       method,
       redirect: 'manual',
       signal,
       headers: { authorization: `Bearer ${c.token}`, accept: method === 'POST' ? 'text/event-stream, application/json' : 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    })
+    }
+    return body !== undefined ? fetchTagged(`${origin}${path}`, init, body, fetchImpl) : fetchImpl(`${origin}${path}`, init)
+  }
 
   const cardOf = (e: Record<string, unknown>, name: string): AgentCard => {
     const key = `unity:serving:${name}` as AgentKey

@@ -408,6 +408,24 @@ function withUsageContext(body: Record<string, unknown>): Record<string, unknown
   return { ...body, usage_context: { ...usageContext(), ...currentUsageTags() } }
 }
 
+/**
+ * POSTs a gateway call WITH the usage_context tag (sched-obs): the one way a call that is not chat/completions (the typesafe routers, the Responses hop of a Unity agent)
+ * reaches the gateway, so its row in system.serving.endpoint_usage is scoped to AI Prism like every other. A gateway that REJECTS the tag (HTTP 400/422 whose error names
+ * usage_context) is retried once without it: the call matters more than its label, and only then is the tag lost (logged once, never the body).
+ */
+let loggedTagRejected = false
+export async function fetchTagged(url: string, init: RequestInit, body: Record<string, unknown>, impl: typeof fetch = fetch): Promise<Response> {
+  const res = await impl(url, { ...init, body: JSON.stringify(withUsageContext(body)) })
+  if (res.status !== 400 && res.status !== 422) return res
+  const said = await res.clone().text().catch(() => '')
+  if (!/usage_context|extra|unknown|unexpected|not permitted|additional propert/i.test(said)) return res // the rejection is about the body's shape, not about the request itself
+  if (!loggedTagRejected) {
+    loggedTagRejected = true
+    logger.warn('gateway: an endpoint rejected usage_context; retrying that call without it (its spend is not tagged)')
+  }
+  return impl(url, { ...init, body: JSON.stringify(body) })
+}
+
 // Cost-ledger sink (the taxímetro). index.js wires it to usage.recordUsage;
 // every gateway call below reports its usage here with a `kind` (chat, intent,
 // title, embedding, image, media, asset_label). Kept as an injected sink so

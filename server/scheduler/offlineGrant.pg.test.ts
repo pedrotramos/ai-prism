@@ -810,7 +810,7 @@ test('sched-obs: GET state reports lastRefreshedAt (the owner\'s own grant), abs
   assert.equal((await g.mint(o)).ok, true)
   const at = (await g.state(o) as { lastRefreshedAt?: string }).lastRefreshedAt
   assert.ok(at && Number.isFinite(Date.parse(at)), String(at))
-  assert.equal(Date.parse(at!), Date.parse((await row(o)).refreshed_at))
+  assert.ok(Math.abs(Date.parse(at!) - Date.parse((await row(o)).refreshed_at)) < 1000, 'the row\'s refreshed_at (the raw driver rounds to the second)')
 })
 
 test('mint: two processes (two instances, two sessions) mint at once: the row lock serializes them, no refresh token is ever presented twice, and the rotation is never lost', { skip }, async () => {
@@ -1394,7 +1394,7 @@ test('no token, secret, code, verifier or state reaches any log, event or error 
   assert.ok(hasAll(secretsAll))
   const everything = [captured.join('\n'), JSON.stringify(events), JSON.stringify(returned)].join('\n')
   for (const s of secretsAll) assert.ok(!everything.includes(s), `a secret leaked: ${s.slice(0, 12)}…`)
-  assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate'].includes(k))), 'events carry fixed fields only')
+  assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate', 'mode', 'ownerHash', 'versionBefore', 'versionAfter', 'elapsedMs'].includes(k))), 'events carry fixed fields only')
   assert.ok(events.length > 0, 'the sink saw the flow')
 })
 

@@ -23,6 +23,7 @@ import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
 import { readEnvelopePersisted } from '../db/agentScheduler.ts'
 import { claimRefresh, releaseRefresh } from '../db/scheduleGrantMarker.ts'
+import { logger, userHash } from '../log.ts'
 import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
 import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
@@ -88,6 +89,29 @@ export interface GrantEvent {
   code?: string
   transient?: boolean
   sqlstate?: string
+  /** a mint only (sched-obs): 'refreshed' = this call presented the refresh token; 'reused' = it joined a mint already in flight and presented nothing */
+  mode?: 'refreshed' | 'reused'
+  /** the owner as userHash() (12 hex chars of sha256), NEVER the e-mail */
+  ownerHash?: string | null
+  /** the grant's version before and after the refresh (a sequence value: a number, never a token) */
+  versionBefore?: number
+  versionAfter?: number
+  elapsedMs?: number
+}
+
+/**
+ * The production sink (sched-obs): ONE info line per successful mint (who by hash, the version before and after, refreshed or reused, how long), one warn per failed mint
+ * with its fixed code. It is the log proof that a scheduled run used the USER's grant. Fixed fields only: no token, code, key or e-mail can reach it.
+ */
+export function logGrantEvent(e: GrantEvent): void {
+  if (e.event !== 'mint') return
+  const hash = e.ownerHash ?? undefined
+  if (e.code === 'ok') {
+    const v = e.versionBefore !== undefined && e.versionAfter !== undefined ? ` v${e.versionBefore}->v${e.versionAfter}` : ''
+    logger.info(`schedule grant: mint ${e.mode ?? 'refreshed'}${v} in ${Math.round(e.elapsedMs ?? 0)} ms`, { user_hash: hash })
+    return
+  }
+  logger.warn(`schedule grant: mint failed (code=${String(e.code)}${e.transient ? ', transient' : ''})`, { user_hash: hash })
 }
 
 /** The lock on one owner's mint: the release function, and (when the lock can be lost mid-flight) a signal that aborts when it is. */
@@ -232,6 +256,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
   }
   const inflight = new Map<string, Promise<MintResult>>()
+  const traces = new Map<string, { before?: number; after?: number }>()
   /** owners whose authorization callback is between the lock and the end of the exchange, in this process (see `complete`) */
   const callbacksInFlight = new Set<string>()
 
@@ -477,7 +502,9 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
    */
   /** What `mintLocked` leaves for after the lock: the fenced access token, not yet checked against the platform's identity. */
   type Pending = { pending: true; accessToken: string; expiresInSeconds: number }
-  async function mintLocked(owner: string, cfg: OfflineGrantConfig, r: TokenKeyRing, lease: AbortSignal | undefined): Promise<MintResult | Pending> {
+  /** what a mint learned about the row: the version it read and the one its persist wrote (for the log line) */
+  type MintTrace = { before?: number; after?: number }
+  async function mintLocked(owner: string, cfg: OfflineGrantConfig, r: TokenKeyRing, lease: AbortSignal | undefined, trace: MintTrace): Promise<MintResult | Pending> {
     const leaseLost = () => lease?.aborted === true
     let g: Awaited<ReturnType<typeof readGrantSecret>>
     try {
@@ -491,6 +518,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (!g) return fail('not_authorized')
     if (g.meta.state !== 'active') return fail(GRANT_CODES.includes(String(g.meta.code)) ? (g.meta.code as GrantCode) : 'grant_expired')
     const version = g.meta.version
+    trace.before = version
     const clientHash = hashOf(cfg.clientId)
     /** compare-and-set on version: the winner records it once; a storage failure here leaves the row as it was (the next mint reads the same facts) */
     const invalidate = async (code: GrantCode): Promise<MintResult> => {
@@ -597,14 +625,21 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       emit({ event: 'storage_error', code: 'rotation_lost' })
       return invalidate('grant_expired')
     }
+    if (typeof saved === 'number') trace.after = saved
     if (saved === null) return fail('lease_lost', true) // fenced out: another holder's rotation (or the user) changed the row first. This access token is not used
     if (leaseLost()) return fail('lease_lost', true) // the lease was lost through the compare-and-set: the access token is not used
     return { pending: true, accessToken: out.reply.accessToken, expiresInSeconds: out.reply.expiresInSeconds }
   }
 
-  async function mintOnce(owner: string): Promise<MintResult> {
+  async function mintOnce(owner: string, trace: MintTrace): Promise<MintResult> {
+    const started = performance.now()
     const finish = (res: MintResult): MintResult => {
-      emit(res.ok ? { event: 'mint', code: 'ok' } : { event: 'mint', code: res.code, transient: res.transient })
+      const who = { ownerHash: userHash(owner), elapsedMs: Math.round(performance.now() - started) }
+      emit(
+        res.ok
+          ? { event: 'mint', code: 'ok', mode: 'refreshed', ...who, ...(trace.before !== undefined ? { versionBefore: trace.before } : {}), ...(trace.after !== undefined ? { versionAfter: trace.after } : {}) }
+          : { event: 'mint', code: res.code, transient: res.transient, ...who }
+      )
       return res
     }
     const cfg = config()
@@ -628,7 +663,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       await release().catch(() => {})
     }
     try {
-      const locked = await mintLocked(owner, cfg, r, release.signal)
+      const locked = await mintLocked(owner, cfg, r, release.signal, trace)
       if (!('pending' in locked)) return finish(locked)
       // The access token was fenced by the compare-and-set. The lock is released BEFORE it is used, and the lease is looked at again once the release has
       // completed: a lease that was lost through the release (or the connection that ended it) hands no token out. SCIM `Me` is the first use.
@@ -646,11 +681,23 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
   function mint(ownerEmail: string): Promise<MintResult> {
     const owner = lower(ownerEmail)
     if (!owner) return Promise.resolve(fail('not_authorized'))
-    let run = inflight.get(owner)
-    if (!run) {
-      run = mintOnce(owner).finally(() => inflight.delete(owner))
-      inflight.set(owner, run)
+    const joined = inflight.get(owner)
+    if (joined) {
+      // a second caller of the same owner shares the mint in flight: it presents nothing, and its own line says so (sched-obs)
+      const started = performance.now()
+      const trace = traces.get(owner)
+      return joined.then((res) => {
+        if (res.ok) emit({ event: 'mint', code: 'ok', mode: 'reused', ownerHash: userHash(owner), elapsedMs: Math.round(performance.now() - started), ...(trace?.before !== undefined ? { versionBefore: trace.before } : {}), ...(trace?.after !== undefined ? { versionAfter: trace.after } : {}) })
+        return res
+      })
     }
+    const trace: MintTrace = {}
+    traces.set(owner, trace)
+    const run = mintOnce(owner, trace).finally(() => {
+      inflight.delete(owner)
+      traces.delete(owner)
+    })
+    inflight.set(owner, run)
     return run
   }
 
@@ -685,7 +732,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (!meta) return { state: 'none', capability }
     if (meta.state === 'invalid') return { state: 'invalid', code: (GRANT_CODES.includes(String(meta.code)) ? meta.code : 'grant_expired') as GrantCode, capability }
     const soon = Date.parse(meta.sessionExpiresAt) - now() <= EXPIRING_WINDOW_DAYS * 86_400_000 // `expiring` is still active: schedules run until the date
-    return { state: soon ? 'expiring' : 'active', sessionExpiresAt: meta.sessionExpiresAt, capability }
+    return { state: soon ? 'expiring' : 'active', sessionExpiresAt: meta.sessionExpiresAt, ...(meta.refreshedAt ? { lastRefreshedAt: new Date(meta.refreshedAt).toISOString() } : {}), capability }
   }
 
   async function revoke(ownerEmail: string): Promise<void> {
@@ -700,5 +747,5 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
 let shared: OfflineGrant | null = null
 /** The process's offline grant (production wiring: withTx as the owner, the key ring and the integration from the environment). */
 export function sharedOfflineGrant(): OfflineGrant {
-  return (shared ??= createOfflineGrant({ envelopeGate: readEnvelopePersisted }))
+  return (shared ??= createOfflineGrant({ envelopeGate: readEnvelopePersisted, log: logGrantEvent }))
 }

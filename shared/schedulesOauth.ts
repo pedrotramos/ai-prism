@@ -84,6 +84,8 @@ export interface GrantView {
   code?: GrantCode
   /** the absolute cap (Beta field), when known */
   sessionExpiresAt?: string
+  /** when the owner's grant last refreshed (an ISO time; absent until the first refresh). Her own grant only: it carries no token and no one else's data */
+  lastRefreshedAt?: string
   /** not_configured = no integration secrets (D63 hover) */
   capability: 'ok' | 'feature_off' | 'admin_off' | 'not_configured'
 }

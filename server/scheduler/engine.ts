@@ -17,7 +17,7 @@ import { onSchedulesChanged } from './scheduleEvents.ts'
 import { setEnvelopeProvider } from './envelope.ts'
 import type { ScheduleSignal } from './scheduleEvents.ts'
 import { withSpan } from '../telemetry.ts'
-import { logger } from '../log.ts'
+import { logger, runWithRequestContext } from '../log.ts'
 
 export type { ClaimedDispatch, ClaimedScheduleRun, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
 type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
@@ -225,6 +225,10 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     if (during.at !== null && (t === null || during.at < t)) t = during.at
     return t
   }
+  // The engine's work runs in a context of its OWN (sched-obs): a timer, a boot read or a touch keeps the AsyncLocalStorage of whoever armed or started it, so every
+  // later tick logged the request_id of the proposals/accept request that happened to start the engine. Each read and each tick gets a fresh run id instead.
+  let runSeq = 0
+  const detached = <T>(fn: () => T): T => runWithRequestContext({ requestId: `sched-engine-${instanceId}-${++runSeq}` }, fn)
   const beginBusy = () => {
     during = { at: null, enabled: undefined }
   }
@@ -242,7 +246,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     if (stopped) return Promise.resolve()
     if (reloading) return reloading
     beginBusy()
-    reloading = (async () => {
+    reloading = detached(async () => {
       let retry: number | undefined
       let fresh = false
       try {
@@ -262,7 +266,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       }
       if (fresh) maybeMaintain()
       arm(retry)
-    })()
+    })
     return reloading
   }
 
@@ -274,7 +278,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       return Promise.resolve()
     }
     beginBusy()
-    ticking = (async () => {
+    ticking = detached(async () => {
       let retry: number | undefined
       let fresh = false // true only when this claim READ the persisted switch (not locked, not failed): only then is the cache verified
       try {
@@ -319,7 +323,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       }
       if (fresh) maybeMaintain() // a locked or failed claim verified nothing: the cache may be stale after another replica's OFF, so no maintenance rides on it
       arm(retry)
-    })()
+    })
     return ticking
   }
 

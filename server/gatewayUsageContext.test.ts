@@ -30,7 +30,8 @@ test('sched-obs: every gateway model call in server/ is built with the usage_con
       const around = lines.slice(Math.max(0, i - 1), i + 1).join('\n')
       if (/\/api\/2\.|\/api\/2\.1|serving-endpoints`\s*,|serving-endpoints\$\{/.test(around) && !GATEWAY_URL.test(around)) return
       if (!GATEWAY_URL.test(around)) return
-      const body = lines.slice(Math.max(0, i - 14), i + 14).join('\n') // the body is built just before or inside the call
+      // the body is built just before or inside the call; a call through a local `call(...)` helper is tagged where the helper posts (it must use fetchTagged)
+      const body = /\bcall\(c, origin, 'POST'/.test(line) ? lines.join('\n').replace(/[^]*?const call = /, 'const call = ').slice(0, 900) : lines.slice(Math.max(0, i - 14), i + 14).join('\n')
       if (!TAGGED.test(body)) missing.push(`${path.relative(SERVER, file)}:${i + 1}`)
     })
   }
