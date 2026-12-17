@@ -341,10 +341,13 @@ def decide():
     if r != 'not_applicable' or key_store_override:
         return None, 'grant'  # D-7: any other failure, or an operator who asked for uc, disables
     cur = block_values()
-    if cur.get('SCHEDULES_KEY_STORE') == 'uc' and cur.get('SCHEDULES_KEY_STORE_REASON') != 'privilege_model_1_0':
+    owned_uc = cur.get('SCHEDULES_KEY_STORE') == 'uc' and cur.get('SCHEDULES_KEY_STORE_REASON') == 'privilege_model_1_0' and cur.get('SCHEDULES_KEY_SCHEMA') == OWNED_SCHEMA
+    if cur.get('SCHEDULES_KEY_STORE') == 'uc' and not owned_uc:
         return None, 'sticky_uc'  # a uc that WORKED (rung 1 or the operator's) is never downgraded by this script
-    if RUNG2_ON and ensure_owned_schema():
+    if (RUNG2_ON or owned_uc) and ensure_owned_schema():
         return {'SCHEDULES_KEY_STORE': 'uc', 'SCHEDULES_KEY_SCHEMA': OWNED_SCHEMA, 'SCHEDULES_KEY_STORE_REASON': 'privilege_model_1_0'}, None
+    if owned_uc:
+        return None, 'sticky_uc'  # rung 2's uc is kept (and re-verified) without the opt-in; if it cannot be verified, disable rather than downgrade
     v = scope_values('privilege_model_1_0')
     return (v, None) if v else (None, 'scope_name')
 

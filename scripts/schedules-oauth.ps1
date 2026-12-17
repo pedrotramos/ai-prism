@@ -285,12 +285,14 @@ function Resolve-KeyStore {
     return @{ Values = $v; Why = '' }
   }
   if ($r -ne 'not_applicable' -or $KeyStore) { return @{ Values = $null; Why = 'grant' } }  # D-7: any other failure, or an operator who asked for uc, disables
-  if ((Get-BlockValue 'SCHEDULES_KEY_STORE') -eq 'uc' -and (Get-BlockValue 'SCHEDULES_KEY_STORE_REASON') -ne 'privilege_model_1_0') {
+  $ownedUc = (Get-BlockValue 'SCHEDULES_KEY_STORE') -eq 'uc' -and (Get-BlockValue 'SCHEDULES_KEY_STORE_REASON') -eq 'privilege_model_1_0' -and (Get-BlockValue 'SCHEDULES_KEY_SCHEMA') -eq $OwnedSchema
+  if ((Get-BlockValue 'SCHEDULES_KEY_STORE') -eq 'uc' -and -not $ownedUc) {
     return @{ Values = $null; Why = 'sticky_uc' }  # a uc that WORKED (rung 1 or the operator's) is never downgraded by this script
   }
-  if ($Rung2On -and (Initialize-OwnedSchema)) {
+  if (($Rung2On -or $ownedUc) -and (Initialize-OwnedSchema)) {
     return @{ Values = @{ SCHEDULES_KEY_STORE = 'uc'; SCHEDULES_KEY_SCHEMA = $OwnedSchema; SCHEDULES_KEY_STORE_REASON = 'privilege_model_1_0' }; Why = '' }
   }
+  if ($ownedUc) { return @{ Values = $null; Why = 'sticky_uc' } }  # rung 2's uc is kept (and re-verified) without the opt-in; if it cannot be verified, disable rather than downgrade
   $v = Get-ScopeValues 'privilege_model_1_0'
   if ($v) { return @{ Values = $v; Why = '' } }
   @{ Values = $null; Why = 'scope_name' }
