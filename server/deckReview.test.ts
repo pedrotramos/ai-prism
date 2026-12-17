@@ -570,11 +570,12 @@ test('a fix function that throws is a lost round, not a failed deck', async () =
 test('summarizeReviews counts outcomes and the remaining findings by rule, and carries no content', () => {
   const r = (index: number, outcome: string, after: Loose = {}, reason?: string) => ({ index, outcome, before: {}, after, vision: 'skipped', fixCalls: 0, renderMs: 1, ...(reason ? { reason } : {}) })
   const s = summarizeReviews([r(0, 'passed'), r(1, 'fixed'), r(2, 'issues', { text_overflow: 2, contrast: 1 }), r(3, 'issues', { contrast: 1 }), r(4, 'skipped', {}, 'renderer_unavailable')] as Loose, 'full')
-  const { rejected, vision, ...counts } = s
+  const { rejected, vision, visionReasons, ...counts } = s
+  assert.deepEqual(visionReasons, { timeout: 0, http_status: 0, parse: 0, truncated: 0, other: 0 })
   assert.deepEqual(counts, { checked: 4, fixed: 1, issues: 2, skipped: 1, remaining: { text_overflow: 2, contrast: 2 }, mode: 'full' })
   assert.deepEqual(vision, { ok: 0, issues: 0, skipped: 4, failed: 0 })
   assert.ok(Object.values(rejected ?? {}).every((n) => n === 0), 'counts only: every refusal reason at 0')
-  assert.deepEqual(Object.keys(s).sort(), ['checked', 'fixed', 'issues', 'mode', 'rejected', 'remaining', 'skipped', 'vision'])
+  assert.deepEqual(Object.keys(s).sort(), ['checked', 'fixed', 'issues', 'mode', 'rejected', 'remaining', 'skipped', 'vision', 'visionReasons'])
 })
 
 test('DECK_VISUAL_REVIEW maps to the review mode: off | check (lint) | full', () => {

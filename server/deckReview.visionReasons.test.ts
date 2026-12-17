@@ -102,12 +102,14 @@ async function reviewWith(reply: Reply, opts: Loose = {}) {
     return new Response(JSON.stringify({ choices: [{ message: { content: reply.content }, finish_reason: reply.finish ?? 'stop' }], usage: { prompt_tokens: 1800, completion_tokens: 600 } }), { status: 200, headers: { 'content-type': 'application/json' } })
   }) as Loose
   reviewDeps.getHost = async () => host
+  const keepAlive = setInterval(() => {}, 1000) // AbortSignal.timeout is unref'd: a hanging stub fetch alone would let the test process exit
   try {
     const r = await createDeckReviewer({ token: 't', model: 'm', env: { DECK_VISUAL_REVIEW: 'full' }, ...opts })
     assert.ok(r)
     const out = await r.reviewSlide(slide, { kind: 'content', headline: 'Receita' } as Loose, 0, () => {})
     return { out, summary: r.summary() as Loose, bodies, logged: logged.join('\n') }
   } finally {
+    clearInterval(keepAlive)
     globalThis.fetch = realFetch
     reviewDeps.getHost = realHost
     for (const k of Object.keys(orig)) (logger as Loose)[k] = orig[k]
