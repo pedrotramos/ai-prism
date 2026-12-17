@@ -1,3 +1,4 @@
+import { DOCS_LINKS } from '../lib/docsLinks.ts'
 import { useEffect, useRef, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -15,7 +16,7 @@ const OAUTH_DOCS_URL = 'https://docs.databricks.com/aws/en/integrations/enable-d
 // The audit query for key and token use (docs/schedules.md, section "Audit").
 // the ring rotates every 90 days (server/scheduler/keyRotation.ts ROTATE_AFTER_MS): shown as the next rotation after a manual one
 const ROTATE_EVERY_MS = 90 * 24 * 3600 * 1000
-const SCHEDULES_AUDIT_URL = 'https://github.com/pedrotramos/ai-prism/blob/main/docs/schedules.md#audit'
+const SCHEDULES_AUDIT_URL = DOCS_LINKS.schedulesAudit.url
 
 interface AdminView extends CapabilityView {
   config: { clientId: boolean; clientSecret?: boolean; tokenKeys?: boolean }
