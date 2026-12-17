@@ -60,23 +60,30 @@ const code = (res: Response, status: number, c: string) => res.status(status).js
 type KeyRingProbe = () => Promise<{ canEncrypt: boolean }>
 const RING_PROBE_MS = 5000
 
-async function readiness(env: Env, keyRing: KeyRingProbe): Promise<{ integration: boolean; keyStore: boolean; ready: boolean }> {
+async function readiness(env: Env, keyRing: KeyRingProbe): Promise<{ integration: boolean; keyStore: boolean; ready: boolean; slow: boolean }> {
   const integration = configFromEnv(env) !== null
   // "key store ready" is what grant start needs (offlineGrant begin: a ring that can encrypt), not only a store config the app can parse: an unset store defaults to UC and
   // parses fine with no key in it. A config the app cannot read never asks the ring; a ring that fails, hangs or cannot encrypt is not ready (fails closed).
   let keyStore = false
+  let slow = false
   if (keyStoreConfig(env).ok) {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const r = await Promise.race([keyRing(), new Promise<never>((_, rej) => (timer = setTimeout(() => rej(new Error('timeout')), RING_PROBE_MS)))])
-      keyStore = r.canEncrypt === true
+      // The grant start awaits this very ring with NO deadline and decides by what it answers. The panel cannot wait that long, so a probe that has not answered within
+      // RING_PROBE_MS is UNDECIDED, not "not ready": it is reported as ready (start has not refused either) and flagged `slow`. Only an answer is a verdict: a ring that
+      // rejects or cannot encrypt is not ready, exactly as start refuses it (key_unavailable), so the two cannot diverge on the same ring.
+      const r = await Promise.race([keyRing(), new Promise<'slow'>((res) => (timer = setTimeout(() => res('slow'), RING_PROBE_MS)))])
+      if (r === 'slow') {
+        slow = true
+        keyStore = true
+      } else keyStore = r.canEncrypt === true
     } catch {
       keyStore = false
     } finally {
       clearTimeout(timer)
     }
   }
-  return { integration, keyStore, ready: integration && keyStore }
+  return { integration, keyStore, ready: integration && keyStore, slow }
 }
 
 const REFUSALS: Record<string, number> = { invalid_setting: 400, bad_status: 400, bad_cursor: 400, bad_limit: 400 }
@@ -107,7 +114,10 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
     ranges: SCHEDULE_SETTING_RANGES,
     frequencies: SCHEDULE_FREQUENCIES,
     featureFlag: env.SCHEDULES_ENABLED === '1',
-    readiness: await readiness(env, keyRing),
+    ...(await (async () => {
+      const { slow, ...readinessBody } = await readiness(env, keyRing)
+      return { readiness: readinessBody, ...(slow ? { readinessSlow: true } : {}) }
+    })()),
   })
   const reasonOf = (body: unknown): string | { code: string } => {
     const r = isObj(body) && typeof body.reason === 'string' ? body.reason.trim() : ''

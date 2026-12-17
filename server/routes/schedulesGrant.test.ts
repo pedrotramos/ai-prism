@@ -225,8 +225,9 @@ test('start (popup navigation): the admin’s switch off and a bad request are p
   await serve(app, async (base) => {
     const bad = await get(base, '/api/schedules/grant/start?mode=nope&tab=%3Cscript%3E', { ...NAV, 'accept-language': 'pt' })
     assert.equal(bad.status, 400)
+    assert.match(bad.headers.get('content-type') ?? '', /text\/html/)
     const html = await bad.text()
-    assert.match(html, /text\/html|<!doctype html>/i)
+    assert.ok(html.includes('"code":"invalid_request"'))
     assert.ok(!html.includes('<script>alert') && html.includes('"tabId":""'), 'a malformed tab id is never echoed')
   })
 })
