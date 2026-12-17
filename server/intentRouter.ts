@@ -17,7 +17,7 @@
 // falls back to haiku with one log line, and the turn only ever sees the same shape classifyIntent
 // returns ({ intents, usage }, plus optional source/hints).
 import { classifyIntent, host, reportUsage } from './llm.ts'
-import { detectCapabilities, hasDataIntent } from './blocks.ts'
+import { detectCapabilities, hasDataIntent, hasScheduleSignal } from './blocks.ts'
 import { logger } from './log.ts'
 import { startSpan, finishSpan, withSpan } from './telemetry.ts'
 
@@ -48,7 +48,8 @@ export interface ResolvedRoutes {
   confident: boolean
 }
 export interface RoutedIntent {
-  intents: RouteIntents
+  /** `schedule` comes only from the Haiku classifier (OpenJev has no schedule question); absent = the regex decides */
+  intents: RouteIntents & { schedule?: boolean }
   usage: Loose
   source?: 'openjev' | 'haiku'
   hints?: { webHint: boolean; toolHints: string[] }
@@ -422,6 +423,13 @@ export async function routeIntent(req: Loose, userText: string, history: Loose, 
   const fromHaiku = (h: HaikuRun, o?: OpenJevRun): RoutedIntent => ({ ...h.r, source: 'haiku', ...(o?.resolved ? { hints: { webHint: o.resolved.webHint, toolHints: o.resolved.toolHints } } : {}) })
   const first = await Promise.race([oP.then((v) => ({ k: 'o' as const, v })), hP.then((v) => ({ k: 'h' as const, v }))])
   if (first.k === 'o') {
+    if (first.v.resolved?.confident && hasScheduleSignal(userText)) {
+      // OpenJev does not know schedules: a cadence turn takes its artifact/data verdict from OpenJev and the schedule verdict from Haiku (rare turns, so the wait is rare)
+      const h = await hP
+      record('openjev')
+      const out = fromOpenJev(first.v)
+      return typeof h.r?.intents?.schedule === 'boolean' ? { ...out, intents: { ...out.intents, schedule: h.r.intents.schedule } } : out
+    }
     if (first.v.resolved?.confident) {
       hAborted = true
       hCtrl.abort()
