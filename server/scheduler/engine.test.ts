@@ -419,3 +419,37 @@ test('the envelope switched OFF while a keep-alive page is running stops it befo
   assert.equal(n, 1, 'the second and third owners are not asked')
   await h.eng.stop()
 })
+
+test('maintenance runs only after an AUTHORITATIVE read: a locked claim (cache unverifiable) and a failed read run neither the keep-alive nor the rotation', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  let phase: 'boot' | 'locked' | 'failed' = 'boot'
+  const asked: string[] = []
+  let rotations = 0
+  const db: ScheduleDb = {
+    loadState: async () => {
+      if (phase === 'failed') throw new Error('db down')
+      return { enabled: true, nextDueAt: new Date(clock.now() + 25 * H) }
+    },
+    claim: async () => ({ dispatches: [], skipped: 0, locked: true, recovered: 0, nextDueAt: null }),
+    finishRun: async () => true,
+  }
+  const eng = startScheduleEngine({
+    env: ON,
+    now: clock.now,
+    setTimer: clock.setTimer.bind(clock),
+    clearTimer: clock.clearTimer,
+    db,
+    onDispatch: () => {},
+    log: quiet,
+    keepAlive: { owners: async () => ['a@x.test'], run: async (o: string) => (asked.push(o), { ok: true, minted: false }) } as never,
+    rotation: { tick: async () => void rotations++ } as never,
+  })!
+  await clock.advanceTo(clock.now() + 60_000)
+  assert.deepEqual(asked, ['a@x.test'], 'the boot read was authoritative')
+  assert.equal(rotations, 1)
+  phase = 'locked'
+  await clock.advanceTo(clock.now() + 26 * H) // the slot comes due; every claim answers locked
+  assert.deepEqual(asked, ['a@x.test'], 'a locked claim reads nothing: no keep-alive')
+  assert.equal(rotations, 1, 'and no rotation check')
+  await eng.stop()
+})

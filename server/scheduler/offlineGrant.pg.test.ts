@@ -140,11 +140,12 @@ const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
 const events: Array<object> = []
 const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, redirectBase: 'http://127.0.0.1:9' })
-function make(over: { ring?: ReturnType<typeof parseTokenKeys>; ringFn?: OfflineGrantDeps['ring']; reloadRing?: OfflineGrantDeps['reloadRing']; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock'] } = {}): OfflineGrant {
+function make(over: { envelopeGate?: OfflineGrantDeps['envelopeGate']; ring?: ReturnType<typeof parseTokenKeys>; ringFn?: OfflineGrantDeps['ring']; reloadRing?: OfflineGrantDeps['reloadRing']; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock'] } = {}): OfflineGrant {
   return OG.createOfflineGrant({
     tx: over.tx ?? asOwner,
     lock: over.lock ?? testLock,
     persistRetryDelayMs: 0,
+    ...(over.envelopeGate ? { envelopeGate: over.envelopeGate } : {}),
     ring: over.ringFn ?? (() => over.ring ?? RING1),
     ...(over.reloadRing ? { reloadRing: over.reloadRing } : {}),
     config: over.config ?? baseCfg,
@@ -1315,4 +1316,40 @@ test('no token, secret, code, verifier or state reaches any log, event or error 
   for (const s of secretsAll) assert.ok(!everything.includes(s), `a secret leaked: ${s.slice(0, 12)}…`)
   assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate'].includes(k))), 'events carry fixed fields only')
   assert.ok(events.length > 0, 'the sink saw the flow')
+})
+
+// ---- the admin's envelope is checked AT THE MOMENT a user credential is presented (sched-g envelope-kill) ----------------------------------------------------
+test('envelope gate OFF (or unreadable): mint and keepAlive present NOTHING to the token endpoint, answer admin_off, and leave the grant and its marker untouched', { skip }, async () => {
+  reset()
+  const o = owner('gate-off')
+  await seed(o)
+  await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '30 days' WHERE owner_email = $1`, [o]) // stale: a keep-alive would mint
+  const before = await row(o)
+  for (const gate of [async () => false, async () => Promise.reject(new Error('db down'))]) {
+    assert.deepEqual(await make({ envelopeGate: gate }).mint(o), { ok: false, code: 'admin_off', transient: false })
+    assert.deepEqual(await make({ envelopeGate: gate }).keepAlive(o), { ok: false, code: 'admin_off', transient: false })
+  }
+  assert.equal(fake.state.tokenCalls.length, 0, 'not one call to the token endpoint')
+  const after = await row(o)
+  assert.equal(after.version, before.version)
+  assert.equal(after.refresh_started_at, null, 'no in-flight marker was taken for a call that never happened')
+  assert.equal(after.state, 'active')
+  // and ON mints as before
+  const ok = await make({ envelopeGate: async () => true }).mint(o)
+  assert.equal(ok.ok, true)
+  assert.equal(fake.state.tokenCalls.length, 1)
+})
+
+test('envelope gate OFF: complete exchanges NO authorization code, consumes no state, stores nothing; the same state completes once the envelope is ON', { skip }, async () => {
+  reset()
+  const o = owner('gate-off-complete')
+  const off = make({ envelopeGate: async () => false })
+  const { authorizeUrl, nonceCookie } = await off.begin(o, 'popup', '#/schedules')
+  const { code, state } = fake.authorize(authorizeUrl, o)
+  const input = { forwardedEmail: o, code, state, nonceCookie }
+  assert.deepEqual(await off.complete(input), { ok: false, code: 'admin_off' })
+  assert.equal(fake.state.tokenCalls.length, 0)
+  assert.equal((await raw.query(`SELECT 1 FROM schedule_grants WHERE owner_email = $1`, [o])).rowCount, 0)
+  const on = make({ envelopeGate: async () => true })
+  assert.equal((await on.complete(input)).ok, true, 'the state was not consumed by the refused attempt')
 })

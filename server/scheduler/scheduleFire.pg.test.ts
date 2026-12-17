@@ -364,3 +364,15 @@ test('listKeepAliveOwners pages with a cursor: owner 501 is reached on a later p
   assert.equal(seen.size, 501, 'every owner is visited, including the 501st')
   assert.deepEqual(await sched.listKeepAliveOwners(50, 'zzzz-after-everything'), [])
 })
+
+test('readEnvelopePersisted: the DB-backed switch, read as the scheduler identity: true only for an explicit true; off, absent and a non-boolean are false', { skip }, async () => {
+  await setEnvelope(true)
+  assert.equal(await sched.readEnvelopePersisted(), true)
+  await setEnvelope(false)
+  assert.equal(await sched.readEnvelopePersisted(), false)
+  await setEnvelope(null)
+  assert.equal(await sched.readEnvelopePersisted(), false, 'absent = off, as the claim reads it')
+  await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', '"true"'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
+  assert.equal(await sched.readEnvelopePersisted(), false, 'the string "true" is not true')
+  await setEnvelope(true)
+})
