@@ -40,6 +40,8 @@ export interface AdminScheduleRouteDeps {
   db?: AdminSchedulesDb
   /** tells THIS process's engine what the admin just switched (default: notifySchedulesChanged) */
   signal?: (s: ScheduleSignal) => void
+  /** the key ring the grant start uses (default: the process's shared provider); injectable for tests */
+  keyRing?: () => Promise<{ canEncrypt: boolean }>
 }
 
 const SETTING_KEYS = ['enabled', 'maxRunCostUsd', 'maxPerUser', 'minFrequency'] as const
@@ -54,9 +56,26 @@ const code = (res: Response, status: number, c: string) => res.status(status).js
  * offlineGrant configFromEnv) and the key store the app can read (keyStoreConfig). Booleans only: no client id, host or scope name leaves here. It never blocks a save: an
  * admin may pre-enable the envelope before the account step has run.
  */
-function readiness(env: Env): { integration: boolean; keyStore: boolean; ready: boolean } {
+/** The ring as the grant start sees it: it resolves when a usable primary key can SEAL (the provider's own check, cached by it), and rejects (key_unavailable, uc_secrets_unavailable...) when not. */
+type KeyRingProbe = () => Promise<{ canEncrypt: boolean }>
+const RING_PROBE_MS = 5000
+
+async function readiness(env: Env, keyRing: KeyRingProbe): Promise<{ integration: boolean; keyStore: boolean; ready: boolean }> {
   const integration = configFromEnv(env) !== null
-  const keyStore = keyStoreConfig(env).ok
+  // "key store ready" is what grant start needs (offlineGrant begin: a ring that can encrypt), not only a store config the app can parse: an unset store defaults to UC and
+  // parses fine with no key in it. A config the app cannot read never asks the ring; a ring that fails, hangs or cannot encrypt is not ready (fails closed).
+  let keyStore = false
+  if (keyStoreConfig(env).ok) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const r = await Promise.race([keyRing(), new Promise<never>((_, rej) => (timer = setTimeout(() => rej(new Error('timeout')), RING_PROBE_MS)))])
+      keyStore = r.canEncrypt === true
+    } catch {
+      keyStore = false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   return { integration, keyStore, ready: integration && keyStore }
 }
 
@@ -68,6 +87,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   const env = deps.env || process.env
   const db: AdminSchedulesDb = deps.db || realDb
   const signal = deps.signal || notifySchedulesChanged
+  const keyRing: KeyRingProbe = deps.keyRing || (async () => (await import('../scheduler/sharedKeyProvider.ts')).sharedTokenKeyProvider().ring())
 
   const guarded =
     (what: string, fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>
@@ -87,7 +107,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
     ranges: SCHEDULE_SETTING_RANGES,
     frequencies: SCHEDULE_FREQUENCIES,
     featureFlag: env.SCHEDULES_ENABLED === '1',
-    readiness: readiness(env),
+    readiness: await readiness(env, keyRing),
   })
   const reasonOf = (body: unknown): string | { code: string } => {
     const r = isObj(body) && typeof body.reason === 'string' ? body.reason.trim() : ''

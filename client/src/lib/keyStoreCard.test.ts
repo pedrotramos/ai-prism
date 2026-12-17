@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { keyStoreCard } from './keyStoreCard.ts'
 
-const ks = (over = {}) => ({ backend: 'uc', location: 'cat.sch', reason: null, draining: 0, warnings: [], unreadable: [], exposedPrincipals: [], ...over })
+const ks = (over: Record<string, unknown> = {}) => ({ backend: 'uc' as 'uc' | 'secret_scope', location: 'cat.sch', reason: null, draining: 0, warnings: [] as string[], unreadable: [], exposedPrincipals: [], ...over }) as never
 
 test('sched-k4: ok: the backend, the location and no reason, and nothing to do', () => {
   const c = keyStoreCard({ keyRingState: 'ok', keyStore: ks() })!
