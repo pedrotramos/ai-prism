@@ -5,6 +5,7 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { Field, SaveStatus, Switch } from '../SettingsControls.tsx'
 import { ghostBtn, inputCls, primaryBtn, selectCls } from '../projects/ui.tsx'
 import { useSettingsUnsaved } from '../../lib/settingsUnsaved.tsx'
+import { readinessParts } from '../../lib/schedulesReadiness.ts'
 import { adminSchedulesApi, AdminSchedulesApiError } from './adminSchedulesApi.ts'
 import type { AdminScheduleRow, ScheduleEnvelopeSettings, ScheduleFrequency } from './adminSchedulesApi.ts'
 
@@ -95,21 +96,33 @@ function EnvelopeCard({ open }: { open: boolean }) {
               )}
             </div>
           </div>
-          {s.readiness && !s.readiness.ready && (
-            <div role="status" data-testid="schedules-readiness" className="rounded-control border border-[color-mix(in_srgb,var(--warning)_50%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 space-y-1">
-              <p className="text-label font-semibold text-[var(--text)]">{t('schedAdmin.readiness.title')}</p>
-              <ul className="list-disc pl-5 text-caption text-[var(--text)]">
-                {!s.readiness.integration && <li>{t('schedAdmin.readiness.integration')}</li>}
-                {!s.readiness.keyStore && <li>{t('schedAdmin.readiness.keyStore')}</li>}
-              </ul>
-              <p className="text-caption text-[var(--muted)]">{t('schedAdmin.readiness.action')}</p>
-            </div>
-          )}
-          {s.readiness?.ready && (
-            <p data-testid="schedules-readiness-ok" className="text-caption text-[var(--muted)]">
-              {t('schedAdmin.readiness.ready')}
-            </p>
-          )}
+          {(() => {
+            const rp = readinessParts(s)
+            return (
+              <>
+                {rp.warning && (
+                  <div role="status" data-testid="schedules-readiness" className="rounded-control border border-[color-mix(in_srgb,var(--warning)_50%,transparent)] bg-[var(--warning-soft)] px-3 py-2.5 space-y-1">
+                    <p className="text-label font-semibold text-[var(--text)]">{t('schedAdmin.readiness.title')}</p>
+                    <ul className="list-disc pl-5 text-caption text-[var(--text)]">
+                      {rp.warning.integration && <li>{t('schedAdmin.readiness.integration')}</li>}
+                      {rp.warning.keyStore && <li>{t('schedAdmin.readiness.keyStore')}</li>}
+                    </ul>
+                    <p className="text-caption text-[var(--muted)]">{t('schedAdmin.readiness.action')}</p>
+                  </div>
+                )}
+                {rp.slow && (
+                  <p role="status" data-testid="schedules-readiness-slow" className="text-caption text-[var(--muted)]">
+                    {t('schedAdmin.readiness.slow')}
+                  </p>
+                )}
+                {rp.ready && (
+                  <p data-testid="schedules-readiness-ok" className="text-caption text-[var(--muted)]">
+                    {t('schedAdmin.readiness.ready')}
+                  </p>
+                )}
+              </>
+            )
+          })()}
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label={t('schedAdmin.settings.maxRunCostUsd')} hint={r ? t('schedAdmin.settings.range', { min: r.maxRunCostUsd[0], max: r.maxRunCostUsd[1] }) : undefined}>
               {(p) => <input {...p} type="number" inputMode="decimal" step="0.05" className={inputCls} value={cost} onChange={(e) => setCost(e.target.value)} />}

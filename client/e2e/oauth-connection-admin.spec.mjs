@@ -2,6 +2,8 @@
 // checkboxes of an unsupported feature are disabled with the reason, Verify makes one call, and the status line follows the answer.
 // With OAUTH_SHOTS=<dir> the spec also writes light and dark screenshots of the card and of the menu notices (for the visual check).
 import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import { AXE_TAGS } from './lib.mjs'
 import { loadFixtures, newVariantContext, clickSettings } from './lib.mjs'
 
 const fx = loadFixtures()
@@ -205,7 +207,7 @@ const KS = (over = {}) => ({ backend: 'secret_scope', location: 'aiprism-ai-pris
 const CASES = [
   ['ok', { keyRingState: 'ok', keyStore: KS() }, ['aiprism-ai-prism-schedule-keys', 'privilege_model_1_0']],
   ['draining', { keyRingState: 'ok', keyStore: KS({ draining: 2 }) }, ['2']],
-  ['exposed', { keyRingState: 'ok', keyStore: KS({ warnings: ['key_store_exposed'], exposedPrincipals: ['x@example.com'] }) }, []],
+  ['exposed', { keyRingState: 'ok', keyStore: KS({ warnings: ['key_store_exposed'], exposedPrincipals: ['x@example.com', 'group:contractors'] }) }, ['x@example.com', 'group:contractors']],
   ['missing', { keyRingState: 'key_unavailable', keyStore: KS({ backend: 'uc', location: 'main.default', reason: null }) }, ['main.default']],
 ]
 const cardBody = (schedules) => admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: true, ...schedules } })
@@ -231,5 +233,46 @@ for (const theme of ['light', 'dark']) {
       await shot(card, `key-store-${name}-${theme}-pt`)
       await ctx.close()
     }
+  })
+}
+
+// sched-k6: the reason depends on the backend, the exposed principals are listed, and the secret scope gets the quiet audit line
+test('sched-k6 (1): privilege_model_1_0 on uc says schema, never secret scope; on a scope it says scope', async ({ browser }) => {
+  const uc = await open(browser, 'light', cardBody({ keyRingState: 'ok', keyStore: KS({ backend: 'uc', location: 'main.ai_prism_keys', reason: 'privilege_model_1_0' }) }), { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(uc.card.getByTestId('oauth-key-store-reason')).toContainText('schema')
+  await expect(uc.card.getByTestId('oauth-key-store-reason')).not.toContainText(/secret scope/i)
+  await expect(uc.card.getByTestId('oauth-key-store-audit')).toHaveCount(0)
+  await uc.ctx.close()
+  const sc = await open(browser, 'light', cardBody({ keyRingState: 'ok', keyStore: KS() }), { supported: { offlineSchedules: true, budgetUsage: false } })
+  await expect(sc.card.getByTestId('oauth-key-store-reason')).toContainText(/secret scope/i)
+  await expect(sc.card.getByTestId('oauth-key-store-audit')).toContainText('workspace admins can read this scope')
+  await expect(sc.card.getByTestId('oauth-key-store-audit').getByRole('link')).toHaveAttribute('href', /docs\/schedules\.md#audit/)
+  await sc.ctx.close()
+})
+
+test('sched-k6 (2): the exposed principals are listed with the action', async ({ browser }) => {
+  const body = cardBody({ keyRingState: 'ok', keyStore: KS({ warnings: ['key_store_exposed'], exposedPrincipals: ['x@example.com', 'group:contractors'] }) })
+  const { ctx, card } = await open(browser, 'light', body, { supported: { offlineSchedules: true, budgetUsage: false } })
+  const list = card.getByTestId('oauth-key-store-principals')
+  await expect(list.getByRole('listitem')).toHaveText(['x@example.com', 'group:contractors'])
+  await expect(card.getByTestId('oauth-key-store-action')).toContainText('remove')
+  await ctx.close()
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`sched-k6: exposed with principals, pt, ${theme} (axe, screenshot)`, async ({ browser }) => {
+    const body = cardBody({ keyRingState: 'ok', keyStore: KS({ warnings: ['key_store_exposed'], exposedPrincipals: ['ana@example.com', 'group:contractors'] }) })
+    const { ctx, page, card } = await open(browser, theme, body, { supported: { offlineSchedules: true, budgetUsage: false }, lang: 'pt' })
+    await expect(card.getByTestId('oauth-key-store-principals')).toBeVisible()
+    await expect(card.getByTestId('oauth-key-store-audit')).toBeVisible()
+    await card.getByTestId('oauth-key-store').scrollIntoViewIfNeeded()
+    // the card itself: another section of the Administrators tab shares a landmark name with a sibling (landmark-unique on `.p-4`, there before this change)
+    const r = await new AxeBuilder({ page }).include('[data-testid=oauth-connection-card]').withTags(AXE_TAGS).analyze()
+    expect(r.violations.map((v) => `${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([])
+    await shot(card, `key-store-exposed-principals-${theme}-pt`)
+    await ctx.close()
+    const u = await open(browser, theme, cardBody({ keyRingState: 'ok', keyStore: KS({ backend: 'uc', location: 'main.ai_prism_keys', reason: 'privilege_model_1_0' }) }), { supported: { offlineSchedules: true, budgetUsage: false }, lang: 'pt' })
+    await shot(u.card, `key-store-uc-owned-schema-${theme}-pt`)
+    await u.ctx.close()
   })
 }
