@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=ca79ac14577bdc2c7c30475d0c8a4a23ac9a9a2e status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=d49a89d6de6780c1948194e43563ff11b2ae516c status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -70,13 +70,16 @@ quien hizo el despliegue como **bootstrap de admin**.
   existente que puedas usar como segundo argumento, `./deploy.sh <PROFILE> <CATALOGO>`**
   (con los comandos manuales, `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`).
   Necesitas `USE CATALOG` y `CREATE SCHEMA` en él.
-- **Tareas programadas (solo si activas `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: jobs serverless y
-  notebooks serverless habilitados en el workspace; usuarios autorizados a crear jobs (el valor por defecto); usuarios
-  con `CAN_USE` en la app; y acceso de salida desde el cómputo serverless a `*.databricksapps.com` no bloqueado por una
-  serverless network policy (sin él, cada ejecución programada falla y la función aparece como inestable). Despliega
-  con `./deploy.sh` o `deploy.ps1`: un `databricks bundle deploy` a secas que omita el job de configuración posterior
-  al despliegue deja la carpeta `bundle/schedules` solo con los permisos de quien despliega, así que la activación no
-  estará disponible (falla de forma cerrada).
+- **Tareas programadas (solo si activas `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: usuarios con `CAN_USE` en la
+  app; y, **una sola vez**, un **account admin** para crear la integración de app OAuth pública:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. El mismo paso decide dónde guarda la app las claves de token (la
+  escalera del key store): **secretos de Unity Catalog** por defecto, lo que exige que quien despliega sea dueño del schema de
+  la app (o que un dueño del schema conceda una vez al service principal de la app `USE CATALOG`, `USE SCHEMA` y
+  `CREATE SECRET`); en un metastore en el modelo de privilegios 1.0, donde `CREATE SECRET` no existe, un **secret scope del
+  workspace** que la app crea por sí misma (el despliegue no concede nada; la ACL del scope debe ser exactamente el service
+  principal de la app con `MANAGE`); cualquier otro fallo al conceder deja las programaciones desactivadas, con el motivo. Lee
+  la línea `key store: <backend> (<ref>), reason: <reason>` que imprime el paso. No hay client secret ni clave que rotar
+  después: la app rota su propio llavero. La primera clave se crea sola después de la primera solicitud, sin reiniciar; como comprobación de cordura tras el primer despliegue, busca `key rotation: created k1` en el log de la app. No se necesita job, notebook ni acceso de red serverless.
 - **Node.js 22.18+** y **npm** (`engines` de `package.json`; los tests end-to-end necesitan
   22.19+), con `npm ci --include=dev` hecho: `deploy.sh` / `deploy.ps1` compilan los artefactos
   antes del despliegue y ejecutan el smoke después (ver el paso 3).

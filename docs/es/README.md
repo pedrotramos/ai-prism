@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/README.md source-hash=48663cbdd550d0025bc9a19fc639fb68c35ce21a status=current -->
+<!-- i18n: source=docs/README.md source-hash=97c24fd06ef18fa2282f2359785a491a73b623a6 status=current -->
 # Documentación
 
 [English](../README.md) · [Português (Brasil)](../pt-BR/README.md) · **Español**
@@ -33,7 +33,7 @@ portugués.
 - [Microsoft 365 con Microsoft Graph](../mcp-microsoft-graph.md) (en portugués por ahora): correo y calendario sin licencia de Copilot Studio Pro, con un servidor MCP propio sobre Graph.
 - [Conciliación de costos](cost-reconciliation.md): qué cuenta cada cifra de costo (pie de la respuesta, barra lateral, `/cost`, pestaña Costos) y por qué difieren.
 - [Búsqueda y lectura web](web-search.md): las dos tools web nativas y cómo desactivarlas.
-- [Conexión OAuth de la app](oauth-connection.md) (planificada para una versión futura, fuera de 2.0.0): la conexión opcional detrás de las programaciones a su hora y del consumo del presupuesto, y el modo sin conexión.
+- [Tareas programadas](schedules.md): cómo se ejecutan las programaciones con tu sesión cerrada, el paso único del despliegue, nada que rotar, solución de problemas por código, la consulta de auditoría y el runbook de incidente. La antigua página de [conexión OAuth](oauth-connection.md) es ahora un puntero a ella.
 
 ## Desarrollo
 

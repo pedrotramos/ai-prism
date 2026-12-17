@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/README.md source-hash=48663cbdd550d0025bc9a19fc639fb68c35ce21a status=current -->
+<!-- i18n: source=docs/README.md source-hash=97c24fd06ef18fa2282f2359785a491a73b623a6 status=current -->
 # Documentação
 
 [English](../README.md) · **Português (Brasil)** · [Español](../es/README.md)
@@ -30,7 +30,7 @@ caminho da versão inglesa; elas ganham o texto em inglês numa fase seguinte.
 - [Microsoft 365 via Microsoft Graph](../mcp-microsoft-graph.md): e-mail e calendário sem licença Copilot Studio Pro, com um servidor MCP próprio sobre o Graph.
 - [Conciliação de custos](cost-reconciliation.md): o que cada valor de custo conta (rodapé da resposta, barra lateral, `/cost`, aba Custos) e por que diferem.
 - [Busca e leitura da web](web-search.md): as duas tools nativas de web e como desligá-las.
-- [Conexão OAuth do app](oauth-connection.md) (planejada para uma versão futura, fora do 2.0.0): a conexão opcional por trás dos agendamentos no horário e do consumo do budget, e o modo sem conexão.
+- [Tarefas agendadas](schedules.md): como os agendamentos rodam com você offline, o passo único do deploy, nada a rotacionar, solução de problemas por código, a consulta de auditoria e o runbook de incidente. A antiga página de [conexão OAuth](oauth-connection.md) agora é um ponteiro para ela.
 
 ## Desenvolvimento
 

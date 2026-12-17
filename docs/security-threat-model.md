@@ -155,7 +155,7 @@ Residual risks, recorded on purpose: an administrator may approve their own agen
 
 ### 3.2.1 Scheduled tasks that run as the user: the bridge edge
 
-[Scheduled tasks](schedules.md) run a turn **as the person**, through one bridge job per user (`SCHEDULES_ENABLED=1`). Trust boundaries: (1) browser to app, unchanged; (2) the app service principal to the user's bridge job, `CAN_MANAGE_RUN` only; (3) bridge to app, a platform-minted token with the app as audience, the app's scopes, 1 h, `sub` = the user; (4) inside the job, the user's full rights, and **only the user's own file runs there**.
+*Superseded by [3.2.2](#322-offline-schedules-the-offline-grant-edge); this is the edge of the earlier design, kept while `SCHEDULES_IDENTITY=bridge` can still select it.* [Scheduled tasks](schedules.md) run a turn **as the person**, through one bridge job per user (`SCHEDULES_ENABLED=1`). Trust boundaries: (1) browser to app, unchanged; (2) the app service principal to the user's bridge job, `CAN_MANAGE_RUN` only; (3) bridge to app, a platform-minted token with the app as audience, the app's scopes, 1 h, `sub` = the user; (4) inside the job, the user's full rights, and **only the user's own file runs there**.
 
 **The new edge, said plainly.** A compromised app service principal can start a user's bridge at a time it picks. That gives the app a user token for that person **while they are away**. Today the app gets one only while the person is active. The **scope** is no wider (the app's `user_api_scopes`, the same as an interactive turn); the **window** is wider.
 
@@ -174,6 +174,39 @@ Residual risks, recorded on purpose: an administrator may approve their own agen
 - **N4, `workspace.workspace` so the app writes the activation code into the user's home.** It saves no click (the user still runs the page once), and the app could then **rewrite `bridge.py`** and trigger it with full user rights. Rejected, with a standing rule: **never add `workspace.workspace`, `jobs`, `sandbox` or `all-apis` (or a file-write scope on a home) to `user_api_scopes`.** A test over `databricks.yml` fails the build if one appears.
 
 ---
+
+### 3.2.2 Offline schedules: the offline-grant edge
+
+[Scheduled tasks](schedules.md) run a turn **as the person** while they are offline, with a per-user refresh token from a **public** OAuth app integration (PKCE S256, no client secret, single-use refresh tokens, a 90-day sliding refresh inside a 365-day authorization). No job, notebook or runtime exists. The only secret is the token key ring, in the **configured key store** (Unity Catalog secrets by default; on a metastore on privilege model 1.0, a workspace secret scope the app creates itself), created and rotated every 90 days by the app's service principal. Trust boundaries: (1) browser to app, unchanged; (2) browser to the platform's authorize page, once, in a self-closing window; (3) app to the token endpoint, with the refresh token only; (4) app to the key store with its own platform credential.
+
+**What changed against the bridge, said plainly.** AI Prism now **stores an encrypted refresh token** for each user who confirmed a schedule. The bridge stored nothing and could be shut off by deleting a job. In exchange there is no code that runs with the user's full rights, the scopes are narrower than the app's, and the journey works with nobody present.
+
+| Property | Bridge (3.2.1) | Offline grant (this section) |
+|---|---|---|
+| Standing credential held by AI Prism | none | an encrypted refresh token per user with a schedule, and a key ring in the key store. No client secret exists |
+| A database dump alone | nothing | ciphertext only; the key is not in the database |
+| A dump plus the key | n/a | refresh tokens become usable. Bounded by the scope allowlist (no code execution), single-use rotation (a spent token is tolerated again for about a second and refused after about two minutes, when it also revokes the newer token: whichever side presents a spent token late ends the grant for both, noticed at the next run or keep-alive, and the user renews in one click) and refusal for a deactivated user |
+| A plaintext refresh token leaks (a log bug, a heap dump) | n/a | usable until it is used once or lapses. This is the real cost of a public client. Mitigations: tests that assert no token reaches a log, response or audit row; single-use rotation (RFC 9700 §2.2.2); hourly turnover while a schedule exists |
+| App fully compromised, attacker inside | the service principal starts bridges at will (brake 1,200 per day) | the attacker mints tokens of the offline scopes for every grant holder. Equivalent capability, narrower scopes |
+| After the attacker is evicted | nothing persists beyond the one-hour tokens already minted | stolen refresh tokens keep working until deleted at the platform, because revoking a consent does not kill tokens. **Delete the integration (refresh is then refused with `401 invalid_client`; how fast live grants stop was not measured), rotate the key, recreate the integration**: see the [runbook](schedules.md#incident-runbook) |
+| Code execution as the user | none for the service principal, but the user's `bridge.py` ran with their full rights | none: no job, no runtime, and no scope that writes executable content |
+| Scope ceiling of an unattended turn | the app's `user_api_scopes` | `OFFLINE_SCOPES`, a subset of those, minus files, external MCP and catalog scopes, plus only the sign-in scopes `openid`, `email` and `offline_access`; `FORBIDDEN_SCOPES` refused at the callback, by a lint test and by the deploy script |
+| Identity binding | the platform minted it per run | the callback requires the signed-in user (`x-forwarded-email`) to equal the state's owner and the platform's own account of who authorized (`SCIM Me`); every mint checks `active` again |
+| User revocation | delete the job | **Deactivate** deletes the row; the platform token dies within an hour |
+| Admin kill switch | envelope off | envelope off (immediate: no user token is presented, not even by the keep-alive), or delete the integration (all users; refresh is refused with `401 invalid_client`) |
+| Offboarding | the run-now call was refused | the refresh is refused and `Me.active` is checked at every mint; `CAN_USE` on the app is checked too |
+| Who can read the key | n/a | with `uc`: only the app's service principal (the owner); metastore admins and `MANAGE` holders cannot read a value but can grant themselves `READ SECRET`, which is audited. With `secret_scope` (old metastores only): the app's service principal **and every workspace admin**, without any grant, plus whoever a `MANAGE` holder adds; reads are audited (`service_name = 'secrets'`), not prevented, and the app refuses to create a key unless the scope's ACL is exactly `{app service principal: MANAGE}` (`key_store_exposed`) |
+| Audit | the job's run history | token issuance under the integration in the account audit log, and `getSecret` per principal in `system.access.audit` (query in [schedules.md](schedules.md#audit)) |
+
+**Residual risks, accepted and recorded.**
+
+- No client secret: a leaked plaintext refresh token works on its own until used or lapsed.
+- The authorization lasts 365 days (the platform requires an absolute limit with single-use tokens); within it the refresh slides while the owner is active, has a schedule and keeps `CAN_USE`, and every mint re-checks both. The last 30 days show a one-click **Renew**.
+- Metastore admins can grant themselves read access to the key; the audit query is the control.
+- On a privilege-model-1.0 metastore the key lives in an app-created secret scope, which every workspace admin can read without a grant. This is accepted for old metastores only (the deploy picks `uc` wherever it works and never moves a recorded `uc` to a scope by itself), has its backend and location shown on the admin card (the card does not say that admins can read it) and is covered by the scope audit query in [schedules.md](schedules.md#audit). With the switch off, no new use of a user credential starts; a call already past its gate may still go out: at most one per flow per user per replica, so at most two.
+- Assumptions the platform does not document and that were not probed live: that a public integration returns a refresh token and rotates it, the exact scope strings, the Unity Catalog secrets request shape, the `invalid_client` wording after deletion, and the audit `request_params` key. They live in one place in the code (`shared/schedulesOauth.ts`, `server/ucSecrets.ts`) and are listed in the pull requests under "Checked by T0".
+
+**Rejected alternatives.** A confidential client with a client secret (no rotate call, so expiry would need an account admin and every user to authorize again); a key in a secret scope bound to the app as a resource (plaintext on the app's Environment page; the app-created scope of old metastores is not an app resource and is not shown there); a static key for ever; the bridge through jobs, sandbox or workspace scopes (code execution as the user); admin `run_as` (never); refreshing only when the user next visits (does not run while offline). Standing rule: **never add `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` or `postgres` to the offline scopes.**
 
 ### 3.3 Model-output egress: the model's text is an outbound channel
 
