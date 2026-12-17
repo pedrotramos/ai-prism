@@ -31,7 +31,7 @@
 #                                zip, or a machine without Node). Same as AI_PRISM_SKIP_BUILD=1.
 #   --account-profile P          profile of an ACCOUNT ADMIN (databricks auth login --host <accounts host>
 #                                --account-id <id> --profile P). Turns on scheduled runs as the user while they
-#                                are offline: after `bundle deploy` it runs scripts/schedules-oauth.sh, which
+#                                are offline: after the auto-config (it needs the schema) it runs scripts/schedules-oauth.sh, which
 #                                finds or creates the PUBLIC OAuth app integration (no client secret, nothing to
 #                                rotate), gives the app's service principal the one-time UC grants to own its key
 #                                ring in Unity Catalog secrets, and sets the client id in app.yaml. Idempotent.
@@ -415,14 +415,30 @@ if sys.argv[2]:
 json.dump(data, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
 PY
 
-# Scheduled runs as the user (design §15.7): the one-time account step. It runs right after the app exists and BEFORE `apps deploy`,
-# so the app.yaml it edits (the client id, a plain value) is what gets published. There are no secrets and no bundle resources to add, so no
-# second `bundle deploy`. Without an account profile it only prints the one line for the account admin and succeeds.
+# A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
+# server/tokenKeyStore.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA.
+app_yaml_value() { # <NAME>
+  python3 - "$1" <<'PY'
+import re, sys
+m = re.search(r"^[ \t]*- name: " + re.escape(sys.argv[1]) + r"\r?\n[ \t]*value: '([^']*)'", open('app.yaml', encoding='utf-8').read(), re.M)
+print(m.group(1).strip() if m else '')
+PY
+}
+
+# Scheduled runs as the user (design §15.7, §15.20.6): the one-time account step. It needs the app (it exists after `bundle deploy`) AND the schema
+# the key ring lives in (the auto-config creates it), so a full deploy runs it right after the auto-config, still BEFORE the database hand-off and
+# `apps deploy`: the app.yaml it edits (the client id, a plain value) is what gets published, and a first deploy is ONE pass. There are no secrets
+# and no bundle resources to add, so no second `bundle deploy`. Without an account profile it only prints the one line for the account admin and succeeds.
 schedules_oauth_setup() {
-  local args=()
-  [ -z "$ACCOUNT_PROFILE" ] || args+=(--account-profile "$ACCOUNT_PROFILE")
+  local args=() key_catalog key_schema
+  if [ -n "$ACCOUNT_PROFILE" ]; then
+    # only an account run uses the location (no account profile: the script just prints the one line), so the no-account path pays nothing for it
+    key_catalog="$(app_yaml_value SCHEDULES_KEY_CATALOG)"; [ -n "$key_catalog" ] || key_catalog="$(app_yaml_value TOOLS_CATALOG)"; [ -n "$key_catalog" ] || key_catalog="$CATALOG"
+    key_schema="$(app_yaml_value SCHEDULES_KEY_SCHEMA)"; [ -n "$key_schema" ] || key_schema="$(app_yaml_value TOOLS_SCHEMA)"; [ -n "$key_schema" ] || key_schema=default
+    args+=(--account-profile "$ACCOUNT_PROFILE" --catalog "$key_catalog" --schema "$key_schema")
+  fi
   [ "$RECREATE" != 1 ] || args+=(--recreate-integration)
-  scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --catalog "$CATALOG" --app "$APP" "$PROFILE" || return 1
+  scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --app "$APP" "$PROFILE" || return 1
 }
 
 echo "==> bundle deploy"
@@ -440,9 +456,6 @@ if [ "$OAUTH_ONLY" = 1 ]; then
   echo "Done: schedules account setup applied."
   exit 0
 fi
-
-echo "==> schedules: one-time account setup"
-schedules_oauth_setup || exit 1
 
 echo "==> start the app (ignored if it is already running)"
 databricks apps start "$APP" -p "$PROFILE" >/dev/null 2>&1 || true
@@ -480,6 +493,10 @@ PY
   rm -f "$RUN_OUT"
   echo "    auto-config done"
 fi
+
+# the auto-config created the catalog and schema: now the account step can grant the app SP on them (K1a, design §15.20.6)
+echo "==> schedules: one-time account setup"
+schedules_oauth_setup || exit 1
 
 # --- database: the owner hand-off (server/db/grants.js), opened and closed here ---
 # The auto-config handed your app tables to the owner role. Right before the code

@@ -29,7 +29,7 @@ Dedicated/Single user classic cluster. The SQL Warehouse becomes classic Pro and
 auto-config runs on that cluster.
 
 Scheduled runs as the user while offline (optional): -AccountProfile <profile of an ACCOUNT ADMIN>
-(or AI_PRISM_ACCOUNT_PROFILE) runs scripts\schedules-oauth.ps1 after `bundle deploy`: it finds or
+(or AI_PRISM_ACCOUNT_PROFILE) runs scripts\schedules-oauth.ps1 after the auto-config (it needs the schema): it finds or
 creates the PUBLIC OAuth app integration (no client secret, nothing to rotate), gives the app's service
 principal the one-time UC grants to own its key ring in Unity Catalog secrets, and sets the client id in
 app.yaml. Idempotent; if the grant cannot be made the deploy still succeeds and the schedules stay
@@ -346,10 +346,21 @@ try {
 } catch { Write-Host 'WARNING: could not resolve the bundle files path: the scheduled-tasks activation link will be missing.' }
 Write-Text (Join-Path $PSScriptRoot 'bundle\schedules\_app.json') ($AppJson | ConvertTo-Json -Compress)
 
-# Scheduled runs as the user (design 15.7): the one-time account step, right after the app exists and BEFORE `apps deploy`, so the
-# app.yaml it edits (the client id, a plain value) is what gets published. No secrets and no bundle resources, so no second `bundle deploy`.
+# A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
+# server/tokenKeyStore.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA.
+function Get-AppYamlValue([string]$name) {
+  $m = [regex]::Match((Read-Text $AppYaml), "(?m)^[ \t]*- name: $([regex]::Escape($name))\r?\n[ \t]*value: '([^']*)'")
+  if ($m.Success) { $m.Groups[1].Value.Trim() } else { '' }
+}
+
+# Scheduled runs as the user (design 15.7, 15.20.6): the one-time account step. It needs the app (it exists after `bundle deploy`) AND the schema the
+# key ring lives in (the auto-config creates it), so a full deploy runs it right after the auto-config, still BEFORE the database hand-off and
+# `apps deploy`: the app.yaml it edits (the client id, a plain value) is what gets published, and a first deploy is ONE pass. No secrets and no bundle
+# resources, so no second `bundle deploy`.
 function Invoke-SchedulesOauthSetup {
-  $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $Catalogo }
+  $keyCatalog = Get-AppYamlValue 'SCHEDULES_KEY_CATALOG'; if (-not $keyCatalog) { $keyCatalog = Get-AppYamlValue 'TOOLS_CATALOG' }; if (-not $keyCatalog) { $keyCatalog = $Catalogo }
+  $keySchema = Get-AppYamlValue 'SCHEDULES_KEY_SCHEMA'; if (-not $keySchema) { $keySchema = Get-AppYamlValue 'TOOLS_SCHEMA' }; if (-not $keySchema) { $keySchema = 'default' }
+  $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $keyCatalog; Schema = $keySchema }
   if ($AccountProfile) { $oauthArgs.AccountProfile = $AccountProfile }
   if ($RecreateIntegration) { $oauthArgs.RecreateIntegration = $true }
   & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') @oauthArgs
@@ -378,9 +389,6 @@ if ($SchedulesOauthOnly) {
   Write-Host 'Done: schedules account setup applied.'
   exit 0
 }
-
-Write-Host '==> schedules: one-time account setup'
-Invoke-SchedulesOauthSetup
 
 Write-Host '==> start the app (ignored if it is already running)'
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -412,6 +420,10 @@ if (-not $ClusterClassico) {
   if ($bad.Count -gt 0) { throw "auto-config FAILED ($($bad[0].state_message)); see the run: $($run.run_page_url)" }
   Write-Host '    auto-config done'
 }
+
+# the auto-config created the catalog and schema: now the account step can grant the app SP on them (K1a, design 15.20.6)
+Write-Host '==> schedules: one-time account setup'
+Invoke-SchedulesOauthSetup
 
 # Database: the owner hand-off (server/db/grants.js), opened and closed here. The
 # auto-config handed your app tables to the owner role. Right before the code is
