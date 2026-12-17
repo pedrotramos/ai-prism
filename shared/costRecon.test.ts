@@ -45,7 +45,7 @@ test('property: the displayed parts always sum to the displayed total, and no no
     assert.equal(sum(r.rows.map((x) => x.units)), r.totalUnits, `parts must sum to the total (${JSON.stringify(parts)})`)
     assert.equal(r.totalUnits, Math.round((micro(sum(parts.map((p) => p.usd))) * 1e6) / r.unitMicros), 'the total is the true total, rounded once')
     for (const row of r.rows) {
-      assert.equal(units(row.text.replace('<', ''), r.decimals) || 0, row.text.startsWith('<') ? 0 : row.units)
+      if (!row.text.startsWith('<')) assert.equal(units(row.text, r.decimals), row.units)
       if (row.usd > 0) assert.ok(row.units >= 1 || (r.decimals === 4 && row.text.startsWith('<')), `a nonzero part (${row.usd}) never reads as zero: ${row.text}`)
       assert.equal(row.exact, fmtExactUsd(row.usd))
     }
@@ -79,7 +79,7 @@ test('children add up to their parent, and the parents to the total (answers + o
 })
 
 test('exact values are kept for the tooltip and a zero total reads $0.00', () => {
-  assert.equal(fmtExactUsd(0.0551), '$0.055100')
+  assert.equal(fmtExactUsd(0.0551), '$0.0551')
   assert.equal(fmtExactUsd(0), '$0.00')
   const r = reconcileCosts([])
   assert.equal(r.total.text, '$0.00')

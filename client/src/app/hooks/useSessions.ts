@@ -55,6 +55,9 @@ export interface ChatMessage {
   prompt_tokens?: number
   completion_tokens?: number
   cost_usd?: number | null
+  turn_cost_usd?: number | null
+  turn_overhead_usd?: number | null
+  turn_unpriced_calls?: number | null
   error?: { message: string; retry?: RetryRoute }
   compaction?: { auto?: boolean } | null
   tool_calls?: unknown

@@ -377,21 +377,22 @@ test('toolUsageAggregate: an empty ledger is zeros, not an error; top users are 
 })
 
 test('toolUsageAggregate is read-only and uses the (kind, created_at) index', { skip: SKIP }, async () => {
-  const plan = await asIdentity(
-    OWNER,
-    async (c) => {
-      await c.query(`SET LOCAL enable_seqscan = off`)
-      return (
-        await c.query(
-          `EXPLAIN SELECT count(*) FROM usage_ledger WHERE kind = 'web_search' AND created_at >= now() - interval '30 days' AND created_at < now()`
-        )
-      ).rows
-        .map((r) => r['QUERY PLAN'])
-        .join('\n')
-    },
-    { admin: true }
-  )
-  assert.match(plan, /idx_usage_ledger_kind_time/)
+  // On a tiny table the planner's choice between the two ledger indexes is a coin flip that moves with the row width (0058 added
+  // columns). So take the competitor away inside a transaction that rolls back: what is asserted is that the (kind, created_at)
+  // index is the one the query's own predicates can use.
+  await raw.query('BEGIN')
+  try {
+    await raw.query(`DROP INDEX IF EXISTS ai_prism.idx_usage_ledger_created_at`)
+    await raw.query(`SET LOCAL enable_seqscan = off`)
+    const plan = (
+      await raw.query(`EXPLAIN SELECT count(*) FROM usage_ledger WHERE kind = 'web_search' AND created_at >= now() - interval '30 days' AND created_at < now()`)
+    ).rows
+      .map((r) => r['QUERY PLAN'])
+      .join('\n')
+    assert.match(plan, /idx_usage_ledger_kind_time/)
+  } finally {
+    await raw.query('ROLLBACK')
+  }
 })
 
 // ---- the routes, on the real app ---------------------------------------------------

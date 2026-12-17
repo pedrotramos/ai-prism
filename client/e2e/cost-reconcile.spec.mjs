@@ -53,7 +53,7 @@ const TURNS = [
   { turn_cost_usd: 0.0249, turn_overhead_usd: 0.004, turn_unpriced_calls: 2 },
 ]
 
-async function open(page, baseURL) {
+async function open(page, baseURL, { pt = false } = {}) {
   await page.route(/\/api\/usage\/summary(\?|$)/, (route) => {
     const withChat = new URL(route.request().url()).searchParams.get('sessionId') === SID
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ month: MONTH, session: withChat ? SESSION : null }) })
@@ -66,6 +66,13 @@ async function open(page, baseURL) {
     for (const m of body.messages) if (m.role === 'assistant' && i < TURNS.length) Object.assign(m, { cost_usd: TURNS[i].turn_cost_usd - TURNS[i].turn_overhead_usd, ...TURNS[i++] })
     await route.fulfill({ response: res, json: body })
   })
+  if (pt) {
+    // the screen helper waits for an English label; pt-BR has another
+    await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+    await page.getByTestId('msg-cost').first().waitFor()
+    await page.waitForTimeout(1000)
+    return
+  }
   await SCREENS['chat-rich'](page, baseURL, ids)
 }
 
@@ -99,8 +106,8 @@ for (const theme of ['light', 'dark']) {
       const chatTotal = mills(await page.getByTestId('meter-session-total').innerText())
       expect(chatTotal).toBe(mills(await chip.innerText()))
       await expect(page.getByTestId('meter-session-month')).toHaveCount(0)
-      const answers = mills(await page.getByTestId('meter-session-answers').innerText())
-      const overhead = mills(await page.getByTestId('meter-session-overhead').innerText())
+      const answers = mills(await page.getByTestId('meter-session-answers').locator('[data-amount]').innerText())
+      const overhead = mills(await page.getByTestId('meter-session-overhead').locator('[data-amount]').first().innerText())
       expect(answers + overhead).toBe(chatTotal)
 
       // the overhead expands into parts that add up to it; web search says it has no price, not $0.00
@@ -134,8 +141,58 @@ test('the footers carry their turn, and the footers of the chat add up to the ch
     const shown = await footers.allInnerTexts()
     expect(shown.reduce((a, t) => a + mills(t), 0)).toBe(mills(await page.getByTestId('session-cost-chip').innerText()))
     // the split sits in the tooltip: answer + that turn's overhead
-    await expect(footers.first()).toHaveAttribute('title', /Answer \$0\.0200.*Overhead \$0\.0036/)
+    await expect(footers.first()).toHaveAttribute('title', /answer \$0\.0200.*overhead \$0\.0036/i)
   } finally {
     await ctx.close()
   }
 })
+
+test('the sidebar keeps its one line; clicking it opens the dialog whose total is the same string', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  try {
+    await open(page, baseURL)
+    const card = page.getByTestId('sidebar-spend')
+    await expect(card).toContainText('$0.110')
+    await card.getByRole('button').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(page.getByTestId('meter-month')).toHaveText(/\$0\.110/)
+    // no breakdown leaked into the sidebar
+    await expect(card.locator('[data-testid^="meter-"]')).toHaveCount(0)
+  } finally {
+    await ctx.close()
+  }
+})
+
+// evidence screenshots (COST_SHOT_DIR=<dir>): the sidebar line, the month dialog collapsed and expanded, a footer; pt-BR, both themes
+async function shot(page, locator, file, pad = 8) {
+  const b = await locator.boundingBox()
+  const vp = page.viewportSize()
+  const x = Math.max(0, b.x - pad)
+  const y = Math.max(0, b.y - pad)
+  await page.screenshot({ path: file, clip: { x, y, width: Math.min(vp.width - x, b.width + 2 * pad), height: Math.min(vp.height - y, b.height + 2 * pad) } })
+}
+for (const theme of ['light', 'dark']) {
+  test(`screenshots (${theme}, pt-BR)`, async ({ browser, baseURL }) => {
+    test.skip(!process.env.COST_SHOT_DIR, 'set COST_SHOT_DIR to capture')
+    const dir = process.env.COST_SHOT_DIR
+    const ctx = await newVariantContext(browser, { theme, mobile: false, locale: 'pt-BR' })
+    const page = await ctx.newPage()
+    try {
+      await open(page, baseURL, { pt: true })
+      await expect(page.getByTestId('sidebar-spend')).toContainText('$0.110')
+      await shot(page, page.getByTestId('sidebar-spend'), `${dir}/sidebar-${theme}-pt.png`)
+      await shot(page, page.getByTestId('msg-cost').last().locator('..'), `${dir}/footer-${theme}-pt.png`, 12)
+      await page.getByTestId('session-cost-chip').click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      await shot(page, dialog, `${dir}/dialog-collapsed-${theme}-pt.png`)
+      await page.getByTestId('meter-session-overhead').getByRole('button').click()
+      await shot(page, dialog, `${dir}/dialog-expanded-${theme}-pt.png`)
+    } finally {
+      await ctx.close()
+    }
+  })
+}

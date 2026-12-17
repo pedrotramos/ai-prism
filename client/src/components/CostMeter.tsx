@@ -10,6 +10,8 @@ export function notifyUsageChanged() {
 
 export interface MonthSpend {
   amountUsd: number
+  /** the month's lines (this chat, other chats, deleted, scheduled, deploy checks, other): the sidebar prints its total at the dialog's precision */
+  buckets?: UsageMonthBucket[]
   estimated: boolean
   loading: boolean
   /** the last load failed; `amountUsd` is then the last known figure (stale) or 0 when there never was one */
@@ -28,7 +30,7 @@ export interface MonthSpend {
  * (`error`), keeping the last known figure marked stale, with `retry`.
  */
 export function useMonthSpend(streaming?: boolean): MonthSpend {
-  const [state, setState] = useState<{ amountUsd: number; estimated: boolean } | null>(null)
+  const [state, setState] = useState<{ amountUsd: number; estimated: boolean; buckets?: UsageMonthBucket[] } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const seq = useRef(0)
@@ -37,7 +39,7 @@ export function useMonthSpend(streaming?: boolean): MonthSpend {
     try {
       const d = await getJSON<UsageSummary>('/api/usage/summary')
       if (mine !== seq.current) return
-      setState({ amountUsd: d.month?.usd ?? 0, estimated: !!d.month?.estimated })
+      setState({ amountUsd: d.month?.usd ?? 0, estimated: !!d.month?.estimated, buckets: d.month?.buckets })
       setError(false)
     } catch {
       if (mine !== seq.current) return
@@ -60,14 +62,31 @@ export function useMonthSpend(streaming?: boolean): MonthSpend {
     if (was.current && !streaming) load()
     was.current = streaming
   }, [streaming, load])
-  return { amountUsd: state?.amountUsd ?? 0, estimated: state?.estimated ?? false, loading, error, stale: error && !!state, retry: load }
+  return { amountUsd: state?.amountUsd ?? 0, buckets: state?.buckets, estimated: state?.estimated ?? false, loading, error, stale: error && !!state, retry: load }
 }
 
 // What the ledger reports (GET /api/usage/summary; server/usage.js). The month feeds the sidebar's spend
 // card; the open chat's own figure is read on demand by the /cost command.
-interface KindUsage {
+export interface KindUsage {
   calls: number
   usd: number
+  /** calls of this kind that had no price (their cost is unknown, not $0) */
+  unpricedCalls?: number
+}
+
+export interface UsageMonthBucket {
+  key: 'thisChat' | 'otherChats' | 'deleted' | 'scheduled' | 'deploy' | 'other'
+  usd: number
+  calls: number
+  /** distinct chats behind the line (otherChats, deleted) */
+  chats?: number
+}
+
+/** A ledger item with calls that have no price (never "$0.00": it is unknown). `model` is the provider for a tool kind. */
+export interface UnpricedItem {
+  kind: string
+  model: string | null
+  calls: number
 }
 
 interface UsageBucket {
@@ -81,7 +100,8 @@ interface UsageBucket {
 }
 
 export interface UsageSummary {
-  month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number }
-  /** `usd` is the chat's whole life; `monthUsd` the part of it inside the same month window as `month` */
-  session?: (UsageBucket & { monthUsd?: number; byKind: Record<string, KindUsage> }) | null
+  month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number; buckets?: UsageMonthBucket[]; unpricedItems?: UnpricedItem[] }
+  /** `usd` is the chat's whole life; `monthUsd` the part of it inside the same month window as `month`;
+   *  `outsideTurnsUsd` the part no message footer carries (studio edits, failed or removed messages) */
+  session?: (UsageBucket & { monthUsd?: number; outsideTurnsUsd?: number; unpricedItems?: UnpricedItem[]; byKind: Record<string, KindUsage> }) | null
 }

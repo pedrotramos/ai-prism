@@ -403,6 +403,8 @@ export async function insertOwnedMessage(
     costUsd?: number | null
     // the smart-routing record of the turn (0037): what the router saw and decided; null for every message without one
     modelRoute?: unknown
+    // the request (turn) that wrote it (0058): the ledger rows of the turn carry the same id
+    turnId?: string | null
   }
 ): Promise<{ id: string; created_at: unknown; blocks?: readonly unknown[] }> {
   // chat_messages has no user_email of its own — ownership is inherited from the
@@ -410,8 +412,8 @@ export async function insertOwnedMessage(
   // session belongs to the caller, so a client can never inject a message into
   // someone else's thread by passing a guessed (enumerable BIGSERIAL) session id.
   const r = await client.query(
-    `INSERT INTO chat_messages (session_id, role, content, attachments, model, prompt_tokens, completion_tokens, blocks, variant_group, media_processing, intent_classify, reasoning, sources, uc_skills, cost_usd, model_route)
-     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13, $14, $15, $16, $17
+    `INSERT INTO chat_messages (session_id, role, content, attachments, model, prompt_tokens, completion_tokens, blocks, variant_group, media_processing, intent_classify, reasoning, sources, uc_skills, cost_usd, model_route, turn_id)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13, $14, $15, $16, $17, $18
      WHERE ${msg.variantGroup == null ? ownedSessionSql('$1', '$10') : `EXISTS (SELECT 1 FROM chat_sessions os WHERE os.id = $1 AND ${historyWriteSql('os', '$10')})`}
      RETURNING id, created_at`,
     [
@@ -432,6 +434,7 @@ export async function insertOwnedMessage(
       Array.isArray(msg.ucSkills) && msg.ucSkills.length ? JSON.stringify(msg.ucSkills) : null,
       typeof msg.costUsd === 'number' && Number.isFinite(msg.costUsd) ? msg.costUsd : null,
       msg.modelRoute ? JSON.stringify(msg.modelRoute) : null,
+      msg.turnId ?? null,
     ]
   )
   if (!r.rows.length) throw notFound()

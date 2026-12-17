@@ -93,7 +93,8 @@ const EXPECT_EMAIL = (process.env.SMOKE_EXPECT_EMAIL || '').trim().toLowerCase()
 const RUN_ID = `smoke-${new Date().toISOString().replace(/[:.]/g, '-')}`
 
 function authHeaders() {
-  const h = {}
+  // the deploy check labels its own spend: the month dialog lists it as "Deploy checks" instead of an unexplained remainder
+  const h = { 'x-prism-usage-context': 'smoke' }
   if (TOKEN) h.authorization = `Bearer ${TOKEN}`
   if (COOKIE) h.cookie = COOKIE
   return h
