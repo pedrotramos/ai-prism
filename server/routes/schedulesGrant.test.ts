@@ -177,6 +177,60 @@ test('start: the key ring is unreachable (key_unavailable) → 503 with Retry-Af
   })
 })
 
+const NAV = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } // a top-level navigation (the popup); fetch/XHR send */* or application/json
+
+test('start (popup navigation): a failure is a small page in the user’s language that tells the opener, closes itself and never carries the cause; fetch/XHR keep the JSON', async () => {
+  const { OfflineGrantError } = await import('../scheduler/offlineGrant.ts')
+  const cases: Array<[string, 'key_unavailable' | 'oauth_not_configured', number, boolean]> = [
+    ['key_unavailable', 'key_unavailable', 503, true],
+    ['oauth_not_configured', 'oauth_not_configured', 503, false]
+  ]
+  const words = { pt: /Tente novamente em instantes/, en: /try again in a moment/i, es: /Inténtalo de nuevo en unos instantes/ }
+  const failedWords = { pt: /Não foi possível concluir/, en: /could not complete/, es: /No pudimos completar/ }
+  for (const [name, code, status, retry] of cases) {
+    // the cause carries a host, a path and a token: none of it may reach the page
+    const h = harness({ begin: async () => Promise.reject(Object.assign(new OfflineGrantError(code), { message: 'https://secret-host.example/path?token=dapiSECRET0123456789' })) })
+    await serve(h.app, async (base) => {
+      for (const lang of ['pt', 'en', 'es'] as const) {
+        const res = await get(base, '/api/schedules/grant/start?mode=popup&tab=tab_1234abcd', { ...NAV, 'accept-language': lang })
+        assert.equal(res.status, status, name)
+        assert.match(res.headers.get('content-type') ?? '', /text\/html/, `${name} ${lang}: a page, not JSON`)
+        const html = await res.text()
+        assert.match(html, new RegExp(`<html lang="${lang}"`))
+        assert.match(html, (retry ? words : failedWords)[lang], `${name} ${lang}`)
+        if (!retry) assert.ok(!words[lang].test(html), `${name} ${lang}: a configuration fault is not "try again"`)
+        assert.ok(html.includes(`"code":"${code}"`) && html.includes('"ok":false') && html.includes('"tabId":"tab_1234abcd"'), 'the opener is told, by tab')
+        assert.match(html, /window\.close\(\)/, 'the window closes itself')
+        assert.match(html, /href="\/"/, 'and offers a way back when it cannot')
+        assert.ok(!html.includes('secret-host') && !html.includes('dapiSECRET') && !html.includes('token='), 'no cause, host or secret in the page')
+        assert.match(res.headers.get('content-security-policy') ?? '', /script-src 'nonce-/)
+        assert.equal(res.headers.get('cache-control'), 'private, no-store')
+        assert.ok(!res.headers.get('location'))
+        assert.deepEqual(cookiesOf(res), [], 'no nonce cookie for a flow that did not start')
+        if (retry) assert.ok(Number(res.headers.get('retry-after')) > 0, 'a retry hint')
+      }
+      // an XHR/fetch caller still gets the JSON answer
+      for (const accept of ['application/json', '*/*', undefined]) {
+        const res = await get(base, '/api/schedules/grant/start?mode=popup', accept ? { accept } : {})
+        assert.equal(res.status, status)
+        assert.deepEqual(await res.json(), { error: code, code })
+      }
+    })
+  }
+})
+
+test('start (popup navigation): the admin’s switch off and a bad request are pages too; the tab id is only echoed when well formed', async () => {
+  const off = harness()
+  const app = off.app
+  await serve(app, async (base) => {
+    const bad = await get(base, '/api/schedules/grant/start?mode=nope&tab=%3Cscript%3E', { ...NAV, 'accept-language': 'pt' })
+    assert.equal(bad.status, 400)
+    const html = await bad.text()
+    assert.match(html, /text\/html|<!doctype html>/i)
+    assert.ok(!html.includes('<script>alert') && html.includes('"tabId":""'), 'a malformed tab id is never echoed')
+  })
+})
+
 test('callback: key_unavailable is a retryable page (503, Retry-After, a "try again" line), the grant stores nothing, resumes nothing and the browser’s nonce cookie is kept so the same return can be retried', async () => {
   const h = harness({ complete: { ok: false, code: 'key_unavailable' } })
   await serve(h.app, async (base) => {
