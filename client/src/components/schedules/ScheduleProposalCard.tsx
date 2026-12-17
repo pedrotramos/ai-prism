@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { useAssistantName } from '../../lib/branding.tsx'
+import { nextRunText, proposalCadenceLine } from '../../lib/scheduleUi.ts'
 import { acceptProposal, refusalKey } from '../../lib/scheduleProposal.ts'
 import type { AcceptResult, ProposalBlock } from '../../lib/scheduleProposal.ts'
 import { authorizationUnknown, classifyGrant, needsAuthorization, offlineGaps } from '../../lib/scheduleGrant.ts'
@@ -86,15 +87,11 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
   }, [phase.kind, block.proposalId])
   if (hidden) return null
 
-  const nextRun = block.nextRunAt
-    ? (() => {
-        try {
-          return new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeStyle: 'short', timeZone: block.cadence?.tz || 'UTC' }).format(new Date(block.nextRunAt))
-        } catch {
-          return block.nextRunAt
-        }
-      })()
-    : null
+  const tz = block.cadence?.tz || 'UTC'
+  const nextRun = block.nextRunAt ? nextRunText(block.nextRunAt, tz, locale, t) : null
+  // the "Agendado. Próxima execução hoje às 15:00" line already sits under a card that names the zone
+  const nextRunShort = block.nextRunAt ? nextRunText(block.nextRunAt, tz, locale, t, new Date(), false) : null
+  const cadenceLine = block.cadence ? proposalCadenceLine(block.cadence, t) : block.cadenceLabel
 
   /** The wait starts at the click (an answer that comes before the save is not lost); the returned function settles the card once the window has answered. */
   const startWait = (win: Window, tabId: string) => {
@@ -204,10 +201,10 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
           <p className="text-body text-fg whitespace-pre-wrap break-words mt-0.5">{block.prompt}</p>
         </div>
       )}
-      {block.cadenceLabel && (
+      {cadenceLine && (
         <div>
           <div className="text-label text-muted">{t('schedules.proposal.frequency')}</div>
-          <p className="text-body font-semibold text-fg mt-0.5">{block.cadenceLabel}</p>
+          <p className="text-body font-semibold text-fg mt-0.5">{cadenceLine}</p>
         </div>
       )}
       {nextRun && (
@@ -259,7 +256,7 @@ export default function ScheduleProposalCard({ block }: { block: ProposalBlock }
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-label font-medium text-fg inline-flex items-center gap-1.5">
             <Icon.Check size={14} className="text-success shrink-0" />
-            <span>{renderBold(nextRun ? t('schedules.grant.done', { when: nextRun }) : t('schedules.grant.doneNoNext'))}</span>
+            <span>{renderBold(nextRunShort ? t('schedules.grant.done', { when: nextRunShort }) : t('schedules.grant.doneNoNext'))}</span>
           </p>
           <button type="button" onClick={() => (location.hash = '#/schedules')} className={`${btn} border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)]`}>
             {t('schedules.grant.viewSchedules')}
