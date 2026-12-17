@@ -191,6 +191,8 @@ Se a verificação de boot do próprio app descobrir que o gateway recusa a auto
   total por usuário**: três agendamentos por hora são aceitos.
 - **Por usuário:** um máximo de agendamentos (envelope). **Por execução:** o teto de custo (`maxRunCostUsd`) e os budgets do
   usuário, como no chat.
+- **Muitos usuários:** em um workspace com muitos usuários, aumente `AGENTS_MAX_CONCURRENT_RUNS` (padrão 2, máximo 20) para que
+  as execuções do início da hora não fiquem na fila por minutos.
 - **Envelope (admin, Configurações → Agentes → Tarefas agendadas):** liga/desliga, custo máximo por execução, máximo de
   agendamentos por usuário, piso por hora. Desligar para as reivindicações na hora e, enquanto estiver desligado, **nenhum novo uso de credencial de usuário começa por qualquer motivo**: nem execuções, nem emissões do keep-alive, nem a autoverificação de boot (a rotação do chaveiro pode continuar; ela não usa token de usuário). As autorizações continuam envelhecendo: ao ligar, o keep-alive retoma no próximo despertar do banco já existente, e uma autorização que passe da janela de 90 dias de refresh com o envelope desligado exige que o dono faça **Renovar**. Ligue ou desligue os agendamentos só ali (ou por `PUT /api/admin/schedules/settings`):
   a escrita e cada reivindicação são serializadas no banco, então nenhuma execução nova começa depois que o desligamento é

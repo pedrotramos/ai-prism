@@ -453,3 +453,52 @@ test('maintenance runs only after an AUTHORITATIVE read: a locked claim (cache u
   assert.equal(rotations, 1, 'and no rotation check')
   await eng.stop()
 })
+
+// ---- sched-k4 D1: a rotation deferred because the schema is behind does not spend the hour -------------------------------------------------------------------------
+test('sched-k4 D1: a rotation that answers {deferred} is retried at the next touch (5 min), not an hour later, and is then left alone for the hour', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  const calls: string[] = []
+  const answers: unknown[] = [{ deferred: 'schema_not_current' }, { deferred: 'schema_not_current' }, { leader: true }]
+  const db: ScheduleDb = {
+    loadState: async () => (calls.push('loadState'), { enabled: true, nextDueAt: null }),
+    claim: async () => ({ dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+    skipDispatches: async (ids: string[]) => ids.length,
+  }
+  const rotation = { tick: async () => (calls.push('rotation'), answers.shift() ?? { leader: true }) }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, rotation: rotation as never })!
+  await clock.advanceTo(clock.now() + 60_000)
+  assert.equal(calls.filter((c) => c === 'rotation').length, 1, 'the boot read ran the first (deferred) check')
+  for (let i = 0; i < 2; i++) {
+    await clock.advanceTo(clock.now() + 6 * 60_000)
+    await eng.touch()
+    await clock.settle()
+  }
+  assert.equal(calls.filter((c) => c === 'rotation').length, 3, 'deferred twice, each retried at the next touch; the third answered')
+  await clock.advanceTo(clock.now() + 6 * 60_000)
+  await eng.touch()
+  await clock.settle()
+  assert.equal(calls.filter((c) => c === 'rotation').length, 3, 'answered: hourly from now on')
+  await eng.stop()
+})
+
+test('sched-k4 D1: the early retry is BOUNDED: a rotation deferred forever is retried at most 12 times at touch cadence, then hourly', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  let n = 0
+  const db: ScheduleDb = {
+    loadState: async () => ({ enabled: true, nextDueAt: null }),
+    claim: async () => ({ dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+    skipDispatches: async (ids: string[]) => ids.length,
+  }
+  const rotation = { tick: async () => (n++, { deferred: 'schema_not_current' }) }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, rotation: rotation as never })!
+  await clock.advanceTo(clock.now() + 60_000)
+  for (let i = 0; i < 30; i++) {
+    await clock.advanceTo(clock.now() + 6 * 60_000)
+    await eng.touch()
+    await clock.settle()
+  }
+  assert.ok(n >= 12 && n <= 16, `12 early retries, then at most hourly over ~3 h (got ${n})`)
+  await eng.stop()
+})

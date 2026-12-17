@@ -203,6 +203,8 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
   schedules are fine.
 - **Per user:** a maximum number of schedules (envelope). **Per run:** the cost cap (`maxRunCostUsd`) and the user's budgets,
   as in chat.
+- **Many users:** for a workspace with many users, raise `AGENTS_MAX_CONCURRENT_RUNS` (default 2, maximum 20) so runs that
+  all fall at the top of the hour do not queue for minutes.
 - **Envelope (admin, Settings → Agents → Scheduled tasks):** on/off, maximum cost per run, maximum schedules per user, hourly
   floor. Turning it off stops claims at once, and while it is off **no new use of a user credential starts for any reason**: no runs, no keep-alive mints, no boot self-check (key-ring rotation may continue; it holds no user token). Grants keep ageing meanwhile: turning it on resumes the keep-alive on the next existing database wake, and a grant that passes its 90-day refresh window while the envelope was off needs its owner to **Renew**. Turn schedules on or off only
   there (or `PUT /api/admin/schedules/settings`): the write and every claim are serialised in the database, so no new run

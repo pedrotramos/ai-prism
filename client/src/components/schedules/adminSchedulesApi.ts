@@ -21,6 +21,8 @@ export interface ScheduleEnvelopeSettings {
   frequencies: ScheduleFrequency[]
   /** SCHEDULES_ENABLED on the deployment */
   featureFlag: boolean
+  /** why schedules cannot run yet (sched-k4 D2): booleans only; absent from an older server */
+  readiness?: { integration: boolean; keyStore: boolean; ready: boolean }
 }
 /** The allowlisted row of the admin list: metadata only, never the text of a schedule. */
 export interface AdminScheduleRow {

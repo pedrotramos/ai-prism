@@ -3,7 +3,9 @@
 //
 //   E2E_PORT=<free port> CI=1 npx playwright test client/e2e/schedules-page.spec.mjs
 import { test, expect } from '@playwright/test'
-import { newVariantContext, loadFixtures } from './lib.mjs'
+import AxeBuilder from '@axe-core/playwright'
+import { mkdirSync } from 'node:fs'
+import { AXE_TAGS, newVariantContext, loadFixtures } from './lib.mjs'
 
 const FX = loadFixtures()
 const SESSION = FX.ids.s1 // an existing chat of the fixtures: the chat a run opens
@@ -14,7 +16,7 @@ const sched = (id, over = {}) => ({
 })
 const run = (id, over = {}) => ({ id, slotAt: '2026-12-14T11:00:00.000Z', trigger: 'schedule', status: 'succeeded', errorCode: null, sessionId: null, finishedAt: '2026-12-14T11:02:00.000Z', unread: false, ...over })
 
-async function open(browser, { grant = GRANT(), schedules = [sched('1')], runs = {}, unread = [], runNow = 'queued', theme = 'dark', uiLang = 'en', mobile = false, hash = '#/schedules' } = {}) {
+async function open(browser, { grant = GRANT(), schedules = [sched('1')], runs = {}, unread = [], runNow = 'queued', theme = 'dark', uiLang = 'en', mobile = false, hash = '#/schedules', me = null } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   const page = await ctx.newPage()
@@ -22,6 +24,7 @@ async function open(browser, { grant = GRANT(), schedules = [sched('1')], runs =
   page.on('pageerror', (e) => errors.push(String(e)))
   const s = { schedules: structuredClone(schedules), runs: structuredClone(runs), unread: [...unread], calls: [], bodies: [], runNow }
   const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  if (me) await page.route('**/api/me', (r) => json(r, me))
   await page.route('**/api/schedules/grant', (r) => json(r, grant))
   await page.route(/\/api\/schedules(\/.*)?$/, (r) => {
     const req = r.request()
@@ -192,7 +195,13 @@ test('grant states: feature_off, admin_off and not_configured (the D63 hover), n
   for (const over of [{ capability: 'feature_off', state: 'none' }, { capability: 'admin_off', state: 'none' }, { capability: 'not_configured', state: 'none' }]) {
     const { ctx, page, rows } = await open(browser, { grant: GRANT(over) })
     await expect(page.getByRole('heading', { level: 1, name: 'My scheduled tasks' })).toBeVisible()
-    await expect(page.getByTestId('schedules-off')).toContainText(OFF)
+    // one card per state (sched-k4 D3): the fixture user is an administrator, so "not configured" is HER setup note, never the hover as well
+    const card = page.getByTestId('schedules-off')
+    await expect(card).toHaveCount(1)
+    if (over.capability === 'not_configured') {
+      await expect(card).toContainText('the schedules setup is not finished')
+      await expect(card).not.toContainText(OFF)
+    } else await expect(card).toContainText(OFF)
     await expect(rows).toHaveCount(0)
     await ctx.close()
   }
@@ -218,3 +227,32 @@ test('no schedules string says job, notebook or workflow, and the page is in pt'
   expect(text).not.toMatch(/\b(jobs?|notebooks?|workflows?)\b/i)
   await ctx.close()
 })
+
+// sched-k4 D3: one card per state, in pt, light and dark (the administrator's setup note; "not paused" only with schedules); screenshots when SCHED_K4_SHOTS_DIR is set
+for (const theme of ['light', 'dark']) {
+  test(`sched-k4 D3: not configured, administrator, pt, ${theme}: ONE card, the "not paused" sentence only with schedules, axe clean`, async ({ browser }) => {
+    for (const [name, schedules] of [['without-schedules', []], ['with-schedules', [sched('1')]]]) {
+      const { ctx, page } = await open(browser, { uiLang: 'pt', theme, grant: GRANT({ capability: 'not_configured', state: 'none' }), schedules })
+      const card = page.getByTestId('schedules-off')
+      await expect(card).toHaveCount(1)
+      await expect(card).toContainText('Para administradores')
+      await expect(card).not.toContainText('Agendamentos não foram configurados pelo administrador')
+      if (schedules.length) await expect(card).toContainText('não foram pausados')
+      else await expect(card).not.toContainText('pausados')
+      await expect(page.getByTestId('grant-admin-note')).toHaveCount(0)
+      await page.waitForTimeout(400)
+      const r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+      expect(r.violations.map((v) => v.id)).toEqual([])
+      if (process.env.SCHED_K4_SHOTS_DIR) {
+        mkdirSync(process.env.SCHED_K4_SHOTS_DIR, { recursive: true })
+        await page.screenshot({ path: `${process.env.SCHED_K4_SHOTS_DIR}/page-not-configured-admin-${name}-${theme}-pt.png` })
+      }
+      await ctx.close()
+    }
+    // a person (not an administrator) keeps the hover, alone
+    const me = await open(browser, { uiLang: 'pt', theme, grant: GRANT({ capability: 'not_configured', state: 'none' }), schedules: [], me: { email: 'ceo@example.com', isAdmin: false } })
+    await expect(me.page.getByTestId('schedules-off')).toContainText('Agendamentos não foram configurados pelo administrador.')
+    if (process.env.SCHED_K4_SHOTS_DIR) await me.page.screenshot({ path: `${process.env.SCHED_K4_SHOTS_DIR}/page-not-configured-user-${theme}-pt.png` })
+    await me.ctx.close()
+  })
+}

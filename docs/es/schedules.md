@@ -194,6 +194,8 @@ Si la comprobación de arranque de la propia app descubre que el gateway rechaza
   hay total por usuario**: tres programaciones por hora están bien.
 - **Por usuario:** un máximo de programaciones (sobre). **Por ejecución:** el tope de costo (`maxRunCostUsd`) y los budgets
   del usuario, como en el chat.
+- **Muchos usuarios:** en un workspace con muchos usuarios, sube `AGENTS_MAX_CONCURRENT_RUNS` (por defecto 2, máximo 20) para que
+  las ejecuciones de la hora en punto no queden en cola durante minutos.
 - **Sobre (admin, Configuración → Agentes → Tareas programadas):** encendido/apagado, costo máximo por ejecución, máximo de
   programaciones por usuario, piso por hora. Apagarlo detiene al instante las reclamaciones y, mientras esté apagado, **ningún nuevo uso de una credencial de usuario empieza por ningún motivo**: ni ejecuciones, ni emisiones del keep-alive, ni la autoverificación de arranque (la rotación del llavero puede continuar; no usa token de usuario). Las autorizaciones siguen envejeciendo: al encenderlo, el keep-alive se reanuda en el siguiente despertar de la base de datos ya existente, y una autorización que supere la ventana de 90 días de refresh con el sobre apagado exige que su dueño use **Renovar**. Enciende o apaga las programaciones solo ahí (o con
   `PUT /api/admin/schedules/settings`): la escritura y cada reclamación se serializan en la base de datos, así que ninguna

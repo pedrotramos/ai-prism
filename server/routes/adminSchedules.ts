@@ -1,7 +1,7 @@
 // Scheduled tasks, the administrator's side (sched-t7). Design: design-schedules-jobs.md §5.5 (admin envelope and pause, D48), design-runner.md D.5.
 //
 //   GET  /api/admin/schedules?status&owner&cursor&limit   { items, nextCursor }  every owner's schedules: the D.5 allowlist plus bridgeState/bridgeCode
-//   GET  /api/admin/schedules/settings                    { enabled, maxRunCostUsd, maxPerUser, minFrequency, ranges, frequencies, featureFlag }
+//   GET  /api/admin/schedules/settings                    { enabled, maxRunCostUsd, maxPerUser, minFrequency, ranges, frequencies, featureFlag, readiness: { integration, keyStore, ready } }
 //   PUT  /api/admin/schedules/settings                    { enabled?, maxRunCostUsd?, maxPerUser?, minFrequency? } → the stored settings | 400 invalid_setting
 //   POST /api/admin/schedules/:id/pause    { reason }     → { ok } | 400 reason_required | 404 | 409 not_active
 //   POST /api/admin/schedules/:id/resume                  → { ok } | 404 | 409 not_paused
@@ -21,6 +21,8 @@ import { SCHEDULE_FREQUENCIES, SCHEDULE_SETTING_RANGES, ADMIN_PAGE_MAX } from '.
 import { ScheduleError } from '../db/schedules.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import type { ScheduleSignal } from '../scheduler/scheduleEvents.ts'
+import { configFromEnv } from '../scheduler/offlineGrant.ts'
+import { keyStoreConfig } from '../keyStores.ts'
 import { logger } from '../log.ts'
 
 type Env = Record<string, string | undefined>
@@ -38,6 +40,8 @@ export interface AdminScheduleRouteDeps {
   db?: AdminSchedulesDb
   /** tells THIS process's engine what the admin just switched (default: notifySchedulesChanged) */
   signal?: (s: ScheduleSignal) => void
+  /** the key ring the grant start uses (default: the process's shared provider); injectable for tests */
+  keyRing?: () => Promise<{ canEncrypt: boolean }>
 }
 
 const SETTING_KEYS = ['enabled', 'maxRunCostUsd', 'maxPerUser', 'minFrequency'] as const
@@ -47,6 +51,41 @@ const EMAIL_RE = /^[^\s@]{1,128}@[^\s@]{1,255}$/
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const code = (res: Response, status: number, c: string) => res.status(status).json({ error: c, code: c })
 
+/**
+ * Why schedules cannot run yet (sched-k4 D2), for the admin's panel: the SAME checks the user's grant uses for its capability (the integration the deploy configured:
+ * offlineGrant configFromEnv) and the key store the app can read (keyStoreConfig). Booleans only: no client id, host or scope name leaves here. It never blocks a save: an
+ * admin may pre-enable the envelope before the account step has run.
+ */
+/** The ring as the grant start sees it: it resolves when a usable primary key can SEAL (the provider's own check, cached by it), and rejects (key_unavailable, uc_secrets_unavailable...) when not. */
+type KeyRingProbe = () => Promise<{ canEncrypt: boolean }>
+const RING_PROBE_MS = 5000
+
+async function readiness(env: Env, keyRing: KeyRingProbe): Promise<{ integration: boolean; keyStore: boolean; ready: boolean; slow: boolean }> {
+  const integration = configFromEnv(env) !== null
+  // "key store ready" is what grant start needs (offlineGrant begin: a ring that can encrypt), not only a store config the app can parse: an unset store defaults to UC and
+  // parses fine with no key in it. A config the app cannot read never asks the ring; a ring that fails, hangs or cannot encrypt is not ready (fails closed).
+  let keyStore = false
+  let slow = false
+  if (keyStoreConfig(env).ok) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // The grant start awaits this very ring with NO deadline and decides by what it answers. The panel cannot wait that long, so a probe that has not answered within
+      // RING_PROBE_MS is UNDECIDED, not "not ready": it is reported as ready (start has not refused either) and flagged `slow`. Only an answer is a verdict: a ring that
+      // rejects or cannot encrypt is not ready, exactly as start refuses it (key_unavailable), so the two cannot diverge on the same ring.
+      const r = await Promise.race([keyRing(), new Promise<'slow'>((res) => (timer = setTimeout(() => res('slow'), RING_PROBE_MS)))])
+      if (r === 'slow') {
+        slow = true
+        keyStore = true
+      } else keyStore = r.canEncrypt === true
+    } catch {
+      keyStore = false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return { integration, keyStore, ready: integration && keyStore, slow }
+}
+
 const REFUSALS: Record<string, number> = { invalid_setting: 400, bad_status: 400, bad_cursor: 400, bad_limit: 400 }
 
 export default function registerAdminScheduleRoutes(app: Express, deps: AdminScheduleRouteDeps = {}) {
@@ -55,6 +94,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   const env = deps.env || process.env
   const db: AdminSchedulesDb = deps.db || realDb
   const signal = deps.signal || notifySchedulesChanged
+  const keyRing: KeyRingProbe = deps.keyRing || (async () => (await import('../scheduler/sharedKeyProvider.ts')).sharedTokenKeyProvider().ring())
 
   const guarded =
     (what: string, fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>
@@ -74,6 +114,10 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
     ranges: SCHEDULE_SETTING_RANGES,
     frequencies: SCHEDULE_FREQUENCIES,
     featureFlag: env.SCHEDULES_ENABLED === '1',
+    ...(await (async () => {
+      const { slow, ...readinessBody } = await readiness(env, keyRing)
+      return { readiness: readinessBody, ...(slow ? { readinessSlow: true } : {}) }
+    })()),
   })
   const reasonOf = (body: unknown): string | { code: string } => {
     const r = isObj(body) && typeof body.reason === 'string' ? body.reason.trim() : ''

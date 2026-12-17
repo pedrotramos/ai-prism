@@ -90,6 +90,8 @@ const LOCKED_RETRY_MS = 5_000
 const TOUCH_EVERY_MS = 5 * 60_000
 /** the maintenance (keep-alive page, key-rotation check): at most this often, and only right after a database wake that happened anyway */
 const MAINTENANCE_EVERY_MS = 60 * 60_000
+/** a rotation deferred (schema behind) is retried at touch cadence this many times, then hourly */
+const ROTATION_DEFERRAL_RETRIES = 12
 /** an owner whose grant was just checked is not asked again for this long */
 const KEEP_ALIVE_REASK_MS = 24 * 60 * 60_000
 const KEEP_ALIVE_PAGE = 500
@@ -128,6 +130,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
   let lastRotation = Number.NEGATIVE_INFINITY
   let keeping = false
   let rotating = false
+  let rotationDeferrals = 0
   let cursor: string | null = null
   const askedAt = new Map<string, number>()
 
@@ -149,7 +152,14 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     lastRotation = now() // set first: a failure is retried at the next wake after an hour, never in a loop
     const p = (async () => {
       try {
-        await rot.tick()
+        const out = (await rot.tick()) as { deferred?: unknown } | null | undefined
+        if (out && out.deferred) {
+          // the schema is not current yet (the first request applies the migrations): the hour is NOT spent, the next touch retries; bounded, then hourly again
+          if (rotationDeferrals < ROTATION_DEFERRAL_RETRIES) {
+            rotationDeferrals++
+            lastRotation = Number.NEGATIVE_INFINITY
+          }
+        } else rotationDeferrals = 0
       } catch {
         log.warn('schedule engine: the key rotation check failed', { code: 'key_rotation_failed' }) // never the message
       } finally {
