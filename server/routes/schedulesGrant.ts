@@ -71,6 +71,7 @@ const STATUS: Readonly<Record<string, number>> = {
   owner_inactive: 403,
   grant_identity_mismatch: 403,
   oauth_not_configured: 503,
+  admin_off: 403,
   token_endpoint_unavailable: 503,
   key_unavailable: 503,
   internal_error: 500
@@ -177,6 +178,8 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
       if (mode === null || (mode !== undefined && mode !== 'popup' && mode !== 'redirect')) return fail(res, 'start', 400, 'invalid_request')
       if (returnTo === null || (returnTo !== undefined && !RETURN_RE.test(returnTo))) return fail(res, 'start', 400, 'invalid_return')
       if (tab === null || (tab !== undefined && !TAB_RE.test(tab))) return fail(res, 'start', 400, 'invalid_request')
+      // the admin's switch is off: no authorization starts (nothing is exchanged later either: the callback and `complete` refuse the same way)
+      if (!envelopeEnabled()) return fail(res, 'start', 403, 'admin_off')
       const b = await g().begin(authed(req).email, (mode ?? 'popup') as BeginMode, returnTo)
       noStore(res)
       setCookie(res, NONCE_COOKIE, b.nonceCookie)
@@ -223,6 +226,8 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
       if (denied === null || (typeof denied === 'string' && denied !== '')) return refuse('denied')
       const nonce = cookieOf(req, NONCE_COOKIE)
       if (!nonce || !code || !state) return refuse('invalid_state')
+      // the admin's switch is off: the authorization code is NOT exchanged and no user token is presented (the persisted fence inside `complete` checks again)
+      if (!envelopeEnabled()) return refuse('admin_off')
       const r = await g().complete({ forwardedEmail: email, code, state, nonceCookie: nonce })
       if (!r.ok) {
         logger.warn(`schedule grant: callback refused (code=${codeOf(r.code)})`)

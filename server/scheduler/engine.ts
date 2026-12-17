@@ -234,12 +234,14 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     beginBusy()
     reloading = (async () => {
       let retry: number | undefined
+      let fresh = false
       try {
         const r = await db.loadState()
         if (stopped) return
         cache.enabled = during.enabled ?? r.enabled
         cache.nextDueAt = merge(r.nextDueAt)
         cache.dirty = false
+        fresh = true
         lastRefresh = now()
       } catch (e) {
         log.warn('schedule engine: could not read the next slot', { err: e })
@@ -248,7 +250,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         reloading = null
       }
-      maybeMaintain()
+      if (fresh) maybeMaintain()
       arm(retry)
     })()
     return reloading
@@ -264,6 +266,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     beginBusy()
     ticking = (async () => {
       let retry: number | undefined
+      let fresh = false // true only when this claim READ the persisted switch (not locked, not failed): only then is the cache verified
       try {
         const r = await withSpan('schedule.claim', {}, async (span) => {
           const res = await db.claim({ instanceId, limit, graceMs, staleMs, next: nextSlot, failureThreshold })
@@ -277,6 +280,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
         if (r.locked) {
           retry = LOCKED_RETRY_MS
         } else {
+          fresh = true
           cache.nextDueAt = merge(r.nextDueAt)
           // the claim read the persisted switch: it is authoritative, so this replica learns an off another one committed. A signal that arrived while the claim
           // was in flight is newer than its answer and wins.
@@ -303,7 +307,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         ticking = null
       }
-      maybeMaintain()
+      if (fresh) maybeMaintain() // a locked or failed claim verified nothing: the cache may be stale after another replica's OFF, so no maintenance rides on it
       arm(retry)
     })()
     return ticking

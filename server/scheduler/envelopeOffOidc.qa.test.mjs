@@ -164,9 +164,11 @@ test('a committed remote OFF is not followed by a refresh when a claim returns l
     postOnRun = true
     const existingWake = timer
     existingWake()
-    await waitFor(() => claims === 1 && runs === 2, 'locked claim and second keep-alive')
-    await secondRun
+    await waitFor(() => claims === 1, 'the locked claim')
+    await new Promise((resolve) => setTimeout(resolve, 100)) // a locked claim verified nothing: no maintenance may follow it (so no second keep-alive run is expected)
+    assert.equal(runs, 1, 'a locked claim runs no keep-alive')
     assert.equal(fake.state.tokenCalls.length, 0)
+    finishSecondRun()
   } finally {
     await engine?.stop()
     await fake.close()

@@ -76,6 +76,7 @@ export type GrantCode =
   | 'oauth_not_configured'
   | 'token_endpoint_unavailable' // transient
   | 'key_unavailable' // transient: the key ring could not be had (the UC secrets API is unreachable and nothing is cached); never the user's fault
+  | 'admin_off' // the admin's switch is off: a user credential is presented for NO reason (a hold: nothing fails, nothing pauses, the callback answers this fixed code)
   | 'lease_lost' // transient: the per-owner lock was lost, or another holder rotated the grant first; the next slot re-reads
 
 export interface GrantView {

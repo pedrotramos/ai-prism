@@ -21,6 +21,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
+import { readEnvelopePersisted } from '../db/agentScheduler.ts'
 import { claimRefresh, releaseRefresh } from '../db/scheduleGrantMarker.ts'
 import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
@@ -116,6 +117,12 @@ export interface OfflineGrantDeps {
    */
   reloadRing?: () => Promise<TokenKeyRing>
   scimTimeoutMs?: number
+  /**
+   * The admin's envelope as the DATABASE says it (server/db/agentScheduler.ts readEnvelopePersisted), asked immediately before a user credential (a refresh token or an
+   * authorization code) is presented to the token endpoint. false, or a failed read, presents NOTHING and answers `admin_off`. Absent = no fence (unit tests only);
+   * production passes it (`sharedOfflineGrant`).
+   */
+  envelopeGate?: () => Promise<boolean>
 }
 
 export class OfflineGrantError extends Error {
@@ -135,7 +142,7 @@ const CODE_MAX = 4096
 const TOKEN_MAX = 8192 // an access or refresh token: well under the envelope's 16384-byte ceiling
 const BODY_MAX = 64 * 1024
 const MAX_TTL_SECONDS = 86_400
-const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'key_unavailable', 'lease_lost']
+const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'key_unavailable', 'admin_off', 'lease_lost']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const lower = (s: unknown): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
@@ -231,6 +238,15 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       return await ringOf()
     } catch (e) {
       return (e as { code?: unknown })?.code === 'key_unavailable' ? 'key_unavailable' : null
+    }
+  }
+  /** the envelope, at the moment of the call: a failed read is OFF (fail closed) */
+  const envelopeOn = async (): Promise<boolean> => {
+    if (!deps.envelopeGate) return true
+    try {
+      return (await deps.envelopeGate()) === true
+    } catch {
+      return false
     }
   }
   let possibleReuse = 0
@@ -366,6 +382,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (r === 'key_unavailable') return done('key_unavailable')
     if (!cfg || !r) return done('oauth_not_configured')
     if (!r.canEncrypt) return done('key_unavailable') // before the state is consumed and before the code reaches the platform: the user can simply try again
+    if (!(await envelopeOn())) return done('admin_off') // the admin's switch is off: no code is exchanged and the state is not consumed
     if (typeof i?.code !== 'string' || !i.code || i.code.length > CODE_MAX) return done('invalid_state')
     const st = readState(r, i.state)
     if (!st) return done('invalid_state')
@@ -474,6 +491,8 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     // single-use token, because the platform revokes the whole family on reuse (live Q-k). A fresh marker or a moved version presents NOTHING; a stale one (its
     // holder never persisted) lets this holder present it once, counted as an ambiguous retry, not as a reuse. The persist (or an invalidation) clears it.
     let afterStaleMarker = false
+    // the envelope, read from the database immediately before the marker and the call: OFF presents nothing and takes no marker (a refused mint leaves the row as it was)
+    if (!(await envelopeOn())) return fail('admin_off')
     try {
       const claim = await tx(owner, (c) => claimRefresh(c, owner, version, IN_FLIGHT_WINDOW_SECONDS))
       if (!claim.claimed) return fail('lease_lost', true)
@@ -636,5 +655,5 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
 let shared: OfflineGrant | null = null
 /** The process's offline grant (production wiring: withTx as the owner, the key ring and the integration from the environment). */
 export function sharedOfflineGrant(): OfflineGrant {
-  return (shared ??= createOfflineGrant())
+  return (shared ??= createOfflineGrant({ envelopeGate: readEnvelopePersisted }))
 }
