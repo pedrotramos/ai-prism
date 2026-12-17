@@ -57,13 +57,13 @@ test('detectCapabilities: the classifier verdict decides the schedule capability
 })
 
 test('the classifier is authoritative: a regex hit does not override its "no", a regex miss does not override its "yes"', () => {
-  assert.equal(detectCapabilities('agende isso', [], { classifier: fake(false) }).schedule, false)
+  assert.equal(detectCapabilities('agende isso todo dia', [], { classifier: fake(false) }).schedule, false)
   assert.equal(detectCapabilities('analise as vendas a cada hora', [], { classifier: fake(false) }).schedule, false)
   assert.equal(detectCapabilities('Me responda isso a cada hora', [], { classifier: fake(true) }).schedule, true)
 })
 
 test('a classifier without a schedule verdict (older reply) leaves the regex fast-path in charge', () => {
-  assert.equal(detectCapabilities('agende isso', [], { classifier: fake(undefined) }).schedule, true)
+  assert.equal(detectCapabilities('agende isso todo dia', [], { classifier: fake(undefined) }).schedule, true)
   assert.equal(detectCapabilities('quanto é 2+2?', [], { classifier: fake(undefined) }).schedule, false)
 })
 
