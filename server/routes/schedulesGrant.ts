@@ -61,6 +61,8 @@ const RETRY_AFTER_S = '30'
 
 /** every code a return can carry, with the HTTP status of the page that carries it */
 const STATUS: Readonly<Record<string, number>> = {
+  invalid_request: 400,
+  invalid_return: 400,
   invalid_state: 400,
   state_expired: 400,
   state_used: 400,
@@ -121,7 +123,7 @@ function pageHtml(lang: Lang, msg: { tabId: string; ok: boolean; code: string | 
   const bad = msg.retry ? w.retry : w.failed
   return `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escHtml(w.title)}</title>
-<style nonce="${nonce}">:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:1rem}a{color:inherit}</style></head>
+<style nonce="${nonce}">:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;align-content:center;gap:.75rem;min-height:100vh;margin:0;text-align:center;padding:1rem}a{color:inherit}</style></head>
 <body><p id="m">${escHtml(msg.ok ? w.connecting : bad)}</p><p id="b" hidden><a href="/">${escHtml(w.back)}</a></p>
 <script nonce="${nonce}">
 (function () {
@@ -136,6 +138,19 @@ function pageHtml(lang: Lang, msg: { tabId: string; ok: boolean; code: string | 
   window.close();
 })();
 </script></body></html>`
+}
+
+/** A top-level navigation (the popup, or the same-tab redirect) asks for a page; fetch/XHR callers ask for JSON (or anything). */
+const wantsPage = (req: Request): boolean => req.accepts(['json', 'html']) === 'html' && /text\/html/i.test(String(req.headers.accept ?? ''))
+
+/** The page a popup shows (and closes): fixed words in the user's language and a fixed code; never a cause, a host or a secret. */
+function sendGrantPage(res: Response, lang: Lang, status: number, msg: { tabId: string; ok: boolean; code: string | null; retry: boolean }) {
+  const nonce = randomBytes(18).toString('base64')
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  if (RETRYABLE.has(msg.code ?? '')) res.setHeader('Retry-After', RETRY_AFTER_S)
+  res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`)
+  res.status(status).type('html').send(pageHtml(lang, msg, nonce))
 }
 
 export default function registerScheduleGrantRoutes(app: Express, deps: ScheduleGrantRouteDeps = {}) {
@@ -163,10 +178,11 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
     res.setHeader('Cache-Control', 'private, no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
   }
-  const fail = (res: Response, what: string, status: number, code: string) => {
+  const failJson = (res: Response, what: string, status: number, code: string) => {
     logger.warn(`schedule grant: ${what} failed (code=${code})`) // a fixed word and a fixed code: the cause can carry a host, a path or a token
     if (!res.headersSent) res.status(status).json({ error: code, code })
   }
+  const fail = failJson
 
   /** the view with the capability the deploy and the admin decide (the grant only knows whether the integration is configured) */
   const withCapability = (v: GrantView): GrantView => (!enabled() ? { ...v, capability: 'feature_off' } : v.capability === 'ok' && !envelopeEnabled() ? { ...v, capability: 'admin_off' } : v)
@@ -182,6 +198,16 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
   })
 
   app.get('/api/schedules/grant/start', auth, guard, async (req, res) => {
+    // a popup that cannot start gets a page (the opener is told by tab id and the window closes), never raw JSON; fetch/XHR callers keep the JSON
+    const page = wantsPage(req)
+    const tabParam = one(req.query.tab)
+    const tabId = typeof tabParam === 'string' && TAB_RE.test(tabParam) ? tabParam : ''
+    const fail = (r: Response, what: string, status: number, code: string) => {
+      if (!page) return failJson(r, what, status, code)
+      logger.warn(`schedule grant: ${what} failed (code=${code})`)
+      const c = codeOf(code)
+      if (!r.headersSent) sendGrantPage(r, langOf(req), STATUS[c] ?? status, { tabId, ok: false, code: c, retry: RETRYABLE.has(c) })
+    }
     try {
       const mode = one(req.query.mode)
       const returnTo = one(req.query.return)
@@ -221,13 +247,7 @@ export default function registerScheduleGrantRoutes(app: Express, deps: Schedule
       }
       sendPage(res, STATUS[c] ?? 500, { tabId, ok: false, code: c, retry: RETRYABLE.has(c) })
     }
-    const sendPage = (r: Response, status: number, msg: { tabId: string; ok: boolean; code: string | null; retry: boolean }) => {
-      const nonce = randomBytes(18).toString('base64')
-      noStore(r)
-      if (RETRYABLE.has(msg.code ?? '')) r.setHeader('Retry-After', RETRY_AFTER_S)
-      r.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`)
-      r.status(status).type('html').send(pageHtml(lang, msg, nonce))
-    }
+    const sendPage = (r: Response, status: number, msg: { tabId: string; ok: boolean; code: string | null; retry: boolean }) => sendGrantPage(r, lang, status, msg)
     try {
       const email = authed(req).email
       const code = one(req.query.code)

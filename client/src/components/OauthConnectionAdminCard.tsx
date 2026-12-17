@@ -25,6 +25,9 @@ interface AdminView extends CapabilityView {
     /** false: no UC secrets for the app, so schedules are disabled (D-7) */
     ucSecrets?: boolean
     keyRing?: { primary: string; createdAt: number; nextRotationAt: number; lastResult: string }
+    /** the ring's state and where the keys live (schedulesAdminView): names and counts only, never a key */
+    keyRingState?: KeyRingState
+    keyStore?: KeyStoreView | null
   }
   settings: OauthSettings
   supported: FeatureFlags
@@ -35,6 +38,9 @@ interface AdminView extends CapabilityView {
 }
 
 type Verify = { state: 'idle' } | { state: 'running' } | { state: 'ok' } | { state: 'failed'; code: string } | { state: 'limited' }
+
+import { keyStoreCard } from '../lib/keyStoreCard.ts'
+import type { KeyRingState, KeyStoreView } from '../lib/keyStoreCard.ts'
 
 const time = (ms: number | null): string => (ms ? new Date(ms).toLocaleString() : '')
 
@@ -206,6 +212,39 @@ export default function OauthConnectionAdminCard() {
                     })
                   : t('admin.oauthConnection.keyRing.pending')}
               </p>
+              {(() => {
+                const ks = keyStoreCard({ keyRingState: data.schedules.keyRingState ?? 'ok', keyStore: data.schedules.keyStore })
+                if (!ks) return null
+                const bad = ks.state !== 'ok' && ks.state !== 'draining'
+                return (
+                  <div data-testid="oauth-key-store" data-state={ks.state} className="rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 space-y-1">
+                    <p className="font-semibold text-[var(--text)]">{t('admin.oauthConnection.keyStore.title')}</p>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                      <dt>{t('admin.oauthConnection.keyStore.backend')}</dt>
+                      <dd data-testid="oauth-key-store-backend">{t(`admin.oauthConnection.keyStore.backend.${ks.backend}`)}</dd>
+                      <dt>{t('admin.oauthConnection.keyStore.location')}</dt>
+                      <dd data-testid="oauth-key-store-location" className="break-all">{ks.location}</dd>
+                      {ks.reason && (
+                        <>
+                          <dt>{t('admin.oauthConnection.keyStore.reason')}</dt>
+                          <dd data-testid="oauth-key-store-reason">
+                            <code>{ks.reason}</code>: {t(`admin.oauthConnection.keyStore.reason.${ks.reason}`)}
+                          </dd>
+                        </>
+                      )}
+                    </dl>
+                    <p role={bad ? 'alert' : 'status'} className={bad ? 'text-[var(--danger)]' : undefined}>
+                      {t(`admin.oauthConnection.keyStore.state.${ks.state}`, { n: ks.draining })}
+                    </p>
+                    {ks.unreadable > 0 && <p>{t('admin.oauthConnection.keyStore.unreadable', { n: ks.unreadable })}</p>}
+                    {ks.actionKey && (
+                      <p data-testid="oauth-key-store-action" className="text-[var(--text)]">
+                        {t(ks.actionKey)}
+                      </p>
+                    )}
+                  </div>
+                )
+              })()}
               {data.schedules.ucSecrets !== false && data.schedules.keyRing && (
                 <div className="space-y-1.5">
                   {rotate.step === 'idle' ? (

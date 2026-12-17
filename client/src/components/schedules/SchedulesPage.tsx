@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { offCardKeys } from '../../lib/scheduleOffCard.ts'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
@@ -42,6 +43,9 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
 
   const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off' || ui?.kind === 'not_configured'
   const listable = ui != null && !off && ui.kind !== 'unavailable'
+  // an administrator on "not configured" is told whether users' schedules exist (sched-k4 D3): the list is read for her too, and only for that
+  const countOwn = ui?.kind === 'not_configured' && isAdmin
+  const offKeys = ui ? offCardKeys({ kind: ui.kind, isAdmin, hasSchedules: (items?.length ?? 0) > 0 }) : null
 
   const load = useCallback(async () => {
     try {
@@ -52,8 +56,8 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     }
   }, [])
   useEffect(() => {
-    if (listable) void load()
-  }, [listable, load])
+    if (listable || countOwn) void load()
+  }, [listable, countOwn, load])
   // a finished authorization resumes her schedules on the server: read both again
   const [renewed, setRenewed] = useState<string | null>(null)
   const wasOverRef = useRef(false)
@@ -139,7 +143,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-3xl w-full mx-auto px-4 md:px-6 py-5 flex flex-col gap-3">
-          <GrantBanner ui={ui} hasPaused={hasPaused} isAdmin={isAdmin} auth={auth} onAuthorize={authorize} />
+          <GrantBanner ui={ui} hasPaused={hasPaused} auth={auth} onAuthorize={authorize} />
           {canTurnOff && (
             <div className="flex justify-end">
               <button type="button" onClick={() => setTurnOff(true)} className={`${ghostBtn} min-h-9 px-3 text-label`}>
@@ -159,9 +163,9 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
           )}
 
           {!ui && <Skeleton className="h-24 w-full" />}
-          {off && (
+          {offKeys && (
             <section data-testid="schedules-off" className="rounded-card border border-[var(--border)] bg-[var(--surface-2)] p-5 text-body text-[var(--muted)]">
-              {t('schedules.off.hover')}
+              {offKeys.map((k) => t(k)).join(' ')}
             </section>
           )}
           {ui?.kind === 'unavailable' && (

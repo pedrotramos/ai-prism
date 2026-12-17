@@ -12,6 +12,9 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import { authed } from './authed.ts'
 import registerAdminScheduleRoutes from './adminSchedules.ts'
+import registerScheduleGrantRoutes from './schedulesGrant.ts'
+import { createOfflineGrant } from '../scheduler/offlineGrant.ts'
+import { createTokenKeyProvider } from '../tokenKeyStore.ts'
 import { ScheduleError } from '../db/schedules.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 
@@ -76,12 +79,12 @@ function fakeRequireAdmin(req: Request, res: Response, next: NextFunction) {
   res.status(403).json({ error: 'admin_required', code: 'admin_required' })
 }
 
-async function serve(env: Record<string, string | undefined> = { SCHEDULES_ENABLED: '1' }) {
+async function serve(env: Record<string, string | undefined> = { SCHEDULES_ENABLED: '1' }, keyRing: () => Promise<{ canEncrypt: boolean }> = async () => ({ canEncrypt: true })) {
   const db = makeDb()
   const signals: unknown[] = []
   const app = express()
   app.use(express.json())
-  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env, signal: (s: unknown) => signals.push(s) } as unknown as Parameters<typeof registerAdminScheduleRoutes>[1])
+  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env, keyRing, signal: (s: unknown) => signals.push(s) } as unknown as Parameters<typeof registerAdminScheduleRoutes>[1])
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -225,5 +228,118 @@ test('every state-changing admin schedule route has a body-limit class (small JS
     const hit = JSON_ROUTE_LIMITS.find((r: { method: string; path: string }) => `${r.method} ${r.path}` === w)
     assert.ok(hit, `${w} has an entry`)
     assert.equal(hit.class, 'default', w)
+  }
+})
+
+// ---- sched-k4 D2: the settings answer says WHY schedules cannot run yet (readiness), and a pre-enable is still saved -------------------------------------------------
+const READY_ENV = { SCHEDULES_ENABLED: '1', DATABRICKS_HOST: 'https://dbc-1.cloud.databricks.com', DATABRICKS_APP_URL: 'https://app.example.com', OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'uc' }
+
+test('sched-k4 D2: GET settings reports readiness: integration and key store, with the same checks the grant capability uses', async () => {
+  const cases: Array<[string, Record<string, string | undefined>, { integration: boolean; keyStore: boolean; ready: boolean }]> = [
+    ['nothing configured', { SCHEDULES_ENABLED: '1' }, { integration: false, keyStore: true, ready: false }],
+    ['integration only', { ...READY_ENV, SCHEDULES_KEY_STORE: 'secret-scope' }, { integration: true, keyStore: false, ready: false }],
+    ['both', READY_ENV, { integration: true, keyStore: true, ready: true }],
+    ['secret scope', { ...READY_ENV, SCHEDULES_KEY_STORE: 'secret_scope', SCHEDULES_KEY_SCOPE: 'aiprism-x-schedule-keys' }, { integration: true, keyStore: true, ready: true }],
+    ['a client id of blanks', { ...READY_ENV, OAUTH_CONNECTION_CLIENT_ID: '   ' }, { integration: false, keyStore: true, ready: false }],
+  ]
+  for (const [label, env, want] of cases) {
+    const s = await serve(env)
+    try {
+      const r = await s.call('GET', '/api/admin/schedules/settings', ADMIN)
+      assert.equal(r.status, 200, label)
+      assert.deepEqual(r.body.readiness, want, label)
+    } finally {
+      await s.close()
+    }
+  }
+})
+
+test('sched-k4 D2: the readiness carries no value of the deploy (no client id, no host, no scope name), only booleans', async () => {
+  const s = await serve({ ...READY_ENV, SCHEDULES_KEY_STORE: 'secret_scope', SCHEDULES_KEY_SCOPE: 'aiprism-secretname-schedule-keys' })
+  try {
+    const r = await s.call('GET', '/api/admin/schedules/settings', ADMIN)
+    assert.deepEqual(Object.values(r.body.readiness).map((v) => typeof v), ['boolean', 'boolean', 'boolean'])
+    const text = JSON.stringify(r.body)
+    for (const v of ['cid-1', 'dbc-1', 'secretname']) assert.ok(!text.includes(v), v)
+  } finally {
+    await s.close()
+  }
+})
+
+test('sched-k4 D2: an admin may PRE-ENABLE: enabled=true is saved with nothing configured, and the answer still says it is not ready', async () => {
+  const s = await serve({ SCHEDULES_ENABLED: '1' })
+  try {
+    const r = await s.call('PUT', '/api/admin/schedules/settings', ADMIN, { enabled: true })
+    assert.equal(r.status, 200)
+    assert.equal(r.body.readiness.ready, false)
+    assert.ok(s.db.calls.some((c) => c.fn === 'writeEnvelope'), 'the write reached the data layer')
+    assert.deepEqual(s.signals, [{ enabled: true }])
+  } finally {
+    await s.close()
+  }
+})
+
+test('sched-k4 D2 regression: an unset store with no k1 row is not ready when grant start answers key_unavailable', async () => {
+  const env = { ...READY_ENV, SCHEDULES_KEY_STORE: undefined }
+  const keys = createTokenKeyProvider({ env, refs: async () => [] })
+  const grant = createOfflineGrant({
+    config: () => ({ host: 'https://dbc-1.cloud.databricks.com', clientId: 'cid-1', redirectBase: 'https://app.example.com' }),
+    ring: () => keys.ring(),
+    tx: async (_owner, fn) => fn({ query: async () => ({ rows: [] }) } as never)
+  })
+  const app = express()
+  const db = makeDb()
+  app.use(express.json())
+  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env } as never)
+  registerScheduleGrantRoutes(app, { auth: fakeAuth, grant, env, envelopeEnabled: () => true, envelopeGate: async () => true })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const call = async (url: string, email: string) => {
+    const response = await fetch(`${base}${url}`, { headers: { 'x-test-email': email } })
+    const body = await response.json()
+    return { status: response.status, body }
+  }
+  try {
+    const grantView = await call('/api/schedules/grant', USER)
+    const start = await call('/api/schedules/grant/start?mode=popup', USER)
+    const settings = await call('/api/admin/schedules/settings', ADMIN)
+    assert.equal(grantView.body.capability, 'ok')
+    assert.deepEqual([start.status, start.body.code], [503, 'key_unavailable'])
+    assert.deepEqual(settings.body.readiness, { integration: true, keyStore: false, ready: false })
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve(undefined)))
+  }
+})
+
+// sched-k4 QA r1 fix 1: "ready" means the key ring can SEAL, the same check the grant start uses (a usable primary key for the configured backend), not a valid SCHEDULES_KEY_STORE
+test('sched-k4 D2: readiness follows the key ring the grant start uses: no key, an unreadable primary or a ring that cannot encrypt is NOT ready', async () => {
+  const unavailable = Object.assign(new Error('the token key ring is empty'), { code: 'key_unavailable' })
+  const cases: Array<[string, () => Promise<{ canEncrypt: boolean }>, boolean]> = [
+    ['usable', async () => ({ canEncrypt: true }), true],
+    ['empty ring (key_unavailable)', async () => Promise.reject(unavailable), false],
+    ['primary unreadable', async () => Promise.reject(Object.assign(new Error('x'), { code: 'uc_secrets_unavailable' })), false],
+    ['decrypt-only ring (exposed scope)', async () => ({ canEncrypt: false }), false],
+    ['an unknown failure', async () => Promise.reject(new Error('boom')), false],
+  ]
+  for (const [label, ring, ok] of cases) {
+    const s = await serve(READY_ENV, ring)
+    try {
+      const r = await s.call('GET', '/api/admin/schedules/settings', ADMIN)
+      assert.deepEqual(r.body.readiness, { integration: true, keyStore: ok, ready: ok }, label)
+    } finally {
+      await s.close()
+    }
+  }
+})
+
+test('sched-k4 D2: a misconfigured store is not ready and the ring is not even asked', async () => {
+  let asked = 0
+  const s = await serve({ ...READY_ENV, SCHEDULES_KEY_STORE: 'secret-scope' }, async () => (asked++, { canEncrypt: true }))
+  try {
+    assert.deepEqual((await s.call('GET', '/api/admin/schedules/settings', ADMIN)).body.readiness, { integration: true, keyStore: false, ready: false })
+    assert.equal(asked, 0)
+  } finally {
+    await s.close()
   }
 })

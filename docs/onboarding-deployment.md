@@ -67,12 +67,16 @@ and seeds the person who deployed as the **bootstrap admin**.
   `./deploy.sh <PROFILE> <CATALOG>`** (with the manual commands,
   `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`). You need `USE CATALOG` and
   `CREATE SCHEMA` on it.
-- **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: serverless jobs
-  and serverless notebooks enabled in the workspace; users allowed to create jobs (the default); users with `CAN_USE`
-  on the app; and outbound access from serverless compute to `*.databricksapps.com` not blocked by a serverless
-  network policy (without it every scheduled run fails and the feature shows as unstable). Deploy with `./deploy.sh`
-  or `deploy.ps1`: a bare `databricks bundle deploy` that skips the post-deploy configuration job leaves the
-  `bundle/schedules` folder deployer-only, so activation is unavailable (it fails closed).
+- **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: users with `CAN_USE` on the
+  app; and, **once**, an **account admin** to create the public OAuth app integration:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. The same step decides where the app keeps its token keys (the
+  key-store ladder): **Unity Catalog secrets** by default, which needs the deployer to own the app's schema (or a schema
+  owner to grant the app's service principal `USE CATALOG`, `USE SCHEMA` and `CREATE SECRET` once); on a metastore on
+  privilege model 1.0, where `CREATE SECRET` does not exist, a **workspace secret scope** that the app creates itself (the
+  deploy grants nothing; the scope's ACL must be exactly the app's service principal with `MANAGE`); any other grant failure
+  leaves schedules disabled, with the reason. Read the line `key store: <backend> (<ref>), reason: <reason>` the step prints.
+  There is no client secret and no key to rotate afterwards: the app rotates its own key ring. The first key is created by itself after the first request, with no restart; as a sanity check after the first deploy, look for `key rotation: created k1` in the app log. No job, notebook or serverless network
+  access is needed.
 - **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+), with
   `npm ci --include=dev` done: `deploy.sh` / `deploy.ps1` build the artifacts before the deploy
   and run the smoke after it (see step 3).
