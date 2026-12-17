@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=b6746eca893b073123e64116c3a7435af1261eec status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=443d3a2bc196961cc1892a315fee42adb78b8dbc status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -192,6 +192,13 @@ Los archivos del script permanecen en `/Users/<usuario>/.ai-prism/` de cada usua
 
 Cada código de abajo aparece en la app (un banner con la solución, o en la ejecución). "Reactivar" significa: abre
 **Mis tareas programadas** → **Activar** y ejecuta la página de nuevo.
+
+### La página de consentimiento muestra un nombre ilegible y la autorización falla
+
+Una integración creada por un deploy antiguo tiene un nombre con punto medio. La página de consentimiento de Databricks lo muestra ilegible y luego rechaza la
+autorización (`Unexpected consent data received`), así que no llega ningún callback. El deploy ahora la nombra en ASCII puro (`AI Prism - <app> - agendamentos`).
+Volver a ejecutar `./deploy.sh --account-profile ...` reconoce la antigua y avisa, pero no la reemplaza, porque reemplazarla termina todas las autorizaciones
+guardadas. Ejecuta con `--recreate-integration` cuando estés listo: cada usuario entonces autoriza de nuevo.
 
 ### Códigos del bridge (el registro y la verificación de 24 h)
 

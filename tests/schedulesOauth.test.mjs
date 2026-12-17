@@ -433,10 +433,6 @@ for (const flavor of ['sh', 'ps1']) {
     assert.equal(res.code, 0, res.out)
     assert.match(res.integrations[0].name, /^[\x20-\x7e]+$/)
     assert.equal(res.integrations[0].name, NAME)
-    for (const f of ['scripts/schedules-oauth.sh', 'scripts/schedules-oauth.ps1']) {
-      const src = readFileSync(path.join(ROOT, f), 'utf8')
-      assert.ok(!src.includes('\u00b7') && !/\\u00b7|0x00B7/i.test(src), `${f} no longer builds the name from the middle dot`)
-    }
   })
 
   const LEGACY = (over = {}) => JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: LEGACY_NAME, confidential: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: POLICY, ...over }])

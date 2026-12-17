@@ -179,6 +179,13 @@ The script files remain in each user's `/Users/<user>/.ai-prism/`; users may del
 Every code below appears in the app (a banner with the fix, or on the run). "Re-activate" means: open **My schedules**
 → **Turn on** and run the page again.
 
+### The consent page shows a garbled name and the authorization fails
+
+An integration created by an older deploy has a name with a middle dot. The Databricks consent page shows it garbled and then refuses the authorization
+(`Unexpected consent data received`), so no callback arrives. The deploy now names it in plain ASCII (`AI Prism - <app> - agendamentos`). A rerun of
+`./deploy.sh --account-profile ...` recognizes the old one and warns, but does not replace it, because replacing it ends every stored authorization. Rerun with
+`--recreate-integration` when you are ready: every user then authorizes again.
+
 ### Bridge codes (the registration and the 24 h check)
 
 | Code | Meaning | Fix |

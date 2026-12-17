@@ -128,7 +128,9 @@ $info = Get-AppInfo
 $url = $info.Url
 $sp = $info.Sp
 $redirect = "$url/api/schedules/grant/callback"
-$name = "AI Prism $([char]0x00B7) $App $([char]0x00B7) agendamentos"
+$name = "AI Prism - $App - agendamentos"
+# the name before sched-k5 (a middle dot): the consent page mangles it and refuses the authorization. Built from a char code: this file stays ASCII.
+$legacyName = "AI Prism $([char]0x00B7) $App $([char]0x00B7) agendamentos"
 $desired = [ordered]@{ name = $name; confidential = $false; redirect_urls = @($redirect); scopes = @($Scopes); token_access_policy = $Policy }
 
 $all = Cli-Json @('account', 'custom-app-integration', 'list', '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration list'
@@ -138,6 +140,14 @@ if ($items.Count -eq 1 -and $items[0].PSObject.Properties['apps']) { $items = @(
 elseif ($items.Count -eq 1 -and $items[0].PSObject.Properties['integrations']) { $items = @($items[0].integrations) }
 $existing = @($items | Where-Object { $_ -and $_.name -eq $name })
 if ($existing.Count -gt 1) { Fail "$($existing.Count) integrations are named `"$name`": delete the extra ones in the account console and rerun." }
+$legacy = @($items | Where-Object { $_ -and $_.name -eq $legacyName })
+if ($legacy.Count -gt 1) { Fail "$($legacy.Count) integrations are named `"$legacyName`": delete the extra ones in the account console and rerun." }
+$legacyInUse = $false
+if ($existing.Count -eq 0 -and $legacy.Count -eq 1) {
+  # NEVER a second integration silently: the legacy one is this app's integration. It is reconciled in place and kept (a delete ends every stored authorization); only -RecreateIntegration replaces it.
+  $existing = $legacy
+  $legacyInUse = $true
+}
 $recover = "scripts/schedules-oauth.ps1 -AccountProfile $AccountProfile -App $App $Perfil"
 
 if ($existing.Count -eq 1 -and -not $RecreateIntegration -and $existing[0].confidential -eq $true) {
@@ -186,6 +196,13 @@ if ($existing.Count -eq 0) {
     Write-Host '==> integration up to date'
   }
   if (-not $clientId) { Fail 'the integration has no client id in the CLI answer; rerun with -RecreateIntegration.' }
+  if ($legacyInUse) {
+    [Console]::Error.WriteLine('WARNING: the integration still has its legacy name (with a middle dot). The Databricks consent page mangles that name and the authorization fails ("Unexpected consent data received"), ' +
+      'so no NEW user can authorize until it is replaced. It was left untouched because replacing it ends every stored authorization. Rerun with -RecreateIntegration when you are ready ' +
+      "(every user then authorizes again): $recover -RecreateIntegration")
+  } elseif ($legacy.Count -gt 0) {
+    [Console]::Error.WriteLine('NOTE: an integration with the legacy name (a middle dot) also exists in the account. It is not used and was not touched; delete it in the account console when no one needs it.')
+  }
 }
 
 # Idempotent: reads the grants first and updates only what is missing. False when it cannot be made.
