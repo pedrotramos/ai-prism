@@ -809,6 +809,7 @@ test('mint: a lost lock connection raises no uncaught error, aborts the first ho
     assert.deepEqual(r2, { ok: false, code: 'lease_lost', transient: true })
     assert.equal(stored.state, 'active', 'the family was not revoked: the grant is alive')
     assert.equal(fake.state.scimCalls <= 1, true, 'the aborted holder never used its access token')
+    await waitFor(() => fake.state.inflight === 0, 'the abandoned token request to finish on the fake') // it outlives the abort: the next test must not start beside it
   } finally {
     await Promise.allSettled([first, second].filter((run): run is Promise<unknown> => Boolean(run)))
     process.off('uncaughtException', capture)
