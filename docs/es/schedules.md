@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=876fe84b63478476789d29400b2737e2faa0fca9 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=11ea062b63ca23a86efb4fe2f0c5ea711e288332 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -313,6 +313,14 @@ impiden. Es el costo aceptado del peldaño del secret scope en un metastore en e
 
 Cada código de abajo aparece en la ejecución, en la tarjeta o en la vista del admin. **Renovar** significa: abre **Mis
 tareas programadas** y elige **Renovar** (la misma ventana de un clic que la primera vez).
+
+### La página de consentimiento muestra un nombre ilegible y la autorización falla
+
+Una integración creada por un deploy antiguo tiene un nombre con punto medio. La página de consentimiento de Databricks lo muestra ilegible y luego rechaza la
+autorización (`Unexpected consent data received`), así que no llega ningún callback. El deploy ahora la nombra en ASCII puro (`AI Prism - <app> - agendamentos`).
+Volver a ejecutar `./deploy.sh --account-profile ...` reconoce la antigua y avisa, pero no la reemplaza, porque reemplazarla termina todas las autorizaciones
+guardadas. Ejecuta con `--recreate-integration` cuando estés listo: cada usuario entonces autoriza de nuevo. No ejecutes dos primeros deploys de la misma app a la vez,
+porque cada uno puede crear una integración; si ocurre, conserva una y borra la otra.
 
 ### Códigos de autorización (`GrantCode`, `shared/schedulesOauth.ts`)
 

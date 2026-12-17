@@ -318,6 +318,14 @@ privilege-model-1.0 metastore.
 Every code below appears on the run, on the card or in the admin view. **Renew** means: open **My schedules** and select
 **Renew** (the same one-click window as the first time).
 
+### The consent page shows a garbled name and the authorization fails
+
+An integration created by an older deploy has a name with a middle dot. The Databricks consent page shows it garbled and then refuses the authorization
+(`Unexpected consent data received`), so no callback arrives. The deploy now names it in plain ASCII (`AI Prism - <app> - agendamentos`). A rerun of
+`./deploy.sh --account-profile ...` recognizes the old one and warns, but does not replace it, because replacing it ends every stored authorization. Rerun with
+`--recreate-integration` when you are ready: every user then authorizes again. Do not run two first-time deploys of the same app at once, because each may create an
+integration; if that happens, keep one and delete the other.
+
 ### Grant codes (`GrantCode`, `shared/schedulesOauth.ts`)
 
 What happens to a due slot is in `grantDisposition` (`server/scheduler/grantDispatch.ts`): **pause** (the owner's schedules

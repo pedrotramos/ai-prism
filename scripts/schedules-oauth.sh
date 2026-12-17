@@ -10,7 +10,7 @@
 # There is NOTHING TO ROTATE and no secret is created, piped or stored here: the integration is a PUBLIC client (no client secret), and the
 # token key ring lives in Unity Catalog secrets, created and rotated by the app itself. What it does, idempotently:
 #   1. reads the app URL and its service principal (apps get);
-#   2. finds the PUBLIC (confidential:false) custom OAuth app integration "AI Prism · <app> · agendamentos" by name or creates it, and
+#   2. finds the PUBLIC (confidential:false) custom OAuth app integration "AI Prism - <app> - agendamentos" (pure ASCII: the consent page mangles a non-ASCII name) by name or creates it, and
 #      reconciles its redirect URL (<app url>/api/schedules/grant/callback), scopes and token policy when they drift;
 #   3. picks where the app keeps its token key ring, by the KEY LADDER (design §15.20.3; the deploy decides, the app never switches on its own):
 #        rung 1  uc, on the app schema: grants the app's service principal USE CATALOG, and USE SCHEMA + CREATE SECRET on <catalog>.<schema>.
@@ -169,7 +169,9 @@ if not account:
 
 url, sp = app_info()
 redirect = url + '/api/schedules/grant/callback'
-name = f'AI Prism · {app} · agendamentos'
+name = f'AI Prism - {app} - agendamentos'
+# the name before sched-k5 (a middle dot): the Databricks consent page shows it garbled and refuses the authorization ("Unexpected consent data received"). Written as escapes: this file stays ASCII.
+legacy_name = f'AI Prism \u00b7 {app} \u00b7 agendamentos'
 desired = {'name': name, 'confidential': False, 'redirect_urls': [redirect], 'scopes': scopes, 'token_access_policy': POLICY}
 
 
@@ -188,9 +190,19 @@ def create():
     return d['client_id']
 
 
-existing = [x for x in list_integrations() if x.get('name') == name]
+listed = list_integrations()
+existing = [x for x in listed if x.get('name') == name]
+legacy = [x for x in listed if x.get('name') == legacy_name]
 if len(existing) > 1:
     die(f'{len(existing)} integrations are named "{name}": delete the extra ones in the account console and rerun.')
+if len(legacy) > 1:
+    die(f'{len(legacy)} integrations are named "{legacy_name}": delete the extra ones in the account console and rerun.')
+legacy_in_use = False
+if not existing and legacy:
+    # NEVER a second integration silently: the legacy one is the integration of this app. It is reconciled in place and kept (a delete would end every stored authorization
+    # and make every user authorize again); only --recreate-integration replaces it with the ASCII-named one.
+    existing = legacy
+    legacy_in_use = True
 recover = f'scripts/schedules-oauth.sh --account-profile {account} --app {app} {profile}'
 
 if existing and not recreate and existing[0].get('confidential') is True:
@@ -230,6 +242,12 @@ else:
         print('==> integration up to date')
     if not client_id:
         die('the integration has no client id in the CLI answer; rerun with --recreate-integration.')
+    if legacy_in_use:
+        print('WARNING: the integration still has its legacy name (with a middle dot). The Databricks consent page mangles that name and the authorization fails ("Unexpected consent data received"), '
+              'so no NEW user can authorize until it is replaced. It was left untouched because replacing it ends every stored authorization. Rerun with --recreate-integration when you are ready '
+              f'(every user then authorizes again): {recover} --recreate-integration', file=sys.stderr)
+    elif legacy:
+        print('NOTE: an integration with the legacy name (a middle dot) also exists in the account. It is not used and was not touched; delete it in the account console when no one needs it.', file=sys.stderr)
 
 
 def ensure_grant(kind, full_name, wanted):
