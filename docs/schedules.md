@@ -54,22 +54,66 @@ Two people, once. Nothing here repeats.
    (`confidential: false`, PKCE S256, single-use refresh tokens, a 90-day sliding refresh and a 365-day authorization lifetime), keeps its
    redirect URL (`<app url>/api/schedules/grant/callback`) and scopes in sync with the app, and writes the **client id**
    (it is not a secret) as a plain `OAUTH_CONNECTION_CLIENT_ID` value in `app.yaml`.
-2. **Unity Catalog grants to the app's service principal**, on the app's schema (made by the script when the deployer owns
-   it; otherwise a schema owner runs them once):
+2. **Where the app keeps its token keys: the key-store ladder.** The deploy decides, once, and writes the answer as plain
+   values in the `schedules-oauth` block of `app.yaml` (`SCHEDULES_KEY_STORE`, and when needed `SCHEDULES_KEY_SCHEMA`,
+   `SCHEDULES_KEY_SCOPE`, `SCHEDULES_KEY_STORE_REASON`; none is a secret). The app never switches by itself and never probes
+   (`scripts/schedules-oauth.sh:8-27`, `server/keyStores.ts:246-264`). The rungs, in order:
+   1. **`uc` (the default).** The script grants the app's service principal, on the app's schema, what it needs to own its
+      key secrets in Unity Catalog (it succeeds when the deployer owns the schema; otherwise a schema owner runs these once):
 
-   ```sql
-   GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal application id>`;
-   GRANT USE SCHEMA, CREATE SECRET ON SCHEMA <catalog>.<schema> TO `<app service principal application id>`;
-   ```
+      ```sql
+      GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal application id>`;
+      GRANT USE SCHEMA, CREATE SECRET ON SCHEMA <catalog>.<schema> TO `<app service principal application id>`;
+      ```
 
-   Nobody else gets `READ SECRET`. The app owns what it creates, so it can read, update and delete its own key secrets.
+      Nobody else gets `READ SECRET`. The app owns what it creates, so it can read, update and delete its own key secrets.
+   2. **`uc` on an owned schema (off by default).** Only when rung 1 fails because the metastore is on privilege model 1.0
+      (`CREATE SECRET` is "not applicable"), and only with `SCHEDULES_OWNED_SCHEMA_RUNG=1`: the script creates
+      `<catalog>.ai_prism_keys`, makes the app's service principal its owner (an owner may create secrets without that
+      privilege) and writes `SCHEDULES_KEY_SCHEMA=ai_prism_keys`. It stays off until it has been proven live
+      (`scripts/schedules-oauth.sh:98-101,266-287`).
+   3. **`secret_scope`.** Only when rung 1 fails for that same privilege-model reason and rung 2 is off or fails. The app's
+      service principal **creates the workspace secret scope itself**, named `aiprism-<app name>-schedule-keys`, and the
+      deploy grants nothing. Before it ever creates a key, the app reads the scope's ACL and requires it to be **exactly
+      `{app service principal: MANAGE}`** (`server/scheduler/keyRotation.ts:7-8,144-148`). Granting scope ACLs needs a Premium
+      workspace or above; on a workspace that cannot, the check fails closed (see [the states](#the-admin-card-and-its-key-store-states)).
+   4. **Disabled.** Any other failure to grant (for example a deployer who does not own the schema) leaves schedules
+      **disabled**: the secret scope is for old metastores, not a way to hide a permission problem you can fix.
+
+   **The check is one line.** The script prints `==> key store: <backend> (<ref>), reason: <reason>`: for example
+   `key store: uc (<catalog>.<schema>)`, or `key store: secret_scope (aiprism-<app>-schedule-keys), reason: privilege_model_1_0`.
+   `<reason>` is `privilege_model_1_0` or `operator` and is absent on the plain `uc` default
+   (`scripts/schedules-oauth.sh:370-375`). Read that line after every deploy.
+
+   **A recorded `uc` is never downgraded.** If `app.yaml` already records `uc` (rung 1, or an operator's choice), a later
+   deploy that sees "not applicable" does not move it to a secret scope: it leaves schedules disabled and says so.
+   The only way from `uc` to `secret_scope` is the operator flag `./deploy.sh --account-profile <ACCOUNT_PROFILE>
+   --key-store secret_scope <PROFILE>` (an incident tool; `--key-store uc` is the opposite override; both skip
+   detection and are shown as reason `operator`). `scripts/schedules-oauth.sh:344-350,358-361`, `deploy.sh:45-49`.
+
+   **What "disabled" means and how to fix it.** `app.yaml` has no key-store values, schedules show as *not configured*, and
+   the script prints a warning with the cause and the command to rerun. The integration still exists. Fix the cause (give the
+   app's service principal the grants above, or have the schema owner run them), then rerun
+   `scripts/schedules-oauth.sh --account-profile <ACCOUNT_PROFILE> --app <app name> <PROFILE>` and redeploy. A metastore that
+   is later upgraded needs nothing special: the next deploy moves the keys by one forced rotation into the configured store,
+   and the old keys retire by themselves.
+
+   **On a first deploy, one pass is enough:** the account step runs right after the auto-config (which creates the catalog and
+   schema) and before the app is published (`deploy.sh:531-533`).
 
 **Without an account admin**, `deploy.sh` still completes and prints one line with the command an account admin runs
 (`./deploy.sh --account-profile <ACCOUNT_PROFILE> --schedules-oauth-only <PROFILE>`). Until then schedules show as
 *not configured*: the tab is disabled with a hover that says the administrator has not set them up.
 
-**Check:** Settings → Administrators shows the integration (public, client id, policy), the key ring and a **Verify** button
-(`POST /api/admin/oauth-connection/verify`, one deliberately invalid call, never changes anything).
+**Check:** the `key store:` line above, and Settings → Administrators, which shows the integration (public, client id,
+policy), the key ring and a **Verify** button (`POST /api/admin/oauth-connection/verify`, one deliberately invalid call,
+never changes anything).
+
+**Before you remove the last app admin, check that the first key exists.** On the first deploy the key `k1` is created by the
+rotation leader, and the leader only runs after the first request has applied migration 0057. Look in the app log for the line
+`key rotation: created k1` (`server/scheduler/keyRotation.ts:280`). Until it appears the card says the key ring is not created
+yet. A fix that creates it at boot is open as pull request #393; until it is merged, do not leave the app without an admin
+before you have seen that line.
 
 ## Nothing to rotate
 
@@ -86,8 +130,11 @@ After that step nobody rotates anything, ever.
   alive by itself: at most once an hour, a grant not refreshed for 7 days is used once (the access token is discarded), but only
   for an owner who still has an enabled schedule and who is still active and still has `CAN_USE` on the app. A user who
   never comes back and has no schedule is not kept alive: their grant lapses and their row is deleted with their last schedule.
-- **The encryption key rings itself.** The refresh tokens are encrypted with a key that lives in **Unity Catalog secrets**
-  (never in an environment variable, a secret scope or the database), named `<catalog>.<schema>.schedules_token_key_k<N>`.
+- **The encryption key rings itself.** The refresh tokens are encrypted with a key that lives in the configured key store
+  (see [the ladder](#the-one-time-deploy-step)): by default **Unity Catalog secrets**, named
+  `<catalog>.<schema>.schedules_token_key_k<N>`; on a privilege-model-1.0 metastore, a workspace secret scope the app
+  created (`<scope>/schedules_token_key_k<N>_<12 hex>`, a new name for every key, because writing to a scope overwrites).
+  Never in an environment variable, a file or the database (`server/keyStores.ts:1-12`).
   The app creates `k1` the first time, creates `k(N+1)` when the newest key is older than 90 days, and every replica
   adopts it within minutes (the key list is cached for 10 minutes). Rows move to the new key on their next write, which the
   keep-alive guarantees at least weekly. `kN` is deleted when no row carries it or 97 days after its successor, whichever comes
@@ -157,9 +204,15 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
 - **Per user:** a maximum number of schedules (envelope). **Per run:** the cost cap (`maxRunCostUsd`) and the user's budgets,
   as in chat.
 - **Envelope (admin, Settings → Agents → Scheduled tasks):** on/off, maximum cost per run, maximum schedules per user, hourly
-  floor. Turning it off stops claims at once, and while it is off **no user token is presented for any reason**: no runs, no keep-alive mints, no boot self-check (key-ring rotation may continue; it holds no user token). Grants keep ageing meanwhile: turning it on resumes the keep-alive on the next existing database wake, and a grant that passes its 90-day refresh window while the envelope was off needs its owner to **Renew**. Turn schedules on or off only
+  floor. Turning it off stops claims at once, and while it is off **no new use of a user credential starts for any reason**: no runs, no keep-alive mints, no boot self-check (key-ring rotation may continue; it holds no user token). Grants keep ageing meanwhile: turning it on resumes the keep-alive on the next existing database wake, and a grant that passes its 90-day refresh window while the envelope was off needs its owner to **Renew**. Turn schedules on or off only
   there (or `PUT /api/admin/schedules/settings`): the write and every claim are serialised in the database, so no new run
-  starts after the off is committed. A manual SQL `UPDATE` of `schedules_enabled` bypasses that fence.
+  starts after the off is committed. A manual SQL `UPDATE` of `schedules_enabled` bypasses that fence. **What "off" guarantees.** Every refresh (a slot, a keep-alive,
+  a retry) and every authorization-code exchange reads the persisted switch from the database immediately before it presents a
+  user credential, and starting an authorization reads it too. Off presents nothing and answers `admin_off`; a token that comes
+  back after the switch went off is dropped (`server/scheduler/offlineGrant.ts:432,540`, `server/routes/schedulesGrant.ts:193,241`).
+  The accepted bound: a call already past its gate may still go out, so **at most one call in flight per flow (the scheduled
+  refresh, and the authorization callback) per user per replica, so at most two**, within one database round trip plus the
+  token endpoint's 10-second timeout.
 - **Never run the engine locally against a shared database.** The engine, the keep-alive and the key rotation start only
   inside the deployment of record (`DATABRICKS_APP_NAME`, checked against `SCHEDULES_APP_NAME` when set), or with
   `SCHEDULES_ENGINE_LOCAL=1` on a database whose `app_settings` marks it non-production
@@ -171,7 +224,7 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
 
 ## Turning it on and off
 
-1. Prerequisites: Unity Catalog secrets available on the metastore (see [the fallback](#if-unity-catalog-secrets-are-unavailable)),
+1. Prerequisites: a key store the deploy could set up (Unity Catalog secrets, or the secret scope of an old metastore; see [the ladder](#the-one-time-deploy-step) and [the card states](#the-admin-card-and-its-key-store-states)),
    users hold `CAN_USE` on the app, and the app can reach the workspace host for the token endpoint.
 2. Do the [one-time deploy step](#the-one-time-deploy-step), set `SCHEDULES_ENABLED` to `'1'` in `app.yaml`, redeploy.
 3. An administrator turns the envelope on in **Settings → Agents → Scheduled tasks**.
@@ -195,13 +248,32 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
 - **Re-activated user:** authorizes once again; the schedules resume with no back-fill.
 - **App deleted:** nothing can mint. Delete the integration to end the refresh tokens.
 
-## If Unity Catalog secrets are unavailable
+## The admin card and its key-store states
 
-On a metastore without Unity Catalog secrets, or when the grant above is missing, **schedules are disabled**: the tab is off
-and the admin card says "Unity Catalog secrets unavailable to the app". This is deliberate: AI Prism never keeps this key
-in a workspace secret scope. (An operator who accepts that trade-off can set `SCHEDULES_KEY_STORE=secret_scope` and put the
-key ring in `AI_PRISM_TOKEN_KEYS`; it is never the default, the card discloses it and it is the one setup that needs manual
-key rotation.)
+Settings → Administrators shows, for schedules: the integration line (public client, client id), the key-ring line (primary
+key, created, next rotation, last result; or "not created yet"), the incident-only **Rotate key now** button and a link to
+how to audit key use (`client/src/components/OauthConnectionAdminCard.tsx:195-234`). Behind it the admin view
+(`GET /api/admin/oauth-connection`, `schedules` block, `server/scheduler/schedulesAdminView.ts:8-47`) carries a `keyStore`
+status and a `keyRingState`, never a key, a value or an address of one:
+
+| Field | Value | Meaning and what to do |
+|---|---|---|
+| `keyStore.backend`, `.location` | `uc` + `<catalog>.<schema>`, or `secret_scope` + the scope name | where **new** keys go (the deploy's choice) |
+| `keyStore.reason` | `privilege_model_1_0`, `operator` or none | why: the metastore is on privilege model 1.0 (so the secret scope), or an operator forced it with `--key-store`; none on the default `uc` |
+| `keyStore.draining` | a number | keys still read from another place after a backend switch. Nothing to do: they retire by themselves |
+| `keyStore.warnings` | `key_store_exposed` | the secret scope can be read by others: its ACL is not exactly `{app service principal: MANAGE}` (an extra entry, or the name was taken by someone else). **No new key is created and nothing new is sealed; stored grants keep decrypting.** The extra principals are listed in `exposedPrincipals`. The app never removes someone else's ACL: an administrator removes the extra entry once, and the warning clears on the next rotation check |
+| `keyStore.warnings` | `old_key_unreadable` | a recorded key could not be read (`unreadable` lists the key ids). Only the grants sealed with it are affected, and show `key_unavailable` until it is readable |
+| `keyRingState` | `ok` | the key ring is loaded |
+| `keyRingState` | `key_unavailable` | the key store could not be reached and nothing is cached: transient, retried; never the user's fault |
+| `keyRingState` | `uc_secrets_unavailable` | the app is not allowed to use Unity Catalog secrets, so **schedules are disabled**. The card says: "UC secrets are unavailable for the app, so schedules are disabled. Give the app's service principal CREATE SECRET on its schema (run the deploy again with the account profile), or use a metastore that has UC secrets." On a 1.0 metastore the deploy chooses the secret scope itself, so you should only see this when rung 1 failed for another reason |
+| `keyRingState` | `key_store_unavailable` | the same for the secret scope (no scope, not allowed, or an unreadable value): disabled until the deploy is rerun and the cause fixed |
+| `keyRingState` | `not_configured` | the key-store settings are missing or malformed (`key_store_misconfigured`): fails closed. Rerun the deploy |
+
+**Who can read the key.** With `uc`, only the app's service principal (the owner); metastore admins and `MANAGE` holders cannot
+read a value but can grant themselves `READ SECRET`, which is audited. With `secret_scope`, the app's service principal **and
+every workspace admin** can read the scope without any grant (the platform gives workspace admins `MANAGE` on every scope), and
+anyone a `MANAGE` holder adds. Such reads are audited, not prevented. That is the accepted cost of the secret-scope rung on a
+privilege-model-1.0 metastore.
 
 ## Troubleshooting
 
@@ -252,9 +324,10 @@ access token that runs out in the middle of a batch is minted again once.
 ## Audit
 
 Every token issuance appears under the integration in the account audit log. Every create, read, update and delete of a key
-secret appears in `system.access.audit` with `service_name = 'unityCatalog'` and `action_name` `createSecret`, `getSecret`,
-`updateSecret` or `deleteSecret`, the secret in `request_params['full_name']` and the principal in `user_identity.email`.
-Only the app's service principal should ever touch a key. In a SQL warehouse (needs access to the system tables):
+secret appears in `system.access.audit`. With the `uc` key store, `service_name = 'unityCatalog'` and `action_name`
+`createSecret`, `getSecret`, `updateSecret` or `deleteSecret`, the secret in `request_params['full_name']` and the principal in
+`user_identity.email`. Only the app's service principal should ever touch a key. In a SQL warehouse (needs access to the system
+tables):
 
 ```sql
 SELECT event_time, user_identity.email, action_name, request_params
@@ -265,7 +338,21 @@ WHERE service_name = 'unityCatalog'
   AND user_identity.email <> '<app service principal application id>'
 ```
 
-Rows appear about 70 minutes after the event. `getSecret` is also logged for a read of a secret's metadata, so it cannot tell
+With the `secret_scope` key store the service is `secrets` and the scope is in `request_params['scope']` (the key in
+`request_params['key']`); `getSecret`, `putAcl` and `deleteScope` are the ones to watch:
+
+```sql
+SELECT event_time, user_identity.email, action_name, request_params
+FROM system.access.audit
+WHERE service_name = 'secrets'
+  AND action_name IN ('getSecret', 'putAcl', 'deleteScope')
+  AND request_params['scope'] = '<scope>'
+  AND user_identity.email <> '<app service principal application id>'
+```
+
+An unexpected `getSecret`: run step 1 of the [runbook](#incident-runbook). An unexpected `putAcl`: remove that ACL entry (the
+card then clears `key_store_exposed`). Every workspace admin can read this scope without a grant, so a `getSecret` by an admin
+is expected to be possible and is exactly what this query shows. Rows appear about 70 minutes after the event. `getSecret` is also logged for a read of a secret's metadata, so it cannot tell
 a value read from a metadata read: treat any row from another principal as worth a look. Metastore admins
 and holders of `MANAGE` cannot read a value but can grant themselves `READ SECRET`; that grant is itself audited, so alert on
 any row this query returns. The admin card also counts "possible token reuse": an `invalid_grant` on a grant refreshed

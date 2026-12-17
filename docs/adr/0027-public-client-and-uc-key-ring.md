@@ -22,8 +22,13 @@ Environment page.
    app's service principal, which creates `k1`, creates `k(N+1)` when the primary is older than 90 days and deletes `kN`
    when no row carries it or 97 days after its successor. A database advisory lock chooses one rotating replica; the database
    holds key ids and dates only. The one-time grant is `USE CATALOG`, `USE SCHEMA` and `CREATE SECRET`.
-3. **If Unity Catalog secrets are unavailable, schedules are disabled** with an admin reason. A workspace-scope key ring
-   exists only behind an explicit operator setting (`SCHEDULES_KEY_STORE=secret_scope`), is never the default and is disclosed.
+3. **The deploy picks the backend and the app never switches on its own** (the key-store ladder, in
+   [schedules.md](../schedules.md#the-one-time-deploy-step)): Unity Catalog secrets wherever `CREATE SECRET` can be granted;
+   on a metastore on privilege model 1.0, a workspace secret scope the app creates itself, whose ACL must be exactly the app
+   service principal with `MANAGE` (otherwise `key_store_exposed`, and no key is created); any other grant failure leaves
+   schedules disabled. A recorded `uc` is never downgraded without the operator's `--key-store`. Every key row records its
+   backend and address, and a backend switch is one forced rotation. On the scope backend every workspace admin can read the
+   key without a grant; that is audited, accepted for old metastores and shown on the admin card.
 
 ## Consequences
 

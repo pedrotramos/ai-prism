@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=2660ac40a07daf564021ced47e824fc80bc1e812 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=6450a04e8d1c7f762fa1fa2b317cb926fe8e8d5e status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -66,13 +66,17 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
   existente que você possa usar como segundo argumento, `./deploy.sh <PROFILE> <CATALOGO>`**
   (com os comandos manuais, `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`).
   Você precisa de `USE CATALOG` e `CREATE SCHEMA` nele.
-- **Tarefas agendadas (só se você ligar `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: segredos do Unity
-  Catalog disponíveis no metastore (sem eles os agendamentos ficam desativados, com um motivo no card do admin);
-  usuários com `CAN_USE` no app; e, **uma única vez**, um **account admin** para criar a integração de app OAuth pública:
-  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. Quem faz o deploy precisa ser dono do schema do app, ou um
-  dono do schema concede uma vez ao service principal do app `USE CATALOG`, `USE SCHEMA` e `CREATE SECRET`. Não há client
-  secret nem chave a rotacionar depois: o app rotaciona o próprio chaveiro nos segredos do Unity Catalog. Não é preciso job,
-  notebook nem acesso de rede serverless.
+- **Tarefas agendadas (só se você ligar `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: usuários com `CAN_USE` no
+  app; e, **uma única vez**, um **account admin** para criar a integração de app OAuth pública:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. O mesmo passo decide onde o app guarda as chaves de token (a
+  escada do key store): **segredos do Unity Catalog** por padrão, o que exige que quem faz o deploy seja dono do schema do app
+  (ou que um dono do schema conceda uma vez ao service principal do app `USE CATALOG`, `USE SCHEMA` e `CREATE SECRET`); em um
+  metastore no modelo de privilégios 1.0, onde `CREATE SECRET` não existe, um **secret scope do workspace** que o app cria
+  sozinho (o deploy não concede nada; a ACL do scope precisa ser exatamente o service principal do app com `MANAGE`); qualquer
+  outra falha de concessão deixa os agendamentos desativados, com o motivo. Leia a linha
+  `key store: <backend> (<ref>), reason: <reason>` que o passo imprime. Não há client secret nem chave a rotacionar depois: o
+  app rotaciona o próprio chaveiro. No primeiro deploy, procure `key rotation: created k1` no log do app antes de remover o
+  último admin do app. Não é preciso job, notebook nem acesso de rede serverless.
 - **Node.js 22.18+** e **npm** (`engines` do `package.json`; os testes end-to-end pedem 22.19+), com
   `npm ci --include=dev` feito: o `deploy.sh`/`deploy.ps1` compila os artefatos antes do deploy
   e roda o smoke depois (ver o passo 3).

@@ -67,13 +67,17 @@ and seeds the person who deployed as the **bootstrap admin**.
   `./deploy.sh <PROFILE> <CATALOG>`** (with the manual commands,
   `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`). You need `USE CATALOG` and
   `CREATE SCHEMA` on it.
-- **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: Unity Catalog
-  secrets available on the metastore (without them schedules stay disabled, with a reason on the admin card);
-  users with `CAN_USE` on the app; and, **once**, an **account admin** to create the public OAuth app integration:
-  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. The deployer must own the app's schema, or a schema
-  owner grants the app's service principal `USE CATALOG`, `USE SCHEMA` and `CREATE SECRET` once. There is no client
-  secret and no key to rotate afterwards: the app rotates its own key ring in Unity Catalog secrets. No job, notebook or
-  serverless network access is needed.
+- **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: users with `CAN_USE` on the
+  app; and, **once**, an **account admin** to create the public OAuth app integration:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. The same step decides where the app keeps its token keys (the
+  key-store ladder): **Unity Catalog secrets** by default, which needs the deployer to own the app's schema (or a schema
+  owner to grant the app's service principal `USE CATALOG`, `USE SCHEMA` and `CREATE SECRET` once); on a metastore on
+  privilege model 1.0, where `CREATE SECRET` does not exist, a **workspace secret scope** that the app creates itself (the
+  deploy grants nothing; the scope's ACL must be exactly the app's service principal with `MANAGE`); any other grant failure
+  leaves schedules disabled, with the reason. Read the line `key store: <backend> (<ref>), reason: <reason>` the step prints.
+  There is no client secret and no key to rotate afterwards: the app rotates its own key ring. On the first deploy, look for
+  `key rotation: created k1` in the app log before you remove the last app admin. No job, notebook or serverless network
+  access is needed.
 - **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+), with
   `npm ci --include=dev` done: `deploy.sh` / `deploy.ps1` build the artifacts before the deploy
   and run the smoke after it (see step 3).

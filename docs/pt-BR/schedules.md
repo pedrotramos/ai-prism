@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=8fa6eae1ed9587c0e8a06b5721e72943140b8d96 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=0e9cbee9b9af6cef9b72002691b0b7013c1bf70e status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -52,23 +52,70 @@ Duas pessoas, uma vez. Nada aqui se repete.
    (`confidential: false`, PKCE S256, refresh tokens de uso único, refresh deslizante de 90 dias e uma autorização de 365 dias),
    mantém a URL de redirecionamento (`<app url>/api/schedules/grant/callback`) e os escopos em dia com o app, e grava o
    **client id** (não é um segredo) como valor simples `OAUTH_CONNECTION_CLIENT_ID` no `app.yaml`.
-2. **Grants do Unity Catalog para o service principal do app**, no schema do app (feitos pelo script quando quem faz o deploy
-   é dono dele; senão um dono do schema os executa uma vez):
+2. **Onde o app guarda as chaves de token: a escada do key store.** O deploy decide, uma vez, e grava a resposta como valores
+   simples no bloco `schedules-oauth` do `app.yaml` (`SCHEDULES_KEY_STORE` e, quando preciso, `SCHEDULES_KEY_SCHEMA`,
+   `SCHEDULES_KEY_SCOPE`, `SCHEDULES_KEY_STORE_REASON`; nenhum é segredo). O app nunca troca sozinho e nunca sonda
+   (`scripts/schedules-oauth.sh:8-27`, `server/keyStores.ts:246-264`). Os degraus, em ordem:
+   1. **`uc` (o padrão).** O script concede ao service principal do app, no schema do app, o que ele precisa para ser dono dos
+      próprios segredos de chave no Unity Catalog (funciona quando quem faz o deploy é dono do schema; senão um dono do schema
+      executa isto uma vez):
 
-   ```sql
-   GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal application id>`;
-   GRANT USE SCHEMA, CREATE SECRET ON SCHEMA <catalog>.<schema> TO `<app service principal application id>`;
-   ```
+      ```sql
+      GRANT USE CATALOG ON CATALOG <catalog> TO `<app service principal application id>`;
+      GRANT USE SCHEMA, CREATE SECRET ON SCHEMA <catalog>.<schema> TO `<app service principal application id>`;
+      ```
 
-   Ninguém mais recebe `READ SECRET`. O app é dono do que cria, então pode ler, atualizar e apagar os seus próprios segredos
-   de chave.
+      Ninguém mais recebe `READ SECRET`. O app é dono do que cria, então pode ler, atualizar e apagar os seus próprios segredos
+      de chave.
+   2. **`uc` em um schema próprio (desligado por padrão).** Só quando o degrau 1 falha porque o metastore está no modelo de
+      privilégios 1.0 (`CREATE SECRET` "não se aplica") e só com `SCHEDULES_OWNED_SCHEMA_RUNG=1`: o script cria
+      `<catalog>.ai_prism_keys`, torna o service principal do app dono dele (um dono pode criar segredos sem esse privilégio) e
+      grava `SCHEDULES_KEY_SCHEMA=ai_prism_keys`. Fica desligado até ser comprovado ao vivo
+      (`scripts/schedules-oauth.sh:98-101,266-287`).
+   3. **`secret_scope`.** Só quando o degrau 1 falha por esse mesmo motivo do modelo de privilégios e o degrau 2 está desligado
+      ou falha. O service principal do app **cria sozinho o secret scope do workspace**, chamado
+      `aiprism-<app name>-schedule-keys`, e o deploy não concede nada. Antes de criar qualquer chave, o app lê a ACL do scope e
+      exige que seja **exatamente `{service principal do app: MANAGE}`** (`server/scheduler/keyRotation.ts:7-8,144-148`).
+      Conceder ACLs de scope exige um workspace Premium ou superior; em um que não possa, a verificação falha fechada (veja
+      [os estados](#o-card-do-admin-e-os-estados-do-key-store)).
+   4. **Desativado.** Qualquer outra falha de concessão (por exemplo, quem faz o deploy não ser dono do schema) deixa os
+      agendamentos **desativados**: o secret scope é para metastores antigos, não um jeito de esconder um problema de permissão
+      que você pode corrigir.
+
+   **A verificação é uma linha.** O script imprime `==> key store: <backend> (<ref>), reason: <reason>`: por exemplo
+   `key store: uc (<catalog>.<schema>)` ou `key store: secret_scope (aiprism-<app>-schedule-keys), reason: privilege_model_1_0`.
+   `<reason>` é `privilege_model_1_0` ou `operator` e não aparece no padrão `uc` simples
+   (`scripts/schedules-oauth.sh:370-375`). Leia essa linha depois de cada deploy.
+
+   **Um `uc` registrado nunca é rebaixado.** Se o `app.yaml` já registra `uc` (degrau 1, ou escolha do operador), um deploy
+   posterior que veja "não se aplica" não o move para um secret scope: deixa os agendamentos desativados e avisa. O único
+   caminho de `uc` para `secret_scope` é a flag do operador `./deploy.sh --account-profile <ACCOUNT_PROFILE>
+   --key-store secret_scope <PROFILE>` (uma ferramenta de incidente; `--key-store uc` é a substituição oposta; ambas pulam a
+   detecção e aparecem com o motivo `operator`). `scripts/schedules-oauth.sh:344-350,358-361`, `deploy.sh:45-49`.
+
+   **O que "desativado" significa e como corrigir.** O `app.yaml` fica sem os valores do key store, os agendamentos aparecem
+   como *não configurados* e o script imprime um aviso com a causa e o comando para rodar de novo. A integração continua
+   existindo. Corrija a causa (conceda ao service principal do app os grants acima, ou peça a um dono do schema que os
+   execute), rode de novo `scripts/schedules-oauth.sh --account-profile <ACCOUNT_PROFILE> --app <app name> <PROFILE>` e faça o
+   redeploy. Um metastore que seja atualizado depois não exige nada de especial: o próximo deploy move as chaves por uma
+   rotação forçada para o store configurado, e as chaves antigas se aposentam sozinhas.
+
+   **Em um primeiro deploy, uma passada basta:** o passo da conta roda logo depois do auto-config (que cria o catálogo e o
+   schema) e antes de o app ser publicado (`deploy.sh:531-533`).
 
 **Sem um account admin**, o `deploy.sh` ainda termina e imprime uma linha com o comando que um account admin executa
 (`./deploy.sh --account-profile <ACCOUNT_PROFILE> --schedules-oauth-only <PROFILE>`). Até lá os agendamentos aparecem como
 *não configurados*: a aba fica desativada, com um hover que diz que o administrador ainda não os configurou.
 
-**Verificação:** Configurações → Administradores mostra a integração (pública, client id, política), o chaveiro e um botão
-**Verificar** (`POST /api/admin/oauth-connection/verify`, uma chamada propositalmente inválida, nunca altera nada).
+**Verificação:** a linha `key store:` acima e Configurações → Administradores, que mostra a integração (pública, client id,
+política), o chaveiro e um botão **Verificar** (`POST /api/admin/oauth-connection/verify`, uma chamada propositalmente
+inválida, nunca altera nada).
+
+**Antes de remover o último admin do app, confira se a primeira chave existe.** No primeiro deploy a chave `k1` é criada pelo
+líder de rotação, e o líder só roda depois que a primeira requisição aplicou a migração 0057. Procure no log do app a linha
+`key rotation: created k1` (`server/scheduler/keyRotation.ts:280`). Até ela aparecer, o card diz que o chaveiro ainda não foi
+criado. Uma correção que o cria no boot está aberta como pull request #393; enquanto não for incorporada, não deixe o app sem
+admin antes de ver essa linha.
 
 ## Nada a rotacionar
 
@@ -83,9 +130,11 @@ Depois desse passo ninguém rotaciona nada, nunca.
   descartado), mas só para um dono que ainda tem um agendamento ligado, que continua ativo e que continua com `CAN_USE` no
   app. Um usuário que nunca volta e não tem agendamento não é mantido vivo: a autorização dele expira e a linha é apagada
   junto com o último agendamento.
-- **A chave de criptografia se rotaciona sozinha.** Os refresh tokens são criptografados com uma chave que vive nos
-  **segredos do Unity Catalog** (nunca em variável de ambiente, em secret scope ou no banco), chamada
-  `<catalog>.<schema>.schedules_token_key_k<N>`. O app cria a `k1` na primeira vez, cria a `k(N+1)` quando a chave mais nova
+- **A chave de criptografia se rotaciona sozinha.** Os refresh tokens são criptografados com uma chave que vive no key store
+  configurado (veja [a escada](#o-passo-único-do-deploy)): por padrão os **segredos do Unity Catalog**, chamados
+  `<catalog>.<schema>.schedules_token_key_k<N>`; em um metastore no modelo de privilégios 1.0, um secret scope do workspace que
+  o app criou (`<scope>/schedules_token_key_k<N>_<12 hex>`, um nome novo para cada chave, porque escrever em um scope
+  sobrescreve). Nunca em variável de ambiente, arquivo ou no banco (`server/keyStores.ts:1-12`). O app cria a `k1` na primeira vez, cria a `k(N+1)` quando a chave mais nova
   passa de 90 dias, e cada réplica a adota em minutos (a lista de chaves fica em cache por 10 minutos). As linhas passam
   para a chave nova na próxima escrita, que o keep-alive garante ao menos toda semana. A `kN` é apagada quando nenhuma linha
   a usa ou 97 dias depois da sucessora, o que vier primeiro; uma linha que ainda esteja nela nesse ponto ficou 90 dias sem
@@ -143,16 +192,23 @@ Se a verificação de boot do próprio app descobrir que o gateway recusa a auto
 - **Por usuário:** um máximo de agendamentos (envelope). **Por execução:** o teto de custo (`maxRunCostUsd`) e os budgets do
   usuário, como no chat.
 - **Envelope (admin, Configurações → Agentes → Tarefas agendadas):** liga/desliga, custo máximo por execução, máximo de
-  agendamentos por usuário, piso por hora. Desligar para as reivindicações na hora e, enquanto estiver desligado, **nenhum token de usuário é apresentado por qualquer motivo**: nem execuções, nem emissões do keep-alive, nem a autoverificação de boot (a rotação do chaveiro pode continuar; ela não usa token de usuário). As autorizações continuam envelhecendo: ao ligar, o keep-alive retoma no próximo despertar do banco já existente, e uma autorização que passe da janela de 90 dias de refresh com o envelope desligado exige que o dono faça **Renovar**. Ligue ou desligue os agendamentos só ali (ou por `PUT /api/admin/schedules/settings`):
+  agendamentos por usuário, piso por hora. Desligar para as reivindicações na hora e, enquanto estiver desligado, **nenhum novo uso de credencial de usuário começa por qualquer motivo**: nem execuções, nem emissões do keep-alive, nem a autoverificação de boot (a rotação do chaveiro pode continuar; ela não usa token de usuário). As autorizações continuam envelhecendo: ao ligar, o keep-alive retoma no próximo despertar do banco já existente, e uma autorização que passe da janela de 90 dias de refresh com o envelope desligado exige que o dono faça **Renovar**. Ligue ou desligue os agendamentos só ali (ou por `PUT /api/admin/schedules/settings`):
   a escrita e cada reivindicação são serializadas no banco, então nenhuma execução nova começa depois que o desligamento é
-  confirmado. Um `UPDATE` manual de `schedules_enabled` em SQL passa por cima dessa cerca.
+  confirmado. Um `UPDATE` manual de `schedules_enabled` em SQL passa por cima dessa cerca. **O que "desligado" garante.** Toda renovação
+  (um horário, um keep-alive, uma nova tentativa) e toda troca de código de autorização lê o interruptor persistido no banco
+  imediatamente antes de apresentar uma credencial de usuário, e iniciar uma autorização também o lê. Desligado não apresenta
+  nada e responde `admin_off`; um token que volte depois de o interruptor ser desligado é descartado
+  (`server/scheduler/offlineGrant.ts:432,540`, `server/routes/schedulesGrant.ts:193,241`). O limite aceito: uma chamada que já
+  passou do portão ainda pode sair, então **no máximo uma chamada em andamento por fluxo (a renovação agendada e o callback de
+  autorização) por usuário por réplica, ou seja, no máximo duas**, dentro de uma ida e volta ao banco mais o timeout de 10
+  segundos do endpoint de token.
 - **Nunca rode o motor localmente contra um banco compartilhado.** O motor, o keep-alive e a rotação de chaves só iniciam dentro do deployment de referência (`DATABRICKS_APP_NAME`, conferido com `SCHEDULES_APP_NAME` quando definido), ou com `SCHEDULES_ENGINE_LOCAL=1` em um banco cujo `app_settings` o marque como não produtivo (`server/scheduler/engineGuard.ts:1-23`, PR #380). Um processo local no banco compartilhado apresentaria refresh tokens de usuários reais, o que pode destruí-los. **Uma restauração point-in-time ou uma cópia por branch do banco encerra todas as autorizações** (a cópia guarda refresh tokens já gastos de uma família de uso único): depois de uma, todo usuário seleciona **Renovar** uma vez.
 - **Custo.** Zero de compute de job: não há job, notebook nem cluster. O custo do LLM cai no usuário (`requester` é o
   usuário, com o contexto de uso do app) no ledger de uso com o tipo `scheduled`, e os budgets do usuário se aplicam.
 
 ## Ligar e desligar
 
-1. Pré-requisitos: segredos do Unity Catalog disponíveis no metastore (veja [o plano B](#se-os-segredos-do-unity-catalog-não-estiverem-disponíveis)),
+1. Pré-requisitos: um key store que o deploy conseguiu preparar (segredos do Unity Catalog, ou o secret scope de um metastore antigo; veja [a escada](#o-passo-único-do-deploy) e [os estados do card](#o-card-do-admin-e-os-estados-do-key-store)),
    usuários com `CAN_USE` no app, e o app alcançando o host do workspace para o endpoint de token.
 2. Faça o [passo único do deploy](#o-passo-único-do-deploy), defina `SCHEDULES_ENABLED` como `'1'` no `app.yaml` e faça o redeploy.
 3. Um administrador liga o envelope em **Configurações → Agentes → Tarefas agendadas**.
@@ -176,13 +232,33 @@ Se a verificação de boot do próprio app descobrir que o gateway recusa a auto
 - **Usuário reativado:** autoriza de novo; os agendamentos retomam sem recuperar horários perdidos.
 - **App apagado:** nada consegue emitir token. Apague a integração para encerrar os refresh tokens.
 
-## Se os segredos do Unity Catalog não estiverem disponíveis
+## O card do admin e os estados do key store
 
-Em um metastore sem segredos do Unity Catalog, ou quando falta o grant acima, **os agendamentos ficam desativados**: a aba
-fica desligada e o card do admin diz "Segredos do Unity Catalog indisponíveis para o app". É proposital: o AI Prism nunca
-guarda essa chave em um secret scope do workspace. (Um operador que aceite esse custo pode definir
-`SCHEDULES_KEY_STORE=secret_scope` e pôr o chaveiro em `AI_PRISM_TOKEN_KEYS`; nunca é o padrão, o card informa e é a única
-configuração que exige rotação manual de chave.)
+Configurações → Administradores mostra, para os agendamentos: a linha da integração (cliente público, client id), a linha do
+chaveiro (chave principal, criada, próxima rotação, último resultado; ou "ainda não criado"), o botão **Rotacionar chave
+agora**, só para incidentes, e um link de como auditar o uso das chaves
+(`client/src/components/OauthConnectionAdminCard.tsx:195-234`). Por trás dele, a visão do admin
+(`GET /api/admin/oauth-connection`, bloco `schedules`, `server/scheduler/schedulesAdminView.ts:8-47`) traz um status
+`keyStore` e um `keyRingState`, nunca uma chave, um valor nem o endereço de um:
+
+| Campo | Valor | Significado e o que fazer |
+|---|---|---|
+| `keyStore.backend`, `.location` | `uc` + `<catalog>.<schema>`, ou `secret_scope` + o nome do scope | onde vão as **novas** chaves (a escolha do deploy) |
+| `keyStore.reason` | `privilege_model_1_0`, `operator` ou nenhum | por quê: o metastore está no modelo de privilégios 1.0 (então o secret scope), ou um operador forçou com `--key-store`; nenhum no `uc` padrão |
+| `keyStore.draining` | um número | chaves ainda lidas de outro lugar depois de uma troca de backend. Nada a fazer: elas se aposentam sozinhas |
+| `keyStore.warnings` | `key_store_exposed` | o secret scope pode ser lido por outras pessoas: a ACL dele não é exatamente `{service principal do app: MANAGE}` (uma entrada extra, ou o nome foi tomado por outra pessoa). **Nenhuma chave nova é criada e nada novo é selado; as autorizações guardadas continuam descriptografando.** As entidades extras aparecem em `exposedPrincipals`. O app nunca remove a ACL de outra pessoa: um administrador remove a entrada extra uma vez, e o aviso some na próxima verificação da rotação |
+| `keyStore.warnings` | `old_key_unreadable` | uma chave registrada não pôde ser lida (`unreadable` lista os ids). Só as autorizações seladas com ela são afetadas e mostram `key_unavailable` até ela voltar a ser legível |
+| `keyRingState` | `ok` | o chaveiro está carregado |
+| `keyRingState` | `key_unavailable` | o key store não pôde ser alcançado e não há nada em cache: transitório, tentado de novo; nunca é culpa do usuário |
+| `keyRingState` | `uc_secrets_unavailable` | o app não pode usar os segredos do Unity Catalog, então **os agendamentos estão desativados**. O card diz: "UC secrets indisponível para o app, então os agendamentos estão desativados. Dê ao service principal do app o privilégio CREATE SECRET no schema dele (rode o deploy de novo com o perfil da conta) ou use um metastore com UC secrets." Em um metastore 1.0 o deploy escolhe sozinho o secret scope, então você só deveria ver isto quando o degrau 1 falhou por outro motivo |
+| `keyRingState` | `key_store_unavailable` | o mesmo para o secret scope (sem scope, sem permissão ou um valor ilegível): desativado até o deploy ser rodado de novo e a causa corrigida |
+| `keyRingState` | `not_configured` | os valores do key store estão ausentes ou malformados (`key_store_misconfigured`): falha fechada. Rode o deploy de novo |
+
+**Quem pode ler a chave.** Com `uc`, só o service principal do app (o dono); metastore admins e quem tem `MANAGE` não leem um
+valor, mas podem conceder a si mesmos `READ SECRET`, o que é auditado. Com `secret_scope`, o service principal do app **e todo
+administrador do workspace** podem ler o scope sem nenhum grant (a plataforma dá `MANAGE` em todo scope aos administradores do
+workspace), e quem um titular de `MANAGE` adicionar. Essas leituras são auditadas, não impedidas. É o custo aceito do degrau do secret scope em
+um metastore no modelo de privilégios 1.0.
 
 ## Solução de problemas
 
@@ -233,7 +309,7 @@ que acaba no meio de um lote é emitido de novo uma vez.
 
 ## Auditoria
 
-Toda emissão de token aparece sob a integração no log de auditoria da conta. Toda criação, leitura, atualização e exclusão de um segredo de chave aparece em `system.access.audit` com `service_name = 'unityCatalog'` e `action_name` `createSecret`, `getSecret`, `updateSecret` ou `deleteSecret`, o segredo em `request_params['full_name']` e a entidade em `user_identity.email`. Só o service principal do app deveria tocar em uma chave. Em um SQL
+Toda emissão de token aparece sob a integração no log de auditoria da conta. Toda criação, leitura, atualização e exclusão de um segredo de chave aparece em `system.access.audit`. Com o key store `uc`, com `service_name = 'unityCatalog'` e `action_name` `createSecret`, `getSecret`, `updateSecret` ou `deleteSecret`, o segredo em `request_params['full_name']` e a entidade em `user_identity.email`. Só o service principal do app deveria tocar em uma chave. Em um SQL
 warehouse (precisa de acesso às system tables):
 
 ```sql
@@ -245,7 +321,22 @@ WHERE service_name = 'unityCatalog'
   AND user_identity.email <> '<app service principal application id>'
 ```
 
-As linhas aparecem cerca de 70 minutos depois do evento. `getSecret` também é registrado para a leitura dos metadados de um segredo, então não distingue a leitura de um valor da de metadados: trate qualquer linha de outra entidade como digna de olhar. Metastore admins e quem tem
+Com o key store `secret_scope` o serviço é `secrets` e o scope vai em `request_params['scope']` (a chave em
+`request_params['key']`); `getSecret`, `putAcl` e `deleteScope` são os que importam:
+
+```sql
+SELECT event_time, user_identity.email, action_name, request_params
+FROM system.access.audit
+WHERE service_name = 'secrets'
+  AND action_name IN ('getSecret', 'putAcl', 'deleteScope')
+  AND request_params['scope'] = '<scope>'
+  AND user_identity.email <> '<app service principal application id>'
+```
+
+Um `getSecret` inesperado: faça o passo 1 do [runbook](#runbook-de-incidente). Um `putAcl` inesperado: remova essa entrada de
+ACL (o card então limpa `key_store_exposed`). Todo administrador do workspace pode ler este scope sem um grant, então um
+`getSecret` de um administrador pode acontecer e é exatamente o que esta consulta mostra. As linhas aparecem cerca de 70
+minutos depois do evento. `getSecret` também é registrado para a leitura dos metadados de um segredo, então não distingue a leitura de um valor da de metadados: trate qualquer linha de outra entidade como digna de olhar. Metastore admins e quem tem
 `MANAGE` não conseguem ler um valor, mas podem conceder a si mesmos `READ SECRET`; esse grant também é auditado, então crie
 um alerta para qualquer linha que esta consulta devolva. O card do admin também conta "possível reutilização de token": um
 `invalid_grant` em uma autorização renovada há menos de uma vida de refresh. Ele não se distingue de uma queda entre a
