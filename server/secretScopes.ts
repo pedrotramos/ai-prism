@@ -129,8 +129,9 @@ export function createSecretScopesApi(deps: SecretScopesDeps = {}): SecretScopes
   }
   const isOk = (r: { status: number }) => r.status >= 200 && r.status < 300
   const missing = (r: { status: number; errorCode: string | null }) => r.status === 404 || r.errorCode === 'RESOURCE_DOES_NOT_EXIST'
-  const fail = (r: { status: number }): never => {
-    throw new SecretScopesError(codeOfStatus(r.status))
+  // the API's own error_code decides first: a missing scope or key can come back as HTTP 400 RESOURCE_DOES_NOT_EXIST, not only 404 (checkedByT0)
+  const fail = (r: { status: number; errorCode: string | null }): never => {
+    throw new SecretScopesError(missing(r) ? 'scope_not_found' : codeOfStatus(r.status))
   }
 
   return {
