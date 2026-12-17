@@ -9,8 +9,9 @@ const { ids } = fx
 const SHOTS = process.env.OAUTH_SHOTS || ''
 const admin = (over = {}) => ({ ...JSON.parse(fx.routes['GET /api/admin/oauth-connection'].body), ...over })
 
-async function open(browser, theme, adminBody, { supported } = {}) {
+async function open(browser, theme, adminBody, { supported, lang = 'en' } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
+  if (lang !== 'en') await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), lang)
   const page = await ctx.newPage()
   await page.addInitScript(() => { globalThis.__AI_PRISM_OAUTH_UI__ = true }) // D67: the UI is off by default in 2.0.0
   const puts = []
@@ -30,9 +31,13 @@ async function open(browser, theme, adminBody, { supported } = {}) {
   await page.route('**/api/admins', (r) => r.fulfill({ json: { owner: 'owner@example.com', admins: [] } }))
   await page.route('**/api/admins/candidates', (r) => r.fulfill({ json: { candidates: [] } }))
   await page.goto(`/#/chat/${ids.s1}`)
-  await clickSettings(page)
-  const dialog = page.getByRole('dialog', { name: 'Settings' })
-  await dialog.getByRole('button', { name: 'Administrators', exact: true }).click()
+  if (lang === 'en') await clickSettings(page)
+  else {
+    await page.locator('#app-sidebar [data-user-menu-trigger]').click()
+    await page.getByRole('menuitem', { name: 'Configurações', exact: true }).click()
+  }
+  const dialog = page.getByRole('dialog', { name: lang === 'en' ? 'Settings' : 'Configurações' })
+  await dialog.getByRole('button', { name: lang === 'en' ? 'Administrators' : 'Administradores', exact: true }).click()
   return { ctx, page, dialog, puts, verifies, card: dialog.getByTestId('oauth-connection-card') }
 }
 const shot = async (locator, name) => {
@@ -192,5 +197,39 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByTestId('oauth-admin-line')).toHaveCount(0)
     if (SHOTS) await menu.screenshot({ path: `${SHOTS}/menu-${theme}-shipped.png` })
     await ctx.close()
+  })
+}
+
+// sched-k4 QA r1 fix 2: the card renders the keyStore block (backend, location, reason, and the meaning of the ring state with its action); en and pt, light and dark
+const KS = (over = {}) => ({ backend: 'secret_scope', location: 'aiprism-ai-prism-schedule-keys', reason: 'privilege_model_1_0', draining: 0, warnings: [], unreadable: [], exposedPrincipals: [], ...over })
+const CASES = [
+  ['ok', { keyRingState: 'ok', keyStore: KS() }, ['aiprism-ai-prism-schedule-keys', 'privilege_model_1_0']],
+  ['draining', { keyRingState: 'ok', keyStore: KS({ draining: 2 }) }, ['2']],
+  ['exposed', { keyRingState: 'ok', keyStore: KS({ warnings: ['key_store_exposed'], exposedPrincipals: ['x@example.com'] }) }, []],
+  ['missing', { keyRingState: 'key_unavailable', keyStore: KS({ backend: 'uc', location: 'main.default', reason: null }) }, ['main.default']],
+]
+const cardBody = (schedules) => admin({ settings: { enabled: true, features: { offlineSchedules: true, budgetUsage: false } }, org: 'ready', orgCode: 'unverified', schedules: { clientId: 'cid-abc', ucSecrets: true, ...schedules } })
+for (const [name, schedules, texts] of CASES) {
+  test(`sched-k4: the card shows the key store (${name})`, async ({ browser }) => {
+    const { ctx, card } = await open(browser, 'light', cardBody(schedules), { supported: { offlineSchedules: true, budgetUsage: false } })
+    const box = card.getByTestId('oauth-key-store')
+    await expect(box).toBeVisible()
+    await expect(box).toHaveAttribute('data-state', name)
+    for (const x of texts) await expect(box).toContainText(x)
+    if (name !== 'ok') await expect(card.getByTestId('oauth-key-store-action')).toBeVisible()
+    else await expect(card.getByTestId('oauth-key-store-action')).toHaveCount(0)
+    await ctx.close()
+  })
+}
+for (const theme of ['light', 'dark']) {
+  test(`sched-k4: the key store block in pt, ${theme}`, async ({ browser }) => {
+    for (const [name, schedules] of CASES) {
+      const { ctx, card } = await open(browser, theme, cardBody(schedules), { supported: { offlineSchedules: true, budgetUsage: false }, lang: 'pt' })
+      await expect(card.getByTestId('oauth-key-store')).toBeVisible()
+      await expect(card.getByTestId('oauth-key-store')).toContainText('Armazenamento de chaves')
+      await card.getByTestId('oauth-key-store').scrollIntoViewIfNeeded()
+      await shot(card, `key-store-${name}-${theme}-pt`)
+      await ctx.close()
+    }
   })
 }
