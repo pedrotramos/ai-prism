@@ -61,10 +61,18 @@ fi
 if [ "$1 $2" = "apps deploy" ] && [ "$busy" = 1 ]; then
   echo "Error: Cannot deploy app ai-prism as there is an active deployment in progress." >&2; exit 1
 fi
+# The fake WORKSPACE source: \`bundle deploy\` and \`bundle sync\` copy the local app.yaml there; \`apps deploy\` publishes THAT copy, never the local file (K1a QA r1, B1).
+# It records whether the published copy has the schedules client id enabled, and with FAKE_REQUIRE_SCHEDULES_CLIENT_ID=1 refuses to publish one that has not.
+if [ "$1 $2" = "bundle sync" ]; then cat app.yaml > "$FAKE_LOG.ws-app.yaml"; fi
+if [ "$1 $2" = "apps deploy" ] && [ "$busy" = 0 ]; then
+  if grep -Eq '^[[:space:]]*- name: OAUTH_CONNECTION_CLIENT_ID' "$FAKE_LOG.ws-app.yaml" 2>/dev/null; then echo "WS_APP_YAML_CLIENT_ID=yes" >> "$FAKE_LOG"; has=1; else echo "WS_APP_YAML_CLIENT_ID=no" >> "$FAKE_LOG"; has=0; fi
+  if [ "$FAKE_REQUIRE_SCHEDULES_CLIENT_ID" = 1 ] && [ "$has" = 0 ]; then echo 'fake workspace source did not contain the schedules OAuth client ID' >&2; exit 1; fi
+fi
 if [ "$1 $2" = "bundle summary" ] && [ -n "$FAKE_SUMMARY_MISMATCH" ]; then
   echo "Error: workspace_id 111 in your configuration does not match the connected workspace (ID: 222); remove or correct workspace_id in your profile or bundle config to disambiguate" >&2; exit 1
 fi
 if [ "$1 $2" = "bundle deploy" ]; then
+  cat app.yaml > "$FAKE_LOG.ws-app.yaml"
   if [ -f bundle/schedules/_app.json ]; then
     printf 'APP_JSON_AT_BUNDLE_DEPLOY=' >> "$FAKE_LOG"
     cat bundle/schedules/_app.json >> "$FAKE_LOG"
@@ -264,6 +272,49 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1, 'zero-ops: there are no new bundle resources, so no second bundle deploy')
     assert.equal(res.calls.filter((c) => c.startsWith('databricks secrets')).length, 0)
     assert.ok(!res.out.includes('secret-fake-never-printed'))
+  })
+
+  // K1a QA r1, B1: `bundle deploy` syncs the source to the workspace, the account step then edits the LOCAL app.yaml (the client id), and `apps deploy` publishes the
+  // WORKSPACE copy: without a re-sync the published app has no client id. One `bundle sync` after the step (only when app.yaml changed), never a second `bundle deploy`.
+  t('first deploy publishes the schedules client id: the workspace copy of app.yaml that apps deploy publishes has it enabled', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_REQUIRE_SCHEDULES_CLIENT_ID: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=yes'), res.calls.join('\n'))
+  })
+
+  t('the re-sync is ONE `bundle sync`, after the account step and before apps deploy; still one bundle deploy and one pass', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    const syncs = res.calls.filter((c) => c.startsWith('databricks bundle sync'))
+    assert.equal(syncs.length, 1, res.calls.join('\n'))
+    assert.match(syncs[0], /-p DEV -t dev /, 'the same profile and target as bundle deploy')
+    assert.match(syncs[0], /--var tools_catalog=ai_prism/, 'the same variables, so the bundle resolves')
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.default ')
+    const sync = at(res.calls, 'databricks bundle sync')
+    assert.ok(grant >= 0 && sync > grant && sync < at(res.calls, 'databricks apps deploy') && sync < at(res.calls, 'node scripts/migrate.mjs prepare'), res.calls.join('\n'))
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks account custom-app-integration list')).length, 1)
+  })
+
+  t('--schedules-oauth-only publishes the client id too (the same re-sync, no build, auto-config, database or smoke)', () => {
+    const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_REQUIRE_SCHEDULES_CLIENT_ID: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=yes'), res.calls.join('\n'))
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle sync')).length, 1)
+  })
+
+  t('nothing written to app.yaml, nothing re-synced: a deploy without an account profile makes no `bundle sync`', () => {
+    const res = sh.run(['DEV'])
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle sync')).length, 0, res.calls.join('\n'))
+    assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=no'))
+  })
+
+  t('a failing re-sync fails the deploy before apps deploy (never a silent publish without the client id)', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_DB_FAIL: 'sync' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, res.calls.join('\n'))
+    assert.match(res.out, /sync/i)
   })
 
   t('the account step runs before the database hand-off opens (a failure there leaves nothing open)', () => {
