@@ -93,6 +93,17 @@ test('named tool scenario: several [fake:tool:<name>] markers chain, the Nth too
   assert.match(third.text, /The tool returned: ok/)
 })
 
+test('[fake:say:<base64url>]: after the tool round the model answers exactly that text', async () => {
+  const tools = [{ type: 'function', function: { name: 'lookup_rows', parameters: { type: 'object', properties: {} } } }]
+  const say = 'Posso repetir esta pergunta a cada hora.'
+  const user = { role: 'user', content: `go [fake:tool:lookup_rows] [fake:say:${Buffer.from(say).toString('base64url')}]` }
+  const asked = { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup_rows', arguments: '{}' } }] }
+  const first = await drain(llm.streamChat('t', MODEL, [user], { tools }))
+  assert.equal(first.final.toolCalls[0].function.name, 'lookup_rows')
+  const second = await drain(llm.streamChat('t', MODEL, [user, asked, { role: 'tool', tool_call_id: 'c1', content: 'ok' }], { tools }))
+  assert.equal(second.text, say)
+})
+
 test('streaming chat: after a tool result the model answers instead of calling again', async () => {
   const tools = [{ type: 'function', function: { name: 'lookup_rows', parameters: { type: 'object', properties: {} } } }]
   const r = await drain(

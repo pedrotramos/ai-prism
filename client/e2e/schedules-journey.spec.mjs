@@ -34,12 +34,16 @@ const SESSION_TOKEN = 'user-session-token'
 // §15.5: "Próxima execução: hoje às 15:00 (horário de Brasília)"
 // what the fake gateway answers after the web search tool returned: the foreground question and each scheduled run
 const ANSWER = /The tool returned:/
+const ASSISTANT_SAYS = 'Posso repetir esta pergunta a cada hora e guardar cada resposta para você, mesmo com o AI Prism fechado.'
 const NEXT_RUN_LABEL = 'Próxima execução'
 const NEXT_RUN = /(hoje|amanhã) às \d{2}:\d{2} \(horário de Brasília\)/
 // What the CEO says for step 3 (§15.0): the literal words of the acceptance journey
 const ASK_TO_REPEAT = 'repita a cada hora'
 
 test.skip(!PGPORT, 'JOURNEY_PGPORT (a local Postgres with pgvector) is not set')
+// the stack runs the server's TypeScript directly (type stripping): the repo's own engines floor
+const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split('.').map(Number)
+test.skip(nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 18), `Node ${process.versions.node} is below the repo's >=22.18 (the journey stack runs server/*.ts directly)`)
 
 const freePort = () =>
   new Promise((resolve) => {
@@ -52,13 +56,16 @@ const freePort = () =>
 
 async function startStack() {
   const [app, ctl, stub] = [await freePort(), await freePort(), await freePort()]
-  const env = { ...process.env, JOURNEY_PORT: String(app), JOURNEY_CTL_PORT: String(ctl), JOURNEY_STUB_PORT: String(stub), JOURNEY_OWNER: OWNER, PGPORT, PGHOST: process.env.JOURNEY_PGHOST || '127.0.0.1' }
+  // an allowlist, not the developer's shell: a proxy, a Databricks profile or a stray token in the environment must not change what the journey does
+  const shellEnv = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'USER', 'SHELL', 'TERM'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]))
+  const env = { ...shellEnv, NO_PROXY: '127.0.0.1,localhost', JOURNEY_PORT: String(app), JOURNEY_CTL_PORT: String(ctl), JOURNEY_STUB_PORT: String(stub), JOURNEY_OWNER: OWNER, PGPORT, PGHOST: process.env.JOURNEY_PGHOST || '127.0.0.1' }
   const child = spawn(process.execPath, [path.join(HERE, 'journey-stack.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   child.stdout.on('data', (d) => (out += d))
   child.stderr.on('data', (d) => (out += d))
   if (process.env.JOURNEY_LOG) for (const st of [child.stdout, child.stderr]) st.on('data', (d) => appendFileSync(process.env.JOURNEY_LOG, d))
   const exited = new Promise((r) => child.once('exit', r))
+  const tail = () => out.slice(-4000)
   const deadline = Date.now() + 90_000
   while (!/journey stack ready/.test(out)) {
     if (child.exitCode !== null) throw new Error(`the journey stack exited early:\n${out.slice(-1500)}`)
@@ -69,6 +76,7 @@ async function startStack() {
   return {
     app: `http://127.0.0.1:${app}`,
     stubOrigin: `http://127.0.0.1:${stub}`,
+    tail,
     state: async () => (await fetch(`${base}/state`)).json(),
     advance: async (ms, o = {}) => (await fetch(`${base}/advance`, { method: 'POST', body: JSON.stringify({ ms, ...o }) })).json(),
     async stop() {
@@ -161,6 +169,10 @@ for (const theme of ['light', 'dark']) {
       await stack?.stop()
     })
 
+    test.afterEach(async ({}, testInfo) => {
+      if (testInfo.status !== testInfo.expectedStatus && stack) await testInfo.attach('journey-stack.log', { body: stack.tail(), contentType: 'text/plain' })
+    })
+
     const shots = (n) => `${theme}-${n}`
 
     test('1. a question, "repita a cada hora", the card, [Agendar], one popup, "Agendado"', async ({ browser }) => {
@@ -176,6 +188,8 @@ for (const theme of ['light', 'dark']) {
       await send(page, ASK_TO_REPEAT)
       const card = page.getByTestId('schedule-proposal')
       await expect(card).toBeVisible({ timeout: 60_000 })
+      // §15.5: what the assistant says next to the card (the model's words, scripted in the stack), in the same answer
+      await expect(page.getByText(ASSISTANT_SAYS, { exact: true })).toBeVisible()
       // §15.5: the card, word by word (the next-run line is "<hoje|amanhã> às HH:MM (horário de Brasília)": the day depends on when the test runs)
       await expect(card.getByText('Agendamento', { exact: true })).toBeVisible()
       await expect(card.getByText('Pergunta:', { exact: true })).toBeVisible()
@@ -185,8 +199,9 @@ for (const theme of ['light', 'dark']) {
       await expect(card).toContainText(NEXT_RUN_LABEL)
       await expect(card.getByText(NEXT_RUN, { exact: false }).first()).toBeVisible()
       await expect(card.getByTestId('schedule-proposal-notice')).toHaveText('Usa busca na web. Cada execução consome IA no seu nome.') // the notice line, one sentence per fact
+      // §15.5, character for character: the product name is the app's own ("AI Prism": message.aiName, branding is off in this stack)
       await expect(card.getByTestId('schedule-grant-consent')).toHaveText(
-        /^Ao agendar, você autoriza o .+ a executar seus agendamentos com as suas permissões, mesmo quando você não estiver online\. Você pode desativar quando quiser em Meus agendamentos\.$/
+        'Ao agendar, você autoriza o AI Prism a executar seus agendamentos com as suas permissões, mesmo quando você não estiver online. Você pode desativar quando quiser em Meus agendamentos.'
       )
       await expect(card.getByRole('button', { name: 'Agendar', exact: true })).toBeVisible()
       await expect(card.getByRole('button', { name: 'Agora não', exact: true })).toBeVisible()
@@ -215,7 +230,7 @@ for (const theme of ['light', 'dark']) {
       expect(scopes).toContain('offline_access')
       expect(scopes.join(' ')).not.toMatch(/all-apis|\bjobs|\bworkspace|sandbox|\bfiles/)
       expect(s.authorizes[0].method).toBe('S256')
-      expect(s.tokens.map((t) => t.grant)).toEqual(['authorization_code'])
+      expect(s.tokens.map((t) => t.grant).filter((g) => g !== 'client_credentials')).toEqual(['authorization_code']) // the user's grant (the app SP's own client_credentials is not one)
       await ctx.close() // step 2: no session, no cookie, no open tab
     })
 
@@ -249,9 +264,21 @@ for (const theme of ['light', 'dark']) {
         expect(c.auth, `${c.method} ${c.path}`).toMatch(/^Bearer offline-at-/)
         expect(minted.has(String(c.auth).replace(/^Bearer /, '')), `${c.path} used a token that was not minted from the grant`).toBe(true)
       }
-      // one web search per run, through the managed MCP with the minted token (the loop above): the runs really search
-      const searches = during.filter((c) => /system\.ai\.web_search$/.test(c.path) && c.rpc === 'tools/call')
-      expect(searches).toHaveLength(2)
+      // one web search PER RUN, through the managed MCP with that run's own minted token: every fired timer is one step that started exactly one run, and the calls
+      // made while it ran are attributed to it (the runs of one step cannot overlap another step's: the stack settles before it moves on)
+      const mine = after.steps.filter((st) => st.runIds.length > 0)
+      expect(mine.map((st) => st.runIds.length), JSON.stringify(after.steps)).toEqual([1, 1])
+      const perRun = mine.map((st) => after.gwCalls.slice(st.gwFrom, st.gwTo))
+      for (const calls of perRun) {
+        const searches = calls.filter((c) => /system\.ai\.web_search$/.test(c.path) && c.rpc === 'tools/call')
+        expect(searches, JSON.stringify(calls.map((c) => [c.path, c.rpc, c.tool]))).toHaveLength(1)
+        expect(calls.filter((c) => /chat\/completions/.test(c.path)).length).toBeGreaterThanOrEqual(1)
+        expect(new Set(calls.map((c) => c.auth)).size, 'one dispatch = one mint: a run uses one token').toBe(1)
+      }
+      expect(new Set(perRun.map((calls) => calls[0].auth)).size, 'each run has its own mint').toBe(2)
+      expect(perRun.flat()).toHaveLength(during.length) // no gateway call outside a run
+      expect(after.spTokens.length, 'the app SP is real in this stack (its token backs the database pool and the key store)').toBeGreaterThan(0)
+      for (const sp of after.spTokens) expect(JSON.stringify(during.map((c) => c.auth)), 'a scheduled turn never carries the app SP token (D61)').not.toContain(sp)
       expect(JSON.stringify(during.map((c) => c.auth))).not.toContain(SESSION_TOKEN)
       expect(JSON.stringify(during.map((c) => c.auth))).not.toContain('local-dev-token')
       // the grant rotated its refresh token each time (single use) and is still active

@@ -30,13 +30,16 @@ const STUB_PORT = Number(need('JOURNEY_STUB_PORT'))
 const PG_PORT = Number(need('PGPORT'))
 const OWNER = (env.JOURNEY_OWNER || 'ceo@example.com').toLowerCase()
 const DB = `journey_${crypto.randomBytes(4).toString('hex')}`
+// the app SP of this stack: a PG role of its own (named like the SP's application id) whose PASSWORD is the SP's token, as on Lakebase; dropped with the database
+const SP_ID = `${DB}_sp`
+const SP_SECRET = crypto.randomBytes(18).toString('base64url')
+const SP_TOKEN = `sp-token-${crypto.randomBytes(9).toString('base64url')}`
 const PG_HOST = env.PGHOST || '127.0.0.1'
 const SUPER = { host: PG_HOST, port: PG_PORT, user: 'ai_prism', password: 'ai_prism', ssl: false }
 
 // ---- the database -----------------------------------------------------------------------------------------------------------------------------------
 const adm = new pg.Client({ ...SUPER, database: 'postgres' })
 await adm.connect()
-if (!(await adm.query(`SELECT 1 FROM pg_roles WHERE rolname = 'ai_prism_app'`)).rows.length) await adm.query(fs.readFileSync(path.join(ROOT, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
 await adm.query(`CREATE DATABASE ${DB}`)
 await adm.end()
 const raw = new pg.Client({ ...SUPER, database: DB })
@@ -46,15 +49,14 @@ env.PGHOST = PG_HOST
 env.PGSSLMODE = 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-delete env.DATABRICKS_CLIENT_ID
-delete env.DATABRICKS_CLIENT_SECRET
 delete env.DATABRICKS_APP_NAME
 env.NODE_ENV = 'development' // plain-http loopback is refused under production (server/a2aGuard.ts), and npm sets production here
 const quiet = { log() {}, warn() {} }
 const { migrateUp } = await import('../../server/db/migrate.ts')
 const { applyAppGrants } = await import('../../server/db/grants.ts')
+await raw.query(`CREATE ROLE "${SP_ID}" LOGIN PASSWORD '${SP_TOKEN}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT`)
 await migrateUp(raw, { log: quiet })
-await applyAppGrants(raw, { role: 'ai_prism_app', log: quiet })
+await applyAppGrants(raw, { role: SP_ID, log: quiet })
 // The database's clock is the REAL one (PG cannot be faked) while the process runs on the fake one, and the OAuth state ledger refuses a state that expires more than an hour
 // ahead of the DB's now() (0052's insert policy). Only that bound is dropped, in THIS scratch database: the owner check of the policy stays.
 await raw.query(`DROP POLICY IF EXISTS aipag_oauth_state_insert ON ai_prism.a2a_oauth_states`)
@@ -64,10 +66,16 @@ for (const [k, v] of [['schedules_enabled', true], ['schedules_non_prod', true]]
   await raw.query(`INSERT INTO app_settings (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, JSON.stringify(v)])
 }
 
+// The token key ring (the app's own secret scope, §15.20): ONE live key, k1, in a scope the stub below serves. The row records where the key is; the stub holds the value.
+const KEY_SCOPE = 'journey-keys'
+const KEY_NAME = `schedules_token_key_k1_${crypto.randomBytes(6).toString('hex')}`
+const KEY_VALUE_B64 = crypto.randomBytes(32).toString('base64')
+await raw.query(`INSERT INTO schedule_token_keys (key_id, backend, store_ref) VALUES ('k1', 'secret_scope', $1) ON CONFLICT (key_id) DO NOTHING`, [`${KEY_SCOPE}/${KEY_NAME}`])
+
 // ---- the platform stub ------------------------------------------------------------------------------------------------------------------------------
 const gw = await startFakeGateway({ port: 0 })
 gw.mcpServices(true) // the managed web search (and Genie One) of the AI Gateway answer: the first answer of the journey really searches the web
-const platform = { authorizes: [], tokens: [], me: [], rts: new Map(), ats: new Map(), n: 0, sessionStarts: 0 }
+const platform = { spTokens: new Set(), secrets: new Map([[KEY_NAME, KEY_VALUE_B64]]), secretCalls: [], authorizes: [], tokens: [], me: [], rts: new Map(), ats: new Map(), n: 0, sessionStarts: 0 }
 const rid = () => crypto.randomBytes(9).toString('base64url')
 const json = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -86,16 +94,19 @@ const PROPOSAL_ARGS = Buffer.from(
     tz: 'America/Sao_Paulo',
   })
 ).toString('base64url')
+// §15.5: what the assistant says next to the card
+const SAY = Buffer.from('Posso repetir esta pergunta a cada hora e guardar cada resposta para você, mesmo com o AI Prism fechado.').toString('base64url')
 function scriptBody(buf) {
   try {
     const b = JSON.parse(buf.toString('utf8'))
     const msgs = b.messages || []
     const lastUserIdx = msgs.map((m) => m?.role).lastIndexOf('user')
     const last = msgs[lastUserIdx]
-    if (!last || msgs.slice(lastUserIdx + 1).some((m) => m?.role === 'tool')) return buf
+    if (!last) return buf
+    const afterTool = msgs.slice(lastUserIdx + 1).some((m) => m?.role === 'tool') // the model's next round, after a tool answered: the user's message is the same
     const text = typeof last.content === 'string' ? last.content : Array.isArray(last.content) ? last.content.map((p) => p?.text ?? '').join('\n') : ''
     if (env.JOURNEY_DEBUG) fs.appendFileSync(env.JOURNEY_DEBUG, JSON.stringify({ tools: (b.tools || []).map((t) => t.function?.name), n: msgs.length, text: text.slice(0, 120) }) + '\n')
-    if (text.trim() === 'Qual o preço do bitcoin agora? Devo comprar ou vender?' && (b.tools || []).some((t) => t.function?.name === 'web_search') && !/\[fake:/.test(text) && !msgs.slice(lastUserIdx + 1).some((m) => m?.role === 'tool')) {
+    if (text.trim() === 'Qual o preço do bitcoin agora? Devo comprar ou vender?' && !afterTool && (b.tools || []).some((t) => t.function?.name === 'web_search') && !/\[fake:/.test(text) && !msgs.slice(lastUserIdx + 1).some((m) => m?.role === 'tool')) {
       // the first answer uses web search (the proposal card then says so, §15.5); the managed web search of the fake gateway answers
       const marks = ` [fake:tool:web_search][fake:args:${Buffer.from(JSON.stringify({ query: 'preço do bitcoin agora' })).toString('base64url')}]`
       if (typeof last.content === 'string') last.content += marks
@@ -103,7 +114,7 @@ function scriptBody(buf) {
       return Buffer.from(JSON.stringify(b))
     }
     if (/repita a cada hora/i.test(text) && !/\[fake:/.test(text)) {
-      const marks = ` [fake:tool:propose_schedule][fake:args:${PROPOSAL_ARGS}]`
+      const marks = ` [fake:tool:propose_schedule][fake:args:${PROPOSAL_ARGS}][fake:say:${SAY}]`
       if (typeof last.content === 'string') last.content += marks
       else last.content.push({ type: 'text', text: marks })
       return Buffer.from(JSON.stringify(b))
@@ -140,6 +151,11 @@ const stub = http.createServer(async (req, res) => {
       if (!platform.rts.has(rt)) return json(res, 400, { error: 'invalid_grant', error_description: 'expired' })
       email = platform.rts.get(rt)
       platform.rts.delete(rt) // single use (D-5)
+    } else if (grant === 'client_credentials') {
+      // the app SP (the database pool and the key store use it); its token is never a user's and never reaches the gateway
+      if (f.get('client_id') !== SP_ID || f.get('client_secret') !== SP_SECRET) return json(res, 401, { error: 'invalid_client' })
+      platform.spTokens.add(SP_TOKEN)
+      return json(res, 200, { access_token: SP_TOKEN, token_type: 'Bearer', expires_in: 3600 })
     } else return json(res, 400, { error: 'unsupported_grant_type' })
     const at = `offline-at-${++platform.n}-${rid()}`
     const rt = `rt-${rid()}`
@@ -147,6 +163,22 @@ const stub = http.createServer(async (req, res) => {
     platform.ats.set(at, { kind: 'access', email })
     rec.access = at
     return json(res, 200, { access_token: at, refresh_token: rt, token_type: 'Bearer', expires_in: 3600, scope: f.get('scope') || undefined })
+  }
+  // the workspace secrets API, as the app's own client calls it (server/secretScopes.ts): one scope, owned by the app SP and nobody else
+  if (u.pathname.startsWith('/api/2.0/secrets/')) {
+    const op = u.pathname.slice('/api/2.0/secrets/'.length)
+    const tok = String(req.headers.authorization || '').replace(/^Bearer /, '')
+    if (!platform.spTokens.has(tok)) return json(res, 403, { error_code: 'PERMISSION_DENIED' }) // only the app SP's own token
+    const body = req.method === 'POST' ? JSON.parse((await readBody(req)).toString('utf8') || '{}') : Object.fromEntries(u.searchParams)
+    platform.secretCalls.push(op)
+    if (body.scope !== KEY_SCOPE) return json(res, 404, { error_code: 'RESOURCE_DOES_NOT_EXIST' })
+    if (op === 'list') return json(res, 200, { secrets: [...platform.secrets.keys()].map((key) => ({ key, last_updated_timestamp: Date.now() })) })
+    if (op === 'get') return platform.secrets.has(body.key) ? json(res, 200, { key: body.key, value: platform.secrets.get(body.key) }) : json(res, 404, { error_code: 'RESOURCE_DOES_NOT_EXIST' })
+    if (op === 'put') return (platform.secrets.set(body.key, body.bytes_value), json(res, 200, {}))
+    if (op === 'delete') return platform.secrets.delete(body.key) ? json(res, 200, {}) : json(res, 404, { error_code: 'RESOURCE_DOES_NOT_EXIST' })
+    if (op === 'acls/list') return json(res, 200, { items: [{ principal: SP_ID, permission: 'MANAGE' }] })
+    if (op === 'scopes/create') return json(res, 400, { error_code: 'RESOURCE_ALREADY_EXISTS' })
+    return json(res, 404, { error_code: 'RESOURCE_DOES_NOT_EXIST' })
   }
   if (u.pathname === '/api/2.0/preview/scim/v2/Me') {
     const tok = String(req.headers.authorization || '').replace(/^Bearer /, '')
@@ -179,11 +211,13 @@ Object.assign(env, {
   OAUTH_CONNECTION_CLIENT_ID: 'journey-public-client',
   SCHEDULES_ENABLED: '1',
   SCHEDULES_KEY_STORE: 'secret_scope',
-  AI_PRISM_TOKEN_KEYS: `k1:${crypto.randomBytes(32).toString('base64')}`,
+  SCHEDULES_KEY_SCOPE: KEY_SCOPE,
+  DATABRICKS_CLIENT_ID: SP_ID, // the app connects as its own role, with the SP's token as the password (trust auth locally), as deployed
+  DATABRICKS_CLIENT_SECRET: SP_SECRET,
   AGENTS_ENABLED: '0',
   NODE_TEST_CONTEXT: 'journey', // server/index.js then starts neither scheduler: this file starts the engine, on the fake clock
   PGDATABASE: DB,
-  PGUSER: 'ai_prism_app',
+  PGUSER: SP_ID,
   PGPASSWORD: 'ai_prism',
 })
 
@@ -193,6 +227,8 @@ let offset = 0
 Date.now = () => realNow() + offset
 const fakeNow = () => Date.now()
 const timers = new Set()
+const steps = [] // one per fired timer: the runs it started and the gateway calls (by index) made while they ran
+const knownRuns = new Set()
 let arms = 0 // how many timers the engine has armed: a tick is done when it has armed the next one
 const setTimer = (fn, ms) => {
   arms++
@@ -256,10 +292,14 @@ async function advance(ms, fire = true) {
     timers.delete(due)
     if (due.at > fakeNow()) offset += due.at - fakeNow()
     const armedBefore = arms
+    const gwFrom = gw.requests.length
     due.fn()
     // the engine's wake -> claim -> dispatch ends by arming its next timer: that is the "tick done" signal (the dispatch itself runs on after it)
     await until('the engine to finish its tick and re-arm', () => arms > armedBefore)
     await settle() // the claimed runs have fired and finished
+    const now = (await raw.query(`SELECT id::text, status, session_id::text AS session_id FROM schedule_runs`)).rows.filter((r) => !knownRuns.has(r.id))
+    for (const r of now) knownRuns.add(r.id)
+    steps.push({ runIds: now.map((r) => r.id), statuses: now.map((r) => r.status), gwFrom, gwTo: gw.requests.length })
     // the finish re-arms nothing by itself, but the next due slot is in the queue as soon as the tick armed it: no further wait is needed
   }
   if (target > fakeNow()) offset += target - fakeNow()
@@ -269,7 +309,7 @@ async function state() {
   const schedules = (await raw.query(`SELECT id::text, status, disabled_reason, next_run_at, tools FROM schedules ORDER BY id`)).rows
   const grants = (await raw.query(`SELECT owner_email, state, session_expires_at FROM schedule_grants`)).rows
   const gwCalls = gw.requests.map((r) => ({ method: r.method, path: r.path, auth: r.authorization, user: lastUser(r.body), rpc: r.body?.method ?? null, tool: r.body?.params?.name ?? null }))
-  return { now: fakeNow(), offset, runs, schedules, grants, gwCalls, appRequests, tokens: platform.tokens, authorizes: platform.authorizes, mintedAccessTokens: [...platform.tokens.map((t) => t.access).filter(Boolean)], timers: timers.size }
+  return { now: fakeNow(), offset, runs, schedules, grants, gwCalls, steps, appRequests, tokens: platform.tokens, spTokens: [...platform.spTokens], authorizes: platform.authorizes, mintedAccessTokens: [...platform.tokens.map((t) => t.access).filter(Boolean)], timers: timers.size }
 }
 function lastUser(body) {
   try {
@@ -302,6 +342,7 @@ const shutdown = async () => {
   await a.connect().catch(() => {})
   await a.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB}' AND pid <> pg_backend_pid()`).catch(() => {})
   await a.query(`DROP DATABASE IF EXISTS ${DB}`).catch(() => {})
+  await a.query(`DROP ROLE IF EXISTS "${SP_ID}"`).catch(() => {})
   await a.end().catch(() => {})
   process.exit(0)
 }
