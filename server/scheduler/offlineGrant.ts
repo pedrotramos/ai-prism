@@ -111,8 +111,15 @@ export function logGrantEvent(e: GrantEvent): void {
     logger.info(`schedule grant: mint ${e.mode ?? 'refreshed'}${v} in ${Math.round(e.elapsedMs ?? 0)} ms`, { user_hash: hash })
     return
   }
+  // a DIAGNOSTIC is a counter the mint raises on its way (the in-flight marker was stale; a refusal came soon after a refresh): the mint goes on and may well succeed, and a
+  // terminal failure emits its own event. Only that terminal event is a warn.
+  if (e.code !== undefined && DIAGNOSTIC_MINT_CODES.has(e.code)) {
+    logger.info(`schedule grant: mint diagnostic (code=${e.code})`, { user_hash: hash })
+    return
+  }
   logger.warn(`schedule grant: mint failed (code=${String(e.code)}${e.transient ? ', transient' : ''})`, { user_hash: hash })
 }
+const DIAGNOSTIC_MINT_CODES: ReadonlySet<string> = new Set(['ambiguous_retry', 'possible_reuse'])
 
 /** The lock on one owner's mint: the release function, and (when the lock can be lost mid-flight) a signal that aborts when it is. */
 export type OwnerLease = (() => Promise<void>) & { readonly signal?: AbortSignal }
