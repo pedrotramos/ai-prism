@@ -360,11 +360,21 @@ test('not configured: the page is disabled with the administrator hover, and not
   }
 })
 
-test('not configured, for an administrator: one note about the setup, and still no banner and no pause for the user', async ({ browser }) => {
-  const { ctx, page } = await openPage(browser, { grant: GRANT({ state: 'invalid', code: 'oauth_not_configured' }), schedules: [], me: { email: 'admin@example.com', isAdmin: true } })
-  await expect(page.getByTestId('grant-admin-note')).toContainText('administrator')
-  await expect(page.getByTestId('grant-banner')).toHaveCount(0)
-  await ctx.close()
+test('not configured, for an administrator: ONE card (the setup note, not the hover), no banner; "not paused" only when the admin has schedules (sched-k4 D3)', async ({ browser }) => {
+  const me = { email: 'admin@example.com', isAdmin: true }
+  const none = await openPage(browser, { grant: GRANT({ state: 'invalid', code: 'oauth_not_configured' }), schedules: [], me })
+  await expect(none.page.getByTestId('schedules-off')).toHaveCount(1)
+  await expect(none.page.getByTestId('schedules-off')).toContainText('administrator')
+  await expect(none.page.getByTestId('schedules-off')).not.toContainText("haven't been set up")
+  await expect(none.page.getByTestId('schedules-off')).not.toContainText('were not paused')
+  await expect(none.page.getByTestId('grant-admin-note')).toHaveCount(0)
+  await expect(none.page.getByTestId('grant-banner')).toHaveCount(0)
+  await none.ctx.close()
+  const some = await openPage(browser, { grant: GRANT({ capability: 'not_configured' }), schedules: [sched('1')], me })
+  await expect(some.page.getByTestId('schedules-off')).toHaveCount(1)
+  await expect(some.page.getByTestId('schedules-off')).toContainText('were not paused')
+  await expect(some.page.getByTestId('grant-admin-note')).toHaveCount(0)
+  await some.ctx.close()
 })
 
 test('"Turn off": confirm, DELETE, the schedules show as paused and the page offers to authorize again', async ({ browser }) => {

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=b6746eca893b073123e64116c3a7435af1261eec status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=a37b59110320f8c82503b57cf401d7483e42687c status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -120,6 +120,8 @@ inalterado é pega no próximo fire; um script reescrito é pego pela verificaç
   usuário): o script conta a partir do histórico de execuções do próprio job, que o app não pode editar (`rate_limited`).
 - **Por usuário:** um número máximo de agendamentos (envelope), uma execução de bridge simultânea (enfileirada), no
   máximo 5 execuções por despacho.
+- **Muitos usuários:** em um workspace com muitos usuários, aumente `AGENTS_MAX_CONCURRENT_RUNS` (padrão 2, máximo 20) para que
+  as execuções do início da hora não fiquem na fila por minutos.
 - **Envelope (administrador, Configurações):** ligado/desligado, custo máximo por execução, máximo de agendamentos por
   usuário, piso de uma hora. Desligar o envelope interrompe os despachos e as leituras do banco nos horários; os
   usuários veem o estado desabilitado. Administradores podem pausar e retomar os agendamentos de um usuário; cada ação

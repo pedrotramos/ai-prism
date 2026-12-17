@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=b6746eca893b073123e64116c3a7435af1261eec status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=a37b59110320f8c82503b57cf401d7483e42687c status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -125,6 +125,8 @@ de configuración en un máximo de 24 h.
   usuario): el script cuenta desde el historial de ejecuciones del propio job, que la app no puede editar (`rate_limited`).
 - **Por usuario:** un máximo de tareas (envelope), una ejecución concurrente del bridge (en cola), como máximo 5
   ejecuciones por dispatch.
+- **Muchos usuarios:** en un workspace con muchos usuarios, sube `AGENTS_MAX_CONCURRENT_RUNS` (por defecto 2, máximo 20) para que
+  las ejecuciones de la hora en punto no queden en cola durante minutos.
 - **Envelope (admin, Configuración):** activado/desactivado, costo máximo por ejecución, máximo de tareas por usuario,
   piso horario. Desactivar el envelope detiene los dispatches y las lecturas de base de datos en los horarios; los
   usuarios ven el estado deshabilitado. Los administradores pueden pausar y reanudar las tareas de un usuario; cada

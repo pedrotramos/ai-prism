@@ -113,6 +113,8 @@ rewritten script is caught by the settings check within 24 h.
   from the job's own run history, which the app cannot edit (`rate_limited`), so a compromised or buggy app cannot spam the bridge.
 - **Per user:** a maximum number of schedules (envelope), one concurrent bridge run (queued), at most 5 runs per
   dispatch.
+- **Many users:** for a workspace with many users, raise `AGENTS_MAX_CONCURRENT_RUNS` (default 2, maximum 20) so runs that
+  all fall at the top of the hour do not queue for minutes.
 - **Envelope (admin, Settings):** on/off, maximum cost per run, maximum schedules per user, hourly floor. Turning the
   envelope off stops dispatches and database reads at slots; users see the disabled state. Admins can pause and
   resume a user's schedules; each action writes an audit row without content. The screen is **Settings → Agents →
