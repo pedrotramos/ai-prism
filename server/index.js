@@ -65,7 +65,9 @@ import registerAdminAgentCatalogRoutes from './routes/adminAgentCatalog.ts'
 import registerA2aOauthRoutes from './routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import { startAgentScheduler, startScheduleEngine } from './scheduler/index.ts'
-import { onScheduleDispatch, wireScheduleFire } from './scheduler/fireWiring.ts'
+import { schedulesEngineGuard } from './scheduler/engineGuard.ts'
+import { readNonProdMarker } from './db/agentScheduler.ts'
+import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation, wireScheduleFire } from './scheduler/fireWiring.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -167,7 +169,12 @@ if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
 // fire route (wired here) runs the turns as the user. No stop(), like the agent scheduler: a dispatch that dies with the process is failed by the next claim.
 if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
   wireScheduleFire()
-  startScheduleEngine({ onDispatch: onScheduleDispatch })
+  // the engine (and with it the keep-alive and the key rotation) starts only inside the deployment of record: a local process sharing the database must never mint
+  // against real grants (server/scheduler/engineGuard.ts, design §15.19.3)
+  void schedulesEngineGuard({ nonProd: readNonProdMarker }).then((guard) => {
+    if (!guard.ok) return logger.warn('schedule engine: not started', { code: guard.reason })
+    startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate, keepAlive: scheduleKeepAlive, rotation: scheduleRotation })
+  })
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit

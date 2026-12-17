@@ -247,3 +247,116 @@ test('stop(): no timer left, and a stopped engine never claims', async () => {
   await clock.advanceTo(start + 40 * 24 * 3600_000)
   assert.equal(f.count('claim'), 0)
 })
+
+test('sched-g-t4: a claim gate that says no => ZERO claims (and no dispatch), no database call but the boot read; it re-checks, and claims once the gate opens', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  const calls: string[] = []
+  let open = false
+  const db: ScheduleDb = {
+    loadState: async () => (calls.push('loadState'), { enabled: true, nextDueAt: new Date(clock.now() - 1000) }),
+    claim: async () => (calls.push('claim'), { dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+  }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, claimGate: () => open })
+  await clock.advanceTo(clock.now() + 10 * 60_000)
+  assert.deepEqual(calls, ['loadState'], 'gate closed: not one claim')
+  open = true
+  await clock.advanceTo(clock.now() + 10 * 60_000)
+  assert.ok(calls.includes('claim'), 'gate open: the due slot is claimed')
+  await eng!.stop()
+})
+
+// ---- sched-g-t4: the keep-alive and the key-rotation check (§15.15.4, D52: no maintenance wakes the database on its own) ------------------------------------------
+function maintenanceHarness(allOwners: string[], over: { run?: (o: string) => Promise<unknown>; ownersFn?: (after: string | null) => Promise<string[]>; page?: number } = {}) {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  const calls: string[] = []
+  const asked: string[] = []
+  const afters: (string | null)[] = []
+  const page = over.page ?? 500
+  const db: ScheduleDb = {
+    loadState: async () => (calls.push('loadState'), { enabled: true, nextDueAt: null }),
+    claim: async () => (calls.push('claim'), { dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+  }
+  const keepAlive = {
+    owners:
+      over.ownersFn ??
+      (async (after: string | null) => {
+        calls.push('owners')
+        afters.push(after)
+        return allOwners.filter((x) => after === null || x > after).slice(0, page)
+      }),
+    run: async (o: string) => (asked.push(o), over.run ? over.run(o) : { ok: true, minted: false }),
+    pageSize: page,
+  }
+  const rotation = { tick: async () => (calls.push('rotation'), { leader: true }) }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, keepAlive: keepAlive as never, rotation: rotation as never })
+  return { clock, calls, asked, afters, eng: eng! }
+}
+const H = 3600_000
+
+test('sched-g-t4 D52: an IDLE engine (no due slot) makes ZERO database calls over 48 h simulated: the boot read is the only one, keep-alive and key rotation included', async () => {
+  const h = maintenanceHarness(['a@x.test', 'b@x.test'])
+  await h.clock.advanceTo(h.clock.now() + 60_000)
+  const atBoot = [...h.calls]
+  assert.deepEqual(atBoot.sort(), ['loadState', 'owners', 'rotation'], 'piggybacked on the boot read, once each')
+  await h.clock.advanceTo(h.clock.now() + 48 * H)
+  assert.deepEqual([...h.calls].sort(), atBoot, 'not one more call while nothing woke the database')
+  await h.eng.stop()
+})
+
+test('sched-g-t4: keep-alive and the rotation check piggyback on a wake that already happens (a user touch), at most hourly; a grant that is not stale mints nothing', async () => {
+  const h = maintenanceHarness(['a@x.test'])
+  const t0 = h.clock.now()
+  await h.clock.advanceTo(t0 + 2 * H)
+  await h.eng.touch() // a user request: the database is awake anyway
+  await h.clock.settle()
+  assert.equal(h.calls.filter((c) => c === 'owners').length, 2)
+  assert.equal(h.calls.filter((c) => c === 'rotation').length, 2)
+  await h.clock.advanceTo(h.clock.now() + 10 * 60_000)
+  await h.eng.touch()
+  await h.clock.settle()
+  assert.equal(h.calls.filter((c) => c === 'rotation').length, 2, 'hourly at most')
+  assert.deepEqual(h.asked, ['a@x.test'], 'an owner just asked is not asked again for 24 h')
+  await h.eng.stop()
+})
+
+test('sched-g-t4: the owner pages are FAIR: a cursor after the last owner, wrapping at the end, so owner 1201 is visited on a later pass', async () => {
+  const owners = Array.from({ length: 1201 }, (_, i) => `o${String(i).padStart(4, '0')}@x.test`)
+  const h = maintenanceHarness(owners, { page: 500 })
+  const seen = new Set<string>()
+  for (let pass = 0; pass < 4; pass++) {
+    await h.clock.advanceTo(h.clock.now() + (pass === 0 ? 60_000 : 2 * H))
+    if (pass > 0) {
+      await h.eng.touch()
+      await h.clock.settle()
+    }
+    for (const o of h.asked) seen.add(o)
+  }
+  assert.equal(seen.size, 1201, 'every owner was asked within a few passes')
+  assert.deepEqual(h.afters.slice(0, 4), [null, 'o0499@x.test', 'o0999@x.test', null], 'the cursor advances after the last owner and wraps after a short page')
+  await h.eng.stop()
+})
+
+test('sched-g-t4 keep-alive: a failing grant, a throwing run or a failing owner list never breaks the engine, and is not retried in a loop', async () => {
+  const h = maintenanceHarness(['a@x.test', 'b@x.test'], {
+    run: async (o) => {
+      if (o === 'a@x.test') throw new Error('boom secret-token')
+      return { ok: false, code: 'owner_inactive', transient: false }
+    },
+  })
+  await h.clock.advanceTo(h.clock.now() + 2 * H)
+  assert.deepEqual(h.asked, ['a@x.test', 'b@x.test'])
+  assert.ok(h.calls.includes('loadState'))
+  await h.eng.stop()
+  const g = maintenanceHarness([], { ownersFn: async () => Promise.reject(new Error('db down')) })
+  await g.clock.advanceTo(g.clock.now() + 2 * H)
+  assert.deepEqual(g.asked, [])
+  await g.eng.stop()
+})
+
+test('sched-g-t4: without the options nothing is asked, and stop() leaves no timer', async () => {
+  const none = maintenanceHarness([])
+  await none.eng.stop()
+  assert.equal(none.clock.live(), 0)
+})

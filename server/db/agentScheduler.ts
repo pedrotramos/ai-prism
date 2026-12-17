@@ -661,7 +661,7 @@ export type ManualRunResult =
  * clicks at once make one run and one `run_pending` (the unique index on active runs is the backstop). It writes as the scheduler identity because the
  * owner has no insert policy on runs and dispatches: the fire is the only place a user's session changes them.
  */
-export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now = {}): Promise<ManualRunResult> {
+export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now & { requireBridge?: boolean } = {}): Promise<ManualRunResult> {
   if (typeof scheduleId !== 'string' || !/^\d{1,18}$/.test(scheduleId) || !ownerEmail) return { kind: 'not_found' }
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient): Promise<ManualRunResult> => {
@@ -674,8 +674,9 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
     if (s.status !== 'active') return { kind: 'not_runnable' }
     // the global stop (the admin's envelope switch, the same ENVELOPE_ON as the claim and markDispatching) holds for a manual run; read in this same transaction
     if (!(await c.query(`SELECT ${ENVELOPE_ON} AS on`)).rows[0].on) return { kind: 'schedules_off' }
-    const b = (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
-    if (!b || b.state !== 'active') return { kind: 'not_activated' }
+    // under the offline grant (sched-g-t4) there is no bridge: the owner's grant is checked when the run mints its token, not here
+    const b = o.requireBridge === false ? null : (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
+    if (o.requireBridge !== false && (!b || b.state !== 'active')) return { kind: 'not_activated' }
     if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ${ACTIVE_RUN} LIMIT 1`, [scheduleId])).rows.length) return { kind: 'run_pending' }
     const dispatchId = crypto.randomUUID()
     const run = (
@@ -687,7 +688,7 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
     ).rows[0]
     await c.query(`INSERT INTO schedule_dispatches (id, owner_email, status, claimed_at) VALUES ($1::uuid, $2, 'claimed', ${NOW(3)})`, [dispatchId, ownerEmail, now])
     const slotAt = iso(run.slot_at)
-    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, bridgeJobId: Number(b.job_id), bridgeState: b.state, runs: [{ runId: run.id, scheduleId, slotAt }] } }
+    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, bridgeJobId: b ? Number(b.job_id) : null, bridgeState: b ? b.state : null, runs: [{ runId: run.id, scheduleId, slotAt }] } }
   })
 }
 
@@ -793,13 +794,13 @@ export async function failScheduleDispatch(
  * `skipped` with the code `envelope_off` and the dispatches `expired`: the slot is missed, not back-filled (the same as a slot missed during downtime), and
  * nothing is counted as a failure. Only rows still `claimed` change. Returns the number of runs skipped.
  */
-export async function skipClaimedDispatches(dispatchIds: string[]): Promise<number> {
-  if (!dispatchIds.length) return 0
+export async function skipClaimedDispatches(dispatchIds: string[], code = 'envelope_off'): Promise<number> {
+  if (!dispatchIds.length || !/^[a-z_]{1,48}$/.test(code)) return 0
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
     const r = await c.query(
-      `UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = ANY($1::uuid[]) AND status = 'claimed'`,
-      [dispatchIds]
+      `UPDATE schedule_runs SET status = 'skipped', error_code = $2, finished_at = now() WHERE dispatch_id = ANY($1::uuid[]) AND status = 'claimed'`,
+      [dispatchIds, code]
     )
     await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = ANY($1::uuid[]) AND status = 'claimed'`, [dispatchIds])
     return r.rowCount ?? 0
@@ -827,6 +828,19 @@ export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<stri
 }
 
 
+/**
+ * The owners the keep-alive asks (sched-g-t4, §15.15.4): those with at least one ACTIVE schedule, each once, ONE page after the cursor `after` (null = from the start; a page shorter than `limit` means the end, and the caller wraps). Read as the scheduler identity (a grant is
+ * owner-only: the app cannot see which grants are stale without being each owner, so the engine asks the owners and each owner's own read answers). Bounded.
+ */
+export async function listKeepAliveOwners(limit = 500, after: string | null = null): Promise<string[]> {
+  const n = Math.max(1, Math.min(10_000, Math.floor(limit)))
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT DISTINCT owner_email FROM schedules WHERE status = 'active' AND ($2::text IS NULL OR owner_email > $2::text) ORDER BY owner_email LIMIT $1`, [n, after])
+    return (r.rows as Raw[]).map((x) => String(x.owner_email))
+  })
+}
+
 // ---- the token key ring's rotation leader (sched-g-t1 zero-ops, design-schedules-jobs.md §15.15.4; migration 0056) ----------------------------------------------------
 
 /**
@@ -841,5 +855,15 @@ export async function withKeyRotationLeader<T>(fn: (c: DbClient) => Promise<T>):
     const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [SCHEDULE_KEY_ROTATION_LOCK_KEY])
     if (!lock.rows[0].ok) return null
     return fn(c)
+  })
+}
+
+
+/** Whether this database is marked non-prod (app_settings `schedules_non_prod` = true): the only way a LOCAL process may run the schedule engine (server/scheduler/engineGuard.ts). */
+export async function readNonProdMarker(): Promise<boolean> {
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT value FROM app_settings WHERE key = 'schedules_non_prod'`)
+    return r.rows[0]?.value === true
   })
 }

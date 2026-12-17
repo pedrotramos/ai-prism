@@ -76,3 +76,78 @@ test('AC5 the one module that sets the schedule-run SP identity is not on the fi
   assert.deepEqual(users, ['dispatch.ts', 'run.ts', 'spJobs.ts'].filter((f) => users.includes(f)))
   assert.ok(users.includes('dispatch.ts'))
 })
+
+// ---- sched-g-t4: the offline-grant path (grantDispatch.ts) ------------------------------------------------------------------------------------------------
+test('G-T4 the grant dispatch path never names the SP identity or the headless turn, and its import closure never reaches them', () => {
+  assert.doesNotMatch(read('scheduler/grantDispatch.ts'), FORBIDDEN)
+  assert.doesNotMatch(read('scheduler/grantDispatch.ts'), /appServiceToken/)
+  const files = closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))
+  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts', 'scheduler/dispatch.ts', 'scheduler/spJobs.ts']) {
+    assert.ok(!files.includes(banned), `${banned} is reachable from the grant dispatch path`)
+  }
+  for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse|app_sp/, f)
+})
+
+test('G-T4 the schedule route and fireRuns have no app_sp / runTurnHeadless (the route is on the grant path too)', () => {
+  for (const f of ['routes/schedules.ts', 'scheduler/fireRuns.ts', 'scheduler/grantDispatch.ts']) assert.doesNotMatch(read(f), /app_sp|runTurnHeadless/, f)
+})
+
+test('G-T4 fireWiring picks the identity path from SCHEDULES_IDENTITY and the grant dispatcher mints through the shared offline grant only', () => {
+  const src = read('scheduler/fireWiring.ts')
+  assert.match(src, /createScheduleDispatchRouter/)
+  assert.match(src, /schedulesIdentity/)
+  assert.match(src, /sharedOfflineGrant\(\)\.mint|sharedOfflineGrant\(\)/)
+})
+
+test('G-T4 the keep-alive is wired only on the grant path, through the shared grant (it never returns a token)', () => {
+  const src = read('scheduler/fireWiring.ts')
+  assert.match(src, /scheduleKeepAlive/)
+  assert.match(src, /keepAlive\(/)
+  assert.match(src, /listKeepAliveOwners/)
+})
+
+test('G-T4 D52: the key rotation is handed to the engine (piggybacked), never started on a timer', () => {
+  const idx = fs.readFileSync(path.join(SERVER, 'index.js'), 'utf8')
+  assert.match(idx, /rotation:\s*scheduleRotation/)
+  assert.doesNotMatch(idx, /startScheduleKeyRotation/)
+  const w = read('scheduler/keyRotationWiring.ts')
+  assert.doesNotMatch(w, /\.start\(|setInterval|setTimeout/)
+})
+
+// ---- sched-g-t4: the Genie client on the schedule route reads and asks, it never writes a space (§15.18 incident, §15.19.4) ---------------------------------
+function serverFiles(dir: string, out: string[] = []): string[] {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      if (e.name !== 'node_modules') serverFiles(p, out)
+    } else if (/\.(ts|js|mjs)$/.test(e.name) && !/\.test\./.test(e.name) && !/\.qa\./.test(e.name)) out.push(p)
+  }
+  return out
+}
+
+test('G-T4 no server code calls PATCH, PUT or DELETE on /api/2.0/genie/spaces: the app only lists, reads, starts a conversation and asks', () => {
+  let seen = 0
+  for (const f of serverFiles(SERVER)) {
+    const src = code(fs.readFileSync(f, 'utf8'))
+    for (const m of src.matchAll(/genie\/spaces/g)) {
+      seen++
+      const window = src.slice(Math.max(0, m.index! - 200), m.index! + 400)
+      assert.doesNotMatch(window, /method:\s*['"`](PATCH|PUT|DELETE)['"`]/i, `${rel(f)} writes to a Genie space`)
+    }
+  }
+  assert.ok(seen >= 3, 'the lint saw the Genie client')
+})
+
+test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space writer, and offline-tool admission is by shared/schedulesOffline.ts', () => {
+  for (const f of closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))) assert.doesNotMatch(read(f), /genie\/spaces[\s\S]{0,200}(PATCH|PUT|DELETE)/, f)
+  const turn = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
+  const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(turn)
+  assert.ok(m)
+  assert.match(m![1]!, /splitOfflineTools/)
+})
+
+test('G-T4 index.js starts the engine only behind the engine guard', () => {
+  const src = fs.readFileSync(path.join(SERVER, 'index.js'), 'utf8')
+  assert.match(src, /schedulesEngineGuard\(/)
+  assert.match(src, /guard\.ok|\.ok\b/)
+})
