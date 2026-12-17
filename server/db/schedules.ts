@@ -14,6 +14,7 @@ import { schedulesLockName } from '../lockKeys.ts'
 import { frequencyTooHigh } from '../scheduler/frequency.ts'
 import { assertFrequencyAllowed, assertWithinEnvelope } from './schedulesAdmin.ts'
 import { getGrantMeta } from './scheduleGrants.ts'
+import { recordedRefsOfProposalTools } from '../../shared/schedulesOffline.ts'
 import type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 export type { RunView, SchedulePatch, ScheduleView } from '../scheduler/scheduleService.ts'
 
@@ -235,6 +236,8 @@ export async function acceptScheduleProposal(
       prompt: String(block.prompt ?? ''),
       cadence,
       language,
+      // what the card promised ("Usa busca na web."): the STAGED block's tools (server-written, never the request), in the vocabulary the run reads back
+      tools: recordedRefsOfProposalTools(block.tools),
       status: active ? 'active' : 'paused_system',
       ...(active ? {} : { disabledReason: reason }),
     })
