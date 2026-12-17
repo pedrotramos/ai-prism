@@ -43,7 +43,9 @@ APP=ai-prism
 ACCOUNT_PROFILE=""
 RECREATE=0
 CATALOG=ai_prism
-SCHEMA=ai_prism
+# the app's own schema: the key ring lives in `<catalog>.<schema>`, the same location server/tokenKeyStore.ts keyStoreLocation() reads (TOOLS_SCHEMA = `default`).
+# A parity test keeps this equal to app.yaml and keyStoreLocation(); ./deploy.sh passes the app.yaml values explicitly.
+SCHEMA=default
 VERIFY_ONLY=0
 POSITIONAL=()
 while [ $# -gt 0 ]; do

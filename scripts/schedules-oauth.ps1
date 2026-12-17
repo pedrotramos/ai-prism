@@ -22,7 +22,7 @@ param(
   [string]$AccountProfile = '',
   [string]$App = 'ai-prism',
   [string]$Catalog = 'ai_prism',
-  [string]$Schema = 'ai_prism',
+  [string]$Schema = 'default', # the key ring's schema (keyStoreLocation(): TOOLS_SCHEMA); a parity test keeps it equal to app.yaml and to sh
   [switch]$RecreateIntegration,
   [switch]$VerifyOnly
 )
