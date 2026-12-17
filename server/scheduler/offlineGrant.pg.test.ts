@@ -18,11 +18,11 @@ import pg from 'pg'
 
 import { buildTokenKeyRing, parseTokenKeys } from '../tokenKeys.ts'
 import { holdScheduleGrantLock } from '../db/pool.ts'
-import { scheduleGrantLockName } from '../lockKeys.ts'
+import { scheduleGrantCallbackLockName, scheduleGrantLockName } from '../lockKeys.ts'
 import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
 import { OFFLINE_SCOPES, BASE_SCOPES, SESSION_LIFETIME_MINUTES } from '../../shared/schedulesOauth.ts'
-import type { OfflineGrant, OfflineGrantConfig, OfflineGrantDeps } from './offlineGrant.ts'
+import type { OfflineGrant, OfflineGrantConfig, OfflineGrantDeps, OwnerLease } from './offlineGrant.ts'
 import type { DbClient } from '../db/pool.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -135,16 +135,34 @@ async function testLock(owner: string): Promise<() => Promise<void>> {
     await c.end().catch(() => {})
   }
 }
+/** The callback lock the production code takes (db/pool.ts holdScheduleGrantLock with `callback`): the same advisory lock, never waited for (rejects `lock_busy`). */
+async function testTryLock(owner: string): Promise<() => Promise<void>> {
+  const c = new pg.Client(conn(SCRATCH, APP_ROLE))
+  await c.connect()
+  await c.query('BEGIN')
+  const got = await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS ok', [scheduleGrantCallbackLockName(owner)])
+  if (got.rows[0]?.ok !== true) {
+    await c.query('ROLLBACK').catch(() => {})
+    await c.end().catch(() => {})
+    throw Object.assign(new Error('busy'), { code: 'lock_busy' })
+  }
+  return async () => {
+    await c.query('ROLLBACK').catch(() => {})
+    await c.end().catch(() => {})
+  }
+}
 let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 let clock = Date.now()
 const events: Array<object> = []
 const baseCfg = (): OfflineGrantConfig => ({ host: fake.host, clientId: fake.state.clientId, redirectBase: 'http://127.0.0.1:9' })
-function make(over: { ring?: ReturnType<typeof parseTokenKeys>; ringFn?: OfflineGrantDeps['ring']; reloadRing?: OfflineGrantDeps['reloadRing']; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock'] } = {}): OfflineGrant {
+function make(over: { envelopeGate?: OfflineGrantDeps['envelopeGate']; ring?: ReturnType<typeof parseTokenKeys>; ringFn?: OfflineGrantDeps['ring']; reloadRing?: OfflineGrantDeps['reloadRing']; config?: () => OfflineGrantConfig | null; tokenTimeoutMs?: number; tx?: OfflineGrantDeps['tx']; lock?: OfflineGrantDeps['lock']; callbackLock?: OfflineGrantDeps['callbackLock'] } = {}): OfflineGrant {
   return OG.createOfflineGrant({
     tx: over.tx ?? asOwner,
     lock: over.lock ?? testLock,
+    callbackLock: over.callbackLock ?? testTryLock,
     persistRetryDelayMs: 0,
+    ...(over.envelopeGate ? { envelopeGate: over.envelopeGate } : {}),
     ring: over.ringFn ?? (() => over.ring ?? RING1),
     ...(over.reloadRing ? { reloadRing: over.reloadRing } : {}),
     config: over.config ?? baseCfg,
@@ -160,6 +178,7 @@ const reset = () => {
   fake.state.nextToken.length = 0
   fake.state.nextScim.length = 0
   fake.state.delayMs = 0
+  fake.state.tokenGate = null
   fake.state.onScim = null
   fake.state.scope = null
   fake.state.rotate = true
@@ -1327,4 +1346,341 @@ test('no token, secret, code, verifier or state reaches any log, event or error 
   for (const s of secretsAll) assert.ok(!everything.includes(s), `a secret leaked: ${s.slice(0, 12)}…`)
   assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate'].includes(k))), 'events carry fixed fields only')
   assert.ok(events.length > 0, 'the sink saw the flow')
+})
+
+// ---- the admin's envelope is checked AT THE MOMENT a user credential is presented (sched-g envelope-kill) ----------------------------------------------------
+test('envelope gate OFF (or unreadable): mint and keepAlive present NOTHING to the token endpoint, answer admin_off, and leave the grant and its marker untouched', { skip }, async () => {
+  reset()
+  const o = owner('gate-off')
+  await seed(o)
+  await raw.query(`UPDATE schedule_grants SET refreshed_at = now() - interval '30 days' WHERE owner_email = $1`, [o]) // stale: a keep-alive would mint
+  const before = await row(o)
+  for (const gate of [async () => false, async () => Promise.reject(new Error('db down'))]) {
+    assert.deepEqual(await make({ envelopeGate: gate }).mint(o), { ok: false, code: 'admin_off', transient: false })
+    assert.deepEqual(await make({ envelopeGate: gate }).keepAlive(o), { ok: false, code: 'admin_off', transient: false })
+  }
+  assert.equal(fake.state.tokenCalls.length, 0, 'not one call to the token endpoint')
+  const after = await row(o)
+  assert.equal(after.version, before.version)
+  assert.equal(after.refresh_started_at, null, 'no in-flight marker was taken for a call that never happened')
+  assert.equal(after.state, 'active')
+  // and ON mints as before
+  const ok = await make({ envelopeGate: async () => true }).mint(o)
+  assert.equal(ok.ok, true)
+  assert.equal(fake.state.tokenCalls.length, 1)
+})
+
+test('envelope gate OFF: complete exchanges NO authorization code, consumes no state, stores nothing; the same state completes once the envelope is ON', { skip }, async () => {
+  reset()
+  const o = owner('gate-off-complete')
+  const off = make({ envelopeGate: async () => false })
+  const { authorizeUrl, nonceCookie } = await off.begin(o, 'popup', '#/schedules')
+  const { code, state } = fake.authorize(authorizeUrl, o)
+  const input = { forwardedEmail: o, code, state, nonceCookie }
+  assert.deepEqual(await off.complete(input), { ok: false, code: 'admin_off' })
+  assert.equal(fake.state.tokenCalls.length, 0)
+  assert.equal((await raw.query(`SELECT 1 FROM schedule_grants WHERE owner_email = $1`, [o])).rowCount, 0)
+  const on = make({ envelopeGate: async () => true })
+  assert.equal((await on.complete(input)).ok, true, 'the state was not consumed by the refused attempt')
+})
+
+test('mint: OFF committed after the refresh marker lets that one call go out and refuses the next (the accepted window)', { skip }, async () => {
+  reset()
+  const o = owner('gate-race-mint')
+  await seed(o)
+  const setEnvelope = (enabled: boolean) => raw.query(
+    `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ('schedules_enabled', $1::jsonb, 'qa', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(enabled)],
+  )
+  const readEnvelope = async () => (await raw.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)).rows[0]?.value === true
+  await setEnvelope(true)
+  let flipped = false
+  const tx: NonNullable<OfflineGrantDeps['tx']> = async (email, fn) => {
+    const result = await asOwner(email, fn)
+    if (!flipped && (await row(o))?.refresh_started_at) {
+      flipped = true
+      await setEnvelope(false)
+    }
+    return result
+  }
+
+  try {
+    const result = await make({ tx, envelopeGate: readEnvelope }).mint(o)
+    assert.equal(flipped, true, 'OFF committed after the marker transaction and before POST /token')
+    // the call was already past its gate: at most this one request goes out (the bound), never a second
+    assert.ok(fake.state.tokenCalls.length <= 1, `one request at most (saw ${fake.state.tokenCalls.length})`)
+    void result
+    const calls = fake.state.tokenCalls.length
+    assert.deepEqual(await make({ envelopeGate: readEnvelope }).mint(o), { ok: false, code: 'admin_off', transient: false }, 'the next presentation sees the OFF')
+    assert.equal(fake.state.tokenCalls.length, calls, 'and presents nothing')
+  } finally {
+    await setEnvelope(true)
+  }
+})
+
+test('complete: OFF committed after state consumption lets that one exchange go out and refuses the next (the accepted window)', { skip }, async () => {
+  reset()
+  const o = owner('gate-race-code')
+  const setEnvelope = (enabled: boolean) => raw.query(
+    `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ('schedules_enabled', $1::jsonb, 'qa', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(enabled)],
+  )
+  const readEnvelope = async () => (await raw.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)).rows[0]?.value === true
+  await setEnvelope(true)
+  let flipped = false
+  const tx: NonNullable<OfflineGrantDeps['tx']> = async (email, fn) => {
+    const result = await asOwner(email, fn)
+    if (!flipped) {
+      flipped = true
+      await setEnvelope(false)
+    }
+    return result
+  }
+
+  try {
+    const g = make({ tx, envelopeGate: readEnvelope })
+    const { authorizeUrl, nonceCookie } = await g.begin(o, 'popup', '#/schedules')
+    const { code, state } = fake.authorize(authorizeUrl, o)
+    const result = await g.complete({ forwardedEmail: o, code, state, nonceCookie })
+    assert.equal(flipped, true, 'OFF committed after state consumption and before POST /token')
+    void result
+    assert.ok(fake.state.tokenCalls.length <= 1, `one exchange at most (saw ${fake.state.tokenCalls.length})`)
+    const calls = fake.state.tokenCalls.length
+    const again = await g.begin(o, 'popup', '#/schedules')
+    const next = fake.authorize(again.authorizeUrl, o)
+    assert.deepEqual(await g.complete({ forwardedEmail: o, code: next.code, state: next.state, nonceCookie: again.nonceCookie }), { ok: false, code: 'admin_off' }, 'the next callback sees the OFF')
+    assert.equal(fake.state.tokenCalls.length, calls, 'and exchanges nothing')
+  } finally {
+    await setEnvelope(true)
+  }
+})
+
+test('mint: OFF committed while POST /token is in flight: at most that one request, and the next mint presents nothing (the accepted window)', { skip }, async () => {
+  reset()
+  const o = owner('gate-race-scim')
+  await seed(o)
+  const setEnvelope = (enabled: boolean) => raw.query(
+    `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ('schedules_enabled', $1::jsonb, 'qa', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(enabled)],
+  )
+  const readEnvelope = async () => (await raw.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)).rows[0]?.value === true
+  await setEnvelope(true)
+  fake.state.delayMs = 100
+
+  try {
+    const pending = make({ envelopeGate: readEnvelope }).mint(o)
+    await waitFor(() => fake.state.tokenCalls.length === 1, 'the in-flight refresh request')
+    await setEnvelope(false)
+    assert.equal(await readEnvelope(), false, 'OFF committed before the token endpoint answered')
+    await pending
+    assert.ok(fake.state.tokenCalls.length <= 1, 'the one request already in flight is the whole bound')
+    assert.ok(fake.state.scimCalls <= 1, 'the access token of that one request is presented at most once')
+    const calls = fake.state.tokenCalls.length
+    fake.state.delayMs = 0
+    assert.deepEqual(await make({ envelopeGate: readEnvelope }).mint(o), { ok: false, code: 'admin_off', transient: false })
+    assert.equal(fake.state.tokenCalls.length, calls, 'nothing more is presented after the OFF')
+  } finally {
+    fake.state.delayMs = 0
+    await setEnvelope(true)
+  }
+})
+
+test('complete: two concurrent callbacks of one owner make at most one code exchange; the loser is refused and exchanges nothing', { skip }, async () => {
+  reset()
+  const o = owner('gate-race-concurrent-complete')
+  const setEnvelope = (enabled: boolean) => raw.query(
+    `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ('schedules_enabled', $1::jsonb, 'qa', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(enabled)],
+  )
+  const readEnvelope = async () => (await raw.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)).rows[0]?.value === true
+  await setEnvelope(true)
+
+  let passCount = 0
+  let releaseGates: () => void = () => {}
+  const gatesReleased = new Promise<void>((resolve) => { releaseGates = resolve })
+  const envelopeGate = async () => {
+    const enabled = await readEnvelope()
+    if (enabled) {
+      passCount++
+      await gatesReleased // the winner holds the owner's callback lock here
+    }
+    return enabled
+  }
+
+  try {
+    const g = make({ envelopeGate, callbackLock: testTryLock })
+    const first = await g.begin(o, 'popup', '#/schedules')
+    const second = await g.begin(o, 'popup', '#/schedules')
+    const firstAuth = fake.authorize(first.authorizeUrl, o)
+    const secondAuth = fake.authorize(second.authorizeUrl, o)
+    const winner = g.complete({ forwardedEmail: o, code: firstAuth.code, state: firstAuth.state, nonceCookie: first.nonceCookie })
+    await waitFor(() => passCount === 1, 'the first callback to read ON while it holds the lock')
+    const loserCall = g.complete({ forwardedEmail: o, code: secondAuth.code, state: secondAuth.state, nonceCookie: second.nonceCookie })
+    // either the second callback is refused, or it reaches the gate (the failure: it would then exchange as well); neither waits on a clock
+    const loser = await Promise.race([loserCall, waitFor(() => passCount === 2, 'the second callback to reach the gate').then(() => 'reached the gate')])
+    assert.deepEqual(loser, { ok: false, code: 'state_used' }, 'the second callback of the owner is refused while the first holds the lock')
+    assert.equal(passCount, 1, 'and never reached the gate')
+    await setEnvelope(false)
+    releaseGates()
+    await winner
+    assert.ok(fake.state.tokenCalls.length <= 1, `the bound: one exchange at most (saw ${fake.state.tokenCalls.length})`)
+    // the refused callback's state was not burnt, and once the lock is free the OFF is what answers
+    assert.deepEqual(await g.complete({ forwardedEmail: o, code: secondAuth.code, state: secondAuth.state, nonceCookie: second.nonceCookie }), { ok: false, code: 'admin_off' })
+    assert.ok(fake.state.tokenCalls.length <= 1)
+  } finally {
+    releaseGates()
+    await setEnvelope(true)
+  }
+})
+
+test('mint and complete: after OFF, at most one request per flow (refresh, code exchange) is in flight for one owner: total at most two (the accepted bound)', { skip }, async () => {
+  reset()
+  const o = owner('gate-race-cross-flow')
+  await seed(o)
+  const setEnvelope = (enabled: boolean) => raw.query(
+    `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ('schedules_enabled', $1::jsonb, 'qa', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(enabled)],
+  )
+  const readEnvelope = async () => (await raw.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)).rows[0]?.value === true
+  await setEnvelope(true)
+
+  let passedGates = 0
+  let releaseGates: () => void = () => {}
+  const gatesReleased = new Promise<void>((resolve) => { releaseGates = resolve })
+  const envelopeGate = async () => {
+    const enabled = await readEnvelope()
+    if (enabled) passedGates++
+    if (enabled) await gatesReleased
+    return enabled
+  }
+  let releaseTokens: () => void = () => {}
+  const tokenResponses = new Promise<void>((resolve) => { releaseTokens = resolve })
+  fake.state.tokenGate = () => tokenResponses
+  const g = make({ envelopeGate })
+  const started = await g.begin(o, 'popup', '#/schedules')
+  const auth = fake.authorize(started.authorizeUrl, o)
+  const pending: Promise<unknown>[] = []
+  let tokenCallsWhileOff = 0
+  let scimCallsAfterRelease = 0
+
+  try {
+    pending.push(g.complete({ forwardedEmail: o, code: auth.code, state: auth.state, nonceCookie: started.nonceCookie }))
+    pending.push(g.mint(o))
+    await waitFor(() => passedGates === 2, 'refresh and callback to pass their persisted ON reads')
+    await setEnvelope(false)
+    releaseGates()
+    await waitFor(() => fake.state.tokenCalls.length === 2, 'both independent token calls to be at the endpoint')
+    tokenCallsWhileOff = fake.state.tokenCalls.length
+  } finally {
+    releaseGates()
+    releaseTokens()
+    await Promise.allSettled(pending)
+    scimCallsAfterRelease = fake.state.scimCalls
+    fake.state.tokenGate = null
+    await setEnvelope(true)
+  }
+  const byGrant = (g: string) => fake.state.tokenCalls.filter((c: { grant: string }) => c.grant === g).length
+  assert.ok(byGrant('refresh_token') <= 1 && byGrant('authorization_code') <= 1, 'one request per flow')
+  assert.ok(tokenCallsWhileOff <= 2 && fake.state.tokenCalls.length <= 2, 'at most two in all (one per flow)')
+  assert.ok(scimCallsAfterRelease <= 2, 'and one SCIM self-check per flow at most')
+})
+
+test('complete: losing the callback lock (connection drop) leaves exactly one exchange: the next callback of the owner on this replica is refused while it is in flight', { skip }, async () => {
+  reset()
+  const o = owner('gate-race-lost-callback-lock')
+  const setEnvelope = (enabled: boolean) => raw.query(
+    `INSERT INTO app_settings (key, value, updated_by_hash, updated_at) VALUES ('schedules_enabled', $1::jsonb, 'qa', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(enabled)],
+  )
+  const readEnvelope = async () => (await raw.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)).rows[0]?.value === true
+  await setEnvelope(true)
+  let passedGates = 0
+  let releaseSecondGate: () => void = () => {}
+  const envelopeGate = async () => {
+    const enabled = await readEnvelope()
+    if (enabled) passedGates++
+    return enabled
+  }
+  let firstLease: Awaited<ReturnType<typeof holdScheduleGrantLock>> | undefined
+  const callbackLock: NonNullable<OfflineGrantDeps['callbackLock']> = async (email) => {
+    const lease = await holdScheduleGrantLock(email, { callback: true })
+    firstLease ??= lease
+    return lease
+  }
+  let releaseTokens: () => void = () => {}
+  const tokenResponses = new Promise<void>((resolve) => { releaseTokens = resolve })
+  fake.state.tokenGate = () => tokenResponses
+  const g = make({ callbackLock, envelopeGate })
+  const one = await g.begin(o, 'popup', '#/schedules')
+  const two = await g.begin(o, 'popup', '#/schedules')
+  const authOne = fake.authorize(one.authorizeUrl, o)
+  const authTwo = fake.authorize(two.authorizeUrl, o)
+  const pending: Promise<unknown>[] = []
+
+  try {
+    pending.push(g.complete({ forwardedEmail: o, code: authOne.code, state: authOne.state, nonceCookie: one.nonceCookie }))
+    await waitFor(() => fake.state.tokenCalls.length === 1, 'the first code exchange to reach the fake token endpoint')
+    assert.ok(firstLease)
+    const lockName = scheduleGrantCallbackLockName(o)
+    const lockHolder = async () => (await raw.query(
+      `SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+       WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+         AND l.classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid
+         AND l.objid = (hashtextextended($1, 0) & 4294967295)::oid`,
+      [lockName],
+    )).rows[0]?.pid as number | undefined
+    const pid = await lockHolder()
+    assert.ok(pid, 'the production callback lock has a live PostgreSQL backend')
+    await raw.query('SELECT pg_terminate_backend($1)', [pid])
+    await waitFor(() => firstLease!.signal.aborted, 'the production lease to report connection loss')
+    // the database freed the lock, but the exchange is still in flight on this replica: the owner's next callback is refused here and reaches neither the gate nor the endpoint
+    const second = await g.complete({ forwardedEmail: o, code: authTwo.code, state: authTwo.state, nonceCookie: two.nonceCookie })
+    assert.deepEqual(second, { ok: false, code: 'state_used' })
+    assert.equal(passedGates, 1, 'the refused callback never read the gate')
+    await setEnvelope(false)
+    assert.equal(fake.state.tokenCalls.length, 1, 'exactly one exchange')
+  } finally {
+    releaseSecondGate()
+    releaseTokens()
+    await Promise.allSettled(pending)
+    fake.state.tokenGate = null
+    await setEnvelope(true)
+  }
+})
+
+test('complete: a lost callback lock stops the callback before the exchange and before the save', { skip }, async () => {
+  reset()
+  const o = owner('lease-lost-callback')
+  // (1) lost before the exchange: nothing is presented
+  const lostAtStart = new AbortController()
+  lostAtStart.abort()
+  const leaseOf = (signal: AbortSignal): OwnerLease => Object.assign(async () => {}, { signal })
+  const g1 = make({ callbackLock: async () => leaseOf(lostAtStart.signal) })
+  const a = await g1.begin(o, 'popup', '#/schedules')
+  const ax = fake.authorize(a.authorizeUrl, o)
+  const r1 = await g1.complete({ forwardedEmail: o, code: ax.code, state: ax.state, nonceCookie: a.nonceCookie })
+  assert.equal(r1.ok, false)
+  assert.equal(fake.state.tokenCalls.length, 0, 'a callback that lost its lock presents no code')
+  // (2) lost while the exchange is in flight: the tokens are dropped, nothing is stored
+  const lostMid = new AbortController()
+  let release: () => void = () => {}
+  fake.state.tokenGate = () => new Promise<void>((resolve) => { release = resolve })
+  const g2 = make({ callbackLock: async () => leaseOf(lostMid.signal) })
+  const b = await g2.begin(o, 'popup', '#/schedules')
+  const bx = fake.authorize(b.authorizeUrl, o)
+  const pending = g2.complete({ forwardedEmail: o, code: bx.code, state: bx.state, nonceCookie: b.nonceCookie })
+  await waitFor(() => fake.state.tokenCalls.length === 1, 'the exchange in flight')
+  lostMid.abort()
+  release()
+  const r2 = await pending
+  fake.state.tokenGate = null
+  assert.equal(r2.ok, false)
+  assert.equal(await row(o), undefined, 'no grant is saved by a callback that lost its lock')
+  assert.equal(fake.state.scimCalls, 0, 'and its access token is not presented to SCIM')
 })

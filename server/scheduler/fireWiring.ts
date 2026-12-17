@@ -2,7 +2,7 @@
 // so the fire route itself never reaches the scheduler's database module or the SP (server/scheduler/schedule.lint.test.ts).
 import { claimFire } from '../db/scheduleFire.ts'
 import * as owned from '../db/schedules.ts'
-import { failScheduleDispatch, finishScheduleRun, markDispatching, queueManualRun, recordJobRun, skipClaimedDispatches, listKeepAliveOwners } from '../db/agentScheduler.ts'
+import { failScheduleDispatch, finishScheduleRun, markDispatching, queueManualRun, recordJobRun, skipClaimedDispatches, listKeepAliveOwners, readEnvelopePersisted } from '../db/agentScheduler.ts'
 import type { ClaimedDispatch } from '../db/agentScheduler.ts'
 import { createDispatcher, createWatchdog, defaultSpRunner, WATCHDOG_MS } from './dispatch.ts'
 import { schedulesDegraded } from './degraded.ts'
@@ -47,6 +47,7 @@ const dispatcher = createDispatcher({
 const grantDispatcher = createGrantDispatcher({
   mint: (owner) => sharedOfflineGrant().mint(owner),
   envelopeEnabled: schedulesEnvelopeEnabled,
+  envelopeGate: readEnvelopePersisted,
   db: {
     fire: (owner, token, id) => claimFire(owner, token, id, { windowMs: WATCHDOG_MS, fromClaimed: true }),
     failDispatch: (id, owner, code, o) => failScheduleDispatch(id, owner, code, { pauseOwner: o.pauseOwner }),

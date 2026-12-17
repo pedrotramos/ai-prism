@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import pg from 'pg'
 import { logger, consoleLogger } from '../log.ts'
-import { scheduleGrantLockName } from '../lockKeys.ts'
+import { scheduleGrantCallbackLockName, scheduleGrantLockName } from '../lockKeys.ts'
 
 const { Client, Pool } = pg
 
@@ -484,7 +484,7 @@ export type GrantLease = (() => Promise<void>) & { readonly signal: AbortSignal 
  * The client's `error` is handled here (never an uncaught exception that would take the process down) and the lease's `signal` aborts, so the holder stops
  * what it was doing under the lock. The lock itself cannot be kept alive, so a holder must ALSO fence its writes (compare-and-set on the grant's version).
  */
-export async function holdScheduleGrantLock(userEmail: string): Promise<GrantLease> {
+export async function holdScheduleGrantLock(userEmail: string, opts: { callback?: boolean } = {}): Promise<GrantLease> {
   let release!: () => void
   const released = new Promise<void>((r) => (release = r))
   let held!: () => void
@@ -506,7 +506,16 @@ export async function holdScheduleGrantLock(userEmail: string): Promise<GrantLea
     raw.on?.('end', onLost)
     try {
       await c.query('BEGIN')
-      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [scheduleGrantLockName(userEmail)])
+      if (opts.callback) {
+        // the callback's lock is never waited for: a second callback of the same owner is refused (code `lock_busy`) and exchanges nothing
+        const got = await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS ok', [scheduleGrantCallbackLockName(userEmail)])
+        if (got.rows[0]?.ok !== true) {
+          failed(Object.assign(new Error('schedule grant callback lock is held'), { code: 'lock_busy' }))
+          return
+        }
+      } else {
+        await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [scheduleGrantLockName(userEmail)])
+      }
       taken = true
       held()
       await released

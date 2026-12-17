@@ -21,6 +21,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
 import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
+import { readEnvelopePersisted } from '../db/agentScheduler.ts'
 import { claimRefresh, releaseRefresh } from '../db/scheduleGrantMarker.ts'
 import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
 import type { DbClient } from '../db/pool.ts'
@@ -111,11 +112,23 @@ export interface OfflineGrantDeps {
    */
   lock?: (owner: string) => Promise<OwnerLease>
   /**
+   * The owner's callback lock (default: db/pool.ts holdScheduleGrantLock with `callback`): NOT waited for. Rejects with `code: 'lock_busy'` when another callback
+   * of the same owner holds it; that callback is refused (`state_used`) and exchanges nothing. Held across the envelope read, the state consumption, the code
+   * exchange and the save, so two callbacks of one owner never exchange codes at the same time on any replica.
+   */
+  callbackLock?: (owner: string) => Promise<OwnerLease>
+  /**
    * A fresh ring, for a seal whose key the database fence refused (the leader retired it after this ring was read). Default (when `ring` is not injected):
    * the shared provider's `ring({ fresh: true })`. Without one a fenced seal is the transient key_unavailable.
    */
   reloadRing?: () => Promise<TokenKeyRing>
   scimTimeoutMs?: number
+  /**
+   * The admin's envelope as the DATABASE says it (server/db/agentScheduler.ts readEnvelopePersisted), asked immediately before a user credential (a refresh token or an
+   * authorization code) is presented to the token endpoint. false, or a failed read, presents NOTHING and answers `admin_off`. Absent = no fence (unit tests only);
+   * production passes it (`sharedOfflineGrant`).
+   */
+  envelopeGate?: () => Promise<boolean>
 }
 
 export class OfflineGrantError extends Error {
@@ -135,7 +148,7 @@ const CODE_MAX = 4096
 const TOKEN_MAX = 8192 // an access or refresh token: well under the envelope's 16384-byte ceiling
 const BODY_MAX = 64 * 1024
 const MAX_TTL_SECONDS = 86_400
-const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'key_unavailable', 'lease_lost']
+const GRANT_CODES: readonly string[] = ['not_authorized', 'grant_expired', 'grant_revoked', 'owner_inactive', 'app_access_revoked', 'grant_identity_mismatch', 'grant_scope_invalid', 'grant_undecryptable', 'oauth_not_configured', 'token_endpoint_unavailable', 'key_unavailable', 'admin_off', 'lease_lost']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const lower = (s: unknown): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
@@ -205,6 +218,12 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       const { holdScheduleGrantLock } = await import('../db/pool.ts')
       return holdScheduleGrantLock(owner)
     })
+  const callbackLock: NonNullable<OfflineGrantDeps['callbackLock']> =
+    deps.callbackLock ??
+    (async (owner) => {
+      const { holdScheduleGrantLock } = await import('../db/pool.ts')
+      return holdScheduleGrantLock(owner, { callback: true })
+    })
   const emit = (e: GrantEvent) => {
     try {
       deps.log?.(e)
@@ -213,6 +232,8 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
   }
   const inflight = new Map<string, Promise<MintResult>>()
+  /** owners whose authorization callback is between the lock and the end of the exchange, in this process (see `complete`) */
+  const callbacksInFlight = new Set<string>()
 
   const config = (): OfflineGrantConfig | null => {
     let c: OfflineGrantConfig | null
@@ -231,6 +252,15 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       return await ringOf()
     } catch (e) {
       return (e as { code?: unknown })?.code === 'key_unavailable' ? 'key_unavailable' : null
+    }
+  }
+  /** the envelope, at the moment of the call: a failed read is OFF (fail closed) */
+  const envelopeOn = async (): Promise<boolean> => {
+    if (!deps.envelopeGate) return true
+    try {
+      return (await deps.envelopeGate()) === true
+    } catch {
+      return false
     }
   }
   let possibleReuse = 0
@@ -373,6 +403,33 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     if (typeof i.nonceCookie !== 'string' || !same(st.nonce, i.nonceCookie)) return done('invalid_state')
     const owner = st.email
     if (lower(i.forwardedEmail) !== owner) return done('grant_identity_mismatch')
+    // One callback per owner at a time, on every replica: a second one is refused here (its state stays unspent) and exchanges nothing.
+    // The in-process guard comes first and outlives the database lock: if that lock is lost (its connection dropped) while the exchange is still in flight, the next
+    // callback of the owner on THIS replica is still refused until the exchange has answered.
+    if (callbacksInFlight.has(owner)) return done('state_used')
+    callbacksInFlight.add(owner)
+    try {
+      let release: OwnerLease
+      try {
+        release = await callbackLock(owner)
+      } catch (e) {
+        if ((e as { code?: unknown })?.code === 'lock_busy') return done('state_used')
+        storageFailure(e)
+        return done('token_endpoint_unavailable')
+      }
+      try {
+        return await completeLocked(cfg, r, i, st, owner, done, release.signal)
+      } finally {
+        await release().catch(() => {})
+      }
+    } finally {
+      callbacksInFlight.delete(owner)
+    }
+  }
+
+  async function completeLocked(cfg: OfflineGrantConfig, r: TokenKeyRing, i: { code: string }, st: NonNullable<ReturnType<typeof readState>>, owner: string, done: (code: CompleteFailure) => CompleteResult, lease: AbortSignal | undefined): Promise<CompleteResult> {
+    // the admin's switch, read from the database with the lock held: off, and no code is exchanged and the state is not consumed
+    if (!(await envelopeOn())) return done('admin_off')
     // single use on every replica: one statement against the shared ledger. A refused attempt above neither burns the state nor reaches the platform
     let first: boolean
     try {
@@ -382,11 +439,14 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       return done('token_endpoint_unavailable') // no ledger, no exchange: fail closed
     }
     if (!first) return done('state_used')
+    // a lost lock means another callback may be exchanging: nothing is presented, and nothing below is saved (the user starts again)
+    if (lease?.aborted) return done('token_endpoint_unavailable')
     const out = await post(cfg, { grant_type: 'authorization_code', code: i.code, redirect_uri: `${cfg.redirectBase}${GRANT_CALLBACK_PATH}`, code_verifier: st.verifier })
     if (out.kind === 'invalid_grant') return done('invalid_state') // the code is spent or expired
     if (out.kind === 'invalid_client') return done('oauth_not_configured')
     if (out.kind !== 'ok') return done('token_endpoint_unavailable')
     const t = out.reply
+    if (lease?.aborted) return done('token_endpoint_unavailable') // the lock was lost while the exchange was in flight: the tokens are dropped
     // the tokens below are in memory only, and are dropped on every path that does not end in saveGrant
     if (t.idTokenEmail !== null && lower(t.idTokenEmail) !== owner) return done('grant_identity_mismatch')
     const who = await identity(cfg, t.accessToken, owner)
@@ -397,6 +457,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     // the allowlist is compared in the CANONICAL vocabulary (an echo in the other one is accepted); the forbidden set is checked on what was echoed, and what is stored is the echo
     const canonical = new Set(scopes.map((x) => SCOPE_ALIASES[x] ?? x))
     if (scopes.length > 32 || scopes.some(isForbiddenScope) || ![...OFFLINE_SCOPES, 'offline_access'].every((x) => canonical.has(x)) || !t.refreshToken) return done('grant_scope_invalid')
+    if (lease?.aborted) return done('token_endpoint_unavailable') // and again once the identity check is back: the save is the last step
     try {
       // the seal takes the key fence INSIDE this write transaction (a retired key reloads the ring once, then key_unavailable)
       await tx(owner, (c) => saveGrant(c, owner, { refreshToken: t.refreshToken!, clientIdHash: hashOf(cfg.clientId), scopes, subject: who.userName, sessionExpiresAt: new Date(st.iat + SESSION_LIFETIME_MINUTES * 60_000) }, r, { reload: reloadOf }))
@@ -475,6 +536,8 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     // single-use token, because the platform revokes the whole family on reuse (live Q-k). A fresh marker or a moved version presents NOTHING; a stale one (its
     // holder never persisted) lets this holder present it once, counted as an ambiguous retry, not as a reuse. The persist (or an invalidation) clears it.
     let afterStaleMarker = false
+    // the envelope, read from the database immediately before the marker and the call: OFF presents nothing and takes no marker (a refused mint leaves the row as it was)
+    if (!(await envelopeOn())) return fail('admin_off')
     try {
       const claim = await tx(owner, (c) => claimRefresh(c, owner, version, IN_FLIGHT_WINDOW_SECONDS))
       if (!claim.claimed) return fail('lease_lost', true)
@@ -637,5 +700,5 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
 let shared: OfflineGrant | null = null
 /** The process's offline grant (production wiring: withTx as the owner, the key ring and the integration from the environment). */
 export function sharedOfflineGrant(): OfflineGrant {
-  return (shared ??= createOfflineGrant())
+  return (shared ??= createOfflineGrant({ envelopeGate: readEnvelopePersisted }))
 }

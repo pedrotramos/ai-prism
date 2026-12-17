@@ -135,7 +135,7 @@ function mount(schedules?: import('./schedulesGrant.ts').GrantSchedules) {
     log: (e) => events.push(e)
   })
   const app = express()
-  register(app, { auth: fakeAuth, grant, ...(schedules ? { schedules } : {}), env: { SCHEDULES_ENABLED: '1' }, envelopeEnabled: () => true })
+  register(app, { auth: fakeAuth, grant, ...(schedules ? { schedules } : {}), env: { SCHEDULES_ENABLED: '1' }, envelopeEnabled: () => true, envelopeGate: async () => true })
   return app
 }
 async function serve<T>(fn: (base: string) => Promise<T>, schedules?: import('./schedulesGrant.ts').GrantSchedules): Promise<T> {

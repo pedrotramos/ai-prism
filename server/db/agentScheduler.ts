@@ -867,3 +867,16 @@ export async function readNonProdMarker(): Promise<boolean> {
     return r.rows[0]?.value === true
   })
 }
+
+
+/**
+ * The admin's envelope as the DATABASE says it, right now (app_settings `schedules_enabled`, true only for an explicit true; absent = off, as the claim reads it). Read as the
+ * scheduler identity. This is what a user credential is checked against AT THE MOMENT it is presented (server/scheduler/offlineGrant.ts): never only the process's cache.
+ */
+export async function readEnvelopePersisted(): Promise<boolean> {
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
+    const r = await c.query(`SELECT value FROM app_settings WHERE key = 'schedules_enabled'`)
+    return r.rows[0]?.value === true
+  })
+}

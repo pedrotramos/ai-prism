@@ -133,9 +133,12 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
 
   // The maintenance (the keep-alive and the key-rotation check) NEVER wakes the database on its own (D52): it runs only right after a read or a claim that
   // happened anyway (boot, a due slot, a user's touch), each at most hourly. An engine with nothing due makes no database call, however long it idles.
+  // The admin's envelope is a FULL kill switch: with it OFF no user's token is presented for any reason, so the keep-alive (which mints with refresh tokens) does not even
+  // list whom to ask. The key rotation uses no user token and continues. Turning the envelope back on resumes the keep-alive at the next database wake that already
+  // happens (the throttle is not consumed while off), never from a new timer.
   function maybeMaintain(): void {
     if (stopped || (o.claimGate && !o.claimGate())) return
-    maybeKeepAlive()
+    if (cache.enabled) maybeKeepAlive()
     maybeRotate()
   }
 
@@ -169,7 +172,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
         const owners = await ka.owners(cursor)
         cursor = owners.length >= size ? owners[owners.length - 1]! : null
         for (const owner of owners) {
-          if (stopped) return
+          if (stopped || !cache.enabled) return // switched off mid-page: not one more owner
           if (now() - (askedAt.get(owner) ?? Number.NEGATIVE_INFINITY) < KEEP_ALIVE_REASK_MS) continue
           askedAt.set(owner, now())
           try {
@@ -231,12 +234,14 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     beginBusy()
     reloading = (async () => {
       let retry: number | undefined
+      let fresh = false
       try {
         const r = await db.loadState()
         if (stopped) return
         cache.enabled = during.enabled ?? r.enabled
         cache.nextDueAt = merge(r.nextDueAt)
         cache.dirty = false
+        fresh = true
         lastRefresh = now()
       } catch (e) {
         log.warn('schedule engine: could not read the next slot', { err: e })
@@ -245,7 +250,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         reloading = null
       }
-      maybeMaintain()
+      if (fresh) maybeMaintain()
       arm(retry)
     })()
     return reloading
@@ -261,6 +266,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
     beginBusy()
     ticking = (async () => {
       let retry: number | undefined
+      let fresh = false // true only when this claim READ the persisted switch (not locked, not failed): only then is the cache verified
       try {
         const r = await withSpan('schedule.claim', {}, async (span) => {
           const res = await db.claim({ instanceId, limit, graceMs, staleMs, next: nextSlot, failureThreshold })
@@ -274,6 +280,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
         if (r.locked) {
           retry = LOCKED_RETRY_MS
         } else {
+          fresh = true
           cache.nextDueAt = merge(r.nextDueAt)
           // the claim read the persisted switch: it is authoritative, so this replica learns an off another one committed. A signal that arrived while the claim
           // was in flight is newer than its answer and wins.
@@ -300,7 +307,7 @@ export function startScheduleEngine(o: ScheduleEngineOptions): ScheduleEngine | 
       } finally {
         ticking = null
       }
-      maybeMaintain()
+      if (fresh) maybeMaintain() // a locked or failed claim verified nothing: the cache may be stale after another replica's OFF, so no maintenance rides on it
       arm(retry)
     })()
     return ticking
