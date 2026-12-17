@@ -16,34 +16,61 @@ const walk = (dir: string): string[] =>
     return statSync(p).isDirectory() ? walk(p) : /\.(ts|js|mjs)$/.test(n) && !/\.test\.|\.qa\.|\.lint\./.test(n) ? [p] : []
   })
 
-// a fetch whose URL is a gateway MODEL call: serving-endpoints (not the /api/ control plane), ai-gateway/typesafe, the chat and invocation URL helpers
-const GATEWAY_URL = /serving-endpoints\/(?!\$\{encodeURIComponent\(name\)\}`)|\/ai-gateway\/typesafe\/|chatUrl\(\)|invocationsUrl\(\)|'\/serving-endpoints\/responses'/
-const TAGGED = /usage_context|withUsageContext|usageContext\(|fetchTagged|taggedBody/
+// STRUCTURAL guard. A file that knows a gateway/serving MODEL path (the typesafe routers, chat/completions, embeddings, responses, invocations, or a URL helper for them) may only
+// reach it through fetchTagged (server/llm.ts), which adds usage_context. Any other fetch in such a file fails, whatever the URL variable is called or where it is declared
+// (an alias two lines above the call used to slip through a window check). Control-plane GETs (`/api/2.x/serving-endpoints` lists) are the only allowlisted raw fetches.
+const GATEWAY_MARKER = /\/ai-gateway\/typesafe\/|\/serving-endpoints\/(?:chat\/completions|embeddings|responses)|\/invocations\b|\bchatUrl\b|\binvocationsUrl\b|\bgatewayUrl\b/
+const RAW_FETCH = /(?<![.\w])(?:fetch|fetchImpl|doFetch)\(/g
+/** raw (untagged) fetches allowed in a gateway-aware file: file -> how many, and why */
+const ALLOWED_RAW: Record<string, { count: number; why: string }> = {
+  'agents/unitySource.ts': { count: 1, why: 'the GET of the control plane (/api/2.0/serving-endpoints list and get): not a model call' },
+}
+const code = (text: string) =>
+  text
+    .split('\n')
+    .filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l))
+    .join('\n')
 
-test('sched-obs: every gateway model call in server/ is built with the usage_context tag', () => {
-  const missing: string[] = []
-  for (const file of walk(SERVER)) {
-    const lines = readFileSync(file, 'utf8').split('\n')
-    lines.forEach((line, i) => {
-      if (!/\bfetch(Impl)?\(|\bcall\(c, origin, 'POST'/.test(line)) return
-      // the URL is on the call line or the one before it (a helper that returns it)
-      const around = lines.slice(Math.max(0, i - 1), i + 1).join('\n')
-      if (/\/api\/2\.|\/api\/2\.1|serving-endpoints`\s*,|serving-endpoints\$\{/.test(around) && !GATEWAY_URL.test(around)) return
-      if (!GATEWAY_URL.test(around)) return
-      // the body is built just before or inside the call; a call through a local `call(...)` helper is tagged where the helper posts (it must use fetchTagged)
-      const body = /\bcall\(c, origin, 'POST'/.test(line) ? lines.join('\n').replace(/[^]*?const call = /, 'const call = ').slice(0, 900) : lines.slice(Math.max(0, i - 14), i + 14).join('\n')
-      if (!TAGGED.test(body)) missing.push(`${path.relative(SERVER, file)}:${i + 1}`)
-    })
+export function untaggedGatewayFetches(files: Array<{ name: string; text: string }>): string[] {
+  const bad: string[] = []
+  for (const f of files) {
+    const src = code(f.text)
+    if (!GATEWAY_MARKER.test(src)) continue
+    const raw = (src.match(RAW_FETCH) ?? []).length
+    const allowed = ALLOWED_RAW[f.name]?.count ?? 0
+    if (raw > allowed) bad.push(`${f.name}: ${raw} raw fetch call(s), ${allowed} allowed: send gateway calls through fetchTagged`)
   }
-  assert.deepEqual(missing, [], 'a gateway call without usage_context drops out of the cost dashboard')
+  return bad
+}
+
+test('sched-obs: every gateway model call in server/ goes through fetchTagged (structural, not a text window)', () => {
+  const files = walk(SERVER).map((f) => ({ name: path.relative(SERVER, f), text: readFileSync(f, 'utf8') }))
+  assert.deepEqual(untaggedGatewayFetches(files), [], 'a gateway call outside fetchTagged drops out of the cost dashboard')
+  for (const [file, a] of Object.entries(ALLOWED_RAW)) {
+    const f = files.find((x) => x.name === file)
+    assert.ok(f, `${file} (allowlisted: ${a.why}) still exists`)
+    assert.equal((code(f!.text).match(RAW_FETCH) ?? []).length, a.count, `${file}: the allowlist is exact, so a new raw fetch cannot hide behind it`)
+  }
 })
 
-test('sched-obs: the guard bites: an untagged gateway fetch is flagged, a tagged one is not', () => {
-  const bad = ["const res = await fetch(`${host()}/ai-gateway/typesafe/v1/systemone`, {", "  body: JSON.stringify({ model }),", '})']
-  const good = ["const res = await fetch(`${host()}/ai-gateway/typesafe/v1/systemone`, {", "  body: JSON.stringify(withUsageContext({ model })),", '})']
-  const flagged = (src: string[]) => GATEWAY_URL.test(src[0]!) && !TAGGED.test(src.join('\n'))
-  assert.equal(flagged(bad), true)
-  assert.equal(flagged(good), false)
+test('sched-obs: the guard bites on the alias QA found: the URL declared apart from the call, whatever its name', () => {
+  const alias = [
+    'const gatewayUrl = `${host()}/ai-gateway/typesafe/v1/systemone`',
+    'const init = { body: JSON.stringify({ model }) }',
+    '',
+    'const response = await fetch(gatewayUrl, init)',
+  ].join('\n')
+  assert.equal(untaggedGatewayFetches([{ name: 'x.ts', text: alias }]).length, 1)
+  const renamed = alias.replaceAll('gatewayUrl', 'target').replace('target = `', 'target = `') // a name no marker knows
+  assert.equal(untaggedGatewayFetches([{ name: 'x.ts', text: renamed }]).length, 1, 'the path text is the marker, not the variable name')
+  const viaHelper = ['const u = chatUrl()', 'const r = await fetchImpl(u, { method: "POST" })'].join('\n')
+  assert.equal(untaggedGatewayFetches([{ name: 'y.ts', text: viaHelper }]).length, 1)
+  const tagged = ['const target = `${host()}/ai-gateway/typesafe/v1/systemone`', 'const r = await fetchTagged(target, init, { model })'].join('\n')
+  assert.deepEqual(untaggedGatewayFetches([{ name: 'z.ts', text: tagged }]), [])
+  const control = ['const r = await fetch(`${host()}/api/2.0/serving-endpoints`, { headers })'].join('\n')
+  assert.deepEqual(untaggedGatewayFetches([{ name: 'w.ts', text: control }]), [], 'a file with no gateway MODEL path is not a gateway caller')
+  const commentOnly = ['// POST /ai-gateway/typesafe/v1/systemone (documented here)', 'const r = await fetch(url)'].join('\n')
+  assert.deepEqual(untaggedGatewayFetches([{ name: 'v.ts', text: commentOnly }]), [], 'a path in a comment is not a marker')
 })
 
 // ---- behavioural: what each site really sends -----------------------------------------------------------------------------------------------------------

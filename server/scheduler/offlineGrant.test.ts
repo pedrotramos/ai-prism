@@ -127,3 +127,16 @@ test('sched-obs: the shared grant is built WITH the log sink (it was built with 
   const src = readFileSync(new URL('./offlineGrant.ts', import.meta.url), 'utf8')
   assert.match(src, /createOfflineGrant\(\{[^}]*log: logGrantEvent/)
 })
+
+test('sched-obs QA r1: diagnostic mint events are not failures: ambiguous_retry and possible_reuse are info, only a terminal code is a warn', () => {
+  const out = capture(() => {
+    logGrantEvent({ event: 'mint', code: 'ambiguous_retry', ownerHash: 'abc123def456' })
+    logGrantEvent({ event: 'mint', code: 'possible_reuse', ownerHash: 'abc123def456' })
+    logGrantEvent({ event: 'mint', code: 'lease_lost', transient: true, ownerHash: 'abc123def456', elapsedMs: 3 })
+  })
+  assert.deepEqual(out.map((l) => l.level), ['info', 'info', 'warn'])
+  for (const l of out.slice(0, 2)) assert.doesNotMatch(String(l.msg), /failed/)
+  assert.match(String(out[0]!.msg), /ambiguous_retry/)
+  assert.match(String(out[1]!.msg), /possible_reuse/)
+  assert.match(String(out[2]!.msg), /failed.*lease_lost/)
+})
