@@ -130,10 +130,53 @@ test('a truncated reply with a complete HIGH issue is `issues`, and no reason is
   assert.equal(summary.visionRecovered, 1)
 })
 
-test('a truncated reply with only LOW complete issues is `ok`', async () => {
+test('a truncated reply is NEVER `ok`: with only LOW complete issues it is `issues` (what was cut is unknown), counted in visionRecovered', async () => {
   const { out, summary } = await reviewWith({ content: `{"issues":[${ISSUE_B},{"rule":"crow`, finish: 'length' })
-  assert.equal(out.review.vision, 'ok')
+  assert.equal(out.review.vision, 'issues')
+  assert.deepEqual(out.review.visionRules ?? [], [], 'no high issue was seen: no rule is claimed')
   assert.equal(summary.visionRecovered, 1)
+  assert.equal(summary.vision.ok, 0)
+  assert.equal(summary.vision.failed, 0)
+})
+
+test('a recovered LOW issue and a cut HIGH issue is not `ok` (QA r1)', async () => {
+  const cutHigh = '{"rule":"contrast","severity":"high","where":"logo","description":"low contrast'
+  const { out } = await reviewWith({ content: `{"issues":[${ISSUE_B},${cutHigh}`, finish: 'length' })
+  assert.equal(out.review.vision, 'issues')
+})
+
+test('a reply that ended by the cap (finish_reason=length) with an issue that parses whole is still not `ok`', async () => {
+  const { out, summary } = await reviewWith({ content: `{"issues":[${ISSUE_B}]}`, finish: 'length' })
+  assert.equal(out.review.vision, 'issues')
+  assert.equal(summary.visionRecovered, 1)
+})
+
+test('a complete empty reply is `ok` whatever the finish_reason says', async () => {
+  const { out, summary } = await reviewWith({ content: '{"issues":[]}', finish: 'length' })
+  assert.equal(out.review.vision, 'ok')
+  assert.equal('visionRecovered' in summary, false)
+})
+
+test('a cut reply whose only complete objects are unknown rules recovers nothing: `failed`, truncated', async () => {
+  const { out } = await reviewWith({ content: '{"issues":[{"rule":"banana","severity":"high"},{"rule":"con', finish: 'length' })
+  assert.equal(out.review.vision, 'failed')
+  assert.equal(out.review.visionReason, 'truncated')
+})
+
+test('a recovered reply stays `issues` even when its high issue was fixed (the cut part was never seen)', async () => {
+  const { reviewSlide, createBudget, DEFAULT_LIMITS } = await import('./deckReview.ts')
+  const html = '<section class="slide"><h2>Receita cresceu 12%</h2><p>Meta de 2026 em 3 regiões</p><p>Margem estável e caixa saudável</p></section>'
+  const out = await reviewSlide({ html, brief: { kind: 'content', headline: 'Receita cresceu 12%' } as Loose, index: 0 }, {
+    host,
+    fix: async () => ({ html: html.replace('<h2>', '<h2 style="font-size:30px">'), usage: null }),
+    vision: async () => ({ issues: [{ rule: 'contrast', severity: 'high' }], recovered: true, usage: null }),
+    budget: createBudget({ ...DEFAULT_LIMITS }),
+    signal: new AbortController().signal,
+    mode: 'full',
+    emit: () => {},
+  } as Loose)
+  assert.equal(out.review.vision, 'issues')
+  assert.deepEqual(out.review.visionRules, ['contrast'])
 })
 
 test('nothing recoverable + finish_reason length: `failed`, reason truncated', async () => {
