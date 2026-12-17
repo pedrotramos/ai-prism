@@ -185,7 +185,9 @@ let offset = 0
 Date.now = () => realNow() + offset
 const fakeNow = () => Date.now()
 const timers = new Set()
+let arms = 0 // how many timers the engine has armed: a tick is done when it has armed the next one
 const setTimer = (fn, ms) => {
+  arms++
   const t = { at: fakeNow() + ms, fn, unref() {} }
   timers.add(t)
   return t
@@ -218,13 +220,21 @@ const engine = startScheduleEngine({
 
 // ---- the control port -----------------------------------------------------------------------------------------------------------------------------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-async function settle() {
-  // a dispatch is in flight until no run of the schedules is claimed/running and the claim has been answered
-  for (let i = 0; i < 400; i++) {
-    const busy = (await raw.query(`SELECT count(*)::int AS n FROM schedule_runs WHERE status IN ('claimed','dispatched','running')`)).rows[0].n
-    if (!busy) return
-    await sleep(100)
+/** Polls a condition (a server-side fact, never a guessed delay) until it holds; fails with `what` after the bound. */
+async function until(what, cond, timeoutMs = 30_000) {
+  const end = Date.now() + timeoutMs
+  for (;;) {
+    if (await cond()) return
+    if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`)
+    await sleep(25)
   }
+}
+/** Nothing of the schedules is in flight: no dispatch claimed or dispatched but not fired, and no run claimed, dispatched or running. */
+async function settle() {
+  await until('no run or dispatch in flight', async () => {
+    const r = await raw.query(`SELECT (SELECT count(*) FROM schedule_runs WHERE status IN ('claimed','dispatched','running'))::int AS runs, (SELECT count(*) FROM schedule_dispatches WHERE status IN ('claimed','dispatched'))::int AS dispatches`)
+    return r.rows[0].runs === 0 && r.rows[0].dispatches === 0
+  })
 }
 async function advance(ms, fire = true) {
   const target = fakeNow() + ms
@@ -237,10 +247,12 @@ async function advance(ms, fire = true) {
     if (!due) break
     timers.delete(due)
     if (due.at > fakeNow()) offset += due.at - fakeNow()
+    const armedBefore = arms
     due.fn()
-    await sleep(300) // the tick's claim and the dispatch begin
-    await settle()
-    await sleep(300) // the finish writes land, the engine re-arms
+    // the engine's wake -> claim -> dispatch ends by arming its next timer: that is the "tick done" signal (the dispatch itself runs on after it)
+    await until('the engine to finish its tick and re-arm', () => arms > armedBefore)
+    await settle() // the claimed runs have fired and finished
+    // the finish re-arms nothing by itself, but the next due slot is in the queue as soon as the tick armed it: no further wait is needed
   }
   if (target > fakeNow()) offset += target - fakeNow()
 }

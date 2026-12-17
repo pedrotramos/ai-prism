@@ -334,7 +334,7 @@ for (const theme of ['light', 'dark']) {
       await shot(page, shots('09-renewed'))
       const s = await stack.state()
       expect(s.grants.map((g) => g.state)).toEqual(['active'])
-      expect(Date.parse(s.grants[0].session_expires_at) - s.now).toBeGreaterThan(300 * DAY)
+      expect(Date.parse(s.grants[0].session_expires_at) - s.now).toBeGreaterThanOrEqual(364 * DAY)
       await ctx.close()
     })
 
