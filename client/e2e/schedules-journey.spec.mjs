@@ -32,9 +32,8 @@ const OWNER = 'ceo@example.com'
 const QUESTION = 'Qual o preço do bitcoin agora? Devo comprar ou vender?'
 const SESSION_TOKEN = 'user-session-token'
 // §15.5: "Próxima execução: hoje às 15:00 (horário de Brasília)"
-// what the fake gateway answers after the web search tool returned (the foreground question), and what a scheduled run answers (no tool: see the DEFECT test)
+// what the fake gateway answers after the web search tool returned: the foreground question and each scheduled run
 const ANSWER = /The tool returned:/
-const RUN_ANSWER = 'OK'
 const NEXT_RUN_LABEL = 'Próxima execução'
 const NEXT_RUN = /(hoje|amanhã) às \d{2}:\d{2} \(horário de Brasília\)/
 // What the CEO says for step 3 (§15.0): the literal words of the acceptance journey
@@ -220,12 +219,8 @@ for (const theme of ['light', 'dark']) {
       await ctx.close() // step 2: no session, no cookie, no open tab
     })
 
-    // DEFECT (found by this journey; product code is not patched here): the card says "Usa busca na web." but the accepted schedule records NO tools, so its runs are offered none.
-    // server/db/schedules.ts acceptScheduleProposal (~178-240) calls insertSchedule without the block's `tools` (insertSchedule writes `input.tools ?? []`, ~134-137), while
-    // server/turn.ts (~1966) offers web search to a run only when the schedule recorded it. `test.fail` keeps CI green and turns RED the day it is fixed: then delete the
-    // `test.fail` line, and step 4 should expect the run chats to carry the web search answer (ANSWER) instead of RUN_ANSWER.
-    test('1b. the schedule keeps the web search the card announced (DEFECT: it records no tools)', async () => {
-      test.fail(true, 'product defect: acceptScheduleProposal does not record the proposal\'s tools; see the PR')
+    // the card announces web search, so the schedule must keep it (acceptScheduleProposal records the proposal's tools)
+    test('1b. the schedule keeps the web search the card announced (the schedule records its tools)', async () => {
       const s = await stack.state()
       expect(s.schedules[0].tools).toContain('web-search')
     })
@@ -254,6 +249,9 @@ for (const theme of ['light', 'dark']) {
         expect(c.auth, `${c.method} ${c.path}`).toMatch(/^Bearer offline-at-/)
         expect(minted.has(String(c.auth).replace(/^Bearer /, '')), `${c.path} used a token that was not minted from the grant`).toBe(true)
       }
+      // one web search per run, through the managed MCP with the minted token (the loop above): the runs really search
+      const searches = during.filter((c) => /system\.ai\.web_search$/.test(c.path) && c.rpc === 'tools/call')
+      expect(searches).toHaveLength(2)
       expect(JSON.stringify(during.map((c) => c.auth))).not.toContain(SESSION_TOKEN)
       expect(JSON.stringify(during.map((c) => c.auth))).not.toContain('local-dev-token')
       // the grant rotated its refresh token each time (single use) and is still active
@@ -278,7 +276,7 @@ for (const theme of ['light', 'dark']) {
       for (let i = 0; i < 2; i++) {
         await row.getByTestId('run-item').nth(i).getByRole('button', { name: 'Abrir conversa' }).click()
         await expect(page.getByText(QUESTION).first()).toBeVisible({ timeout: 30_000 })
-        await expect(page.getByText(RUN_ANSWER, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+        await expect(page.getByText(ANSWER).first()).toBeVisible({ timeout: 30_000 })
         if (i === 0) await shot(page, shots('05-run-chat'))
         await page.goto('/#/schedules')
         await row.getByRole('button', { name: 'Histórico' }).click()

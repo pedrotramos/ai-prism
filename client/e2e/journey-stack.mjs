@@ -268,7 +268,7 @@ async function state() {
   const runs = (await raw.query(`SELECT r.id::text, r.status, r.error_code, r.slot_at, r.session_id::text AS session_id, r.dispatch_id::text FROM schedule_runs r ORDER BY r.slot_at, r.claimed_at`)).rows
   const schedules = (await raw.query(`SELECT id::text, status, disabled_reason, next_run_at, tools FROM schedules ORDER BY id`)).rows
   const grants = (await raw.query(`SELECT owner_email, state, session_expires_at FROM schedule_grants`)).rows
-  const gwCalls = gw.requests.map((r) => ({ method: r.method, path: r.path, auth: r.authorization, user: lastUser(r.body) }))
+  const gwCalls = gw.requests.map((r) => ({ method: r.method, path: r.path, auth: r.authorization, user: lastUser(r.body), rpc: r.body?.method ?? null, tool: r.body?.params?.name ?? null }))
   return { now: fakeNow(), offset, runs, schedules, grants, gwCalls, appRequests, tokens: platform.tokens, authorizes: platform.authorizes, mintedAccessTokens: [...platform.tokens.map((t) => t.access).filter(Boolean)], timers: timers.size }
 }
 function lastUser(body) {
