@@ -72,7 +72,7 @@ export function createFakeSecretScopes(cfg = {}) {
       calls.push({ op: 'listAcls', scope })
       check('listAcls')
       const s = must(scope)
-      if (!s.acls.some((a) => a.principal === principal && a.permission === 'MANAGE')) throw new SecretScopesError('scope_forbidden')
+      if (!s.acls.some((a) => a.principal.toLowerCase() === principal.toLowerCase() && a.permission === 'MANAGE')) throw new SecretScopesError('scope_forbidden')
       return s.acls.map((a) => ({ ...a }))
     }
   }

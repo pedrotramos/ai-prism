@@ -146,10 +146,10 @@ let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 const name = (id: string) => `schedules_token_key_${id}`
 // the production wiring in a bottle: the UC fake behind the UC key store, the REAL rows (aip_token_key_refs) behind the provider, the REAL leader (advisory lock + RLS)
-const ucStores = (fake: { api: never }) => ({ uc: KS.createUcKeyStore(fake.api) })
-const rotOf = (fake: { api: never }, c: { now: () => Date }, extra: Record<string, unknown> = {}) =>
+const ucStores = (fake: { api: unknown }) => ({ uc: KS.createUcKeyStore(fake.api as never) })
+const rotOf = (fake: { api: unknown }, c: { now: () => Date }, extra: Record<string, unknown> = {}) =>
   R.createKeyRotation({ stores: ucStores(fake), configured: { backend: 'uc', location: UCLOC }, ucLocation: UCLOC, store: K.createPgKeyRotationStore(), now: c.now, log: nolog, ...extra })
-const ringOf = (fake: { api: never }, c: { now: () => Date }) => S.createKeyRingProvider({ stores: ucStores(fake) as never, configured: { backend: 'uc', location: UCLOC }, ucLocation: UCLOC, refs: K.listKeyRefs, now: c.now, log: nolog })
+const ringOf = (fake: { api: unknown }, c: { now: () => Date }) => S.createKeyRingProvider({ stores: ucStores(fake) as never, configured: { backend: 'uc', location: UCLOC }, ucLocation: UCLOC, refs: K.listKeyRefs, now: c.now, log: nolog })
 
 test('schedule_token_keys has ENABLE + FORCE RLS, is owned by the table owner, has exactly the five columns of the design (id, created, retired, backend, ref) and four policies (scheduler all, admin read, two definer-only for the fence)', { skip }, async () => {
   const r = await q(
@@ -353,6 +353,8 @@ test('the down migration round-trips: 0056 down drops schedule_token_keys and le
   await raw.query(dn)
   await raw.query(dn)
   await raw.query(up)
+  // 0056's own files recreate the table as 0056 made it: 0057 sits on top of it and is applied again (its up is idempotent)
+  await raw.query(fs.readFileSync(path.join(HERE, '..', 'migrations', '0057_schedule_token_keys_backend.up.sql'), 'utf8'))
   assert.deepEqual([await has('schedule_token_keys'), await policies()], [1, 4])
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
 })
@@ -503,7 +505,8 @@ test('aip_token_key_refs: the key id, backend, address and liveness to EVERY ide
   }
   assert.deepEqual((await K.listKeyRefs()).map((x) => [x.id, x.backend, x.ref, x.live]), [['k1', 'uc', null, false], ['k2', 'secret_scope', SREF('k2'), true]])
   // an ordinary statement of anybody still reads no row of the table, and the policy count did not move
-  for (const who of [{ email: owner('ana') }, { email: owner('adm'), admin: true }, {}]) assert.equal(await count(who), 0)
+  for (const who of [{ email: owner('ana') }, {}]) assert.equal(await count(who), 0)
+  assert.equal(await count({ email: owner('adm'), admin: true }), 2, 'the admin card reads the table (0056); that is the only read besides the definer functions')
   assert.equal((await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n, 4)
   const fn = (await q(`SELECT prosecdef, provolatile FROM pg_proc WHERE proname = 'aip_token_key_refs' AND pronamespace = 'ai_prism'::regnamespace`))[0]
   assert.deepEqual([fn.prosecdef, fn.provolatile], [true, 's'])

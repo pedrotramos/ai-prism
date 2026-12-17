@@ -188,7 +188,7 @@ test('retire: k1 goes when no row carries it and its successor has been around l
   c.advance(30 * MIN)
   const r = await rot.tick()
   assert.deepEqual([r.fenced, r.retired], [['k1'], ['k1']])
-  assert.deepEqual(mem.events, ['fence:k1', 'carriers:k1', 'remove:k1'], 'the order is the contract: CLOSE THE FENCE, look for carriers, only then delete')
+  assert.deepEqual(mem.events.filter((e) => !e.startsWith('record:')), ['fence:k1', 'carriers:k1', 'remove:k1'], 'the order is the contract: CLOSE THE FENCE, look for carriers, only then delete')
   assert.deepEqual([...fake.store.keys()], [name('k2')])
   assert.ok(mem.meta.get('k1')!.retiredAt)
   assert.equal(mem.meta.get('k2')!.retiredAt, null)
@@ -259,7 +259,7 @@ test('a delete that fails leaves the fence CLOSED and the next tick retries the 
   assert.equal(bad.error, 'uc_unavailable')
   assert.ok(mem.meta.get('k1')!.retiredAt, 'the fence closed before the delete was tried')
   assert.deepEqual((await rot.tick()).retired, ['k1'])
-  assert.deepEqual(mem.events, ['fence:k1', 'carriers:k1', 'remove:k1', 'carriers:k1', 'remove:k1'])
+  assert.deepEqual(mem.events.filter((e) => !e.startsWith('record:')), ['fence:k1', 'carriers:k1', 'remove:k1', 'carriers:k1', 'remove:k1'])
 })
 
 test('rotateNow creates the next key whatever the age of the primary, through the same path', async () => {

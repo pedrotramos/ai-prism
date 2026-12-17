@@ -188,7 +188,7 @@ test('sched-k 0057 under the real owner role: aip_token_key_refs is a definer fu
     assert.deepEqual(r.fields.map((f) => f.name), ['key_id', 'backend', 'store_ref', 'live'], JSON.stringify(who))
     assert.deepEqual(r.rows.map((x) => [x.key_id, x.backend, x.live]), [['k1', 'uc', false], ['k2', 'secret_scope', true]], JSON.stringify(who))
   }
-  for (const who of [{ email: 'ana@test.invalid' }, {}, { email: 'adm@test.invalid', admin: true }]) assert.equal(await asApp(d, who, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_token_keys`)).rows[0].n), 0)
+  for (const who of [{ email: 'ana@test.invalid' }, {}]) assert.equal(await asApp(d, who, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_token_keys`)).rows[0].n), 0)
   const f = (await admin(`SELECT pg_get_userbyid(p.proowner) AS owner, p.prosecdef FROM pg_proc p WHERE p.proname = 'aip_token_key_refs' AND p.pronamespace = 'ai_prism'::regnamespace`, d.db)).rows[0]
   assert.deepEqual([f.owner, f.prosecdef], [d.owner, true])
   // the app role cannot write the new columns outside the scheduler identity

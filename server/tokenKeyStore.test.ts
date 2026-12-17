@@ -265,10 +265,26 @@ test('an old key that is simply gone from the store: silent when its row is reti
   assert.deepEqual([[...ring2.unreadable], p2.status().warnings], [['k1'], ['old_key_unreadable']])
 })
 
+test('a retired key whose secret is gone is read once and then left alone: the ring never re-reads a drained key every refresh', async () => {
+  const w = world()
+  await w.addUc('k1', { live: false })
+  await w.addUc('k2')
+  await w.uc.api.remove('cat', 'sch', keySecretName('k1'))
+  const p = w.provider()
+  await p.ring()
+  const first = w.uc.names('get').filter((n) => n === keySecretName('k1')).length
+  assert.equal(first, 1)
+  w.c.advance(KEY_CACHE_TTL_MS + 1)
+  await p.ring()
+  assert.equal(w.uc.names('get').filter((n) => n === keySecretName('k1')).length, 1, 'not read again')
+  assert.equal(w.uc.names('get').filter((n) => n === keySecretName('k2')).length, 2, 'the live key is read at every refresh')
+})
+
 test('an exposed scope (an extra ACL entry, or a squatted name) is key_store_exposed: the ring keeps DECRYPTING, it does not encrypt, and the extra principals are shown', async () => {
   const w = world({ configured: { backend: 'secret_scope', location: SCOPE } })
   const v = await w.addScope('k1', '222222222222')
   w.sc.addAcl(SCOPE, 'users', 'READ')
+  w.sc.reset() // only what the provider does from here counts
   const p = w.provider()
   const ring = await p.ring()
   assert.equal(ring.get('k1')!.toString('base64'), v, 'stored grants survive')

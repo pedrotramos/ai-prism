@@ -3,8 +3,9 @@
 // counter. No key bytes, no token and no secret ever enter it: the ring object is read for its id only and is never put in the view.
 import { ROTATE_AFTER_MS } from './keyRotation.ts'
 import type { TokenKeyRing } from '../tokenKeys.ts'
+import type { KeyStoreStatus } from '../tokenKeyStore.ts'
 
-export type KeyRingState = 'ok' | 'key_unavailable' | 'uc_secrets_unavailable' | 'not_configured'
+export type KeyRingState = 'ok' | 'key_unavailable' | 'uc_secrets_unavailable' | 'key_store_unavailable' | 'not_configured'
 
 export interface SchedulesAdminView {
   /** the deploy config is complete: client id, workspace host and app origin */
@@ -14,6 +15,8 @@ export interface SchedulesAdminView {
   ucSecrets: boolean
   keyRingState: KeyRingState
   keyRing?: { primary: string; createdAt: number; nextRotationAt: number; lastResult: string }
+  /** where the keys live (sched-k-secret-scope, design §15.20.3): the backend and location, why, how many old keys are draining, and the warnings (never a key or a value) */
+  keyStore?: KeyStoreStatus
   /** `invalid_grant` on a recently refreshed grant, counted by this process (T4 sums replicas) */
   possibleReuse: number
 }
@@ -22,6 +25,8 @@ export interface SchedulesAdminDeps {
   /** the deploy config verdict (the route passes server/oauthConnection.ts orgFromConfig: only the routes import the capability) and the client id (not a secret: a public client) */
   integration(): { configured: boolean; clientId: string }
   ring(): Promise<TokenKeyRing>
+  /** the key store as the provider last saw it; absent for an older caller */
+  keyStore?(): KeyStoreStatus | null
   /** when the leader created this key (ms), or null when unknown; read under the admin's identity */
   keyCreatedAt(id: string, who: { email: string; token: string | null }): Promise<number | null>
   counters(): { possibleReuse: number }
@@ -38,7 +43,7 @@ export function createSchedulesAdminView(deps: SchedulesAdminDeps): (who: { emai
       ring = await deps.ring()
     } catch (e) {
       const code = (e as { code?: unknown })?.code
-      view.keyRingState = code === 'key_unavailable' ? 'key_unavailable' : code === 'uc_secrets_unavailable' ? 'uc_secrets_unavailable' : 'not_configured'
+      view.keyRingState = code === 'key_unavailable' ? 'key_unavailable' : code === 'uc_secrets_unavailable' ? 'uc_secrets_unavailable' : code === 'key_store_unavailable' ? 'key_store_unavailable' : 'not_configured'
       if (code === 'uc_secrets_unavailable') view.ucSecrets = false
     }
     if (ring) {
@@ -51,6 +56,12 @@ export function createSchedulesAdminView(deps: SchedulesAdminDeps): (who: { emai
       }
       view.keyRing = { primary, createdAt: created ?? 0, nextRotationAt: created === null ? 0 : created + ROTATE_AFTER_MS, lastResult: 'ok' }
     }
+    try {
+      const ks = deps.keyStore?.()
+      if (ks) view.keyStore = ks
+    } catch {
+      // the key store status failing never costs the card its ring
+    }
     return view
   }
 }
@@ -61,6 +72,7 @@ export async function realSchedulesAdminView(integration: SchedulesAdminDeps['in
   return createSchedulesAdminView({
     integration,
     ring: () => sharedTokenKeyProvider().ring(),
+    keyStore: () => sharedTokenKeyProvider().status(),
     counters: () => sharedOfflineGrant().counters(),
     keyCreatedAt: async (id, who) => {
       const rows = await withTx(who.email, who.token, (c) => c.query(`SELECT created_at FROM schedule_token_keys WHERE key_id = $1`, [id]), { admin: true })
