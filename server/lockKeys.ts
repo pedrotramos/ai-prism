@@ -85,3 +85,8 @@ export function schedulesEnvelopeLockName(): string {
 export function scheduleGrantLockName(ownerEmail: string): string {
   return `schedule_grant:${ownerEmail}`
 }
+
+/** Per-owner lock of an authorization callback (gate, state consumption, code exchange, save): one callback per owner at a time across replicas, and a second one is refused, never queued. Apart from the mint's lock so a refresh in flight never refuses a callback. */
+export function scheduleGrantCallbackLockName(ownerEmail: string): string {
+  return `schedule_grant_callback:${ownerEmail}`
+}

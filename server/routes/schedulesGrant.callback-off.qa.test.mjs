@@ -85,3 +85,40 @@ test('the start route while the admin envelope is OFF answers the fixed code adm
     await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
   }
 })
+
+test('a stale local ON cache cannot start authorization after the persisted envelope turns OFF', async () => {
+  let beginCalls = 0
+  const app = express()
+  const auth = (req, _res, next) => {
+    authed(req).email = EMAIL
+    authed(req).token = 'fake-user-token'
+    next()
+  }
+  registerScheduleGrantRoutes(app, {
+    auth,
+    grant: {
+      begin: async () => (beginCalls++, { authorizeUrl: 'https://oidc.example.test/authorize', nonceCookie: 'nonce_ABCDEFGHIJKLMNOP' }),
+      complete: async () => ({ ok: true, mode: 'popup', returnTo: null }),
+      mint: async () => ({ ok: false, code: 'not_authorized', transient: false }),
+      keepAlive: async () => ({ ok: true, minted: false }),
+      counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }),
+      state: async () => ({ state: 'none', capability: 'admin_off' }),
+      revoke: async () => {},
+    },
+    schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => 0 },
+    env: { SCHEDULES_ENABLED: '1' },
+    envelopeEnabled: () => true, // this replica's cache still says ON
+    envelopeGate: async () => false, // the database says OFF (another replica committed it)
+  })
+  const server = await new Promise((resolve) => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener))
+  })
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/schedules/grant/start?mode=popup`, { redirect: 'manual' })
+    assert.equal(response.status, 403)
+    assert.equal((await response.json()).code, 'admin_off')
+    assert.equal(beginCalls, 0)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+  }
+})

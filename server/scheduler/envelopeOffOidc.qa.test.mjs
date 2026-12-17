@@ -117,6 +117,7 @@ test('a committed remote OFF is not followed by a refresh when a claim returns l
   const start = Date.parse('2026-12-16T00:00:00Z')
   let now = start
   let timer
+  let timers = 0
   let stateReads = 0
   let claims = 0
   let runs = 0
@@ -128,6 +129,7 @@ test('a committed remote OFF is not followed by a refresh when a claim returns l
     now: () => now,
     setTimer: (fn) => {
       timer = fn
+      timers++
       return { unref() {} }
     },
     clearTimer: () => {},
@@ -163,9 +165,11 @@ test('a committed remote OFF is not followed by a refresh when a claim returns l
     now = start + 25 * HOUR
     postOnRun = true
     const existingWake = timer
+    const armedBefore = timers
     existingWake()
-    await waitFor(() => claims === 1, 'the locked claim')
-    await new Promise((resolve) => setTimeout(resolve, 100)) // a locked claim verified nothing: no maintenance may follow it (so no second keep-alive run is expected)
+    // the tick re-arms its timer as its last step, right after the point where maintenance would start: a re-arm after the locked claim ends the tick; one turn of the loop flushes what it started
+    await waitFor(() => claims === 1 && timers > armedBefore, 'the locked claim and the end of its tick')
+    await new Promise((resolve) => setImmediate(resolve))
     assert.equal(runs, 1, 'a locked claim runs no keep-alive')
     assert.equal(fake.state.tokenCalls.length, 0)
     finishSecondRun()
