@@ -744,10 +744,10 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
 // LLM actions (studio tweaks) use this so the UI can show their cost, mirroring
 // the chat's per-message estimate. `complete()` is the text-only wrapper kept for
 // callers that don't care about usage (titles, asset labels).
-export function completeWithUsage(token: string, model: string, messages: ChatMessage[], opts: ChatOpts = {}): Promise<{ text: string; usage: Payload | null }> {
+export function completeWithUsage(token: string, model: string, messages: ChatMessage[], opts: ChatOpts = {}): Promise<{ text: string; usage: Payload | null; finishReason?: string }> {
   return withLlmSpan(model, (span) => completeWithUsageRaw(token, model, messages, opts, span))
 }
-async function completeWithUsageRaw(token: string, model: string, messages: ChatMessage[], opts: ChatOpts, span: Span): Promise<{ text: string; usage: Payload | null }> {
+async function completeWithUsageRaw(token: string, model: string, messages: ChatMessage[], opts: ChatOpts, span: Span): Promise<{ text: string; usage: Payload | null; finishReason?: string }> {
   const buildBody = (includeTemperature: boolean): Record<string, unknown> => {
     const body: Record<string, unknown> = {
       model,
@@ -764,15 +764,18 @@ async function completeWithUsageRaw(token: string, model: string, messages: Chat
   const res = await postChat(token, model, buildBody, opts.signal)
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 300)}`)
+    // `status` lets a caller classify the failure without reading the (prompt-echoing) message
+    throw Object.assign(new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 300)}`), { status: res.status })
   }
   const json = await res.json()
   const text = extractContent(json.choices?.[0]?.message?.content)
+  const finish = json.choices?.[0]?.finish_reason
+  const finishReason = typeof finish === 'string' ? finish : undefined
   // `usageKind` names the ledger row (title, asset_label…); plain calls are
   // 'chat', which a studio route's scope turns into 'tweak' (see usage.js)
   if (json.usage) reportUsage(opts.usageKind || 'chat', model, json.usage, undefined, span)
   else reportUsage(opts.usageKind || 'chat', model, { prompt_tokens: estimateTokens(messages), completion_tokens: Math.ceil(text.length / 4) }, { estimated: true }, span)
-  return { text, usage: json.usage || null }
+  return { text, usage: json.usage || null, ...(finishReason ? { finishReason } : {}) }
 }
 
 export async function complete(token: string, model: string, messages: ChatMessage[], opts: ChatOpts = {}): Promise<string> {
