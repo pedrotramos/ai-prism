@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 
 import { createSchedulesAdminView } from './schedulesAdminView.ts'
 import { parseTokenKeys } from '../tokenKeys.ts'
+import type { KeyStoreStatus } from '../tokenKeyStore.ts'
 
 const KEY_B64 = randomBytes(32).toString('base64')
 const RING = parseTokenKeys(`k2:${KEY_B64},k1:${randomBytes(32).toString('base64')}`)
@@ -57,4 +58,36 @@ test('the integration is not configured: integration false, no client id; the ke
   assert.equal(v.integration, false)
   assert.equal('clientId' in v, false)
   assert.equal(v.keyRing?.createdAt, 0)
+})
+
+// ---- sched-k-secret-scope (design §15.20.3): the `keyStore` block ---------------------------------------------------------------------------------------------------
+const status = (over: Partial<KeyStoreStatus> = {}): KeyStoreStatus => ({ backend: 'uc', location: 'cat.sch', reason: null, draining: 0, warnings: [], unreadable: [], exposedPrincipals: [], ...over })
+
+test('sched-k: no keyStore dependency (an older caller) keeps the view exactly as it was', async () => {
+  assert.equal('keyStore' in (await mk()(who)), false)
+})
+
+test('sched-k: the keyStore block names the backend, the location, why, and how many old keys are draining; a healthy store has no warnings', async () => {
+  const uc = await mk({ keyStore: () => status() })(who)
+  assert.deepEqual(uc.keyStore, { backend: 'uc', location: 'cat.sch', reason: null, draining: 0, warnings: [], unreadable: [], exposedPrincipals: [] })
+  const scope = await mk({ keyStore: () => status({ backend: 'secret_scope', location: 'aiprism-ai-prism-schedule-keys', reason: 'privilege_model_1_0', draining: 2 }) })(who)
+  assert.deepEqual([scope.keyStore!.backend, scope.keyStore!.reason, scope.keyStore!.draining], ['secret_scope', 'privilege_model_1_0', 2])
+  assert.equal(scope.ucSecrets, true, 'a scope deployment is not a "UC secrets unavailable" deployment')
+})
+
+test('sched-k: key_store_exposed lists the extra principals (the admin removes the ACL once), old_key_unreadable lists the key ids; no key material anywhere', async () => {
+  const v = await mk({ keyStore: () => status({ backend: 'secret_scope', location: 'aiprism-s', warnings: ['key_store_exposed', 'old_key_unreadable'], exposedPrincipals: ['users', 'carol@example.invalid'], unreadable: ['k1'] }) })(who)
+  assert.deepEqual(v.keyStore!.warnings, ['key_store_exposed', 'old_key_unreadable'])
+  assert.deepEqual([v.keyStore!.exposedPrincipals, v.keyStore!.unreadable], [['users', 'carol@example.invalid'], ['k1']])
+  const s = JSON.stringify(v)
+  for (const secret of [KEY_B64, 'tok']) assert.ok(!s.includes(secret))
+})
+
+test('sched-k: the scope backend refusing the app (no ring) is key_store_unavailable, not a UC problem; a status that throws never costs the card its ring', async () => {
+  const v = await mk({ ring: async () => { throw Object.assign(new Error('x'), { code: 'key_store_unavailable' }) }, keyStore: () => status({ backend: 'secret_scope', location: 'aiprism-s' }) })(who)
+  assert.deepEqual([v.keyRingState, v.ucSecrets, 'keyRing' in v], ['key_store_unavailable', true, false])
+  assert.equal(v.keyStore!.backend, 'secret_scope')
+  const w = await mk({ keyStore: () => { throw new Error('status failed') } })(who)
+  assert.equal(w.keyRingState, 'ok')
+  assert.equal('keyStore' in w, false)
 })

@@ -17,6 +17,7 @@ import pg from 'pg'
 
 import { randomBytes } from 'node:crypto'
 import { createFakeUcSecrets } from '../../tests/helpers/ucSecretsFake.mjs'
+import { createFakeSecretScopes } from '../../tests/helpers/secretScopesFake.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
@@ -61,9 +62,12 @@ let G: typeof import('./scheduleGrants.ts')
 let P: typeof import('./pool.ts')
 let R: typeof import('../scheduler/keyRotation.ts')
 let S: typeof import('../tokenKeyStore.ts')
+let KS: typeof import('../keyStores.ts')
 const quiet = { log() {}, warn() {} }
 const b64 = (b: Buffer) => b.toString('base64')
 const nolog = { info() {}, warn() {} }
+const UCLOC = 'cat.sch'
+const SCOPE = 'aiprism-ai-prism-schedule-keys'
 
 async function setup() {
   const adm = new pg.Client(conn(ADMIN_DB))
@@ -90,6 +94,7 @@ async function setup() {
   P = await import('./pool.ts')
   R = await import('../scheduler/keyRotation.ts')
   S = await import('../tokenKeyStore.ts')
+  KS = await import('../keyStores.ts')
 }
 if (!SKIP) await setup()
 
@@ -140,8 +145,13 @@ function clock() {
 let seq = 0
 const owner = (tag: string) => `${tag}-${stamp}-${++seq}@test.invalid`
 const name = (id: string) => `schedules_token_key_${id}`
+// the production wiring in a bottle: the UC fake behind the UC key store, the REAL rows (aip_token_key_refs) behind the provider, the REAL leader (advisory lock + RLS)
+const ucStores = (fake: { api: never }) => ({ uc: KS.createUcKeyStore(fake.api) })
+const rotOf = (fake: { api: never }, c: { now: () => Date }, extra: Record<string, unknown> = {}) =>
+  R.createKeyRotation({ stores: ucStores(fake), configured: { backend: 'uc', location: UCLOC }, ucLocation: UCLOC, store: K.createPgKeyRotationStore(), now: c.now, log: nolog, ...extra })
+const ringOf = (fake: { api: never }, c: { now: () => Date }) => S.createKeyRingProvider({ stores: ucStores(fake) as never, configured: { backend: 'uc', location: UCLOC }, ucLocation: UCLOC, refs: K.listKeyRefs, now: c.now, log: nolog })
 
-test('schedule_token_keys has ENABLE + FORCE RLS, is owned by the table owner, has exactly the three columns of the design and four policies (scheduler all, admin read, two definer-only for the fence)', { skip }, async () => {
+test('schedule_token_keys has ENABLE + FORCE RLS, is owned by the table owner, has exactly the five columns of the design (id, created, retired, backend, ref) and four policies (scheduler all, admin read, two definer-only for the fence)', { skip }, async () => {
   const r = await q(
     `SELECT c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner) AS owner, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies,
             (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS cols
@@ -152,7 +162,7 @@ test('schedule_token_keys has ENABLE + FORCE RLS, is owned by the table owner, h
   assert.equal(r[0].relforcerowsecurity, true)
   assert.notEqual(r[0].owner, APP_ROLE)
   assert.equal(r[0].policies, 4, 'scheduler all + admin read + aistk_definer_read + aistk_definer_lock (a SELECT ... FOR SHARE needs the UPDATE policy too)')
-  assert.deepEqual(r[0].cols, ['key_id', 'created_at', 'retired_at'], 'no key material in the table')
+  assert.deepEqual(r[0].cols, ['key_id', 'created_at', 'retired_at', 'backend', 'store_ref'], 'an address per key, no key material in the table')
 })
 
 test('schedule_grants has its owner policy and ONE more: a read that only a definer function inside the scheduler identity passes (r2/1); no plain statement of anyone sees a row', { skip }, async () => {
@@ -192,8 +202,8 @@ test('r2/1 REPRO: an owner with a grant on k1 and NO schedule keeps k1 alive; at
   const cleo = owner('cleo')
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
-  const provider = S.createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
-  const rot = R.createKeyRotation({ api: fake.api, store: K.createPgKeyRotationStore(), catalog: 'cat', schema: 'sch', now: c.now, log: nolog, onChange: () => provider.invalidate() })
+  const provider = ringOf(fake, c)
+  const rot = rotOf(fake, c, { onChange: () => provider.invalidate() })
   await rot.tick()
   const ring1 = await provider.ring()
   await P.withTx(cleo, null, (cl) => G.saveGrant(cl, cleo, { refreshToken: 'refresh-cleo', clientIdHash: 'f'.repeat(64), scopes: ['sql'], subject: cleo, sessionExpiresAt: FAR }, ring1))
@@ -262,7 +272,7 @@ test('two replicas race on k1 on a real database: one secret, one metadata row, 
   await clean()
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
-  const mk = () => R.createKeyRotation({ api: fake.api, store: K.createPgKeyRotationStore(), catalog: 'cat', schema: 'sch', now: c.now, log: nolog })
+  const mk = () => rotOf(fake, c)
   const [a, b] = await Promise.all([mk().tick(), mk().tick()])
   assert.deepEqual([...fake.store.keys()], [name('k1')])
   assert.equal(fake.count('create'), 1)
@@ -278,8 +288,8 @@ test('FLOW: k1 -> k2 at 90 days -> k1 retired at 97 days; the re-encrypted row s
   for (const o of [ana, bob]) await q(`INSERT INTO schedules (owner_email, cadence, next_run_at) VALUES ($1, '{"freq":"hourly","minute":0,"tz":"UTC"}'::jsonb, now())`, [o])
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
-  const provider = S.createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now })
-  const rot = R.createKeyRotation({ api: fake.api, store: K.createPgKeyRotationStore(), catalog: 'cat', schema: 'sch', now: c.now, log: nolog, onChange: () => provider.invalidate() })
+  const provider = ringOf(fake, c)
+  const rot = rotOf(fake, c, { onChange: () => provider.invalidate() })
   assert.equal((await rot.tick()).created, 'k1')
   const ring1 = await provider.ring()
   const HASH = 'e'.repeat(64)
@@ -331,7 +341,7 @@ test('the down migration round-trips: 0056 down drops schedule_token_keys and le
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n
   assert.deepEqual([await has('schedule_token_keys'), await policies()], [1, 4])
   const down = await migrateDown(raw, { log: quiet, to: 55 })
-  assert.deepEqual(down.reverted, [56])
+  assert.deepEqual(down.reverted, [57, 56])
   assert.deepEqual([await has('schedule_token_keys'), await has('schedule_grants'), await has('schedules')], [0, 1, 1])
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
@@ -410,10 +420,10 @@ test('r4 saveGrant under the fence: a ring whose primary was fenced reloads once
   const ana = owner('ana')
   const c = clock()
   const fake = createFakeUcSecrets({ now: c.now })
-  const rot = R.createKeyRotation({ api: fake.api, store: K.createPgKeyRotationStore(), catalog: 'cat', schema: 'sch', now: c.now, log: nolog })
+  const rot = rotOf(fake, c)
   await q(`DELETE FROM schedule_token_keys`)
   await rot.tick() // k1 secret + row
-  const provider = S.createUcTokenKeyProvider({ api: fake.api, catalog: 'cat', schema: 'sch', now: c.now, live: K.liveKeyIds })
+  const provider = ringOf(fake, c)
   const stale = await provider.ring()
   assert.equal(stale.primaryId, 'k1')
   c.advance(90 * DAY)
@@ -443,4 +453,167 @@ test('r4 an unfenced (env) ring writes without any key row', { skip }, async () 
   const unfenced = (await import('../tokenKeys.ts')).parseTokenKeys(`k1:${b64(randomBytes(32))}`)
   await P.withTx(ana, null, (cl) => G.saveGrant(cl, ana, { refreshToken: 'env-ring', clientIdHash: 'e'.repeat(64), scopes: ['sql'], subject: ana, sessionExpiresAt: FAR }, unfenced))
   assert.equal((await q(`SELECT key_id FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].key_id, 'k1')
+})
+
+// ---- sched-k-secret-scope: migration 0057 (backend + store_ref, aip_token_key_refs, a guarded down) --------------------------------------------------------------------
+
+const SREF = (id: string, nonce = 'aaaaaaaaaaaa') => `${SCOPE}/schedules_token_key_${id}_${nonce}`
+const UREF = (id: string) => `${UCLOC}.schedules_token_key_${id}`
+const insKey = (id: string, backend: string, ref: string | null, retired = false) =>
+  q(`INSERT INTO schedule_token_keys (key_id, created_at, retired_at, backend, store_ref) VALUES ($1, now() - interval '1 day', CASE WHEN $2 THEN now() END, $3, $4)`, [id, retired, backend, ref])
+const refsAs = (who: Who) => asApp(who, async (c) => (await c.query(`SELECT * FROM aip_token_key_refs() ORDER BY key_id`)))
+
+test('0057 shape: backend is NOT NULL and defaults to uc, store_ref is nullable text, and a row from before 0057 reads as a UC key with no ref', { skip }, async () => {
+  const cols = Object.fromEntries((await q(`SELECT column_name, is_nullable, data_type, column_default FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_token_keys'`)).map((r) => [r.column_name, r]))
+  assert.deepEqual([cols.backend.is_nullable, cols.store_ref.is_nullable, cols.store_ref.data_type], ['NO', 'YES', 'text'])
+  assert.match(String(cols.backend.column_default), /'uc'/)
+  await clean()
+  await q(`INSERT INTO schedule_token_keys (key_id) VALUES ('k1')`)
+  assert.deepEqual((await q(`SELECT backend, store_ref FROM schedule_token_keys`))[0], { backend: 'uc', store_ref: null })
+})
+
+test('0057 CHECKs: backend is uc | secret_scope; a scope row MUST have a well-formed ref whose key id is its own; a UC ref has the 3-part shape; a ref never names a plaintext or another key', { skip }, async () => {
+  await clean()
+  const bad = (id: string, backend: string, ref: string | null) => assert.rejects(insKey(id, backend, ref), /violates|check/i, `${id} ${backend} ${ref}`)
+  await bad('k1', 'env', null)
+  await bad('k1', 'secret_scope', null)
+  await bad('k1', 'secret_scope', SREF('k2')) // another key's name
+  await bad('k1', 'secret_scope', `${SCOPE}/schedules_token_key_k1`) // no nonce
+  await bad('k1', 'secret_scope', `${SCOPE}/schedules_token_key_k1_XYZ`)
+  await bad('k1', 'secret_scope', 'schedules_token_key_k1_aaaaaaaaaaaa') // no scope
+  await bad('k1', 'secret_scope', `bad scope!/schedules_token_key_k1_aaaaaaaaaaaa`)
+  await bad('k1', 'uc', `${UCLOC}.somebody_elses_secret`)
+  await bad('k1', 'uc', UREF('k2'))
+  await bad('k1', 'uc', SREF('k1'))
+  await bad('k1', 'secret_scope', UREF('k1'))
+  await insKey('k1', 'uc', null)
+  await insKey('k2', 'uc', UREF('k2'))
+  await insKey('k3', 'secret_scope', SREF('k3'))
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_token_keys`))[0].n, 3)
+})
+
+test('aip_token_key_refs: the key id, backend, address and liveness to EVERY identity (owner, admin, scheduler, none), and nothing else: no key material, no timestamps, no grant data', { skip }, async () => {
+  await clean()
+  await insKey('k1', 'uc', null, true)
+  await insKey('k2', 'secret_scope', SREF('k2'))
+  for (const who of [{ email: owner('ana') }, { email: owner('adm'), admin: true }, { scheduler: true }, {}, { admin: true }]) {
+    const r = await refsAs(who)
+    assert.deepEqual(r.fields.map((f) => f.name), ['key_id', 'backend', 'store_ref', 'live'], JSON.stringify(who))
+    assert.deepEqual(r.rows, [{ key_id: 'k1', backend: 'uc', store_ref: null, live: false }, { key_id: 'k2', backend: 'secret_scope', store_ref: SREF('k2'), live: true }], JSON.stringify(who))
+  }
+  assert.deepEqual((await K.listKeyRefs()).map((x) => [x.id, x.backend, x.ref, x.live]), [['k1', 'uc', null, false], ['k2', 'secret_scope', SREF('k2'), true]])
+  // an ordinary statement of anybody still reads no row of the table, and the policy count did not move
+  for (const who of [{ email: owner('ana') }, { email: owner('adm'), admin: true }, {}]) assert.equal(await count(who), 0)
+  assert.equal((await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n, 4)
+  const fn = (await q(`SELECT prosecdef, provolatile FROM pg_proc WHERE proname = 'aip_token_key_refs' AND pronamespace = 'ai_prism'::regnamespace`))[0]
+  assert.deepEqual([fn.prosecdef, fn.provolatile], [true, 's'])
+})
+
+test('recordKeyCreated returns the WINNER: a second record of the same id keeps the first ref and tells the loser so; setKeyRef fills only a NULL ref', { skip }, async () => {
+  await clean()
+  const t = new Date('2027-01-01T00:00:00Z')
+  const rec = (id: string, backend: 'uc' | 'secret_scope', ref: string) => K.createPgKeyRotationStore().lead((tx) => tx.recordCreated(id, t, { backend, ref }))
+  assert.deepEqual(await rec('k1', 'secret_scope', SREF('k1', 'aaaaaaaaaaaa')), { backend: 'secret_scope', ref: SREF('k1', 'aaaaaaaaaaaa') })
+  assert.deepEqual(await rec('k1', 'secret_scope', SREF('k1', 'bbbbbbbbbbbb')), { backend: 'secret_scope', ref: SREF('k1', 'aaaaaaaaaaaa') }, 'the first writer won')
+  assert.deepEqual(await rec('k1', 'uc', UREF('k1')), { backend: 'secret_scope', ref: SREF('k1', 'aaaaaaaaaaaa') }, 'even another backend loses')
+  await K.createPgKeyRotationStore().lead(async (tx) => {
+    await tx.setRef('k1', SREF('k1', 'cccccccccccc'))
+  })
+  assert.equal((await q(`SELECT store_ref FROM schedule_token_keys WHERE key_id = 'k1'`))[0].store_ref, SREF('k1', 'aaaaaaaaaaaa'), 'a recorded ref is never replaced')
+  await insKey('k2', 'uc', null)
+  assert.deepEqual(await rec('k2', 'uc', UREF('k2')), { backend: 'uc', ref: UREF('k2') }, 'a UC row with no ref reads as the derived name')
+  await K.createPgKeyRotationStore().lead((tx) => tx.setRef('k2', UREF('k2')))
+  assert.equal((await q(`SELECT store_ref FROM schedule_token_keys WHERE key_id = 'k2'`))[0].store_ref, UREF('k2'))
+})
+
+test('the leader sees backend and ref in tx.keys(), and only the scheduler identity writes them (an owner, an admin and no identity cannot)', { skip }, async () => {
+  await clean()
+  await insKey('k1', 'secret_scope', SREF('k1'))
+  const rows = await K.createPgKeyRotationStore().lead((tx) => tx.keys())
+  assert.deepEqual(rows!.map((r) => [r.id, r.backend, r.storeRef]), [['k1', 'secret_scope', SREF('k1')]])
+  for (const who of [{ email: owner('ana') }, { email: owner('adm'), admin: true }, {}]) {
+    assert.equal((await asApp(who, (c) => c.query(`UPDATE schedule_token_keys SET store_ref = NULL, backend = 'uc'`))).rowCount, 0, JSON.stringify(who))
+  }
+})
+
+test('the whole switch on a real database: uc -> secret_scope with a real leader, real rows, a carrier and a grant sealed under the new key; the old UC key and the old scope are cleaned', { skip }, async () => {
+  await clean()
+  const ana = owner('ana')
+  const c = clock()
+  const uc = createFakeUcSecrets({ now: c.now })
+  const sc = createFakeSecretScopes({ now: c.now })
+  const stores = { uc: KS.createUcKeyStore(uc.api), secret_scope: KS.createScopeKeyStore(sc.api, { principal: () => sc.principal }) }
+  const mk = (configured: { backend: 'uc' | 'secret_scope'; location: string }) => R.createKeyRotation({ stores, configured, ucLocation: UCLOC, store: K.createPgKeyRotationStore(), now: c.now, log: nolog })
+  const prov = (configured: { backend: 'uc' | 'secret_scope'; location: string }) => S.createKeyRingProvider({ stores, configured, ucLocation: UCLOC, refs: K.listKeyRefs, now: c.now, log: nolog })
+  const onUc = mk({ backend: 'uc', location: UCLOC })
+  assert.equal((await onUc.tick()).created, 'k1')
+  const ring1 = await prov({ backend: 'uc', location: UCLOC }).ring()
+  await P.withTx(ana, null, (cl) => G.saveGrant(cl, ana, { refreshToken: 'refresh-ana', clientIdHash: 'e'.repeat(64), scopes: ['sql'], subject: ana, sessionExpiresAt: FAR }, ring1))
+  await q(`INSERT INTO schedules (owner_email, cadence, next_run_at) VALUES ($1, '{"freq":"hourly","minute":0,"tz":"UTC"}'::jsonb, now())`, [ana])
+  c.advance(DAY)
+  const toScope = mk({ backend: 'secret_scope', location: SCOPE })
+  assert.equal((await toScope.tick()).created, 'k2')
+  const rows = Object.fromEntries((await K.listKeyRefs()).map((x) => [x.id, x]))
+  assert.deepEqual([rows.k1!.backend, rows.k2!.backend, rows.k2!.live], ['uc', 'secret_scope', true])
+  const ring2 = await prov({ backend: 'secret_scope', location: SCOPE }).ring()
+  assert.equal(ring2.primaryId, 'k2')
+  // ana's next mint re-seals her refresh token under k2 (the grant migrates by itself)
+  await P.withTx(ana, null, async (cl) => {
+    const cur = (await G.readGrantSecret(cl, ana, ring2, { forUpdate: true }))!
+    assert.equal(cur.refreshToken, 'refresh-ana', 'a key in UC still decrypts while the configured backend is the scope')
+    assert.ok(await G.rotateRefreshToken(cl, ana, 'e'.repeat(64), cur.meta.version, 'rotated-ana', ring2))
+  })
+  assert.equal((await q(`SELECT key_id FROM schedule_grants WHERE owner_email = $1`, [ana]))[0].key_id, 'k2')
+  c.advance(31 * MIN)
+  const r = await toScope.tick()
+  assert.deepEqual([r.fenced, r.retired], [['k1'], ['k1']])
+  assert.equal(uc.store.has(name('k1')), false)
+  assert.equal(sc.keysOf(SCOPE).length, 1)
+  assert.equal((await q(`SELECT retired_at IS NOT NULL AS retired FROM schedule_token_keys WHERE key_id = 'k1'`))[0].retired, true)
+  const ring3 = await prov({ backend: 'secret_scope', location: SCOPE }).ring()
+  assert.equal((await P.withTx(ana, null, (cl) => G.readGrantSecret(cl, ana, ring3)))?.refreshToken, 'rotated-ana')
+  // and back: scope -> uc drains, and the scope goes with its last key
+  c.advance(DAY)
+  const toUc = mk({ backend: 'uc', location: UCLOC })
+  assert.equal((await toUc.tick()).created, 'k3')
+  const ring4 = await prov({ backend: 'uc', location: UCLOC }).ring()
+  await P.withTx(ana, null, async (cl) => {
+    const cur = (await G.readGrantSecret(cl, ana, ring4, { forUpdate: true }))!
+    await G.rotateRefreshToken(cl, ana, 'e'.repeat(64), cur.meta.version, 'rotated-again', ring4)
+  })
+  c.advance(31 * MIN)
+  assert.deepEqual((await toUc.tick()).retired, ['k2'])
+  assert.equal(sc.scopes.size, 0, 'the emptied scope was deleted')
+  assert.equal(uc.store.has(name('k3')), true)
+})
+
+test('0057 down REFUSES while any secret_scope row exists (the refs would be lost with their keys still in the scope); with only UC rows it round-trips and each file runs twice', { skip }, async () => {
+  const { migrateDown, migrateUp } = await import('./migrate.ts')
+  const { applyAppGrants } = await import('./grants.ts')
+  await clean()
+  await insKey('k1', 'uc', UREF('k1'))
+  await insKey('k2', 'secret_scope', SREF('k2'))
+  await assert.rejects(migrateDown(raw, { log: quiet, to: 56 }), /0057|secret_scope|refus/i)
+  const still = (await q(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_token_keys' AND column_name IN ('backend','store_ref') ORDER BY 1`)).map((r) => r.column_name)
+  assert.deepEqual(still, ['backend', 'store_ref'], 'the refusal left 0057 applied')
+  assert.equal((await q(`SELECT count(*)::int AS n FROM schedule_token_keys`))[0].n, 2)
+  await q(`DELETE FROM schedule_token_keys WHERE backend = 'secret_scope'`)
+  const down = await migrateDown(raw, { log: quiet, to: 56 })
+  assert.deepEqual(down.reverted, [57])
+  const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_token_keys' ORDER BY ordinal_position`)).map((r) => r.column_name)
+  assert.deepEqual(cols, ['key_id', 'created_at', 'retired_at'])
+  assert.equal((await q(`SELECT 1 FROM pg_proc WHERE proname = 'aip_token_key_refs' AND pronamespace = 'ai_prism'::regnamespace`)).length, 0)
+  assert.equal((await q(`SELECT 1 FROM pg_proc WHERE proname = 'aip_token_key_fence' AND pronamespace = 'ai_prism'::regnamespace`)).length, 1, '0056 is untouched')
+  assert.equal((await q(`SELECT key_id FROM schedule_token_keys`))[0].key_id, 'k1', 'the UC row survived (its ref is derivable)')
+  await migrateUp(raw, { log: quiet })
+  await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
+  const up = fs.readFileSync(path.join(HERE, '..', 'migrations', '0057_schedule_token_keys_backend.up.sql'), 'utf8')
+  const dn = fs.readFileSync(path.join(HERE, '..', 'migrations', '0057_schedule_token_keys_backend.down.sql'), 'utf8')
+  await raw.query(up)
+  await raw.query(up)
+  await raw.query(dn)
+  await raw.query(dn)
+  await raw.query(up)
+  assert.equal((await q(`SELECT 1 FROM pg_proc WHERE proname = 'aip_token_key_refs' AND pronamespace = 'ai_prism'::regnamespace`)).length, 1)
+  await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
 })
