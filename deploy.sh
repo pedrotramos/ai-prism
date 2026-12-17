@@ -42,6 +42,13 @@
 #   --schedules-oauth-only       run only that account step plus the publish (no build, auto-config, database or
 #                                smoke). Needs --account-profile. Add --recreate-integration only for an incident
 #                                (the integration was deleted): every user then authorizes again.
+#   --key-store uc|secret_scope  where the app keeps its token keys (needs --account-profile). Normally you pass nothing: the
+#                                deploy tries Unity Catalog secrets on the app schema and, only when the metastore is on
+#                                privilege model 1.0 (CREATE SECRET does not exist), falls back to a workspace secret scope
+#                                the app creates itself; any other grant failure leaves schedules disabled, with the reason.
+#                                The flag skips that detection (operator override, shown on the admin card). An owned-schema
+#                                rung (<catalog>.ai_prism_keys) exists behind SCHEDULES_OWNED_SCHEMA_RUNG=1, off for now.
+#                                The script never moves uc to secret_scope by itself: that move is this flag, an incident tool.
 #   --skip-smoke                 do not run `npm run smoke` against the deployed app at the end.
 #                                Same as AI_PRISM_SKIP_SMOKE=1.
 #
@@ -88,6 +95,7 @@ SKIP_SMOKE="${AI_PRISM_SKIP_SMOKE:-0}"
 ACCOUNT_PROFILE="${AI_PRISM_ACCOUNT_PROFILE:-}"
 OAUTH_ONLY=0
 RECREATE=0
+KEY_STORE=
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag)                    TAG_ARGS+=("${2:?--tag needs a key=value}"); shift 2 ;;
@@ -102,6 +110,8 @@ while [ $# -gt 0 ]; do
     --account-profile=*)      ACCOUNT_PROFILE="${1#*=}"; shift ;;
     --schedules-oauth-only)   OAUTH_ONLY=1; shift ;;
     --recreate-integration)   RECREATE=1; shift ;;
+    --key-store)              KEY_STORE="${2:?--key-store needs uc or secret_scope}"; shift 2 ;;
+    --key-store=*)            KEY_STORE="${1#*=}"; shift ;;
     --skip-build)             SKIP_BUILD=1; shift ;;
     --skip-smoke)             SKIP_SMOKE=1; shift ;;
     -h|--help)                usage; exit 0 ;;
@@ -121,6 +131,14 @@ if [ "$OAUTH_ONLY" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
 fi
 if [ "$RECREATE" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
   echo "--recreate-integration needs --account-profile <account admin profile>" >&2
+  exit 2
+fi
+case "$KEY_STORE" in
+  ''|uc|secret_scope) ;;
+  *) echo "--key-store must be uc or secret_scope (got: $KEY_STORE)" >&2; exit 2 ;;
+esac
+if [ -n "$KEY_STORE" ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--key-store needs --account-profile <account admin profile>" >&2
   exit 2
 fi
 
@@ -416,11 +434,14 @@ json.dump(data, open('bundle/schedules/_app.json', 'w', encoding='utf-8'))
 PY
 
 # A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
-# server/tokenKeyStore.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA.
+# server/keyStores.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA. The
+# schedules-oauth block is SKIPPED: its values are the OUTPUT of an earlier run of scripts/schedules-oauth.sh (the key ladder), and an output must never
+# steer the next run's input (a leftover SCHEDULES_KEY_SCHEMA=ai_prism_keys would otherwise move rung 1 off the app schema).
 app_yaml_value() { # <NAME>
   python3 - "$1" <<'PY'
 import re, sys
-m = re.search(r"^[ \t]*- name: " + re.escape(sys.argv[1]) + r"\r?\n[ \t]*value: '([^']*)'", open('app.yaml', encoding='utf-8').read(), re.M)
+text = re.sub(r'(?s)# BEGIN schedules-oauth.*?# END schedules-oauth', '', open('app.yaml', encoding='utf-8').read())
+m = re.search(r"^[ \t]*- name: " + re.escape(sys.argv[1]) + r"\r?\n[ \t]*value: '([^']*)'", text, re.M)
 print(m.group(1).strip() if m else '')
 PY
 }
@@ -442,6 +463,7 @@ schedules_oauth_setup() {
     args+=(--account-profile "$ACCOUNT_PROFILE" --catalog "$key_catalog" --schema "$key_schema")
   fi
   [ "$RECREATE" != 1 ] || args+=(--recreate-integration)
+  [ -z "$KEY_STORE" ] || args+=(--key-store "$KEY_STORE")
   scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --app "$APP" "$PROFILE" || return 1
   after="$(cat app.yaml)"
   if [ "$before" != "$after" ]; then

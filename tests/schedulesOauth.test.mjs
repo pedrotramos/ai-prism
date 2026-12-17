@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { keyStoreLocation } from '../server/tokenKeyStore.ts'
+import { keyStoreConfig, keyStoreLocation } from '../server/keyStores.ts'
 import { BASE_SCOPES, OFFLINE_SCOPES, REFRESH_TTL_MINUTES, SESSION_LIFETIME_MINUTES } from '../shared/schedulesOauth.ts'
 import { APP_URL, installFakeCli } from './helpers/fakeAccountCli.mjs'
 
@@ -43,7 +43,7 @@ function box() {
 
 function run(b, flavor, args, env = {}) {
   const script = path.join(b.work, 'scripts', 'schedules-oauth.sh')
-  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--recreate-integration': '-RecreateIntegration', '--catalog': '-Catalog', '--schema': '-Schema', '--verify-only': '-VerifyOnly' })[x] || x)
+  if (flavor === 'ps1') args = args.map((x) => ({ '--account-profile': '-AccountProfile', '--rotate-client-secret': '-RotateClientSecret', '--recreate-integration': '-RecreateIntegration', '--catalog': '-Catalog', '--schema': '-Schema', '--key-store': '-KeyStore', '--verify-only': '-VerifyOnly' })[x] || x)
   const base = { PATH: b.bin, HOME: b.dir, FAKE_DIR: b.dir, SCHEDULES_OAUTH_SKIP_VERIFY: '1', LANG: 'C.UTF-8', ...env }
   const r = flavor === 'ps1'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(b.work, 'scripts', 'schedules-oauth.ps1'), ...args], { cwd: b.work, encoding: 'utf8', env: base, timeout: 120_000 })
@@ -59,6 +59,38 @@ const putSecrets = (res) => res.calls.filter((c) => c.argv[0] === 'secrets' && c
 const SP = '00000000-1111-2222-3333-444444444444' // what the fake `apps get` answers as the app's service principal
 // D-6′ (design 15.19.2): the FULL policy, the numbers from shared/schedulesOauth.ts
 const POLICY = { access_token_ttl_in_minutes: 60, refresh_token_ttl_in_minutes: REFRESH_TTL_MINUTES, enable_single_use_refresh_tokens: true, absolute_session_lifetime_in_minutes: SESSION_LIFETIME_MINUTES }
+
+// ---- K1b: the key ladder (design §15.20.3). The script's outputs are plain values in the schedules-oauth block of app.yaml, and they must be EXACTLY what
+// server/keyStores.ts keyStoreConfig() accepts (K2). ---------------------------------------------------------------------------------------------------------
+const BLOCK_RE = /# BEGIN schedules-oauth\r?\n([\s\S]*?)\r?\n\s*# END schedules-oauth/
+const ENTRY_RE = /^([ \t]*)(?:# )?- name: (\w+)(\r?\n)\1(?:# )?  value: '([^']*)'/gm
+const KEY_ENV = ['SCHEDULES_KEY_STORE', 'SCHEDULES_KEY_SCHEMA', 'SCHEDULES_KEY_SCOPE', 'SCHEDULES_KEY_STORE_REASON']
+/** the ENABLED (uncommented) entries of the schedules-oauth block of an app.yaml text */
+function blockEnv(text) {
+  const m = BLOCK_RE.exec(text)
+  assert.ok(m, 'app.yaml has the schedules-oauth block')
+  const env = {}
+  for (const e of m[1].matchAll(/^[ \t]*- name: (\w+)\r?\n[ \t]*value: '([^']*)'/gm)) env[e[1]] = e[2]
+  return env
+}
+/** an app.yaml text with these entries of the block enabled, exactly as an earlier run would have left it */
+function enableBlock(text, values) {
+  return text.replace(BLOCK_RE, (whole, inner) => {
+    let out = inner
+    for (const [name, v] of Object.entries(values)) {
+      const before = out
+      out = out.replace(new RegExp(`^([ \\t]*)(?:# )?- name: ${name}(\\r?\\n)\\1(?:# )?  value: '[^']*'`, 'm'), (_m, i, nl) => `${i}- name: ${name}${nl}${i}  value: '${v}'`)
+      assert.notEqual(out, before, `the block has an entry ${name}`)
+    }
+    return whole.replace(inner, out)
+  })
+}
+/** what the app would read: TOOLS_* outside the block + the block's values, through K2's parser */
+function appConfig(text, app = 'ai-prism') {
+  const outside = text.replace(BLOCK_RE, '')
+  const val = (n) => new RegExp(`^[ \\t]*- name: ${n}\\r?\\n[ \\t]*value: '([^']*)'`, 'm').exec(outside)?.[1]
+  return keyStoreConfig({ TOOLS_CATALOG: val('TOOLS_CATALOG'), TOOLS_SCHEMA: val('TOOLS_SCHEMA'), DATABRICKS_APP_NAME: app, ...blockEnv(text) })
+}
 
 for (const flavor of ['sh', 'ps1']) {
   const skip = flavor === 'ps1' && !PWSH && 'pwsh not installed'
@@ -143,6 +175,158 @@ for (const flavor of ['sh', 'ps1']) {
     assert.equal(res.code, 0, res.out)
     assert.match(res.out, /UC secrets/)
     assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
+  })
+
+  // ---- the ladder ----------------------------------------------------------------------------------------------------------------------------------------
+  const OWNED = 'ai_prism_keys'
+  const SCOPE_NAME = 'aiprism-ai-prism-schedule-keys'
+  const GRANT_ARGS = ['--account-profile', 'ACCT', '--catalog', 'cat1', 'WS']
+  const schemaOwner = (b, full) => JSON.parse(readFileSync(path.join(b.state, 'schemas.json'), 'utf8'))[full]?.owner
+  const grantedNothing = (b) => !existsSync(path.join(b.state, 'grants.json')) || Object.values(JSON.parse(readFileSync(path.join(b.state, 'grants.json'), 'utf8'))).every((rows) => rows.length === 0)
+  const clientIdOn = (b) => /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m.test(appYaml(b))
+
+  t('rung 1: the CREATE_SECRET grant works -> uc on the app schema; the block says exactly that and K2 reads it back', (b, go) => {
+    const res = go(GRANT_ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(blockEnv(appYaml(b)), { OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'uc' })
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'uc', location: 'ai_prism.default', reason: null })
+    assert.match(res.out, /key store: uc/i, 'the deploy prints the chosen backend')
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas').length, 0)
+  })
+
+  t('rung 3 (rung 2 off, the default): ONLY the privilege-version error moves on -> secret_scope; the deploy grants nothing and creates no scope', (b, go) => {
+    const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(blockEnv(appYaml(b)), { OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'secret_scope', SCHEDULES_KEY_SCOPE: SCOPE_NAME, SCHEDULES_KEY_STORE_REASON: 'privilege_model_1_0' })
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'privilege_model_1_0' })
+    assert.match(res.out, /key store: secret_scope/i)
+    assert.ok(grantedNothing(b), 'rung 3 grants nothing: the app SP creates its own scope')
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0, 'no schema (rung 2 is off) and no scope created by the deploy')
+    assert.ok(clientIdOn(b), 'the schedules ARE enabled on the fallback')
+  })
+
+  t('rung 2 (behind SCHEDULES_OWNED_SCHEMA_RUNG=1): an app-SP-owned <catalog>.ai_prism_keys; uc with SCHEDULES_KEY_SCHEMA; idempotent', (b, go) => {
+    const env = { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' }
+    const res = go(GRANT_ARGS, env)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(schemaOwner(b, `cat1.${OWNED}`), SP, 'the app SP owns the schema, so it may create secrets without CREATE_SECRET')
+    const g = JSON.parse(readFileSync(path.join(b.state, 'grants.json'), 'utf8'))
+    assert.deepEqual(g['catalog cat1'], [{ principal: SP, privileges: ['USE_CATALOG'] }])
+    assert.ok(!Object.keys(g).some((k) => k.startsWith('schema ')), 'no schema grant at all: ownership is the privilege')
+    assert.deepEqual(blockEnv(appYaml(b)), { OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'uc', SCHEDULES_KEY_SCHEMA: OWNED, SCHEDULES_KEY_STORE_REASON: 'privilege_model_1_0' })
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'uc', location: `ai_prism.${OWNED}`, reason: 'privilege_model_1_0' })
+    // a re-run changes nothing: detection is deterministic, so it probes rung 1 again (a REFUSED grant), then finds the schema and the grant already in place
+    const state = () => ['grants.json', 'schemas.json'].map((f) => readFileSync(path.join(b.state, f), 'utf8'))
+    const before = state()
+    const beforeApp = appYaml(b)
+    const n = res.calls.length
+    const again = go(GRANT_ARGS, env)
+    assert.equal(again.code, 0, again.out)
+    const calls = again.calls.slice(n)
+    assert.equal(calls.filter((c) => c.argv[0] === 'schemas' && c.argv[1] !== 'get').length, 0, calls.map(cmd).join('\n'))
+    assert.deepEqual(state(), before, 'no grant and no owner changed')
+    assert.equal(appYaml(b), beforeApp)
+    assert.deepEqual(blockEnv(appYaml(b)).SCHEDULES_KEY_SCHEMA, OWNED)
+  })
+
+  const RUNG2_CFG = { ok: true, backend: 'uc', location: `ai_prism.${OWNED}`, reason: 'privilege_model_1_0' }
+
+  t('rung 2 UC is not downgraded when a later deploy omits the opt-in flag (QA r1 B1)', (b, go) => {
+    const first = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' })
+    assert.equal(first.code, 0, first.out)
+    assert.deepEqual(appConfig(appYaml(b)), RUNG2_CFG)
+    const second = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(second.code, 0, second.out)
+    assert.deepEqual(appConfig(appYaml(b)), RUNG2_CFG)
+  })
+
+  t('a rung 2 uc that can no longer be verified (no opt-in) disables the schedules: never secret_scope', (b, go) => {
+    assert.equal(go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' }).code, 0)
+    const again = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', FAKE_FAIL: 'schemas' })
+    assert.equal(again.code, 0, again.out)
+    assert.deepEqual(blockEnv(appYaml(b)), {}, 'disabled, not downgraded')
+    assert.ok(!clientIdOn(b))
+    assert.match(again.out, /DISABLED/)
+  })
+
+  t('rung 2 uc + an explicit --key-store secret_scope: the operator override still moves it', (b, go) => {
+    assert.equal(go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' }).code, 0)
+    const res = go([...GRANT_ARGS, '--key-store', 'secret_scope'], { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'operator' })
+    assert.ok(!('SCHEDULES_KEY_SCHEMA' in blockEnv(appYaml(b))), 'the owned-schema location does not survive the move')
+  })
+
+  t('rung 2 failing (the deployer cannot create the schema) falls to rung 3', (b, go) => {
+    const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1', FAKE_FAIL: 'schemas' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'privilege_model_1_0' })
+    assert.ok(!('SCHEDULES_KEY_SCHEMA' in blockEnv(appYaml(b))))
+  })
+
+  // D-7 stays: every OTHER grant failure disables, and the secret scope is not a way to hide a permission problem
+  for (const [label, env] of [
+    ['a permission error', { FAKE_GRANT_ERROR: 'PERMISSION_DENIED: User is not an owner of Schema cat1.default' }],
+    ['"not applicable" WITHOUT "privilege version"', { FAKE_GRANT_ERROR: 'Privilege CREATE SECRET is not applicable to this entity' }],
+    ['a generic failure', { FAKE_FAIL: 'grants' }],
+  ]) {
+    t(`any other grant failure (${label}) -> disabled (D-7): never secret_scope, never rung 2, even with rung 2 on`, (b, go) => {
+      const res = go(GRANT_ARGS, { ...env, SCHEDULES_OWNED_SCHEMA_RUNG: '1' })
+      assert.equal(res.code, 0, res.out)
+      assert.match(res.out, /UC secrets/)
+      assert.deepEqual(blockEnv(appYaml(b)), {}, 'the whole block is commented out')
+      assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0)
+      assert.ok(!clientIdOn(b))
+    })
+  }
+
+  t('never uc -> secret_scope by itself: with uc already in app.yaml, even the privilege-version error disables instead', (b, go) => {
+    writeFileSync(path.join(b.work, 'app.yaml'), enableBlock(appYaml(b), { OAUTH_CONNECTION_CLIENT_ID: 'cid-existing', SCHEDULES_KEY_STORE: 'uc' }))
+    const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(blockEnv(appYaml(b)), {}, 'disabled, not downgraded')
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas').length, 0)
+  })
+
+  t('detection is deterministic: after an upgrade the same working copy goes secret_scope -> uc and clears the scope lines', (b, go) => {
+    go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(blockEnv(appYaml(b)).SCHEDULES_KEY_STORE, 'secret_scope')
+    const res = go(GRANT_ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(blockEnv(appYaml(b)), { OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'uc' })
+  })
+
+  t('--key-store secret_scope (operator): skips detection and every grant; reason operator; K2 reads it back', (b, go) => {
+    const res = go(['--key-store', 'secret_scope', ...GRANT_ARGS])
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'grants' || c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0)
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'operator' })
+    assert.ok(clientIdOn(b))
+  })
+
+  t('--key-store uc (operator): the grant only, reason operator; on the privilege-version error it disables (no ladder)', (b, go) => {
+    const ok = go(['--key-store', 'uc', ...GRANT_ARGS])
+    assert.equal(ok.code, 0, ok.out)
+    assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'uc', location: 'ai_prism.default', reason: 'operator' })
+  })
+
+  t('--key-store uc on a 1.0 metastore: disabled, with no rung 2 and no secret_scope', (b, go) => {
+    const res = go(['--key-store', 'uc', ...GRANT_ARGS], { FAKE_PRIV_MODEL_1_0: '1', SCHEDULES_OWNED_SCHEMA_RUNG: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(blockEnv(appYaml(b)), {})
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas').length, 0)
+  })
+
+  t('--key-store with any other value is a usage error and nothing runs', (b, go) => {
+    const res = go(['--key-store', 'vault', ...GRANT_ARGS])
+    assert.notEqual(res.code, 0)
+    assert.equal(res.calls.length, 0)
+  })
+
+  t('a scope name K2 would refuse is never written (an app name that cannot form a valid scope disables)', (b, go) => {
+    const res = go([...GRANT_ARGS.slice(0, -1), '--app', 'bad name', 'WS'].map((x) => x), { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(blockEnv(appYaml(b)), {}, 'what the parser would reject is not written')
   })
 
   t('D-7 also disables a previously enabled schedules client id when the grants fail', (b, go) => {
@@ -305,14 +489,15 @@ test('no secret machinery is left in the scripts or the optional bundle files (z
   assert.equal(existsSync(path.join(ROOT, 'bundle/optional/schedules-oauth.yml.example')), false)
 })
 
-test('app.yaml ships the schedules-oauth env block commented out, with the client id only', () => {
+test('app.yaml ships the schedules-oauth block commented out: the client id and the four plain key-store values, no secret', () => {
   const app = readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')
   assert.match(app, /# BEGIN schedules-oauth/)
   assert.match(app, /# END schedules-oauth/)
   const block = app.slice(app.indexOf('# BEGIN schedules-oauth'), app.indexOf('# END schedules-oauth'))
   assert.doesNotMatch(block, /^\s*- name:/m, 'the block must be commented by default')
-  assert.match(block, /OAUTH_CONNECTION_CLIENT_ID/)
+  for (const n of ['OAUTH_CONNECTION_CLIENT_ID', ...KEY_ENV]) assert.match(block, new RegExp(`# - name: ${n}\\n\\s*#   value: ''`), n)
   assert.doesNotMatch(block, /CLIENT_SECRET|TOKEN_KEYS|valueFrom/)
+  assert.deepEqual(blockEnv(app), {}, 'nothing is enabled out of the box')
 })
 
 test('the fake account CLI enforces the live policy limits on create AND update (T0 Q-l, design 15.10)', () => {

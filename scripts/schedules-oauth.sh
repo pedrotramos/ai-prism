@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AI Prism: the one-time account setup for scheduled turns that run as the user while they are offline (design §15.7, zero-ops §15.15).
 #
-#   scripts/schedules-oauth.sh [--account-profile <ACCOUNT_PROFILE>] [--catalog <catalog>] [--schema <schema>] [--recreate-integration] [--app <name>] <PROFILE>
+#   scripts/schedules-oauth.sh [--account-profile <ACCOUNT_PROFILE>] [--catalog <catalog>] [--schema <schema>] [--key-store uc|secret_scope] [--recreate-integration] [--app <name>] <PROFILE>
 #   scripts/schedules-oauth.sh --verify-only <PROFILE>
 #
 # Run from the repository root (./deploy.sh does). PROFILE is the WORKSPACE profile (the deployer, who owns the app schema); the account
@@ -12,10 +12,18 @@
 #   1. reads the app URL and its service principal (apps get);
 #   2. finds the PUBLIC (confidential:false) custom OAuth app integration "AI Prism · <app> · agendamentos" by name or creates it, and
 #      reconciles its redirect URL (<app url>/api/schedules/grant/callback), scopes and token policy when they drift;
-#   3. grants the app's service principal, once: USE CATALOG on the catalog, USE SCHEMA and CREATE SECRET on <catalog>.<schema>, so the
-#      app can own its key ring. No other principal gets READ SECRET. If the grant cannot be made (no UC secrets on this metastore, or
-#      the deployer does not own the schema) the run still succeeds, says so, and leaves the schedules DISABLED (design D-7);
-#   4. writes the client id (not a secret) as a plain value of the schedules-oauth block of app.yaml (./deploy.sh then publishes the app);
+#   3. picks where the app keeps its token key ring, by the KEY LADDER (design §15.20.3; the deploy decides, the app never switches on its own):
+#        rung 1  uc, on the app schema: grants the app's service principal USE CATALOG, and USE SCHEMA + CREATE SECRET on <catalog>.<schema>.
+#                No other principal gets READ SECRET.
+#        rung 2  uc, on an app-SP-owned schema <catalog>.ai_prism_keys (the owner may create secrets, so no CREATE SECRET is needed). Only when
+#                rung 1 fails with "not applicable ... privilege version" (a metastore on privilege model 1.0), and only with
+#                SCHEDULES_OWNED_SCHEMA_RUNG=1 (off by default until the live probe P1 passes).
+#        rung 3  secret_scope: a workspace secret scope the app creates itself (the deploy grants nothing). When rung 2 fails or is off.
+#      ANY OTHER grant failure (a permission problem the deployer can fix) leaves the schedules DISABLED (design D-7): the secret scope is for old
+#      metastores, not a way to hide a permission error, and the script never moves uc -> secret_scope by itself on any other error.
+#      --key-store uc|secret_scope skips detection (operator override; the only way to move uc -> secret_scope, an incident tool);
+#   4. writes the client id and the key-store values (all plain, none is a secret) into the schedules-oauth block of app.yaml, exactly what
+#      server/keyStores.ts keyStoreConfig() accepts (./deploy.sh then publishes the app);
 #   5. pings POST /api/admin/oauth-connection/verify (a warning only; --verify-only does just this, after the publish).
 #
 # A re-run changes nothing. --recreate-integration is for INCIDENTS only (the integration was deleted or its client id lost): it deletes
@@ -24,7 +32,8 @@
 #
 # Scopes: the list below equals OFFLINE_SCOPES ∪ BASE_SCOPES of shared/schedulesOauth.ts (shared/schedulesOauth.test.ts keeps it so).
 # Never `all-apis`. Checked by T0 (§15.9, §15.15.8): the scope strings, the token policy field names, the CLI JSON shapes used here, that a
-# public integration returns a refresh token (Q-j), and the UC privilege names in `grants update`.
+# public integration returns a refresh token (Q-j), the UC privilege names in `grants update`, the wording of the privilege-model-1.0 error
+# ("not applicable" + "privilege version"), and (P1) `schemas get|create|update --owner` and that an owner may create UC secrets on 1.0.
 set -euo pipefail
 
 SCOPES=(
@@ -42,6 +51,7 @@ SCOPES=(
 APP=ai-prism
 ACCOUNT_PROFILE=""
 RECREATE=0
+KEY_STORE=
 CATALOG=ai_prism
 # the app's own schema: the key ring lives in `<catalog>.<schema>`, the same location server/tokenKeyStore.ts keyStoreLocation() reads (TOOLS_SCHEMA = `default`).
 # A parity test keeps this equal to app.yaml and keyStoreLocation(); ./deploy.sh passes the app.yaml values explicitly.
@@ -54,6 +64,8 @@ while [ $# -gt 0 ]; do
     --account-profile=*)      ACCOUNT_PROFILE="${1#*=}"; shift ;;
     --app)                    APP="${2:?--app needs a name}"; shift 2 ;;
     --recreate-integration)   RECREATE=1; shift ;;
+    --key-store)              KEY_STORE="${2:?--key-store needs uc or secret_scope}"; shift 2 ;;
+    --key-store=*)            KEY_STORE="${1#*=}"; shift ;;
     --catalog)                CATALOG="${2:?--catalog needs a name}"; shift 2 ;;
     --schema)                 SCHEMA="${2:?--schema needs a name}"; shift 2 ;;
     --verify-only)            VERIFY_ONLY=1; shift ;;
@@ -62,15 +74,16 @@ while [ $# -gt 0 ]; do
     *)                        POSITIONAL+=("$1"); shift ;;
   esac
 done
-PROFILE="${POSITIONAL[0]:?usage: scripts/schedules-oauth.sh [--account-profile <ACCOUNT_PROFILE>] [--recreate-integration] <PROFILE>}"
+PROFILE="${POSITIONAL[0]:?usage: scripts/schedules-oauth.sh [--account-profile <ACCOUNT_PROFILE>] [--key-store uc|secret_scope] [--recreate-integration] <PROFILE>}"
+case "$KEY_STORE" in ''|uc|secret_scope) ;; *) echo "--key-store must be uc or secret_scope (got: $KEY_STORE)" >&2; exit 2 ;; esac
 [ -f app.yaml ] || { echo "run scripts/schedules-oauth.sh from the repository root (app.yaml not found)" >&2; exit 2; }
 
 export PYTHONIOENCODING=utf-8
 SCOPES_CSV="$(IFS=,; echo "${SCOPES[*]}")"
-exec python3 -I - "$PROFILE" "$ACCOUNT_PROFILE" "$APP" "$RECREATE" "$VERIFY_ONLY" "$SCOPES_CSV" "$CATALOG" "$SCHEMA" <<'PY'
+exec python3 -I - "$PROFILE" "$ACCOUNT_PROFILE" "$APP" "$RECREATE" "$VERIFY_ONLY" "$SCOPES_CSV" "$CATALOG" "$SCHEMA" "$KEY_STORE" <<'PY'
 import json, os, re, subprocess, sys, urllib.request
 
-profile, account, app, recreate, verify_only, scopes_csv, catalog, schema = sys.argv[1:9]
+profile, account, app, recreate, verify_only, scopes_csv, catalog, schema, key_store_override = sys.argv[1:10]
 recreate, verify_only = recreate == '1', verify_only == '1'
 scopes = scopes_csv.split(',')
 PT_LINE = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
@@ -80,6 +93,14 @@ PT_LINE = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --acco
 POLICY = {'access_token_ttl_in_minutes': 60, 'refresh_token_ttl_in_minutes': 129600, 'enable_single_use_refresh_tokens': True,
           'absolute_session_lifetime_in_minutes': 525600}
 ENV_RE = re.compile(r'(?s)(# BEGIN schedules-oauth\n)(.*?)(\n\s*# END schedules-oauth)')
+# the plain values this script owns in that block; every run rewrites ALL of them, so a stale one never survives a different answer
+MANAGED_ENV = ['OAUTH_CONNECTION_CLIENT_ID', 'SCHEDULES_KEY_STORE', 'SCHEDULES_KEY_SCHEMA', 'SCHEDULES_KEY_SCOPE', 'SCHEDULES_KEY_STORE_REASON']
+ENTRY_RE = re.compile(r"^([ \t]*)(?:# )?- name: (\w+)(\r?\n)\1(?:# )?  value: '[^']*'", re.M)
+# rung 2: the schema the app SP owns (design 15.20.3); rung 2 stays off until the live probe P1 passes
+OWNED_SCHEMA = 'ai_prism_keys'
+RUNG2_ON = os.environ.get('SCHEDULES_OWNED_SCHEMA_RUNG') == '1'
+# what server/keyStores.ts accepts as a scope name (SCOPE_RE and DOTS_RE): never write a value the app would refuse
+SCOPE_RE = re.compile(r'^[A-Za-z0-9_.@-]{1,128}$')
 
 
 def die(msg, code=1):
@@ -212,48 +233,145 @@ else:
 
 
 def ensure_grant(kind, full_name, wanted):
-    """Idempotent: reads the grants first and updates only what is missing. Returns False when it cannot be made."""
+    """Idempotent: reads the grants first and updates only what is missing. Returns 'ok', 'not_applicable' (ONLY the privilege-model-1.0 error:
+    "not applicable" AND "privilege version" in the CLI's message) or 'failed' (anything else: nothing here forwards the CLI's text)."""
     rc, out, _ = cli(['grants', 'get', kind, full_name, '-p', profile, '-o', 'json'])
     if rc != 0:
-        return False
+        return 'failed'
     try:
         rows = json.loads(out).get('privilege_assignments') or []
     except ValueError:
-        return False
+        return 'failed'
     have = {p for r in rows if r.get('principal') == sp for p in (r.get('privileges') or [])}
     missing = [p for p in wanted if p not in have]
     if not missing:
-        return True
-    rc, _, _ = cli(['grants', 'update', kind, full_name, '--json', json.dumps({'changes': [{'principal': sp, 'add': missing}]}), '-p', profile])
-    return rc == 0
+        return 'ok'
+    rc, _, err = cli(['grants', 'update', kind, full_name, '--json', json.dumps({'changes': [{'principal': sp, 'add': missing}]}), '-p', profile])
+    if rc == 0:
+        return 'ok'
+    low = err.lower()
+    return 'not_applicable' if ('not applicable' in low and 'privilege version' in low) else 'failed'
 
 
-def set_env(enabled, cid=''):
-    """Enables (with the client id) or disables the schedules-oauth env block of app.yaml. Idempotent; rewrites the file only on a change."""
+def grant_app_schema():
+    """Rung 1: the schema first (a refusal leaves nothing granted), then the catalog."""
+    if not sp:
+        return 'failed'
+    r = ensure_grant('schema', f'{catalog}.{schema}', ['USE_SCHEMA', 'CREATE_SECRET'])
+    if r != 'ok':
+        return r
+    return 'ok' if ensure_grant('catalog', catalog, ['USE_CATALOG']) == 'ok' else 'failed'
+
+
+def ensure_owned_schema():
+    """Rung 2: <catalog>.ai_prism_keys owned by the app SP (an owner may create secrets without CREATE SECRET), plus USE CATALOG. Idempotent."""
+    if not sp:
+        return False
+    full = f'{catalog}.{OWNED_SCHEMA}'
+    owner = None
+    rc, out, _ = cli(['schemas', 'get', full, '-p', profile, '-o', 'json'])
+    if rc == 0:
+        try:
+            owner = json.loads(out).get('owner')
+        except ValueError:
+            return False
+    else:
+        rc, _, _ = cli(['schemas', 'create', OWNED_SCHEMA, catalog, '-p', profile, '-o', 'json'])
+        if rc != 0:
+            return False
+    if owner != sp:
+        rc, _, _ = cli(['schemas', 'update', full, '--owner', sp, '-p', profile])
+        if rc != 0:
+            return False
+    return ensure_grant('catalog', catalog, ['USE_CATALOG']) == 'ok'
+
+
+def block_values():
+    """The ENABLED entries of the schedules-oauth block of app.yaml as it is now (what an earlier run left)."""
+    try:
+        m = ENV_RE.search(open('app.yaml', encoding='utf-8').read())
+    except OSError:
+        return {}
+    if not m:
+        return {}
+    return {e.group(1): e.group(2) for e in re.finditer(r"(?m)^[ \t]*- name: (\w+)\r?\n[ \t]*value: '([^']*)'", m.group(2))}
+
+
+def set_env(values):
+    """Writes the schedules-oauth block: every entry named in `values` is enabled with that plain value, every OTHER managed entry is commented out
+    (so a value of an earlier, different answer never survives). Idempotent; rewrites the file only on a change."""
     text = open('app.yaml', encoding='utf-8').read()
     m = ENV_RE.search(text)
     if not m:
         die('app.yaml has no "# BEGIN schedules-oauth" block.')
-    if enabled:
-        block = re.sub(r'(?m)^(\s*)# (- name: )', r'\1\2', m.group(2))
-        block = re.sub(r"(?m)^(\s*)(?:# )?(  value: )'[^']*'$", lambda x: f"{x.group(1)}{x.group(2)}'{cid}'", block)
-    else:
-        block = re.sub(r'(?m)^(\s*)(- name: )', r'\1# \2', m.group(2))
-        block = re.sub(r"(?m)^(\s*)(  value: )'[^']*'$", lambda x: f"{x.group(1)}# {x.group(2)}''", block)
+
+    def one(x):
+        i, n, nl = x.group(1), x.group(2), x.group(3)
+        if n not in MANAGED_ENV:
+            return x.group(0)
+        if n in values:
+            return f"{i}- name: {n}{nl}{i}  value: '{values[n]}'"
+        return f"{i}# - name: {n}{nl}{i}#   value: ''"
+
+    block = ENTRY_RE.sub(one, m.group(2))
     if block != m.group(2):
         open('app.yaml', 'w', encoding='utf-8').write(text[:m.start(2)] + block + text[m.end(2):])
-        print('==> app.yaml: the schedules client id is ' + ('set' if enabled else 'removed (schedules disabled)'))
+        print('==> app.yaml: the schedules settings are ' + ('set' if values else 'removed (schedules disabled)'))
 
 
-# the app owns its key ring in Unity Catalog; without the grant (or without UC secrets) the schedules stay off (D-7)
-granted = bool(sp) and ensure_grant('catalog', catalog, ['USE_CATALOG']) and ensure_grant('schema', f'{catalog}.{schema}', ['USE_SCHEMA', 'CREATE_SECRET'])
-if not granted:
-    set_env(False)  # D-7: disabled means disabled, also when an earlier run had enabled it, and BEFORE any early exit
-    print(f'WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in {catalog}.{schema} '
-          '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. '
-          f'Fix the grant and rerun: {recover}', file=sys.stderr)
+def scope_values(reason):
+    """Rung 3 / operator secret_scope: the scope the APP creates for itself. None when the name could not be a valid scope (the app would refuse it)."""
+    scope = f'aiprism-{app}-schedule-keys'
+    if not SCOPE_RE.match(scope) or set(scope) == {'.'}:
+        return None
+    return {'SCHEDULES_KEY_STORE': 'secret_scope', 'SCHEDULES_KEY_SCOPE': scope, 'SCHEDULES_KEY_STORE_REASON': reason}
+
+
+def decide():
+    """The key ladder (design 15.20.3). Returns (values, why_disabled): the key-store values to write, or None with the reason schedules stay off."""
+    if key_store_override == 'secret_scope':
+        v = scope_values('operator')
+        return (v, None) if v else (None, 'scope_name')
+    r = grant_app_schema()
+    if r == 'ok':
+        v = {'SCHEDULES_KEY_STORE': 'uc'}
+        if key_store_override == 'uc':
+            v['SCHEDULES_KEY_STORE_REASON'] = 'operator'
+        return v, None
+    if r != 'not_applicable' or key_store_override:
+        return None, 'grant'  # D-7: any other failure, or an operator who asked for uc, disables
+    cur = block_values()
+    owned_uc = cur.get('SCHEDULES_KEY_STORE') == 'uc' and cur.get('SCHEDULES_KEY_STORE_REASON') == 'privilege_model_1_0' and cur.get('SCHEDULES_KEY_SCHEMA') == OWNED_SCHEMA
+    if cur.get('SCHEDULES_KEY_STORE') == 'uc' and not owned_uc:
+        return None, 'sticky_uc'  # a uc that WORKED (rung 1 or the operator's) is never downgraded by this script
+    if (RUNG2_ON or owned_uc) and ensure_owned_schema():
+        return {'SCHEDULES_KEY_STORE': 'uc', 'SCHEDULES_KEY_SCHEMA': OWNED_SCHEMA, 'SCHEDULES_KEY_STORE_REASON': 'privilege_model_1_0'}, None
+    if owned_uc:
+        return None, 'sticky_uc'  # rung 2's uc is kept (and re-verified) without the opt-in; if it cannot be verified, disable rather than downgrade
+    v = scope_values('privilege_model_1_0')
+    return (v, None) if v else (None, 'scope_name')
+
+
+key_values, disabled_because = decide()
+if key_values is None:
+    set_env({})  # D-7: disabled means disabled, also when an earlier run had enabled it, and BEFORE any early exit
+    if disabled_because == 'sticky_uc':
+        print('WARNING: Unity Catalog reports CREATE SECRET as not applicable, but this app.yaml already uses uc: this script never moves uc to a secret scope by itself. '
+              f'The schedules stay DISABLED. If the move is intended, rerun with --key-store secret_scope (an incident tool): {recover}', file=sys.stderr)
+    elif disabled_because == 'scope_name':
+        print(f'WARNING: the app name "{app}" cannot form a valid secret scope name (aiprism-<app>-schedule-keys), so the schedules stay DISABLED.', file=sys.stderr)
+    else:
+        print(f'WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in {catalog}.{schema} '
+              '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. '
+              f'Fix the grant and rerun: {recover}', file=sys.stderr)
     sys.exit(0)
 
-set_env(True, client_id)
+set_env({'OAUTH_CONNECTION_CLIENT_ID': client_id, **key_values})
+reason = key_values.get('SCHEDULES_KEY_STORE_REASON')
+if key_values['SCHEDULES_KEY_STORE'] == 'uc':
+    where = f"{catalog}.{key_values.get('SCHEDULES_KEY_SCHEMA', schema)}"
+else:
+    where = key_values['SCHEDULES_KEY_SCOPE']
+print(f"==> key store: {key_values['SCHEDULES_KEY_STORE']} ({where})" + (f', reason: {reason}' if reason else ''))
 print('==> schedules: account setup done')
 PY
