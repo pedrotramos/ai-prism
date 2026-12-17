@@ -145,6 +145,7 @@ test('a message carries the cost of its whole turn: answer plus that turn\'s ove
   assert.equal(a2.turn_unpriced_calls, 2)
   const sumOfFooters = a1.turn_cost_usd + a2.turn_cost_usd
   const s = (await db.usageTotals(OWNER, 'x', { since, sessionId: open })).session as Loose
+  near(s.minFooterUsd, Math.min(a1.turn_cost_usd, a2.turn_cost_usd), 'the chat table precision covers its smallest visible footer')
   near(sumOfFooters + s.outsideTurnsUsd, s.usd, 'footers + what no footer carries = the chat total')
 })
 

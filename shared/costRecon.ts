@@ -123,16 +123,6 @@ export function reconcileCosts(parts: ReconPart[], opts: { decimals?: 2 | 3 | 4 
   }
 }
 
-/** @deprecated the app no longer formats footers one by one (see reconcileFooters); kept only for QA's r1 test file. One standalone amount: 2 decimals from $0.10, 3 from $0.001, 4 below; zero reads $0.00. */
-export function fmtUsdSolo(usd: number): string {
-  const m = micros(usd)
-  if (m === 0) return '$0.00'
-  if (m >= 100_000) return unitsText(Math.round(m / 10_000), 2)
-  if (m >= 1_000) return unitsText(Math.round(m / 1_000), 3)
-  const u = Math.round(m / 100)
-  return u === 0 ? '<$0.0001' : unitsText(u, 4)
-}
-
 // ---- the two tables of the cost dialog, as parts --------------------------------------------------------------------
 
 export interface BucketLike {
@@ -181,21 +171,31 @@ export function sessionParts(
 /** The ledger kinds the dialog gives a label of its own, in the order the overhead lists them (anything else is "other"). */
 export const COST_KINDS: readonly string[] = ['tweak', 'artifact', 'image', 'media', 'intent', 'title', 'embedding', 'asset_label', 'web_search', 'deck_review', 'scheduled']
 
-/** The month figure as the sidebar prints it: always 2 decimals (the dialog's total is the same value at its own, possibly finer, precision). */
-export function fmtMonthTotal(usd: number): string {
-  const r = reconcileCosts([{ key: 'month', usd }], { decimals: 2 })
-  return r.totalUnits === 0 && usd > 0 ? '<$0.01' : r.total.text // a nonzero month never reads as $0.00
+/**
+ * The month figure as the sidebar prints it: always 2 decimals, derived from the dialog's DISPLAYED total (the exact month rounded at
+ * the dialog's precision, then that displayed value rounded to cents), never from the exact value. Rounding twice is what makes them
+ * agree: exact $0.1049 shows $0.105 in the dialog and $0.11 here, not $0.10. `buckets` are the dialog's (the same summary).
+ */
+export function fmtMonthTotal(usd: number, buckets?: readonly BucketLike[] | null): string {
+  const decimals = monthDecimals(buckets) ?? 2
+  const shown = reconcileCosts([{ key: 'month', usd }], { decimals }).totalUnits
+  const cents = Math.round(shown / 10 ** (decimals - 2))
+  return cents === 0 && usd > 0 ? '<$0.01' : '$' + (cents / 100).toFixed(2) // a nonzero month never reads as $0.00
 }
 
-/** The precision of a chat's table (Answers + Overhead and its parts): the footers of the chat use the same unit. */
-export function chatDecimals(byKind: Record<string, { usd: number; unpricedCalls?: number }> | null | undefined): 2 | 3 | 4 {
-  return reconcileCosts(sessionParts(byKind, COST_KINDS)).decimals
+/**
+ * The precision of a chat's table (Answers + Overhead and its parts). It also covers the chat's smallest visible footer
+ * (`minFooterUsd`), so the chip, the dialog and every footer are the same unit and no footer reads "<" next to a total it is part of.
+ */
+export function chatDecimals(byKind: Record<string, { usd: number; unpricedCalls?: number }> | null | undefined, minFooterUsd?: number | null): 2 | 3 | 4 {
+  const footer = minFooterUsd && minFooterUsd > 0 ? [{ key: 'footer', usd: minFooterUsd }] : []
+  return pickDecimals([...sessionParts(byKind, COST_KINDS), ...footer])
 }
 
 /** A chat's figure as the header chip prints it: the same string as the dialog's "Chat total". */
-export function fmtSessionTotal(session: { usd: number; byKind?: Record<string, { usd: number; unpricedCalls?: number }> | null }): string {
+export function fmtSessionTotal(session: { usd: number; byKind?: Record<string, { usd: number; unpricedCalls?: number }> | null; minFooterUsd?: number | null }): string {
   if (!session.byKind) return reconcileCosts([{ key: 'chat', usd: session.usd }]).total.text
-  return reconcileCosts(sessionParts(session.byKind, COST_KINDS)).total.text
+  return reconcileCosts(sessionParts(session.byKind, COST_KINDS), { decimals: chatDecimals(session.byKind, session.minFooterUsd) }).total.text
 }
 
 /**

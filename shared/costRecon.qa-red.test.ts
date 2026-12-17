@@ -1,13 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fmtSessionTotal, fmtUsdSolo, monthDecimals, reconcileCosts } from './costRecon.ts'
+import { chatDecimals, fmtSessionTotal, monthDecimals, reconcileCosts, reconcileFooters } from './costRecon.ts'
 
 const displayedMicros = (text: string) => Math.round(Number(text.replace(/[^0-9.]/g, '')) * 1e6)
 
+// r2, by decision of the requester: this test encoded per-footer rounding (fmtUsdSolo, one footer at a time), the very defect being fixed. Same scenario,
+// now through reconcileFooters: the chat's footers are ONE table at the chat's precision, so the displayed footers sum to the displayed chat total.
 test('the displayed footers for three tiny turns add up to the displayed chat total', () => {
   const turns = [0.0052, 0.0052, 0.0052]
-  const footerTotal = turns.reduce((sum, usd) => sum + displayedMicros(fmtUsdSolo(usd)), 0)
-  const chatTotal = displayedMicros(fmtSessionTotal({ usd: turns.reduce((sum, usd) => sum + usd, 0), byKind: { chat: { usd: turns.reduce((sum, usd) => sum + usd, 0) } } }))
+  const total = turns.reduce((sum, usd) => sum + usd, 0)
+  const chat = { usd: total, byKind: { chat: { usd: total } }, minFooterUsd: 0.0052 } // the chat's table also covers its smallest footer
+  const chatTotal = displayedMicros(fmtSessionTotal(chat))
+  const footers = reconcileFooters(turns.map((usd, id) => ({ id, usd })), { decimals: chatDecimals(chat.byKind, chat.minFooterUsd) })
+  const footerTotal = turns.reduce((sum, _usd, id) => sum + displayedMicros(footers.get(id)!), 0)
 
   assert.equal(footerTotal, chatTotal, 'the three displayed message footers must equal the displayed chat chip')
 })

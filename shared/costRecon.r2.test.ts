@@ -16,6 +16,29 @@ test('the sidebar figure is always 2 decimals, whatever the dialog needs', () =>
   assert.equal(fmtMonthTotal(0.0031), '<$0.01')
 })
 
+test('the half-cent edge: the sidebar is the dialog\'s DISPLAYED total rounded to cents, never the exact value rounded', () => {
+  // exact $0.1049: the dialog (3 decimals) shows $0.105; rounding the exact value would print $0.10 beside it
+  const buckets = [{ key: 'thisChat', usd: 0.0488 }, { key: 'deploy', usd: 0.0551 }, { key: 'other', usd: 0.001 }]
+  const dialog = reconcileCosts(buckets, { decimals: monthDecimals(buckets) }).total.text
+  assert.equal(dialog, '$0.105')
+  assert.equal(fmtMonthTotal(0.1049, buckets), '$0.11')
+  assert.equal(fmtMonthTotal(0.1049), '$0.10', 'without the dialog\'s buckets there is nothing finer to agree with')
+})
+
+test('property: the sidebar never disagrees with the dialog (the displayed total, rounded to cents, IS the sidebar figure)', () => {
+  let seed = 11
+  const next = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296)
+  for (let n = 0; n < 500; n++) {
+    const buckets = ['thisChat', 'otherChats', 'deleted', 'scheduled', 'deploy', 'other'].map((key) => ({ key, usd: next() < 0.3 ? 0 : Math.round(next() * 150000) / 1e6 }))
+    const usd = Math.round(buckets.reduce((a, b) => a + Math.round(b.usd * 1e6), 0)) / 1e6
+    const dialog = reconcileCosts(buckets, { decimals: monthDecimals(buckets) }).total.text
+    const sidebar = fmtMonthTotal(usd, buckets)
+    const cents = Math.round(micros(dialog) / 10000 + 1e-9)
+    if (usd > 0 && cents === 0) assert.equal(sidebar, '<$0.01')
+    else assert.equal(micros(sidebar), cents * 10000, `${JSON.stringify(buckets)}: dialog ${dialog}, sidebar ${sidebar}`)
+  }
+})
+
 test('the dialog total and the sidebar are the same value at their precisions', () => {
   const buckets = [{ key: 'thisChat', usd: 0.0485 }, { key: 'deploy', usd: 0.0551 }, { key: 'other', usd: 0.0064 }]
   const usd = 0.11

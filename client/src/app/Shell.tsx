@@ -166,7 +166,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   const agents = useAgentsStatus()
   // the chats of scheduled runs the user has not opened (the dot on their row); opening one clears it
   const scheduleUnread = useScheduleUnread(s.view === 'chat' ? s.currentId : null, s.view)
-  const monthSpend = useMonthSpend(s.streaming)
+  const monthSpend = useMonthSpend(s.streaming, s.view === 'chat' && s.currentId ? String(s.currentId) : null)
   // the sidebar's month line opens the cost dialog (the breakdown lives there, with the open chat's when there is one)
   const [spendSummary, setSpendSummary] = useState<UsageSummary | null>(null)
   const openSpend = () => {

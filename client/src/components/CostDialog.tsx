@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import { useI18n } from '../lib/i18n.tsx'
 import { useModalDialog } from '../lib/useModalDialog.ts'
-import { COST_KINDS, fmtExactUsd, fmtMonthTotal, monthDecimals, reconcileCosts, sessionParts, type ReconRow } from '../../../shared/costRecon.ts'
+import { COST_KINDS, chatDecimals, fmtExactUsd, fmtMonthTotal, monthDecimals, reconcileCosts, sessionParts, type ReconRow } from '../../../shared/costRecon.ts'
 import type { UnpricedItem, UsageSummary } from './CostMeter.tsx'
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -64,7 +64,7 @@ export default function CostDialog({ summary, onClose }: { summary: UsageSummary
     { decimals: monthDecimals(buckets) }
   )
   // the chat: Answers, then one Overhead line that opens into its parts
-  const chatRecon = session ? reconcileCosts(sessionParts(session.byKind, COST_KINDS)) : null
+  const chatRecon = session ? reconcileCosts(sessionParts(session.byKind, COST_KINDS), { decimals: chatDecimals(session.byKind, session.minFooterUsd) }) : null
   const answersRow = chatRecon?.rows[0]
   const overheadRow = chatRecon?.rows[1]
   // a chat that spans months shows both figures; one that does not, a single "Chat total"

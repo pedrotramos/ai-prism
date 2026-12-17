@@ -522,7 +522,7 @@ export default function Sidebar({
   const spendFigure = monthSpend && (
     <strong className={`text-label font-semibold tabular-nums ${monthSpend.stale ? 'text-[var(--muted)]' : 'text-[var(--text)]'}`}>
       {monthSpend.estimated ? '≈' : ''}
-      {fmtMonthTotal(monthSpend.amountUsd)}
+      {fmtMonthTotal(monthSpend.amountUsd, monthSpend.buckets)}
     </strong>
   )
   const spendCard = monthSpend && (
@@ -552,7 +552,7 @@ export default function Sidebar({
           type="button"
           onClick={onOpenSpend}
           aria-haspopup="dialog"
-          aria-label={`${t('sidebar.spendMonth', { month: monthName })} ${monthSpend.estimated ? '≈' : ''}${fmtMonthTotal(monthSpend.amountUsd)}`}
+          aria-label={`${t('sidebar.spendMonth', { month: monthName })} ${monthSpend.estimated ? '≈' : ''}${fmtMonthTotal(monthSpend.amountUsd, monthSpend.buckets)}`}
           className="absolute inset-0 rounded-card"
         />
       )}

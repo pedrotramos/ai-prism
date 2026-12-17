@@ -1925,6 +1925,8 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
       answersUsd: number
       overheadUsd: number
       outsideTurnsUsd: number
+      /** the smallest visible footer of the chat (null = none): the chat's table precision covers it */
+      minFooterUsd: number | null
       byKind: Record<string, { usd: number; calls: number; unpricedCalls: number }>
       unpricedItems: UnpricedItem[]
       estimated: boolean
@@ -1958,7 +1960,8 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
       // footers + outside = the chat total: a legacy answer with a fallback footer is not "outside"; an inactive (regenerated-away)
       // answer has no footer, so its spend is.
       const carried = await c.query(
-        `SELECT COALESCE(SUM(COALESCE(t.turn_usd, m.cost_usd)), 0)::float8 AS usd
+        `SELECT COALESCE(SUM(COALESCE(t.turn_usd, m.cost_usd)), 0)::float8 AS usd,
+                MIN(NULLIF(COALESCE(t.turn_usd, m.cost_usd), 0))::float8 AS min_usd
            FROM chat_messages m
            JOIN chat_sessions s ON s.id = m.session_id AND s.user_email = $1
            LEFT JOIN (SELECT turn_id, SUM(cost_usd) AS turn_usd FROM usage_ledger
@@ -1966,6 +1969,7 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
           WHERE m.session_id = $2 AND m.role = 'assistant' AND m.active`,
         [userEmail, sessionId]
       )
+      const minFooterUsd: number | null = carried.rows[0].min_usd != null ? Number(carried.rows[0].min_usd) : null
       const outsideTurnsUsd = Math.max(0, Math.round((usd - Number(carried.rows[0].usd)) * 1e6) / 1e6)
       // usd = the chat's whole life (every row of the chat); monthUsd = the part of it inside the sidebar's month window
       // (same `since`, same time zone), so Σ chats' monthUsd + the month's unattributedUsd = the sidebar total
@@ -1975,6 +1979,7 @@ export async function usageTotals(userEmail: Ident, userToken: Ident, { since, s
         answersUsd,
         overheadUsd: usd - answersUsd,
         outsideTurnsUsd,
+        minFooterUsd,
         byKind,
         unpricedItems: await unpricedOf('session_id = $2', [sessionId]),
         estimated,

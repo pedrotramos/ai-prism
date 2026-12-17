@@ -11,6 +11,8 @@ export function notifyUsageChanged() {
 
 export interface MonthSpend {
   amountUsd: number
+  /** the month's lines, as the dialog shows them: the sidebar's figure is derived from the dialog's displayed total, so it needs them */
+  buckets?: UsageMonthBucket[]
   estimated: boolean
   loading: boolean
   /** the last load failed; `amountUsd` is then the last known figure (stale) or 0 when there never was one */
@@ -28,17 +30,18 @@ export interface MonthSpend {
  * older response never overwrites a newer total. A failed load is reported
  * (`error`), keeping the last known figure marked stale, with `retry`.
  */
-export function useMonthSpend(streaming?: boolean): MonthSpend {
-  const [state, setState] = useState<{ amountUsd: number; estimated: boolean } | null>(null)
+export function useMonthSpend(streaming?: boolean, sessionId?: string | null): MonthSpend {
+  const [state, setState] = useState<{ amountUsd: number; estimated: boolean; buckets?: UsageMonthBucket[] } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const seq = useRef(0)
   const load = useCallback(async () => {
     const mine = ++seq.current
     try {
-      const d = await getJSON<UsageSummary>('/api/usage/summary')
+      // with the open chat, so the buckets are the ones the dialog will show (its precision depends on them)
+      const d = await getJSON<UsageSummary>(sessionId ? `/api/usage/summary?sessionId=${encodeURIComponent(sessionId)}` : '/api/usage/summary')
       if (mine !== seq.current) return
-      setState({ amountUsd: d.month?.usd ?? 0, estimated: !!d.month?.estimated })
+      setState({ amountUsd: d.month?.usd ?? 0, estimated: !!d.month?.estimated, buckets: d.month?.buckets })
       setError(false)
     } catch {
       if (mine !== seq.current) return
@@ -46,7 +49,7 @@ export function useMonthSpend(streaming?: boolean): MonthSpend {
     } finally {
       if (mine === seq.current) setLoading(false)
     }
-  }, [])
+  }, [sessionId])
   useEffect(() => {
     load()
     window.addEventListener(USAGE_EVENT, load)
@@ -61,7 +64,7 @@ export function useMonthSpend(streaming?: boolean): MonthSpend {
     if (was.current && !streaming) load()
     was.current = streaming
   }, [streaming, load])
-  return { amountUsd: state?.amountUsd ?? 0, estimated: state?.estimated ?? false, loading, error, stale: error && !!state, retry: load }
+  return { amountUsd: state?.amountUsd ?? 0, buckets: state?.buckets, estimated: state?.estimated ?? false, loading, error, stale: error && !!state, retry: load }
 }
 
 // What the ledger reports (GET /api/usage/summary; server/usage.js). The month feeds the sidebar's spend
@@ -102,7 +105,7 @@ export interface UsageSummary {
   month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number; buckets?: UsageMonthBucket[]; unpricedItems?: UnpricedItem[] }
   /** `usd` is the chat's whole life; `monthUsd` the part of it inside the same month window as `month`;
    *  `outsideTurnsUsd` the part no message footer carries (studio edits, failed or removed messages) */
-  session?: (UsageBucket & { monthUsd?: number; outsideTurnsUsd?: number; unpricedItems?: UnpricedItem[]; byKind: Record<string, KindUsage> }) | null
+  session?: (UsageBucket & { monthUsd?: number; outsideTurnsUsd?: number; minFooterUsd?: number | null; unpricedItems?: UnpricedItem[]; byKind: Record<string, KindUsage> }) | null
 }
 
 
@@ -116,7 +119,7 @@ export interface ChatCost {
 let chatCost: ChatCost | null = null
 const chatCostListeners = new Set<() => void>()
 export function publishChatCost(sid: string, session: NonNullable<UsageSummary['session']> | null | undefined): void {
-  const next = session ? { sid, decimals: chatDecimals(session.byKind), outsideUsd: session.outsideTurnsUsd ?? 0 } : null
+  const next = session ? { sid, decimals: chatDecimals(session.byKind, session.minFooterUsd), outsideUsd: session.outsideTurnsUsd ?? 0 } : null
   if (next?.sid === chatCost?.sid && next?.decimals === chatCost?.decimals && next?.outsideUsd === chatCost?.outsideUsd) return
   chatCost = next
   chatCostListeners.forEach((l) => l())

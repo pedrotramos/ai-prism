@@ -227,3 +227,26 @@ test('sub-cent buckets: every displayed line is addable and none reads as zero (
     await ctx.close()
   }
 })
+
+test('the half-cent edge: exact $0.1049 reads $0.105 in the dialog and $0.11 in the sidebar, never $0.10', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  try {
+    const month = { ...MONTH, usd: 0.1049, unpriced: false, unpricedItems: [], buckets: [
+      { key: 'thisChat', usd: 0.0488, calls: 3 },
+      { key: 'otherChats', usd: 0, calls: 0, chats: 0 },
+      { key: 'deleted', usd: 0, calls: 0, chats: 0 },
+      { key: 'scheduled', usd: 0, calls: 0 },
+      { key: 'deploy', usd: 0.0551, calls: 2 },
+      { key: 'other', usd: 0.001, calls: 1 },
+    ] }
+    await page.route(/\/api\/usage\/summary(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ month, session: null }) }))
+    await page.goto(`${baseURL}/#/chat`)
+    const card = page.getByTestId('sidebar-spend')
+    await expect(card).toContainText(/\$0\.11(?!\d)/)
+    await card.getByRole('button').click()
+    await expect(page.getByTestId('meter-month')).toHaveText(/\$0\.105/)
+  } finally {
+    await ctx.close()
+  }
+})
