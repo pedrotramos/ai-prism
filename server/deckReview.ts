@@ -116,6 +116,19 @@ export interface VisionCounts {
 }
 const VISION_VERDICTS = ['ok', 'issues', 'skipped', 'failed'] as const
 export type VisionVerdict = (typeof VISION_VERDICTS)[number]
+/** Why a vision call was `failed`: a fixed vocabulary, never a message (a provider's text can echo the slide or the prompt). `other`: none of the four was recognised. */
+export const VISION_FAIL_REASONS = ['timeout', 'http_status', 'parse', 'truncated', 'other'] as const
+export type VisionFailReason = (typeof VISION_FAIL_REASONS)[number]
+export type VisionReasonCounts = Record<VisionFailReason, number>
+const isVisionReason = (v: unknown): v is VisionFailReason => (VISION_FAIL_REASONS as readonly unknown[]).includes(v)
+/** The reason counts as they may leave the server: every known key, a non-negative integer (zero-filled), nothing else. Absent when the input is not an object. */
+export function cleanVisionReasons(v: unknown): VisionReasonCounts | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const o = v as Record<string, unknown>
+  const out = {} as VisionReasonCounts
+  for (const k of VISION_FAIL_REASONS) out[k] = typeof o[k] === 'number' && Number.isInteger(o[k]) && (o[k] as number) > 0 ? (o[k] as number) : 0
+  return out
+}
 /** A vision-counts object as it may leave the server: the four known keys, non-negative integers. Absent when the input is not an object. */
 export function cleanVision(v: unknown): VisionCounts | undefined {
   if (!v || typeof v !== 'object') return undefined
@@ -128,12 +141,14 @@ export function cleanVision(v: unknown): VisionCounts | undefined {
 export function sealReview(s: DeckReviewSummary): DeckReviewSummary {
   const { findings, ...rest } = s
   const clean = cleanFindings(findings)
-  const { rejected: _rejected, vision: _vision, advisory: _advisory, ...base } = rest
+  const { rejected: _rejected, vision: _vision, visionReasons: _vr, visionRecovered: _vrec, advisory: _advisory, ...base } = rest
   // present (even all zeros) means a review ran; absent stays absent
   const rejected = s.rejected && typeof s.rejected === 'object' ? rejectedCounts(s.rejected) : undefined
   const vision = cleanVision(s.vision)
+  const visionReasons = vision ? cleanVisionReasons(s.visionReasons) : undefined
+  const visionRecovered = vision && Number.isInteger(s.visionRecovered) && (s.visionRecovered as number) > 0 ? (s.visionRecovered as number) : 0
   const advisory = Number.isInteger(s.advisory) && (s.advisory as number) > 0 ? (s.advisory as number) : 0
-  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(vision ? { vision } : {}), ...(advisory ? { advisory } : {}), ...(clean.length ? { findings: clean } : {}) }
+  return { ...base, remaining: { ...s.remaining }, ...(rejected ? { rejected } : {}), ...(vision ? { vision } : {}), ...(visionReasons ? { visionReasons } : {}), ...(visionRecovered ? { visionRecovered } : {}), ...(advisory ? { advisory } : {}), ...(clean.length ? { findings: clean } : {}) }
 }
 
 /** What a review leaves behind: counts, plus the leftover findings (the user's own text, kept only in the deck's `meta.review`). */
@@ -154,6 +169,10 @@ export interface DeckReviewSummary {
   rejected?: Partial<Record<RejectReason, number>>
   /** the vision pass over the checked slides: ok / issues / skipped / failed (counts only; absent: no review ran). A `failed` call is not a pass and, in 2.0.0, not an incomplete review (S11) */
   vision?: VisionCounts
+  /** the `failed` vision slides by reason (counts only; zero-filled when the vision counts are present). Tier 2b: 132 of 576 slides failed with the cause unseen */
+  visionReasons?: VisionReasonCounts
+  /** slides whose vision reply was cut short and still gave a verdict from the complete issues it held (absent: none) */
+  visionRecovered?: number
   /**
    * DS-native findings (`detail.advisory === 'ds_native'`, design-deck-generation §14.2 D-T1) over the deck: the brand's own below-AA items. They are counted and
    * shown, never fixed, never `remaining`, and never make the review incomplete. Absent: none (or DECK_REVIEW_DS_ADVISORY=0).
@@ -172,6 +191,10 @@ export interface SlideReview {
   after: Partial<Record<LintRule, number>>
   /** `skipped`: no vision call was made (lint mode, budget, cancel); `failed`: the call threw or its reply was not the JSON asked for. Never `ok` unless the model said so */
   vision: VisionVerdict
+  /** why the vision call failed (set only with `vision: 'failed'`) */
+  visionReason?: VisionFailReason
+  /** the vision verdict came from a reply that was cut short (the complete issues it held) */
+  visionRecovered?: boolean
   /** axe-incomplete contrast nodes of the slide's final render (the lint counts them and nothing else; the vision pass looks at the slide), absent: not rendered */
   contrastIncomplete?: number
   fixCalls: number
@@ -574,37 +597,101 @@ export function checkContent({ before, after, briefText }: { before: string; aft
 // ---------------------------------------------------------------- the vision reply
 
 const VISION_RULE_SET = new Set<string>(VISION_RULES)
-/** The issues of a vision reply, or null when it is not the JSON the prompt asked for (the vision pass is then `skipped`). */
-export function parseVisionIssues(text: string): VisionFinding[] | null {
+function visionFindingOf(it: unknown): VisionFinding | null {
+  const r = it as Record<string, unknown> | null
+  if (!r || typeof r.rule !== 'string' || !VISION_RULE_SET.has(r.rule)) return null
+  const f: VisionFinding = { rule: r.rule, severity: r.severity === 'high' ? 'high' : 'low' }
+  if (typeof r.where === 'string') f.where = r.where.slice(0, 200)
+  if (typeof r.description === 'string') f.description = r.description.slice(0, 300)
+  return f
+}
+
+/** The complete `{...}` objects of the `"issues"` array of a reply that was cut short, in order (one linear pass; string- and escape-aware). Null: no array, or no complete object. */
+function recoverIssueObjects(s: string): unknown[] | null {
+  const m = /"issues"\s*:\s*\[/.exec(s)
+  if (!m) return null
+  const out: unknown[] = []
+  let i = m.index + m[0].length
+  while (i < s.length) {
+    while (i < s.length && /[\s,]/.test(s[i]!)) i++
+    if (s[i] !== '{') break
+    const start = i
+    let depth = 0
+    let inStr = false
+    let end = -1
+    for (; i < s.length; i++) {
+      const c = s[i]!
+      if (inStr) {
+        if (c === '\\') i++
+        else if (c === '"') inStr = false
+      } else if (c === '"') inStr = true
+      else if (c === '{') depth++
+      else if (c === '}' && --depth === 0) {
+        end = i
+        break
+      }
+    }
+    if (end < 0) break // cut inside this object: it is dropped
+    try {
+      out.push(JSON.parse(s.slice(start, end + 1)))
+    } catch {
+      /* a malformed object is skipped */
+    }
+    i = end + 1
+  }
+  return out.length ? out : null
+}
+
+/**
+ * The issues of a vision reply, or null when it is not the JSON the prompt asked for AND nothing can be recovered from it. A reply cut short (the output cap) keeps the
+ * complete issue objects it holds (`recovered: true`); one with none is null, so the slide stays `failed` rather than being passed on a guess.
+ */
+export function parseVisionReply(text: string): { issues: VisionFinding[]; recovered: boolean } | null {
   let s = String(text ?? '').trim()
   const fenced = /^```[a-z]*\s*([\s\S]*?)\s*```$/i.exec(s)
   if (fenced) s = fenced[1]!.trim()
-  let j: unknown
+  let list: unknown[] | null = null
+  let recovered = false
   try {
-    j = JSON.parse(s)
+    const j = JSON.parse(s) as { issues?: unknown } | null
+    if (Array.isArray(j?.issues)) list = j!.issues
   } catch {
-    return null
+    list = recoverIssueObjects(s)
+    recovered = list !== null
   }
-  const list = (j as { issues?: unknown } | null)?.issues
-  if (!Array.isArray(list)) return null
-  const out: VisionFinding[] = []
+  if (!list) return null
+  const issues: VisionFinding[] = []
   for (const it of list.slice(0, 12)) {
-    const r = it as Record<string, unknown> | null
-    if (!r || typeof r.rule !== 'string' || !VISION_RULE_SET.has(r.rule)) continue
-    const f: VisionFinding = { rule: r.rule, severity: r.severity === 'high' ? 'high' : 'low' }
-    if (typeof r.where === 'string') f.where = r.where.slice(0, 200)
-    if (typeof r.description === 'string') f.description = r.description.slice(0, 300)
-    out.push(f)
+    const f = visionFindingOf(it)
+    if (f) issues.push(f)
   }
-  return out
+  if (recovered && !issues.length) return null // a cut reply with nothing usable in it: nothing was recovered
+  return { issues, recovered }
 }
-
-// ---------------------------------------------------------------- one slide
+/** True when the reply has the `"issues": [` shape but is not valid JSON: it was cut short (the output cap, or the provider stopping early). Prose is not. */
+export function isCutIssuesReply(text: string): boolean {
+  let s = String(text ?? '').trim()
+  const fenced = /^```[a-z]*\s*([\s\S]*?)\s*```$/i.exec(s)
+  if (fenced) s = fenced[1]!.trim()
+  if (!/"issues"\s*:\s*\[/.test(s)) return false
+  try {
+    JSON.parse(s)
+    return false
+  } catch {
+    return true
+  }
+}
+/** The issues of a vision reply, or null when there is none to read (the vision pass is then `failed`). */
+export function parseVisionIssues(text: string): VisionFinding[] | null {
+  return parseVisionReply(text)?.issues ?? null
+}
 
 /** `maxTokens` is the output cap the budget granted: the gateway request must carry it. */
 /** `hint` is only given when the fit is on: the round, whether the last candidate was refused, and the measured target. */
 export type FixFn = (html: string, findings: Array<LintFinding | VisionFinding>, signal: AbortSignal, maxTokens: number, hint?: FixHint) => Promise<{ html: string; usage?: Usage | null } | null>
-export type VisionFn = (png: Buffer, signal: AbortSignal, maxTokens: number) => Promise<{ issues: VisionFinding[]; usage?: Usage | null } | null>
+/** A vision call's result: the issues (`recovered`: from a reply cut short), or why it failed (`failed`), or null (unknown: counted as `other`). */
+export type VisionResult = { issues: VisionFinding[]; usage?: Usage | null; recovered?: boolean } | { failed: VisionFailReason; usage?: Usage | null } | null
+export type VisionFn = (png: Buffer, signal: AbortSignal, maxTokens: number) => Promise<VisionResult>
 export interface ReviewDeps {
   host: SlideRenderHost
   fix: FixFn
@@ -632,7 +719,7 @@ const FIX_PROMPT_OVERHEAD_CHARS = 3_000
 const FIX_OUTPUT_CEILING = 16_384
 const VISION_INPUT_TOKENS = 2_500 // one image (~1.2k) + the prompt (~0.8k), with the margin
 const VISION_OUTPUT_MIN = 200
-const VISION_OUTPUT_MAX = 600
+const VISION_OUTPUT_MAX = 1500 // Tier 2b: at 600 a third of the replies were cut mid-JSON
 /** The margin every input estimate carries on top of chars / 3 (see the token contract at BudgetState). */
 export const INPUT_ESTIMATE_MARGIN = 1.25
 export const withInputMargin = (rawTokens: number): number => Math.ceil(rawTokens * INPUT_ESTIMATE_MARGIN)
@@ -868,19 +955,24 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
       blocked = true
       reject('budget')
     } else {
-      let seen: Awaited<ReturnType<VisionFn>> = null
+      let result: VisionResult = null
       let usage: Usage | null | undefined = null
       try {
-        seen = await abortable(deps.vision(best.png, signal, vres.maxTokens), signal)
-        usage = seen?.usage
+        result = await abortable(deps.vision(best.png, signal, vres.maxTokens), signal)
+        usage = result?.usage
       } catch (e) {
         if (signal.aborted) blocked = true
-        else logger.warn(`deck review: the vision call failed (${errTag(e)})`)
+        else logger.warn(`deck review: the vision call failed (reason=other ${errTag(e)})`)
       } finally {
         budget.settle(vres, usage)
       }
-      if (!seen && !blocked && !signal.aborted) review.vision = 'failed'
+      const seen = result && 'issues' in result ? result : null
+      if (!seen && !blocked && !signal.aborted) {
+        review.vision = 'failed'
+        review.visionReason = result && 'failed' in result && isVisionReason(result.failed) ? result.failed : 'other'
+      }
       if (seen) {
+        if (seen.recovered) review.visionRecovered = true
         const high = seen.issues.filter((i) => i.severity === 'high')
         review.vision = high.length ? 'issues' : 'ok'
         if (high.length) {
@@ -895,6 +987,11 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
             } else if (cand) reject('vision_not_better')
           }
           if (review.vision === 'issues') review.visionRules = [...new Set(high.map((i) => i.rule))]
+        }
+        // a reply the output cap cut is never a clean verdict: what was cut was never seen (a fixed high issue does not clear it either)
+        if (seen.recovered) {
+          review.vision = 'issues'
+          if (high.length) review.visionRules = [...new Set(high.map((i) => i.rule))]
         }
       }
     }
@@ -911,7 +1008,7 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
   } else review.outcome = best.html !== original ? 'fixed' : 'passed'
   // a bound or a cancel that stopped work the slide still wanted is recorded whatever the outcome (a clean slide stays `passed`; the summary still says it stopped)
   if (blocked || signal.aborted) review.reason = stoppedReason()
-  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after), vision: review.vision, contrastIncomplete: review.contrastIncomplete, ...(review.rejected ? { rejected: review.rejected } : {}) })
+  deps.emit(review.outcome, { counts: groupedCounts(review.findings, review.after), vision: review.vision, ...(review.visionReason ? { visionReason: review.visionReason } : {}), contrastIncomplete: review.contrastIncomplete, ...(review.rejected ? { rejected: review.rejected } : {}) })
   return { html: best.html, review }
 }
 
@@ -957,6 +1054,8 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
   let advisory = 0
   const rejected = new Map<string, number>()
   const vision: VisionCounts = { ok: 0, issues: 0, skipped: 0, failed: 0 }
+  const visionReasons = cleanVisionReasons({}) as VisionReasonCounts
+  let visionRecovered = 0
   for (const r of [...reviews].sort((a, b) => a.index - b.index)) {
     // a slide a bound or the user cut short (skipped or left with issues) is a stop of the deck's review
     for (const [k, n] of Object.entries(cleanRejected(r.rejected) ?? {})) rejected.set(k, (rejected.get(k) ?? 0) + (n ?? 0))
@@ -968,6 +1067,8 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     }
     s.checked++
     if ((VISION_VERDICTS as readonly string[]).includes(r.vision)) vision[r.vision]++
+    if (r.vision === 'failed') visionReasons[isVisionReason(r.visionReason) ? r.visionReason : 'other']++
+    if (r.visionRecovered) visionRecovered++
     if (Number.isInteger(r.advisory) && (r.advisory as number) > 0) advisory += r.advisory as number
     if (r.fit && (r.fit.outcome === 'fitted' || (r.fit.outcome === 'over_capacity' && r.fit.scale < 1))) fitted++
     if (r.outcome === 'fixed') s.fixed++
@@ -976,7 +1077,7 @@ export function summarizeReviews(reviews: SlideReview[], mode: ReviewMode): Deck
     for (const k of r.visionRules ?? []) s.remaining[k] = (s.remaining[k] ?? 0) + 1
     for (const f of groupFindings(r.findings ?? [])) all.push({ index: r.index, rule: f.rule, text: f.text })
   }
-  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(advisory ? { advisory } : {}), ...(mode !== 'off' ? { rejected: rejectedCounts(rejected), vision } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
+  return sealReview({ ...s, ...(fitted ? { fitted } : {}), ...(advisory ? { advisory } : {}), ...(mode !== 'off' ? { rejected: rejectedCounts(rejected), vision, visionReasons, ...(visionRecovered ? { visionRecovered } : {}) } : {}), ...(budgetStop ? { stop: 'budget' as const } : cancelStop ? { stop: 'cancelled' as const } : {}), findings: all })
 }
 
 /** DECK_REVIEW_DS_ADVISORY (default on): DS-native findings are advisory (D-T1). `0`/`false`/`off` is strict AA, as before. */
@@ -1043,6 +1144,7 @@ export function reviewEventOf(index: number, state: string, extra?: Record<strin
     ...(typeof extra?.reason === 'string' ? { reason: extra.reason } : {}),
     ...(cleanRejected(extra?.rejected) ? { rejected: cleanRejected(extra?.rejected) } : {}),
     ...(VISION_VERDICTS.includes(extra?.vision as VisionVerdict) ? { vision: extra?.vision } : {}),
+    ...(isVisionReason(extra?.visionReason) ? { visionReason: extra?.visionReason } : {}),
     ...(typeof extra?.contrastIncomplete === 'number' && Number.isInteger(extra.contrastIncomplete) && extra.contrastIncomplete >= 0 ? { contrastIncomplete: extra.contrastIncomplete } : {}),
   }
 }
@@ -1073,7 +1175,7 @@ export const reviewDeps = {
 }
 
 const FIX_MAX_TOKENS = 16_384
-const VISION_MAX_TOKENS = 600
+const VISION_MAX_TOKENS = 1500
 const VISION_TIMEOUT_MS = 8_000
 const USAGE_KIND = 'deck_review'
 
@@ -1088,6 +1190,8 @@ export interface DeckReviewerOptions {
   signal?: AbortSignal
   env?: Record<string, string | undefined>
   now?: () => number
+  /** the vision call's own deadline (tests; default VISION_TIMEOUT_MS) */
+  visionTimeoutMs?: number
 }
 
 /** The reviewer of one deck, or null when the review is off (the pipeline then runs exactly as before). Never throws. */
@@ -1133,14 +1237,28 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
   const vision: VisionFn | null = visionModel
     ? async (png, sig, maxTokens) => {
         visionCalls++
-        const guard = AbortSignal.any([sig, AbortSignal.timeout(VISION_TIMEOUT_MS)])
+        const timer = AbortSignal.timeout(opts.visionTimeoutMs ?? VISION_TIMEOUT_MS)
+        const guard = AbortSignal.any([sig, timer])
+        // counts and a fixed reason code only: the reply, the slide text and the image never reach a log
+        const failed = (reason: VisionFailReason, why = '', usage?: Usage | null): VisionResult => {
+          logger.warn(`deck review: the vision call failed (reason=${reason}${why ? ` ${why}` : ''})`)
+          return { failed: reason, usage }
+        }
         try {
-          const { text, usage } = await completeWithUsage(opts.token as string, visionModel, buildVisionMessages(`data:image/png;base64,${png.toString('base64')}`) as never, { maxTokens: Math.min(maxTokens, VISION_MAX_TOKENS), temperature: 0, signal: guard, usageKind: USAGE_KIND })
+          const { text, usage, finishReason } = await completeWithUsage(opts.token as string, visionModel, buildVisionMessages(`data:image/png;base64,${png.toString('base64')}`) as never, { maxTokens: Math.min(maxTokens, VISION_MAX_TOKENS), temperature: 0, signal: guard, usageKind: USAGE_KIND })
           add(usage)
-          const issues = parseVisionIssues(text)
-          return issues ? { issues, usage } : null
-        } catch {
-          return null // garbage, a timeout or a gateway error: the lint result stands
+          const parsed = parseVisionReply(text)
+          // a reply that ended by the cap is never clean: with nothing usable in it the slide is `failed`, truncated (an empty JSON that parses is no exception)
+          if (parsed && !(finishReason === 'length' && !parsed.issues.length)) {
+            // partial even when what it holds parses whole
+            return { issues: parsed.issues, usage, recovered: parsed.recovered || finishReason === 'length' }
+          }
+          return failed(finishReason === 'length' || isCutIssuesReply(text) ? 'truncated' : 'parse', '', usage)
+        } catch (e) {
+          if (timer.aborted && !sig.aborted) return failed('timeout')
+          if (sig.aborted) throw e // the deck was cancelled: not this call's failure
+          const status = (e as { status?: unknown } | null)?.status
+          return failed(Number.isInteger(status) ? 'http_status' : 'other', errTag(e)) // garbage, a gateway error: the lint result stands
         }
       }
     : null

@@ -26,7 +26,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-apps.md` | `5187fdd` | [current](pt-BR/mcp-apps.md) | [machine](es/mcp-apps.md) |  |
 | `docs/mcp-connections.md` | `5a5beb9` | [current](pt-BR/mcp-connections.md) | [machine](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
-| `docs/oauth-connection.md` | `a3994e7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
+| `docs/oauth-connection.md` | `f38b84d` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `ca79ac1` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
 | `docs/operations.md` | `ccc59c8` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |

@@ -167,7 +167,7 @@ test('capability: a period word or a mention of recurrence is not a request (pt,
 test('capability: a request for something recurring turns it on (pt, en, es)', () => {
   for (const t of [
     'todo dia às 9h me envie as vendas', 'toda semana faça um resumo dos chamados', 'every day at 9 send me the sales', 'summarize the tickets weekly', 'cada lunes genera un resumen de ventas', 'mándame un resumen mensualmente',
-    'agende isso', 'schedule this', 'agéndame esto',
+    'agende isso todo dia', 'schedule this weekly', 'agéndame esto cada lunes',
   ]) assert.equal(detectCapabilities(t, [], {}).schedule, true, t)
 })
 

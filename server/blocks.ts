@@ -1113,6 +1113,8 @@ function historyHasBlock(history: Json, types: Json) {
 export function shouldClassifyIntent(userText: Json, history: Json, opts: Json = {}) {
   const t = String(userText || '')
   if (/^\s*perguntas respondidas\s*:/i.test(t)) return false
+  // a cadence phrasing ("repita a cada hora") has no artifact or data noun, and the regex cannot tell a request from a topic: the classifier decides
+  if (hasScheduleSignal(t)) return true
   const maybeArtifact =
     DECK_INTENT_RE.test(t) ||
     SPREADSHEET_STRONG_RE.test(t) ||
@@ -1148,16 +1150,25 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
 const L = '(?<![\\p{L}])'
 const R = '(?![\\p{L}])'
 const WEEKDAYS_RE = 'segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes'
-const SCHEDULE_EXPLICIT_RE = new RegExp(`${L}(?:agende|agendar|agendamento|ag[eé]ndame|programe|programar|schedule (?:this|it|that|a|the|my)|set up a (?:recurring|scheduled)|make (?:this|it) recurring)${R}`, 'iu')
+const SCHEDULE_EXPLICIT_RE = new RegExp(`${L}(?:agende|ag[eé]ndame|programe|schedule (?:this|it|that|a|the|my)|set up a (?:recurring|scheduled)|make (?:this|it) recurring)${R}`, 'iu')
 const SCHEDULE_RECURRENCE_RE = new RegExp(
-  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a cada|every|each)\\s+(?:${WEEKDAYS_RE}|dia|dias|d[ií]a|semana|m[eê]s|mes|hora|horas|manh[aã]|ma[nñ]ana|day|week|weekday|month|hour|morning|weekdays)|diariamente|semanalmente|mensalmente|mensualmente|daily|weekly|monthly|hourly)${R}`,
+  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a cada|every|each)\\s+(?:${WEEKDAYS_RE}|dia|dias|d[ií]a|semana|m[eê]s|mes|hora|horas|manh[aã]|ma[nñ]ana|day|week|weekday|month|hour|morning|weekdays)|(?:a\\s+cada|cada|every|each)\\s+\\d+\\s*(?:horas?|hours?|hrs?|minutos?|minutes?|mins?|dias?|days?|semanas?|weeks?|meses|months?)|de\\s+hora\\s+em\\s+hora|diariamente|semanalmente|mensalmente|mensualmente|cada\\s+d[ií]a|daily|weekly|monthly|hourly)${R}`,
   'iu'
 )
 const SCHEDULE_REQUEST_RE = new RegExp(
-  `${L}(?:me\\s+(?:mande|envie|avise|lembre|traga|d[êe])|mande|envie|avise|lembre|fa[çc]a|gere|resuma|rode|execute|analise|monte|prepare|atualize|verifique|compare|busque|pesquise|send|email|run|generate|summari[sz]e|give me|notify|remind|compile|prepare|tell me|alert|analy[sz]e|m[aá]ndame|env[ií]ame|env[ií]a|manda|av[ií]same|recu[eé]rdame|hazme|haz|genera|gen[eé]rame|resume|res[uú]meme|ejecuta|analiza|prepara|actualiza|verifica|compara|busca|dame)${R}`,
+  `${L}(?:repita|repete|repetir|responda|me\\s+(?:responda|mande|envie|avise|lembre|diga|traga)|mande|envie|avise|lembre|fa[çc]a|gere|resuma|prepare|send|email|repeat|answer|respond|notify|remind|summari[sz]e|generate|compile|prepare|tell me|let me know|ping me|repite|responde|m[aá]ndame|env[ií]ame|env[ií]a|manda|av[ií]same|recu[eé]rdame|res[uú]meme|resume|hazme|haz|genera|gen[eé]rame|prepara|dime|resp[oó]ndeme)${R}`,
   'iu'
 )
-const wantsSchedule = (text: string) => SCHEDULE_EXPLICIT_RE.test(text) || (SCHEDULE_RECURRENCE_RE.test(text) && SCHEDULE_REQUEST_RE.test(text))
+// "just once": a one-off is never a recurring request, whatever else the sentence says
+const SCHEDULE_ONE_OFF_RE = new RegExp(`${L}(?:s[oó]\\s+uma\\s+vez|apenas\\s+uma\\s+vez|uma\\s+[uú]nica\\s+vez|somente\\s+uma\\s+vez|just\\s+once|only\\s+once|one[- ]time|a\\s+single\\s+time|solo\\s+una\\s+vez|una\\s+sola\\s+vez|solamente\\s+una\\s+vez)${R}`, 'iu')
+// Any cadence phrasing at all, with or without a verb: it opens the intent classifier's gate (shouldClassifyIntent) and makes the router wait for its schedule verdict.
+// A signal is NOT a request ("vendas a cada hora"); the classifier, or wantsSchedule when it did not run, decides.
+const SCHEDULE_REPEAT_RE = new RegExp(`${L}(?:repita|repete|repetir|repeat|repite|recorrente|recurring|periodicamente|periodically|regularmente|peri[oó]dicamente)${R}`, 'iu')
+export const hasScheduleSignal = (text: string) => SCHEDULE_EXPLICIT_RE.test(text) || SCHEDULE_RECURRENCE_RE.test(text) || SCHEDULE_REPEAT_RE.test(text)
+// The fallback when no classifier verdict exists (it failed, timed out, or was skipped): NARROW and high-precision. A cadence AND an imperative request verb (or an explicit
+// "agende"/"schedule this"), and never a one-off. A cadence alone, a topic noun ("agendamento"), a question and a data verb ("analise ... a cada hora") do not propose: a missed
+// proposal costs the user one more message, a false one is a misleading card.
+const wantsSchedule = (text: string) => !SCHEDULE_ONE_OFF_RE.test(text) && SCHEDULE_RECURRENCE_RE.test(text) && (SCHEDULE_REQUEST_RE.test(text) || SCHEDULE_EXPLICIT_RE.test(text))
 const CHART_INTENT_RE =
   /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {
@@ -1219,7 +1230,8 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
   const chart = CHART_INTENT_RE.test(text) || !!dataIntent || historyHasBlock(history, ['chart'])
   // a recurring task: this message asks for one, or the answer just before it was a proposal the user is now adjusting ("mude para às 9h")
   const lastBlocks = Array.isArray(history?.[history.length - 1]?.blocks) ? history[history.length - 1].blocks : []
-  const schedule = (cls && typeof cls.schedule === 'boolean' ? cls.schedule : false) || wantsSchedule(text) || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
+  // the classifier's verdict is authoritative when it ran and gave one (it reads "vendas a cada hora" as data and "me responda isso a cada hora" as a request); the regex is the fast-path and the fallback
+  const schedule = (cls && typeof cls.schedule === 'boolean' ? cls.schedule : wantsSchedule(text)) || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
   return { deck, spreadsheet, pptxAdjust, image, document, chart, schedule, suppressDataTools }
 }
 

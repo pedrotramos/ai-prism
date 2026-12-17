@@ -230,6 +230,34 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
     assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'), 'nothing was withheld: no notice')
   })
 
+  test('sched-g-journey-fix: a schedule ACCEPTED from a card that used web search + Genie One records both, and its run offers web_search and makes one search call; a tool in the accept body is ignored', async () => {
+    const sched = await import('./db/schedules.ts')
+    const pid = randomUUID()
+    const sid = (await query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'proposal', 'm') RETURNING id`, [OWNER]))[0]!.id
+    const block = { type: 'schedule-proposal', proposalId: pid, name: `Bitcoin ${RUN}`, prompt: 'x', cadence: { freq: 'hourly', minute: 0, tz: 'America/Sao_Paulo' }, language: 'pt', stagedBy: OWNER, tools: ['web_search', 'genie_one'] }
+    await query(`INSERT INTO chat_messages (session_id, role, content, blocks) VALUES ($1, 'assistant', 'a', $2::jsonb)`, [sid, JSON.stringify([block])])
+    // the HTTP body is {proposalId} and nothing else reaches acceptScheduleProposal; the route test pins that, here the store's own signature has no tools
+    const accepted = await sched.acceptScheduleProposal(OWNER, pid, new Date(), 'grant')
+    assert.equal(accepted.kind, 'created')
+    const id = accepted.kind === 'created' ? accepted.schedule.id : '0'
+    try {
+      const rec = (await query(`SELECT tools FROM schedules WHERE id = $1::bigint`, [id]))[0]!.tools
+      assert.deepEqual([...rec].sort(), ['genie-one', 'web-search'])
+      gw.mcpServices(true)
+      ;(await import('./webSearch/index.ts')).resetWebSearchForTests()
+      const before = gw.requests.length
+      const prompt = `Pesquise [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}]`
+      const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('accepted', { prompt, tools: rec, language: 'pt' }) })).done
+      assert.equal(r.status, 'succeeded', JSON.stringify(r))
+      const names = (modelCalls(before)[0].body.tools ?? []).map((t: Loose) => t.function?.name)
+      assert.ok(names.includes('web_search'), `the accepted schedule's run offers web search: ${names}`)
+      assert.equal(gw.requests.slice(before).filter((x: Loose) => x.path === '/ai-gateway/mcp-services/system.ai.web_search' && x.body?.method === 'tools/call').length, 1, 'one search call')
+    } finally {
+      gw.mcpServices(false)
+      await query(`DELETE FROM schedules WHERE id = $1::bigint`, [id]).catch(() => {})
+    }
+  })
+
   test('sched-g-t4: a scheduled turn does not offer web search when its recorded tools omit it, even with a warm availability cache', async () => {
     gw.mcpServices(true)
     const webSearch = await import('./webSearch/index.ts')
