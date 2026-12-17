@@ -123,6 +123,38 @@ export const RUN_STATUS_KEY: Record<string, string> = {
   claimed: 'schedules.run.waiting',
   dispatched: 'schedules.run.waiting',
 }
+export type RunTone = 'success' | 'failed' | 'neutral'
+/** The dot's tone: green for a success, red for a failure; skipped, running, waiting and anything a newer server adds are neutral (the word says which). */
+export const runTone = (s: string | null | undefined): RunTone => (s === 'succeeded' ? 'success' : s === 'failed' ? 'failed' : 'neutral')
+
+const REASON_KEY: Record<string, string> = {
+  not_authorized: 'schedules.reason.authorization',
+  token_expired: 'schedules.reason.authorization',
+  app_access_revoked: 'schedules.reason.authorization',
+  app_access_check_failed: 'schedules.reason.authorization',
+  sp_no_user_credentials: 'schedules.reason.authorization',
+  cost_cap: 'schedules.reason.cost',
+  turn_limit: 'schedules.reason.turnLimit',
+  timeout: 'schedules.reason.timeout',
+  dispatch_timeout: 'schedules.reason.timeout',
+  gateway_error: 'schedules.reason.service',
+  sp_unavailable: 'schedules.reason.service',
+  db_error: 'schedules.reason.service',
+  lease_lost: 'schedules.reason.service',
+  lease_expired: 'schedules.reason.service',
+  turn_start_failed: 'schedules.reason.service',
+  turn_failed: 'schedules.reason.service',
+  shutdown: 'schedules.reason.service',
+  cancelled: 'schedules.reason.service',
+  tool_not_admitted: 'schedules.reason.notAllowed',
+  model_not_allowed: 'schedules.reason.notAllowed',
+  sp_model_denied: 'schedules.reason.notAllowed',
+  approval_expired: 'schedules.reason.notAllowed',
+  approval_changed: 'schedules.reason.notAllowed',
+}
+/** The catalog key of a failure's reason: one of a few fixed sentences in the user's language. The raw code is never shown and an unknown one is "unknown". */
+export const runReasonKey = (code: string | null | undefined): string => (typeof code === 'string' && Object.hasOwn(REASON_KEY, code) ? REASON_KEY[code]! : 'schedules.reason.unknown')
+
 export const runStatusKey = (s: string | null | undefined): string => (s && RUN_STATUS_KEY[s]) || 'schedules.run.unknown'
 
 export const FREQUENCIES: Cadence['freq'][] = ['hourly', 'daily', 'weekdays', 'weekly', 'monthly']

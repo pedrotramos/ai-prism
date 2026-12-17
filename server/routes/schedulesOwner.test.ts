@@ -54,7 +54,7 @@ function fakeService() {
   }
   const view = (r: Row) => ({
     id: r.id, name: r.name, prompt: r.prompt, language: null, cadence: r.cadence as never, status: r.status, disabledReason: null,
-    nextRunAt: r.status === 'active' ? '2026-12-15T11:00:00.000Z' : null, lastRunAt: null, lastRunStatus: null, runCount: r.runs.length,
+    nextRunAt: r.status === 'active' ? '2026-12-15T11:00:00.000Z' : null, lastRunAt: null, lastRunStatus: null, lastRunErrorCode: null, lastRunSessionId: null, runCount: r.runs.length,
     unread: r.runs.filter((x) => x.sessionId && !x.opened).length,
   })
   const svc: ScheduleService = {

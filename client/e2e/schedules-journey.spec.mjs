@@ -294,7 +294,7 @@ for (const theme of ['light', 'dark']) {
       await expect(row).toHaveCount(1)
       await expect(row).toContainText('Preço do bitcoin')
       await expect(row.getByTestId('schedule-state')).toHaveText('Ativo')
-      await expect(row.getByTestId('schedule-last-status')).toContainText('Última execução: Concluída')
+      await expect(row.getByTestId('schedule-last-status')).toContainText('Sucesso')
       await row.getByRole('button', { name: 'Histórico' }).click()
       const items = row.getByTestId('run-item')
       await expect(items).toHaveCount(2)

@@ -55,7 +55,7 @@ test('the card: next run and last run on two aligned lines; the status is a dot 
   await expect(last.locator('time')).toHaveAttribute('datetime', '2026-12-14T11:00:00.000Z')
   await expect(last.locator('time')).toHaveText(/Dec/)
   // the same date format as the next run
-  const shape = (s) => s.replace(/\d+/g, '#')
+  const shape = (s) => s.replace(/^\p{L}+\.?,/u, 'W,').replace(/\d+/g, '#')
   expect(shape(await last.locator('time').innerText())).toBe(shape(await failed.getByTestId('schedule-next-run').locator('time').innerText()))
   const status = failed.getByTestId('schedule-last-status')
   await expect(status).toHaveText(/Failed/)
