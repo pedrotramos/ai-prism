@@ -228,7 +228,7 @@ export default function OauthConnectionAdminCard() {
                         <>
                           <dt>{t('admin.oauthConnection.keyStore.reason')}</dt>
                           <dd data-testid="oauth-key-store-reason">
-                            <code>{ks.reason}</code>: {t(`admin.oauthConnection.keyStore.reason.${ks.reason}`)}
+                            <code>{ks.reason}</code>: {ks.reasonKey ? t(ks.reasonKey) : null}
                           </dd>
                         </>
                       )}
@@ -236,10 +236,29 @@ export default function OauthConnectionAdminCard() {
                     <p role={bad ? 'alert' : 'status'} className={bad ? 'text-[var(--danger)]' : undefined}>
                       {t(`admin.oauthConnection.keyStore.state.${ks.state}`, { n: ks.draining })}
                     </p>
+                    {ks.exposedPrincipals.length > 0 && (
+                      <div data-testid="oauth-key-store-exposed">
+                        <p>{t('admin.oauthConnection.keyStore.exposedPrincipals')}</p>
+                        <ul data-testid="oauth-key-store-principals" className="list-disc pl-5 break-all text-[var(--text)]">
+                          {ks.exposedPrincipals.map((p, i) => (
+                            <li key={`${i}-${p}`}>{p}</li>
+                          ))}
+                        </ul>
+                        {ks.exposedMore > 0 && <p>{t('admin.oauthConnection.keyStore.exposedMore', { n: ks.exposedMore })}</p>}
+                      </div>
+                    )}
                     {ks.unreadable > 0 && <p>{t('admin.oauthConnection.keyStore.unreadable', { n: ks.unreadable })}</p>}
                     {ks.actionKey && (
                       <p data-testid="oauth-key-store-action" className="text-[var(--text)]">
                         {t(ks.actionKey)}
+                      </p>
+                    )}
+                    {ks.scopeAuditNote && (
+                      <p data-testid="oauth-key-store-audit" className="text-caption">
+                        {t('admin.oauthConnection.keyStore.scopeAudit')}{' '}
+                        <a href={SCHEDULES_AUDIT_URL} target="_blank" rel="noreferrer noopener" className="text-[var(--accent)] underline underline-offset-2">
+                          {t('admin.oauthConnection.keyStore.scopeAuditLink')}
+                        </a>
                       </p>
                     )}
                   </div>
