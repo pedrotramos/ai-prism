@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/oauth-connection.md source-hash=a3994e76fad75886209e6d969eb84625a3eb9ddd status=current -->
+<!-- i18n: source=docs/oauth-connection.md source-hash=f38b84ddd90e22dc3f22106050bdb55d1f5b7175 status=current -->
 # Conexão OAuth do app (opcional)
 
 [English](../oauth-connection.md) · **Português (Brasil)** · [Español](../es/oauth-connection.md)
@@ -55,21 +55,22 @@ plano: o status muda só numa chamada real ao token ou quando você aperta Verif
 
 ## Configurando o app (operador)
 
-Três valores chegam ao app como variáveis de ambiente, vindas de recursos de secret, nunca como literais no `app.yaml`
+Dois valores chegam ao app como variáveis de ambiente, vindas de recursos de secret, nunca como literais no `app.yaml`
 (veja as entradas comentadas ali e `bundle/optional/oauth-connection.yml.example`):
 
 | Variável | Conteúdo |
 |---|---|
 | `OAUTH_CONNECTION_CLIENT_ID` | o client ID da integração |
 | `OAUTH_CONNECTION_CLIENT_SECRET` | o client secret da integração |
-| `AI_PRISM_TOKEN_KEYS` | `k1:<base64 de 32 bytes aleatórios>[,k0:<…>]`: a primeira chave cifra os tokens guardados, todas decifram |
 
 O cartão de administração mostra só se cada um está presente, nunca o valor. Um valor ausente ou malformado aparece como
 *incompleta* e todos os usuários ficam no modo sem conexão.
 
 **Trocar o client secret** significa criar uma nova integração (novo client ID e secret) e atualizar as duas variáveis;
-todos os usuários autorizam de novo (a autorização antiga pertence ao cliente antigo). Para trocar as chaves de token,
-ponha a nova primeiro e mantenha a antiga até os usuários renovarem.
+todos os usuários autorizam de novo (a autorização antiga pertence ao cliente antigo).
+
+A chave que cifra os tokens guardados não é um valor que você fornece: o app a cria e a troca sozinho. Veja
+[schedules.md](schedules.md).
 
 ## O que os usuários veem
 

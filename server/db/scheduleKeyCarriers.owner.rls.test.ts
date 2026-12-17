@@ -176,3 +176,21 @@ test('r4 the fence under the real owner role: the definer-only policies admit th
   await asApp(d, { scheduler: true }, (c) => c.query(`UPDATE schedule_token_keys SET retired_at = now() WHERE key_id = 'k1'`))
   assert.equal(await asApp(d, { email: 'ana@test.invalid' }, async (c) => (await c.query(`SELECT aip_token_key_fence('k1') AS ok`)).rows[0].ok), false)
 })
+
+test('sched-k 0057 under the real owner role: aip_token_key_refs is a definer function that every identity may call, it returns addresses and liveness only, and a plain statement still sees no row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  await asApp(d, { scheduler: true }, async (c) => {
+    await c.query(`INSERT INTO schedule_token_keys (key_id, created_at, backend, store_ref) VALUES ('k1', now(), 'uc', NULL), ('k2', now(), 'secret_scope', 'aiprism-x-schedule-keys/schedules_token_key_k2_0123456789ab')`)
+    await c.query(`UPDATE schedule_token_keys SET retired_at = now() WHERE key_id = 'k1'`)
+  })
+  for (const who of [{}, { email: 'ana@test.invalid' }, { email: 'adm@test.invalid', admin: true }, { scheduler: true }]) {
+    const r = await asApp(d, who, async (c) => (await c.query(`SELECT * FROM aip_token_key_refs() ORDER BY key_id`)))
+    assert.deepEqual(r.fields.map((f) => f.name), ['key_id', 'backend', 'store_ref', 'live'], JSON.stringify(who))
+    assert.deepEqual(r.rows.map((x) => [x.key_id, x.backend, x.live]), [['k1', 'uc', false], ['k2', 'secret_scope', true]], JSON.stringify(who))
+  }
+  for (const who of [{ email: 'ana@test.invalid' }, {}]) assert.equal(await asApp(d, who, async (c) => (await c.query(`SELECT count(*)::int AS n FROM schedule_token_keys`)).rows[0].n), 0)
+  const f = (await admin(`SELECT pg_get_userbyid(p.proowner) AS owner, p.prosecdef FROM pg_proc p WHERE p.proname = 'aip_token_key_refs' AND p.pronamespace = 'ai_prism'::regnamespace`, d.db)).rows[0]
+  assert.deepEqual([f.owner, f.prosecdef], [d.owner, true])
+  // the app role cannot write the new columns outside the scheduler identity
+  await assert.rejects(asApp(d, { email: 'ana@test.invalid' }, (c) => c.query(`INSERT INTO schedule_token_keys (key_id, backend, store_ref) VALUES ('k9', 'uc', NULL)`)), /row-level security|permission denied/i)
+})

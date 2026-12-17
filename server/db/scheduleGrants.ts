@@ -104,6 +104,8 @@ export async function sealUnderFence(
 /** Opens an envelope with the key the row names. A wrong owner, hash, key id, key or tampering all fail the same generic way. */
 export function openRefreshToken(ring: TokenKeyRing, keyId: string, owner: string, clientIdHash: string, envelope: Buffer): string {
   const key = ring.get(keyId)
+  // a key the ring could not READ right now (its store failed) is not "the wrong key": it is the transient key_unavailable, and the grant is untouched
+  if (!key && ring.unreadable.has(keyId)) throw new TokenKeysError('key_unavailable', 'the key that sealed this grant cannot be read right now')
   if (!key) throw new Error('token decrypt failed')
   return decryptToken(envelope, key, grantAad(owner, clientIdHash))
 }

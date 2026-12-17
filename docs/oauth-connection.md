@@ -52,21 +52,22 @@ changes only on a real token call or when you press Verify.
 
 ## Configuring the app (operator)
 
-Three values reach the app as environment variables, from secret resources, never as literals in `app.yaml` (see the
+Two values reach the app as environment variables, from secret resources, never as literals in `app.yaml` (see the
 commented entries there and `bundle/optional/oauth-connection.yml.example`):
 
 | Variable | Content |
 |---|---|
 | `OAUTH_CONNECTION_CLIENT_ID` | the integration's client ID |
 | `OAUTH_CONNECTION_CLIENT_SECRET` | the integration's client secret |
-| `AI_PRISM_TOKEN_KEYS` | `k1:<base64 of 32 random bytes>[,k0:<…>]`: the first key encrypts the stored tokens, all keys decrypt |
 
 The admin card shows only whether each one is present, never its value. A missing or malformed value shows as
 *incomplete* and every user stays in the no-connection mode.
 
 **Rotating the client secret** means creating a new integration (new client ID and secret) and updating both
-variables; every user then authorizes again (their old authorization belongs to the old client). To rotate the token
-keys, put the new key first and keep the old one until users have refreshed.
+variables; every user then authorizes again (their old authorization belongs to the old client).
+
+The key that encrypts the stored tokens is not a value you provide: the app creates it and rotates it itself. See
+[schedules.md](schedules.md).
 
 ## What users see
 
