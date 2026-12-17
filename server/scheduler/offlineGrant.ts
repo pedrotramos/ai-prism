@@ -232,6 +232,8 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     }
   }
   const inflight = new Map<string, Promise<MintResult>>()
+  /** owners whose authorization callback is between the lock and the end of the exchange, in this process (see `complete`) */
+  const callbacksInFlight = new Set<string>()
 
   const config = (): OfflineGrantConfig | null => {
     let c: OfflineGrantConfig | null
@@ -402,22 +404,30 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     const owner = st.email
     if (lower(i.forwardedEmail) !== owner) return done('grant_identity_mismatch')
     // One callback per owner at a time, on every replica: a second one is refused here (its state stays unspent) and exchanges nothing.
-    let release: OwnerLease
+    // The in-process guard comes first and outlives the database lock: if that lock is lost (its connection dropped) while the exchange is still in flight, the next
+    // callback of the owner on THIS replica is still refused until the exchange has answered.
+    if (callbacksInFlight.has(owner)) return done('state_used')
+    callbacksInFlight.add(owner)
     try {
-      release = await callbackLock(owner)
-    } catch (e) {
-      if ((e as { code?: unknown })?.code === 'lock_busy') return done('state_used')
-      storageFailure(e)
-      return done('token_endpoint_unavailable')
-    }
-    try {
-      return await completeLocked(cfg, r, i, st, owner, done)
+      let release: OwnerLease
+      try {
+        release = await callbackLock(owner)
+      } catch (e) {
+        if ((e as { code?: unknown })?.code === 'lock_busy') return done('state_used')
+        storageFailure(e)
+        return done('token_endpoint_unavailable')
+      }
+      try {
+        return await completeLocked(cfg, r, i, st, owner, done, release.signal)
+      } finally {
+        await release().catch(() => {})
+      }
     } finally {
-      await release().catch(() => {})
+      callbacksInFlight.delete(owner)
     }
   }
 
-  async function completeLocked(cfg: OfflineGrantConfig, r: TokenKeyRing, i: { code: string }, st: NonNullable<ReturnType<typeof readState>>, owner: string, done: (code: CompleteFailure) => CompleteResult): Promise<CompleteResult> {
+  async function completeLocked(cfg: OfflineGrantConfig, r: TokenKeyRing, i: { code: string }, st: NonNullable<ReturnType<typeof readState>>, owner: string, done: (code: CompleteFailure) => CompleteResult, lease: AbortSignal | undefined): Promise<CompleteResult> {
     // the admin's switch, read from the database with the lock held: off, and no code is exchanged and the state is not consumed
     if (!(await envelopeOn())) return done('admin_off')
     // single use on every replica: one statement against the shared ledger. A refused attempt above neither burns the state nor reaches the platform
@@ -429,11 +439,14 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
       return done('token_endpoint_unavailable') // no ledger, no exchange: fail closed
     }
     if (!first) return done('state_used')
+    // a lost lock means another callback may be exchanging: nothing is presented, and nothing below is saved (the user starts again)
+    if (lease?.aborted) return done('token_endpoint_unavailable')
     const out = await post(cfg, { grant_type: 'authorization_code', code: i.code, redirect_uri: `${cfg.redirectBase}${GRANT_CALLBACK_PATH}`, code_verifier: st.verifier })
     if (out.kind === 'invalid_grant') return done('invalid_state') // the code is spent or expired
     if (out.kind === 'invalid_client') return done('oauth_not_configured')
     if (out.kind !== 'ok') return done('token_endpoint_unavailable')
     const t = out.reply
+    if (lease?.aborted) return done('token_endpoint_unavailable') // the lock was lost while the exchange was in flight: the tokens are dropped
     // the tokens below are in memory only, and are dropped on every path that does not end in saveGrant
     if (t.idTokenEmail !== null && lower(t.idTokenEmail) !== owner) return done('grant_identity_mismatch')
     const who = await identity(cfg, t.accessToken, owner)
@@ -444,6 +457,7 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
     // the allowlist is compared in the CANONICAL vocabulary (an echo in the other one is accepted); the forbidden set is checked on what was echoed, and what is stored is the echo
     const canonical = new Set(scopes.map((x) => SCOPE_ALIASES[x] ?? x))
     if (scopes.length > 32 || scopes.some(isForbiddenScope) || ![...OFFLINE_SCOPES, 'offline_access'].every((x) => canonical.has(x)) || !t.refreshToken) return done('grant_scope_invalid')
+    if (lease?.aborted) return done('token_endpoint_unavailable') // and again once the identity check is back: the save is the last step
     try {
       // the seal takes the key fence INSIDE this write transaction (a retired key reloads the ring once, then key_unavailable)
       await tx(owner, (c) => saveGrant(c, owner, { refreshToken: t.refreshToken!, clientIdHash: hashOf(cfg.clientId), scopes, subject: who.userName, sessionExpiresAt: new Date(st.iat + SESSION_LIFETIME_MINUTES * 60_000) }, r, { reload: reloadOf }))
