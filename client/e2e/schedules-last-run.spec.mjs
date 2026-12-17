@@ -96,7 +96,7 @@ test('the history: one failure and one success, each with the dot, the word, the
   await expect(good.getByTestId('run-reason')).toHaveCount(0)
   await expect(good.getByRole('button', { name: 'Open chat' })).toBeVisible()
   const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
-  expect(res.violations.filter((v) => v.id !== 'landmark-unique').map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
+  expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
   await ctx.close()
 })
 
@@ -111,6 +111,8 @@ for (const theme of ['light', 'dark']) {
     await expect(rows.nth(2).getByTestId('schedule-last-run')).toContainText('Ainda não executou')
     await rows.first().getByRole('button', { name: 'Histórico' }).click()
     await expect(rows.first().getByTestId('run-item')).toHaveCount(2)
+    const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([])
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true })
       await page.setViewportSize({ width: 1100, height: 900 })

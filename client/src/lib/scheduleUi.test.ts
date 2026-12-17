@@ -87,3 +87,7 @@ test('runReasonKey: a failure code becomes one of a few fixed reasons, never the
   for (const [code, key] of Object.entries(expect)) assert.equal(runReasonKey(code), key, code)
   for (const c of [null, undefined, '', 'some_future_code', '<script>', 'x'.repeat(200)]) assert.equal(runReasonKey(c as string | null | undefined), 'schedules.reason.unknown', String(c).slice(0, 12))
 })
+
+test('runStatusKey treats prototype property names as unknown statuses', () => {
+  for (const status of ['constructor', 'toString', '__proto__']) assert.equal(runStatusKey(status), 'schedules.run.unknown')
+})

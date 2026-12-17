@@ -394,3 +394,16 @@ test('list: the last finished run\'s error code and chat come with the schedule,
   assert.equal(mine[0]!.lastRunSessionId, null)
   assert.equal(mine.length, 1)
 })
+
+test('a schedule card/history never exposes another user\'s chat id', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const b = owner('b')
+  const schedule = await make(a)
+  const foreign = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'Other user', 'm') RETURNING id::text`, [b]))[0].id
+  await q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, session_id, finished_at) VALUES ($1::bigint, $2, now(), 'failed', $3::bigint, now())`, [schedule.id, a, foreign])
+  await q(`UPDATE schedules SET last_run_at = now(), last_run_status = 'failed' WHERE id = $1::bigint`, [schedule.id])
+  const view = (await S.listScheduleViews(a))[0]!
+  const runs = await S.listScheduleRuns(a, schedule.id)
+  assert.deepEqual({ card: view.lastRunSessionId, history: runs?.[0]?.sessionId }, { card: null, history: null })
+})
