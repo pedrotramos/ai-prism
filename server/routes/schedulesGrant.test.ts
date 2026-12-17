@@ -79,7 +79,8 @@ function harness(over: { complete?: CompleteResult; enabled?: boolean; begin?: O
       }
     },
     env: { SCHEDULES_ENABLED: over.enabled === false ? '0' : '1' },
-    envelopeEnabled: () => true
+    envelopeEnabled: () => true,
+    envelopeGate: async () => true
   })
   return { app, calls, names: () => calls.map((c) => c.fn) }
 }
@@ -375,7 +376,8 @@ test('callback: a resume that fails does not turn a stored grant into an error p
       }
     },
     env: { SCHEDULES_ENABLED: '1' },
-    envelopeEnabled: () => true
+    envelopeEnabled: () => true,
+    envelopeGate: async () => true
   })
   await serve(app, async (base) => {
     const res = await get(base, `/api/schedules/grant/callback?code=c&state=${SECRET_STATE}`, { cookie: `${COOKIE}=${NONCE}` })
@@ -439,7 +441,8 @@ test('DELETE: a pause that fails after the revoke is a 500 the client can retry;
     grant: { begin: async () => ({ authorizeUrl: 'https://x.test/', nonceCookie: NONCE }), complete: async () => ({ ok: false, code: 'invalid_state' }), mint: async () => Promise.reject(new Error('no')), keepAlive: async () => Promise.reject(new Error('no')), counters: () => ({ possibleReuse: 0, ambiguousRetry: 0 }), state: async () => ({ state: 'none', capability: 'ok' }), revoke: async () => void calls.push('revoke') },
     schedules: { resumeAfterGrant: async () => 0, pauseAfterRevoke: async () => Promise.reject(new Error('db down')) },
     env: { SCHEDULES_ENABLED: '1' },
-    envelopeEnabled: () => true
+    envelopeEnabled: () => true,
+    envelopeGate: async () => true
   })
   await serve(app, async (base) => {
     const res = await fetch(`${base}/api/schedules/grant`, { method: 'DELETE', headers: { 'x-test-email': ANA } })

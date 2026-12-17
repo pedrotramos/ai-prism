@@ -97,6 +97,11 @@ if (a === 'grants') {
   if (b === 'get') { out({ privilege_assignments: grants[key] || [] }); process.exit(0) }
   if (b === 'update') {
     const body = jsonArg()
+    const adds = (body.changes || []).flatMap((ch) => ch.add || [])
+    // FAKE_PRIV_MODEL_1_0=1: a metastore on privilege model 1.0 (the live error of dbc-09a2f660, design 15.20): CREATE_SECRET is not applicable
+    if (process.env.FAKE_PRIV_MODEL_1_0 === '1' && adds.includes('CREATE_SECRET')) { process.stderr.write('Error: Privilege CREATE SECRET is not applicable to this entity [' + argv[2] + ' ' + argv[3] + '] because of the privilege version of the metastore [1.0]\\n'); process.exit(1) }
+    // FAKE_GRANT_ERROR=<text>: any other grant failure, with that text
+    if (process.env.FAKE_GRANT_ERROR) { process.stderr.write('Error: ' + process.env.FAKE_GRANT_ERROR + '\\n'); process.exit(1) }
     const cur = grants[key] || []
     for (const ch of body.changes || []) {
       let row = cur.find((r) => r.principal === ch.principal)
@@ -104,6 +109,21 @@ if (a === 'grants') {
       for (const p of ch.add || []) if (!row.privileges.includes(p)) row.privileges.push(p)
     }
     grants[key] = cur; wr('grants.json', grants); out({ privilege_assignments: cur }); process.exit(0)
+  }
+}
+if (a === 'schemas') {
+  // schemas get <full_name> / create <name> <catalog> / update <full_name> --owner <principal> (rung 2 of the key ladder: an app-SP-owned schema)
+  const schemas = rd('schemas.json', {})
+  if (b === 'get') { const sc = schemas[c]; if (!sc) { process.stderr.write('Error: Schema ' + c + ' does not exist.\\n'); process.exit(1) } out({ full_name: c, owner: sc.owner }); process.exit(0) }
+  if (b === 'create') {
+    const full = argv[3] + '.' + c
+    if (schemas[full]) { process.stderr.write('Error: Schema ' + full + ' already exists\\n'); process.exit(1) }
+    schemas[full] = { owner: 'deployer@example.com' }; wr('schemas.json', schemas); out({ full_name: full, owner: 'deployer@example.com' }); process.exit(0)
+  }
+  if (b === 'update') {
+    const sc = schemas[c]; if (!sc) { process.stderr.write('Error: Schema ' + c + ' does not exist.\\n'); process.exit(1) }
+    const i = argv.indexOf('--owner'); if (i >= 0) sc.owner = argv[i + 1]
+    wr('schemas.json', schemas); out({ full_name: c, owner: sc.owner }); process.exit(0)
   }
 }
 if (a === 'auth' && b === 'token') { out({ access_token: 'fake-oauth-token-never-printed', token_type: 'Bearer' }); process.exit(0) }

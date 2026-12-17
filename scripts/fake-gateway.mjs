@@ -185,6 +185,8 @@ function namedToolCall(prompt, body, nth = 0) {
 }
 
 const FENCE_RE = /\[fake:fence:([A-Za-z0-9_-]+={0,2})\]/
+// "[fake:say:<base64url text>]": after the tool round, the model's answer is exactly that text (a scripted assistant sentence next to a card)
+const SAY_RE = /\[fake:say:([A-Za-z0-9_-]+={0,2})\]/
 
 function fenceAnswer(enc) {
   const json = Buffer.from(enc, 'base64url').toString('utf8')
@@ -202,6 +204,8 @@ export function planReply(body) {
   const fence = FENCE_RE.exec(prompt)
   // a named call still waiting for its round (the Nth tool result asks for the (N+1)th call)
   if (toolResult && toolResults.length < namedToolCalls(prompt).length) return namedToolCall(prompt, body, toolResults.length)
+  const say = SAY_RE.exec(prompt)
+  if (toolResult && say) return { text: Buffer.from(say[1], 'base64url').toString('utf8') }
   if (toolResult) return { text: fence ? fenceAnswer(fence[1]) : `The tool returned: ${textOf(toolResult.content)}` }
   const named = namedToolCall(prompt, body)
   if (named) return named

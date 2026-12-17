@@ -114,10 +114,10 @@ test('every GrantCode has a disposition; the token endpoint outage, a lost lease
   const entries = Object.entries(grantDisposition)
   assert.deepEqual(
     entries.map(([c]) => c).sort(),
-    ['app_access_revoked', 'grant_expired', 'grant_identity_mismatch', 'grant_revoked', 'grant_scope_invalid', 'grant_undecryptable', 'key_unavailable', 'lease_lost', 'not_authorized', 'oauth_not_configured', 'owner_inactive', 'token_endpoint_unavailable']
+    ['admin_off', 'app_access_revoked', 'grant_expired', 'grant_identity_mismatch', 'grant_revoked', 'grant_scope_invalid', 'grant_undecryptable', 'key_unavailable', 'lease_lost', 'not_authorized', 'oauth_not_configured', 'owner_inactive', 'token_endpoint_unavailable']
   )
   assert.deepEqual(entries.filter(([, v]) => v === 'retry').map(([c]) => c).sort(), ['key_unavailable', 'lease_lost', 'token_endpoint_unavailable'])
-  assert.deepEqual(entries.filter(([, v]) => v === 'skip').map(([c]) => c), ['oauth_not_configured'])
+  assert.deepEqual(entries.filter(([, v]) => v === 'skip').map(([c]) => c).sort(), ['admin_off', 'oauth_not_configured'])
 })
 
 for (const code of Object.entries(grantDisposition).filter(([, v]) => v === 'pause').map(([c]) => c)) {
@@ -404,4 +404,53 @@ test('the offline gateway self-check is told the minted token (once per dispatch
   })
   await g.d.onDispatch(dispatch())
   assert.equal(g.started.length, 1)
+})
+
+// ---- the envelope at the moment of the call (sched-g envelope-kill) ---------------------------------------------------------------------------------------------
+test('admin_off from the mint (the persisted fence inside it) is a HOLD: the slot is skipped with that code, nothing fails, nothing pauses', async () => {
+  const h = harness({ mintResults: [{ ok: false, code: 'admin_off', transient: false }] })
+  await h.d.onDispatch(dispatch())
+  assert.deepEqual(h.failed, [])
+  assert.deepEqual(h.skipped, [[D1, 'admin_off']])
+})
+
+test('the DB-backed envelope is read BEFORE every mint attempt: a stale replica cache (ON) with the persisted switch OFF presents no credential and runs nothing', async () => {
+  let reads = 0
+  const h = harness({ envelopeGate: async () => (reads++, false) })
+  await h.d.onDispatch(dispatch())
+  assert.equal(reads, 1)
+  assert.deepEqual(h.minted, [])
+  assert.deepEqual(h.calls, ['skip'])
+})
+
+test('a RETRY re-checks the envelope before minting again: OFF during the backoff stops the slot (one mint, no self-check, no fire, no turn)', async () => {
+  let on = true
+  const seen: string[] = []
+  const down = { ok: false as const, code: 'token_endpoint_unavailable' as const, transient: true }
+  const h = harness({ mintResults: [down], envelopeEnabled: () => on, sleep: async () => void (on = false), backoffMs: [1], selfCheck: async () => void seen.push('selfCheck') })
+  await h.d.onDispatch(dispatch())
+  assert.equal(h.minted.length, 1, 'only the attempt that began while ON')
+  assert.deepEqual(seen, [])
+  assert.deepEqual(h.fired, [])
+  assert.equal(h.started.length, 0)
+  assert.deepEqual(h.skipped, [[D1]])
+})
+
+test('OFF while a mint is in flight: the token that comes back is DROPPED (no self-check, no app-access call, no fire, no turn)', async () => {
+  let on = true
+  const seen: string[] = []
+  const h = harness({
+    envelopeEnabled: () => on,
+    mint: async () => {
+      on = false
+      return { ok: true, token: ACCESS, expiresAt: Date.now() + 3600_000 }
+    },
+    selfCheck: async () => void seen.push('selfCheck'),
+    appAccess: async () => (seen.push('appAccess'), true),
+  })
+  await h.d.onDispatch(dispatch())
+  assert.deepEqual(seen, [])
+  assert.deepEqual(h.fired, [])
+  assert.equal(h.started.length, 0)
+  assert.deepEqual(h.skipped, [[D1]])
 })

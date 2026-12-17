@@ -267,16 +267,17 @@ test('sched-g-t4: a claim gate that says no => ZERO claims (and no dispatch), no
 })
 
 // ---- sched-g-t4: the keep-alive and the key-rotation check (§15.15.4, D52: no maintenance wakes the database on its own) ------------------------------------------
-function maintenanceHarness(allOwners: string[], over: { run?: (o: string) => Promise<unknown>; ownersFn?: (after: string | null) => Promise<string[]>; page?: number } = {}) {
+function maintenanceHarness(allOwners: string[], over: { run?: (o: string) => Promise<unknown>; ownersFn?: (after: string | null) => Promise<string[]>; page?: number; envelope?: { on: boolean }; dispatches?: ClaimedDispatch[]; onDispatch?: (d: ClaimedDispatch) => unknown; nextDueAt?: number } = {}) {
   const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
   const calls: string[] = []
   const asked: string[] = []
   const afters: (string | null)[] = []
   const page = over.page ?? 500
   const db: ScheduleDb = {
-    loadState: async () => (calls.push('loadState'), { enabled: true, nextDueAt: null }),
-    claim: async () => (calls.push('claim'), { dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    loadState: async () => (calls.push('loadState'), { enabled: over.envelope ? over.envelope.on : true, nextDueAt: over.nextDueAt ? new Date(over.nextDueAt) : null }),
+    claim: async () => (calls.push('claim'), { dispatches: over.dispatches ?? [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: over.envelope ? over.envelope.on : true }),
     finishRun: async () => true,
+    skipDispatches: async (ids: string[]) => (calls.push('skip'), ids.length),
   }
   const keepAlive = {
     owners:
@@ -290,7 +291,7 @@ function maintenanceHarness(allOwners: string[], over: { run?: (o: string) => Pr
     pageSize: page,
   }
   const rotation = { tick: async () => (calls.push('rotation'), { leader: true }) }
-  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: quiet, keepAlive: keepAlive as never, rotation: rotation as never })
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: over.onDispatch ?? (() => {}), log: quiet, keepAlive: keepAlive as never, rotation: rotation as never })
   return { clock, calls, asked, afters, eng: eng! }
 }
 const H = 3600_000
@@ -359,4 +360,96 @@ test('sched-g-t4: without the options nothing is asked, and stop() leaves no tim
   const none = maintenanceHarness([])
   await none.eng.stop()
   assert.equal(none.clock.live(), 0)
+})
+
+// ---- the envelope is a full kill switch: with it OFF no user token is presented for any reason (sched-g envelope-kill) -----------------------------------------
+test('envelope OFF: ZERO token-endpoint calls and ZERO run-now across a slot tick and a maintenance tick (keep-alive lists and mints nothing), while the key rotation, which uses no user token, continues', async () => {
+  const envelope = { on: false }
+  let tokenCalls = 0 // the fake OIDC token endpoint: every mint (a slot's, a keep-alive's) goes through it
+  let runNow = 0
+  const d: ClaimedDispatch = { dispatchId: 'd1', ownerEmail: 'a@x.test', slotAt: new Date().toISOString(), bridgeJobId: null, bridgeState: null, runs: [{ runId: 'r1', scheduleId: 's1', slotAt: new Date().toISOString() }] }
+  const h = maintenanceHarness(['a@x.test', 'b@x.test'], {
+    envelope,
+    dispatches: [d],
+    nextDueAt: Date.parse('2026-12-16T14:59:00Z'), // due at boot: a slot tick happens
+    run: async () => (tokenCalls++, { ok: true, minted: true }),
+    onDispatch: () => void (tokenCalls++, runNow++),
+  })
+  await h.clock.advanceTo(h.clock.now() + 60_000)
+  await h.eng.touch()
+  await h.clock.advanceTo(h.clock.now() + 2 * H)
+  await h.eng.touch()
+  await h.clock.advanceTo(h.clock.now() + 48 * H)
+  assert.equal(tokenCalls, 0, 'not one token-endpoint call')
+  assert.equal(runNow, 0, 'not one run')
+  assert.equal(h.calls.filter((c) => c === 'owners').length, 0, 'the keep-alive does not even list whom to ask')
+  assert.deepEqual(h.asked, [])
+  assert.ok(h.calls.includes('rotation'), 'the key rotation is not a user token: it continues')
+  await h.eng.stop()
+})
+
+test('envelope ON again: the keep-alive resumes on the next EXISTING database wake (a touch), with no new timer', async () => {
+  const envelope = { on: false }
+  const h = maintenanceHarness(['a@x.test'], { envelope })
+  await h.clock.advanceTo(h.clock.now() + 60_000)
+  await h.eng.touch()
+  await h.clock.advanceTo(h.clock.now() + 3 * H)
+  assert.deepEqual(h.asked, [])
+  const timers = h.clock.live()
+  envelope.on = true // the admin turns it back on (another replica wrote it; this one learns at its next read)
+  await h.eng.touch()
+  await h.clock.settle()
+  assert.deepEqual(h.asked, ['a@x.test'], 'resumed at the next wake')
+  assert.ok(h.clock.live() <= timers + 1, 'no maintenance timer of its own was added')
+  await h.eng.stop()
+})
+
+test('the envelope switched OFF while a keep-alive page is running stops it before the next owner', async () => {
+  const envelope = { on: true }
+  let n = 0
+  const h = maintenanceHarness(['a@x.test', 'b@x.test', 'c@x.test'], {
+    envelope,
+    run: async () => {
+      n++
+      h.eng.signal({ enabled: false }) // the admin's switch, as this process learns it
+      return { ok: true, minted: false }
+    },
+  })
+  await h.clock.advanceTo(h.clock.now() + 60_000)
+  assert.equal(n, 1, 'the second and third owners are not asked')
+  await h.eng.stop()
+})
+
+test('maintenance runs only after an AUTHORITATIVE read: a locked claim (cache unverifiable) and a failed read run neither the keep-alive nor the rotation', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T15:00:00Z'))
+  let phase: 'boot' | 'locked' | 'failed' = 'boot'
+  const asked: string[] = []
+  let rotations = 0
+  const db: ScheduleDb = {
+    loadState: async () => {
+      if (phase === 'failed') throw new Error('db down')
+      return { enabled: true, nextDueAt: new Date(clock.now() + 25 * H) }
+    },
+    claim: async () => ({ dispatches: [], skipped: 0, locked: true, recovered: 0, nextDueAt: null }),
+    finishRun: async () => true,
+  }
+  const eng = startScheduleEngine({
+    env: ON,
+    now: clock.now,
+    setTimer: clock.setTimer.bind(clock),
+    clearTimer: clock.clearTimer,
+    db,
+    onDispatch: () => {},
+    log: quiet,
+    keepAlive: { owners: async () => ['a@x.test'], run: async (o: string) => (asked.push(o), { ok: true, minted: false }) } as never,
+    rotation: { tick: async () => void rotations++ } as never,
+  })!
+  await clock.advanceTo(clock.now() + 60_000)
+  assert.deepEqual(asked, ['a@x.test'], 'the boot read was authoritative')
+  assert.equal(rotations, 1)
+  phase = 'locked'
+  await clock.advanceTo(clock.now() + 26 * H) // the slot comes due; every claim answers locked
+  assert.deepEqual(asked, ['a@x.test'], 'a locked claim reads nothing: no keep-alive')
+  assert.equal(rotations, 1, 'and no rotation check')
+  await eng.stop()
 })

@@ -3,15 +3,19 @@
 AI Prism: the one-time account setup for scheduled turns that run as the user while they are offline (design §15.7, zero-ops §15.15).
 
 .DESCRIPTION
-  scripts\schedules-oauth.ps1 [-AccountProfile <ACCOUNT_PROFILE>] [-Catalog <catalog>] [-Schema <schema>] [-RecreateIntegration] [-App <name>] <PROFILE>
+  scripts\schedules-oauth.ps1 [-AccountProfile <ACCOUNT_PROFILE>] [-Catalog <catalog>] [-Schema <schema>] [-KeyStore uc|secret_scope] [-RecreateIntegration] [-App <name>] <PROFILE>
   scripts\schedules-oauth.ps1 -VerifyOnly <PROFILE>
 
 Run from the repository root (deploy.ps1 does). PROFILE is the WORKSPACE profile (the deployer, who owns the app schema); the account profile
 must belong to an ACCOUNT ADMIN. Same steps as scripts/schedules-oauth.sh (read its header): there is nothing to rotate and no secret is
 created, piped or stored (the integration is a PUBLIC client; the token key ring lives in Unity Catalog secrets, owned by the app).
-It finds or creates the public integration and reconciles drift, grants the app's service principal USE CATALOG, USE SCHEMA and CREATE SECRET
-once (idempotent; when it cannot, the run still succeeds, says UC secrets are unavailable and leaves the schedules disabled), and sets the
-client id (not a secret) in the schedules-oauth block of app.yaml. -RecreateIntegration is for incidents only: every user authorizes again.
+It finds or creates the public integration and reconciles drift, then picks where the app keeps its token key ring by the KEY LADDER (design
+15.20.3; the deploy decides, the app never switches on its own): rung 1 uc on the app schema (USE CATALOG, USE SCHEMA, CREATE SECRET for the app SP);
+rung 2 uc on an app-SP-owned schema <catalog>.ai_prism_keys, ONLY on the "not applicable ... privilege version" error and ONLY with
+SCHEDULES_OWNED_SCHEMA_RUNG=1 (off until the live probe P1 passes); rung 3 secret_scope (a scope the app creates itself; the deploy grants nothing).
+Any OTHER grant failure leaves the schedules disabled (D-7), and the script never moves uc to secret_scope by itself. -KeyStore uc|secret_scope is the
+operator override. The client id and the key-store values (all plain, none a secret) go into the schedules-oauth block of app.yaml, exactly what
+server/keyStores.ts keyStoreConfig() accepts. -RecreateIntegration is for incidents only: every user authorizes again.
 Without -AccountProfile it prints the one line for the account admin and exits 0.
 
 The scope list below equals OFFLINE_SCOPES + BASE_SCOPES of shared/schedulesOauth.ts (shared/schedulesOauth.test.ts keeps it so).
@@ -22,11 +26,13 @@ param(
   [string]$AccountProfile = '',
   [string]$App = 'ai-prism',
   [string]$Catalog = 'ai_prism',
-  [string]$Schema = 'ai_prism',
+  [string]$Schema = 'default', # the key ring's schema (keyStoreLocation(): TOOLS_SCHEMA); a parity test keeps it equal to app.yaml and to sh
+  [string]$KeyStore = '',
   [switch]$RecreateIntegration,
   [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($KeyStore -notin @('', 'uc', 'secret_scope')) { [Console]::Error.WriteLine("-KeyStore must be uc or secret_scope (got: $KeyStore)"); exit 2 }
 $Scopes = @(
   'model-serving'
   'sql'
@@ -184,45 +190,137 @@ if ($existing.Count -eq 0) {
 
 # Idempotent: reads the grants first and updates only what is missing. False when it cannot be made.
 function Set-Grant([string]$kind, [string]$fullName, [string[]]$wanted) {
+  # 'ok', 'not_applicable' (ONLY the privilege-model-1.0 error: "not applicable" AND "privilege version" in the CLI message) or 'failed'. The text is never printed.
   $g = Invoke-Cli @('grants', 'get', $kind, $fullName, '-p', $Perfil, '-o', 'json')
-  if ($g.Code -ne 0) { return $false }
+  if ($g.Code -ne 0) { return 'failed' }
   $have = @()
-  try { $have = @(@(($g.Out | ConvertFrom-Json).privilege_assignments) | Where-Object { $_ -and $_.principal -eq $sp } | ForEach-Object { @($_.privileges) }) } catch { return $false }
+  try { $have = @(@(($g.Out | ConvertFrom-Json).privilege_assignments) | Where-Object { $_ -and $_.principal -eq $sp } | ForEach-Object { @($_.privileges) }) } catch { return 'failed' }
   $missing = @($wanted | Where-Object { $have -notcontains $_ })
-  if ($missing.Count -eq 0) { return $true }
+  if ($missing.Count -eq 0) { return 'ok' }
   $f = Json-Arg ([ordered]@{ changes = @([ordered]@{ principal = $sp; add = @($missing) }) })
   try { $u = Invoke-Cli @('grants', 'update', $kind, $fullName, '--json', "@$f", '-p', $Perfil) } finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
-  $u.Code -eq 0
+  if ($u.Code -eq 0) { return 'ok' }
+  $low = "$($u.Err)".ToLowerInvariant()
+  if ($low.Contains('not applicable') -and $low.Contains('privilege version')) { return 'not_applicable' }
+  'failed'
 }
-# Enables (with the client id) or disables the schedules-oauth env block of app.yaml. Idempotent; rewrites the file only on a change.
-function Set-SchedulesEnv([bool]$enabled, [string]$cid) {
+# Rung 1: the schema first (a refusal leaves nothing granted), then the catalog.
+function Grant-AppSchema {
+  if (-not $sp) { return 'failed' }
+  $r = Set-Grant 'schema' "$Catalog.$Schema" @('USE_SCHEMA', 'CREATE_SECRET')
+  if ($r -ne 'ok') { return $r }
+  if ((Set-Grant 'catalog' $Catalog @('USE_CATALOG')) -eq 'ok') { return 'ok' }
+  'failed'
+}
+# Rung 2: <catalog>.ai_prism_keys owned by the app SP (an owner may create secrets without CREATE SECRET), plus USE CATALOG. Idempotent. Off until P1 passes.
+$OwnedSchema = 'ai_prism_keys'
+$Rung2On = ($env:SCHEDULES_OWNED_SCHEMA_RUNG -eq '1')
+function Initialize-OwnedSchema {
+  if (-not $sp) { return $false }
+  $full = "$Catalog.$OwnedSchema"
+  $owner = $null
+  $g = Invoke-Cli @('schemas', 'get', $full, '-p', $Perfil, '-o', 'json')
+  if ($g.Code -eq 0) {
+    try { $owner = ($g.Out | ConvertFrom-Json).owner } catch { return $false }
+  } else {
+    $c = Invoke-Cli @('schemas', 'create', $OwnedSchema, $Catalog, '-p', $Perfil, '-o', 'json')
+    if ($c.Code -ne 0) { return $false }
+  }
+  if ($owner -ne $sp) {
+    $u = Invoke-Cli @('schemas', 'update', $full, '--owner', $sp, '-p', $Perfil)
+    if ($u.Code -ne 0) { return $false }
+  }
+  (Set-Grant 'catalog' $Catalog @('USE_CATALOG')) -eq 'ok'
+}
+# The ENABLED entries of the schedules-oauth block of app.yaml as it is now (what an earlier run left).
+function Get-BlockValue([string]$name) {
+  $appPath = Join-Path (Get-Location) 'app.yaml'
+  if (-not (Test-Path $appPath)) { return '' }
+  $m = [regex]::Match([System.IO.File]::ReadAllText($appPath, $Utf8), '(?s)# BEGIN schedules-oauth\r?\n(.*?)\r?\n\s*# END schedules-oauth')
+  if (-not $m.Success) { return '' }
+  $e = [regex]::Match($m.Groups[1].Value, "(?m)^[ \t]*- name: $name\r?\n[ \t]*value: '([^']*)'")
+  if ($e.Success) { return $e.Groups[1].Value }
+  ''
+}
+# Writes the schedules-oauth block: every entry named in $values is enabled with that plain value, every OTHER managed entry is commented out (so a value
+# of an earlier, different answer never survives). Idempotent; rewrites the file only on a change.
+$ManagedEnv = @('OAUTH_CONNECTION_CLIENT_ID', 'SCHEDULES_KEY_STORE', 'SCHEDULES_KEY_SCHEMA', 'SCHEDULES_KEY_SCOPE', 'SCHEDULES_KEY_STORE_REASON')
+function Set-SchedulesEnv([hashtable]$values) {
   $appPath = Join-Path (Get-Location) 'app.yaml'
   $text = [System.IO.File]::ReadAllText($appPath, $Utf8)
   $m = [regex]::Match($text, '(?s)(# BEGIN schedules-oauth\r?\n)(.*?)(\r?\n\s*# END schedules-oauth)')
   if (-not $m.Success) { Fail 'app.yaml has no "# BEGIN schedules-oauth" block.' }
   $inner = $m.Groups[2].Value
-  if ($enabled) {
-    $block = [regex]::Replace($inner, '(?m)^(\s*)# (- name: )', '$1$2')
-    $block = [regex]::Replace($block, "(?m)^(\s*)(?:# )?(  value: )'[^']*'", { param($x) "$($x.Groups[1].Value)$($x.Groups[2].Value)'$cid'" })
-  } else {
-    $block = [regex]::Replace($inner, '(?m)^(\s*)(- name: )', '$1# $2')
-    $block = [regex]::Replace($block, "(?m)^(\s*)(  value: )'[^']*'", { param($x) "$($x.Groups[1].Value)# $($x.Groups[2].Value)''" })
-  }
+  $entry = "(?m)^([ \t]*)(?:# )?- name: (\w+)(\r?\n)\1(?:# )?  value: '[^']*'"
+  $block = [regex]::Replace($inner, $entry, {
+    param($x)
+    $i = $x.Groups[1].Value; $n = $x.Groups[2].Value; $nl = $x.Groups[3].Value
+    if ($ManagedEnv -notcontains $n) { return $x.Value }
+    if ($values.ContainsKey($n)) { return "$i- name: $n$nl$i  value: '$($values[$n])'" }
+    "$i# - name: $n$nl$i#   value: ''"
+  })
   if ($block -ne $inner) {
     $text = $text.Substring(0, $m.Groups[2].Index) + $block + $text.Substring($m.Groups[2].Index + $m.Groups[2].Length)
     [System.IO.File]::WriteAllText($appPath, $text, $Utf8)
-    Write-Host ('==> app.yaml: the schedules client id is ' + $(if ($enabled) { 'set' } else { 'removed (schedules disabled)' }))
+    Write-Host ('==> app.yaml: the schedules settings are ' + $(if ($values.Count -gt 0) { 'set' } else { 'removed (schedules disabled)' }))
   }
 }
-# the app owns its key ring in Unity Catalog; without the grant (or without UC secrets) the schedules stay off (D-7)
-$granted = [bool]$sp -and (Set-Grant 'catalog' $Catalog @('USE_CATALOG')) -and (Set-Grant 'schema' "$Catalog.$Schema" @('USE_SCHEMA', 'CREATE_SECRET'))
-if (-not $granted) {
-  Set-SchedulesEnv $false ''  # D-7: disabled means disabled, also when an earlier run had enabled it, and BEFORE any early exit
-  [Console]::Error.WriteLine("WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in $Catalog.$Schema " +
-    '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. ' +
-    "Fix the grant and rerun: $recover")
+# Rung 3 / operator secret_scope: the scope the APP creates for itself. $null when the name could not be a valid scope (the app would refuse it).
+function Get-ScopeValues([string]$reason) {
+  $scope = "aiprism-$App-schedule-keys"
+  if ($scope -notmatch '^[A-Za-z0-9_.@-]{1,128}$' -or $scope -match '^\.+$') { return $null }
+  @{ SCHEDULES_KEY_STORE = 'secret_scope'; SCHEDULES_KEY_SCOPE = $scope; SCHEDULES_KEY_STORE_REASON = $reason }
+}
+# The key ladder (design 15.20.3): returns @{ Values = hashtable-or-$null; Why = '' }.
+function Resolve-KeyStore {
+  if ($KeyStore -eq 'secret_scope') {
+    $v = Get-ScopeValues 'operator'
+    if ($v) { return @{ Values = $v; Why = '' } }
+    return @{ Values = $null; Why = 'scope_name' }
+  }
+  $r = Grant-AppSchema
+  if ($r -eq 'ok') {
+    $v = @{ SCHEDULES_KEY_STORE = 'uc' }
+    if ($KeyStore -eq 'uc') { $v['SCHEDULES_KEY_STORE_REASON'] = 'operator' }
+    return @{ Values = $v; Why = '' }
+  }
+  if ($r -ne 'not_applicable' -or $KeyStore) { return @{ Values = $null; Why = 'grant' } }  # D-7: any other failure, or an operator who asked for uc, disables
+  $ownedUc = (Get-BlockValue 'SCHEDULES_KEY_STORE') -eq 'uc' -and (Get-BlockValue 'SCHEDULES_KEY_STORE_REASON') -eq 'privilege_model_1_0' -and (Get-BlockValue 'SCHEDULES_KEY_SCHEMA') -eq $OwnedSchema
+  if ((Get-BlockValue 'SCHEDULES_KEY_STORE') -eq 'uc' -and -not $ownedUc) {
+    return @{ Values = $null; Why = 'sticky_uc' }  # a uc that WORKED (rung 1 or the operator's) is never downgraded by this script
+  }
+  if (($Rung2On -or $ownedUc) -and (Initialize-OwnedSchema)) {
+    return @{ Values = @{ SCHEDULES_KEY_STORE = 'uc'; SCHEDULES_KEY_SCHEMA = $OwnedSchema; SCHEDULES_KEY_STORE_REASON = 'privilege_model_1_0' }; Why = '' }
+  }
+  if ($ownedUc) { return @{ Values = $null; Why = 'sticky_uc' } }  # rung 2's uc is kept (and re-verified) without the opt-in; if it cannot be verified, disable rather than downgrade
+  $v = Get-ScopeValues 'privilege_model_1_0'
+  if ($v) { return @{ Values = $v; Why = '' } }
+  @{ Values = $null; Why = 'scope_name' }
+}
+
+$decision = Resolve-KeyStore
+if ($null -eq $decision.Values) {
+  Set-SchedulesEnv @{}  # D-7: disabled means disabled, also when an earlier run had enabled it, and BEFORE any early exit
+  if ($decision.Why -eq 'sticky_uc') {
+    [Console]::Error.WriteLine('WARNING: Unity Catalog reports CREATE SECRET as not applicable, but this app.yaml already uses uc: this script never moves uc to a secret scope by itself. ' +
+      "The schedules stay DISABLED. If the move is intended, rerun with -KeyStore secret_scope (an incident tool): $recover")
+  } elseif ($decision.Why -eq 'scope_name') {
+    [Console]::Error.WriteLine("WARNING: the app name `"$App`" cannot form a valid secret scope name (aiprism-<app>-schedule-keys), so the schedules stay DISABLED.")
+  } else {
+    [Console]::Error.WriteLine("WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in $Catalog.$Schema " +
+      '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. ' +
+      "Fix the grant and rerun: $recover")
+  }
   exit 0
 }
 
-Set-SchedulesEnv $true $clientId
+$final = @{ OAUTH_CONNECTION_CLIENT_ID = $clientId }
+foreach ($k in $decision.Values.Keys) { $final[$k] = $decision.Values[$k] }
+Set-SchedulesEnv $final
+$reason = $decision.Values['SCHEDULES_KEY_STORE_REASON']
+$where = if ($decision.Values['SCHEDULES_KEY_STORE'] -eq 'uc') {
+  $sch = if ($decision.Values['SCHEDULES_KEY_SCHEMA']) { $decision.Values['SCHEDULES_KEY_SCHEMA'] } else { $Schema }
+  "$Catalog.$sch"
+} else { $decision.Values['SCHEDULES_KEY_SCOPE'] }
+Write-Host ("==> key store: $($decision.Values['SCHEDULES_KEY_STORE']) ($where)" + $(if ($reason) { ", reason: $reason" } else { '' }))
 Write-Host '==> schedules: account setup done'

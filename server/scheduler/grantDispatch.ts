@@ -45,6 +45,7 @@ export const grantDisposition: Record<GrantCode, 'pause' | 'retry' | 'skip'> = {
   grant_scope_invalid: 'pause',
   grant_undecryptable: 'pause',
   oauth_not_configured: 'skip',
+  admin_off: 'skip',
   token_endpoint_unavailable: 'retry',
   key_unavailable: 'retry',
   lease_lost: 'retry',
@@ -79,6 +80,11 @@ export interface GrantDispatchDeps {
   mint(ownerEmail: string): Promise<GrantMint>
   /** the admin's switch as this process's engine believes it (no database read) */
   envelopeEnabled(): boolean
+  /**
+   * The envelope as the DATABASE says it, asked before EVERY mint attempt (production: readEnvelopePersisted). The process's cache can be stale (another replica's OFF is
+   * learned only at a later read), so the cache alone never authorizes presenting a user credential. false or a failed read = off. Absent = the cache only (tests).
+   */
+  envelopeGate?(): Promise<boolean>
   /**
    * Whether the owner may still use the app (T0 Q-h: how the app reads its own ACL is not known yet). Absent = not checked, and the slot is not blocked: the
    * owner's refresh already fails once the platform deactivates them (`owner_inactive`). Throwing fails the dispatch, closed and without pausing.
@@ -121,14 +127,22 @@ export function createGrantDispatcher(o: GrantDispatchDeps): { onDispatch(d: Dis
 
   return {
     async onDispatch(d) {
-      // the envelope off: not one mint (the engine already releases what it claimed while the switch flipped; this is the same rule for a switch that flipped after)
-      if (!o.envelopeEnabled()) {
-        await o.db.skipDispatches([d.dispatchId])
-        return
+      /** the envelope NOW: the local cache (a flip this process saw) and the database (a flip another replica committed); a failed read is off */
+      const allowed = async (): Promise<boolean> => {
+        if (!o.envelopeEnabled()) return false
+        if (!o.envelopeGate) return true
+        try {
+          return (await o.envelopeGate()) === true
+        } catch {
+          return false
+        }
       }
+      const release = () => o.db.skipDispatches([d.dispatchId])
+      // the envelope off: not one mint, not one more attempt, not a self-check or a run after one (the engine already releases what it claimed while the switch flipped)
       let m: GrantMint = OUTAGE
       for (let attempt = 0; attempt <= backoff.length; attempt++) {
         if (attempt > 0) await sleep(backoff[attempt - 1]!)
+        if (!(await allowed())) return void (await release())
         m = await mintOnce(d.ownerEmail, d.dispatchId)
         if (m.ok || grantDisposition[m.code] !== 'retry') break
         log.warn('schedule grant dispatch: the token endpoint is unavailable, will retry', { dispatch_id: d.dispatchId, attempt: attempt + 1 })
@@ -145,16 +159,18 @@ export function createGrantDispatcher(o: GrantDispatchDeps): { onDispatch(d: Dis
         await o.db.failDispatch(d.dispatchId, d.ownerEmail, code, { pauseOwner: pause })
         return
       }
+      // switched off while the mint was in flight: the token that came back is dropped, nothing is presented anywhere with it
+      if (!(await allowed())) return void (await release())
       if (o.appAccess) {
-        let allowed = false
+        let granted = false
         try {
-          allowed = await o.appAccess(d.ownerEmail)
+          granted = await o.appAccess(d.ownerEmail)
         } catch {
           log.warn('schedule grant dispatch: the app-access check failed', { dispatch_id: d.dispatchId, code: 'app_access_check_failed' })
           await o.db.failDispatch(d.dispatchId, d.ownerEmail, 'app_access_check_failed', { pauseOwner: false })
           return
         }
-        if (!allowed) {
+        if (!granted) {
           log.warn('schedule grant dispatch: the owner no longer has the app', { dispatch_id: d.dispatchId, code: 'app_access_revoked' })
           await o.db.failDispatch(d.dispatchId, d.ownerEmail, 'app_access_revoked', { pauseOwner: true })
           return

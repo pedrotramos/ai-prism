@@ -304,7 +304,7 @@ test('a vision-provider error, and an error with a status, log a class or code o
     setLogWriter(previous)
   }
   const all = lines.join('\n')
-  assert.match(all, /vision call failed \(Error 502\)/)
+  assert.match(all, /vision call failed \(reason=other Error 502\)/)
   assert.match(all, /fix call failed \(Error 429\)/, 'a hostile error name falls back to the class "Error"')
   assert.doesNotMatch(all, new RegExp(sentinel))
 })
