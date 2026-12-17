@@ -75,6 +75,9 @@ param(
   # Only that account step plus the publish (no build, auto-config, database or smoke). Needs -AccountProfile.
   [switch]$SchedulesOauthOnly,
   # With -AccountProfile, incidents only (the integration was deleted): create it again; every user then authorizes again.
+  # With -AccountProfile: where the app keeps its token keys. Normally pass nothing (the deploy tries Unity Catalog secrets and falls back to a workspace secret
+  # scope ONLY on privilege model 1.0); this skips that detection (operator override, shown on the admin card).
+  [string]$KeyStore = '',
   [switch]$RecreateIntegration,
   # No `npm run smoke` against the deployed app at the end.
   [switch]$SkipSmoke
@@ -186,6 +189,8 @@ if ($cliMajor -lt 1 -or ($cliMajor -eq 1 -and $cliMinor -lt 20)) {
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
 if ($SchedulesOauthOnly -and -not $AccountProfile) { throw '-SchedulesOauthOnly needs -AccountProfile <account admin profile>' }
 if ($RecreateIntegration -and -not $AccountProfile) { throw '-RecreateIntegration needs -AccountProfile <account admin profile>' }
+if ($KeyStore -notin @('', 'uc', 'secret_scope')) { throw "-KeyStore must be uc or secret_scope (got: $KeyStore)" }
+if ($KeyStore -and -not $AccountProfile) { throw '-KeyStore needs -AccountProfile <account admin profile>' }
 if (-not $SchedulesOauthOnly -and (-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
   throw ('npm not found: install Node 22 and run `npm ci` so the deploy can build the app and smoke it, ' +
     'or pass -SkipBuild -SkipSmoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy client/dist + ' +
@@ -347,9 +352,12 @@ try {
 Write-Text (Join-Path $PSScriptRoot 'bundle\schedules\_app.json') ($AppJson | ConvertTo-Json -Compress)
 
 # A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
-# server/tokenKeyStore.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA.
+# server/keyStores.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA. The schedules-oauth
+# block is SKIPPED: its values are the OUTPUT of an earlier run of scripts/schedules-oauth.ps1 (the key ladder), and an output must never steer the next
+# run's input (a leftover SCHEDULES_KEY_SCHEMA=ai_prism_keys would otherwise move rung 1 off the app schema).
 function Get-AppYamlValue([string]$name) {
-  $m = [regex]::Match((Read-Text $AppYaml), "(?m)^[ \t]*- name: $([regex]::Escape($name))\r?\n[ \t]*value: '([^']*)'")
+  $text = [regex]::Replace((Read-Text $AppYaml), '(?s)# BEGIN schedules-oauth.*?# END schedules-oauth', '')
+  $m = [regex]::Match($text, "(?m)^[ \t]*- name: $([regex]::Escape($name))\r?\n[ \t]*value: '([^']*)'")
   if ($m.Success) { $m.Groups[1].Value.Trim() } else { '' }
 }
 
@@ -363,6 +371,7 @@ function Invoke-SchedulesOauthSetup {
   $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $keyCatalog; Schema = $keySchema }
   if ($AccountProfile) { $oauthArgs.AccountProfile = $AccountProfile }
   if ($RecreateIntegration) { $oauthArgs.RecreateIntegration = $true }
+  if ($KeyStore) { $oauthArgs.KeyStore = $KeyStore }
   & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') @oauthArgs
   if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "scripts/schedules-oauth.ps1 failed (exit code $LASTEXITCODE)" }
 }

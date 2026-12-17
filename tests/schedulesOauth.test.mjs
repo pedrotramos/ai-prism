@@ -215,12 +215,17 @@ for (const flavor of ['sh', 'ps1']) {
     assert.ok(!Object.keys(g).some((k) => k.startsWith('schema ')), 'no schema grant at all: ownership is the privilege')
     assert.deepEqual(blockEnv(appYaml(b)), { OAUTH_CONNECTION_CLIENT_ID: 'cid-1', SCHEDULES_KEY_STORE: 'uc', SCHEDULES_KEY_SCHEMA: OWNED, SCHEDULES_KEY_STORE_REASON: 'privilege_model_1_0' })
     assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'uc', location: `ai_prism.${OWNED}`, reason: 'privilege_model_1_0' })
-    // a re-run changes nothing: no create, no owner update, no grant
+    // a re-run changes nothing: detection is deterministic, so it probes rung 1 again (a REFUSED grant), then finds the schema and the grant already in place
+    const state = () => ['grants.json', 'schemas.json'].map((f) => readFileSync(path.join(b.state, f), 'utf8'))
+    const before = state()
+    const beforeApp = appYaml(b)
     const n = res.calls.length
     const again = go(GRANT_ARGS, env)
     assert.equal(again.code, 0, again.out)
     const calls = again.calls.slice(n)
-    assert.equal(calls.filter((c) => (c.argv[0] === 'schemas' && c.argv[1] !== 'get') || (c.argv[0] === 'grants' && c.argv[1] === 'update')).length, 0, calls.map(cmd).join('\n'))
+    assert.equal(calls.filter((c) => c.argv[0] === 'schemas' && c.argv[1] !== 'get').length, 0, calls.map(cmd).join('\n'))
+    assert.deepEqual(state(), before, 'no grant and no owner changed')
+    assert.equal(appYaml(b), beforeApp)
     assert.deepEqual(blockEnv(appYaml(b)).SCHEDULES_KEY_SCHEMA, OWNED)
   })
 

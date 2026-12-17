@@ -182,11 +182,25 @@ env:
   #   value: ''
 
   # BEGIN schedules-oauth
-  # Scheduled turns as the user, offline (design §15.7, zero-ops §15.15). The integration is a PUBLIC client: there is no client secret, no
-  # key and nothing to rotate. `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>` (scripts/schedules-oauth.sh) creates it, gives the
-  # app's service principal the UC grants it needs to own its token key ring in Unity Catalog secrets, and uncomments the two lines below
-  # with the client id (a client id is not a secret). Without it the app runs fully and schedules stay `not_configured`.
+  # Scheduled turns as the user, offline (design §15.7, zero-ops §15.15, key ladder §15.20.3). The integration is a PUBLIC client: there is no client
+  # secret, no key and nothing to rotate. `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>` (scripts/schedules-oauth.sh) creates it, picks where
+  # the app keeps its token keys and uncomments the lines it needs, below. Every value here is plain (none is a secret) and the DEPLOY decides: the app
+  # never switches backend on its own. Without it the app runs fully and schedules stay `not_configured`.
+  #   OAUTH_CONNECTION_CLIENT_ID       the integration's client id.
+  #   SCHEDULES_KEY_STORE              `uc` (Unity Catalog secrets) or `secret_scope` (a workspace secret scope the app creates itself, for a metastore on
+  #                                    privilege model 1.0 where CREATE SECRET does not exist).
+  #   SCHEDULES_KEY_SCHEMA             only when the keys live in an app-SP-owned schema (rung 2, `ai_prism_keys`).
+  #   SCHEDULES_KEY_SCOPE              only on `secret_scope`: `aiprism-<app>-schedule-keys`.
+  #   SCHEDULES_KEY_STORE_REASON       `privilege_model_1_0` (the deploy found the old privilege model) or `operator` (`--key-store`); shown on the admin card.
   # - name: OAUTH_CONNECTION_CLIENT_ID
+  #   value: ''
+  # - name: SCHEDULES_KEY_STORE
+  #   value: ''
+  # - name: SCHEDULES_KEY_SCHEMA
+  #   value: ''
+  # - name: SCHEDULES_KEY_SCOPE
+  #   value: ''
+  # - name: SCHEDULES_KEY_STORE_REASON
   #   value: ''
   # END schedules-oauth
 
