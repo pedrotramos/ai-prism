@@ -66,6 +66,7 @@ for (const [k, v] of [['schedules_enabled', true], ['schedules_non_prod', true]]
 
 // ---- the platform stub ------------------------------------------------------------------------------------------------------------------------------
 const gw = await startFakeGateway({ port: 0 })
+gw.mcpServices(true) // the managed web search (and Genie One) of the AI Gateway answer: the first answer of the journey really searches the web
 const platform = { authorizes: [], tokens: [], me: [], rts: new Map(), ats: new Map(), n: 0, sessionStarts: 0 }
 const rid = () => crypto.randomBytes(9).toString('base64url')
 const json = (res, status, body) => {
@@ -94,7 +95,14 @@ function scriptBody(buf) {
     if (!last || msgs.slice(lastUserIdx + 1).some((m) => m?.role === 'tool')) return buf
     const text = typeof last.content === 'string' ? last.content : Array.isArray(last.content) ? last.content.map((p) => p?.text ?? '').join('\n') : ''
     if (env.JOURNEY_DEBUG) fs.appendFileSync(env.JOURNEY_DEBUG, JSON.stringify({ tools: (b.tools || []).map((t) => t.function?.name), n: msgs.length, text: text.slice(0, 120) }) + '\n')
-    if (/(repita|me mande isso) a cada hora/i.test(text) && !/\[fake:/.test(text)) {
+    if (text.trim() === 'Qual o preço do bitcoin agora? Devo comprar ou vender?' && (b.tools || []).some((t) => t.function?.name === 'web_search') && !/\[fake:/.test(text) && !msgs.slice(lastUserIdx + 1).some((m) => m?.role === 'tool')) {
+      // the first answer uses web search (the proposal card then says so, §15.5); the managed web search of the fake gateway answers
+      const marks = ` [fake:tool:web_search][fake:args:${Buffer.from(JSON.stringify({ query: 'preço do bitcoin agora' })).toString('base64url')}]`
+      if (typeof last.content === 'string') last.content += marks
+      else last.content.push({ type: 'text', text: marks })
+      return Buffer.from(JSON.stringify(b))
+    }
+    if (/repita a cada hora/i.test(text) && !/\[fake:/.test(text)) {
       const marks = ` [fake:tool:propose_schedule][fake:args:${PROPOSAL_ARGS}]`
       if (typeof last.content === 'string') last.content += marks
       else last.content.push({ type: 'text', text: marks })
@@ -258,7 +266,7 @@ async function advance(ms, fire = true) {
 }
 async function state() {
   const runs = (await raw.query(`SELECT r.id::text, r.status, r.error_code, r.slot_at, r.session_id::text AS session_id, r.dispatch_id::text FROM schedule_runs r ORDER BY r.slot_at, r.claimed_at`)).rows
-  const schedules = (await raw.query(`SELECT id::text, status, disabled_reason, next_run_at FROM schedules ORDER BY id`)).rows
+  const schedules = (await raw.query(`SELECT id::text, status, disabled_reason, next_run_at, tools FROM schedules ORDER BY id`)).rows
   const grants = (await raw.query(`SELECT owner_email, state, session_expires_at FROM schedule_grants`)).rows
   const gwCalls = gw.requests.map((r) => ({ method: r.method, path: r.path, auth: r.authorization, user: lastUser(r.body) }))
   return { now: fakeNow(), offset, runs, schedules, grants, gwCalls, appRequests, tokens: platform.tokens, authorizes: platform.authorizes, mintedAccessTokens: [...platform.tokens.map((t) => t.access).filter(Boolean)], timers: timers.size }

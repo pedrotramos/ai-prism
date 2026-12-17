@@ -1,6 +1,6 @@
 // The automated CEO journey (sched-g-journey-e2e; design-schedules-jobs.md §15.0, §15.5, §15.9 T-journey part 1, §15.19.6), in pt-BR, light and dark:
 //
-//   1. chat: a question, then "me mande isso a cada hora" (the brief's "repita a cada hora" is a product defect, see the last test) -> the proposal card (the §15.5 copy) -> [Agendar] -> ONE popup -> "Agendado"
+//   1. chat: a question (answered with web search), then "repita a cada hora" -> the proposal card (the §15.5 copy) -> [Agendar] -> ONE popup -> "Agendado"
 //   2. the browser context closes: no session, no cookie, no tab
 //   3. the clock advances 2 h: TWO runs fire in the server's process with no request from a browser (asserted at the server: two `schedule_runs` succeeded, two slots
 //      >= 60 min apart, every gateway call of a run carried a token minted from the offline grant and never the user's session token or any ambient one)
@@ -31,9 +31,14 @@ const DAY = 24 * HOUR
 const OWNER = 'ceo@example.com'
 const QUESTION = 'Qual o preço do bitcoin agora? Devo comprar ou vender?'
 const SESSION_TOKEN = 'user-session-token'
-// What the journey says for step 3. The brief's literal words ("repita a cada hora") do NOT reach the tool today: see the test.fail at the end of this file.
-const ASK_TO_REPEAT = 'me mande isso a cada hora'
-const ASK_TO_REPEAT_LITERAL = 'repita a cada hora'
+// §15.5: "Próxima execução: hoje às 15:00 (horário de Brasília)"
+// what the fake gateway answers after the web search tool returned (the foreground question), and what a scheduled run answers (no tool: see the DEFECT test)
+const ANSWER = /The tool returned:/
+const RUN_ANSWER = 'OK'
+const NEXT_RUN_LABEL = 'Próxima execução'
+const NEXT_RUN = /(hoje|amanhã) às \d{2}:\d{2} \(horário de Brasília\)/
+// What the CEO says for step 3 (§15.0): the literal words of the acceptance journey
+const ASK_TO_REPEAT = 'repita a cada hora'
 
 test.skip(!PGPORT, 'JOURNEY_PGPORT (a local Postgres with pgvector) is not set')
 
@@ -159,35 +164,33 @@ for (const theme of ['light', 'dark']) {
 
     const shots = (n) => `${theme}-${n}`
 
-    test('1. a question, "me mande isso a cada hora", the card, [Agendar], one popup, "Agendado"', async ({ browser }) => {
+    test('1. a question, "repita a cada hora", the card, [Agendar], one popup, "Agendado"', async ({ browser }) => {
       const ctx = await newCtx(browser, stack, theme, log)
       const page = await ctx.newPage()
       page.on('popup', (p) => popupsOpened.push(p))
       await page.goto('/')
       await skipTour(page)
       await send(page, QUESTION)
-      // the answer (the fake gateway says "OK") is in the chat
-      await expect(page.getByText('OK', { exact: true }).first()).toBeVisible({ timeout: 60_000 })
+      // the answer (the fake gateway's, after a real call of the managed web search) is in the chat
+      await expect(page.getByText(ANSWER).first()).toBeVisible({ timeout: 60_000 })
       await shot(page, shots('01-question-answered'))
       await send(page, ASK_TO_REPEAT)
       const card = page.getByTestId('schedule-proposal')
       await expect(card).toBeVisible({ timeout: 60_000 })
-      // §15.5: the card, word by word
-      await expect(card).toContainText('Agendamento')
-      await expect(card).toContainText('Pergunta:')
-      await expect(card).toContainText(QUESTION)
-      await expect(card).toContainText('Frequência:')
-      await expect(card).toContainText('A cada hora')
-      await expect(card).toContainText('Próxima execução')
-      await expect(card).toContainText('Cada execução consome IA no seu nome.')
-      await expect(card.getByTestId('schedule-grant-consent')).toContainText(
-        'Ao agendar, você autoriza o'
-      )
-      await expect(card.getByTestId('schedule-grant-consent')).toContainText(
-        'a executar seus agendamentos com as suas permissões, mesmo quando você não estiver online. Você pode desativar quando quiser em Meus agendamentos.'
+      // §15.5: the card, word by word (the next-run line is "<hoje|amanhã> às HH:MM (horário de Brasília)": the day depends on when the test runs)
+      await expect(card.getByText('Agendamento', { exact: true })).toBeVisible()
+      await expect(card.getByText('Pergunta:', { exact: true })).toBeVisible()
+      await expect(card.getByText(QUESTION, { exact: true }).first()).toBeVisible()
+      await expect(card.getByText('Frequência:', { exact: true })).toBeVisible()
+      await expect(card.getByText('A cada hora', { exact: true })).toBeVisible()
+      await expect(card).toContainText(NEXT_RUN_LABEL)
+      await expect(card.getByText(NEXT_RUN, { exact: false }).first()).toBeVisible()
+      await expect(card.getByTestId('schedule-proposal-notice')).toHaveText('Usa busca na web. Cada execução consome IA no seu nome.') // the notice line, one sentence per fact
+      await expect(card.getByTestId('schedule-grant-consent')).toHaveText(
+        /^Ao agendar, você autoriza o .+ a executar seus agendamentos com as suas permissões, mesmo quando você não estiver online\. Você pode desativar quando quiser em Meus agendamentos\.$/
       )
       await expect(card.getByRole('button', { name: 'Agendar', exact: true })).toBeVisible()
-      await expect(card.getByRole('button', { name: 'Dispensar' })).toBeVisible() // §15.5 says "Agora não"; the shipped pt copy is "Dispensar" (reported in the PR)
+      await expect(card.getByRole('button', { name: 'Agora não', exact: true })).toBeVisible()
       await shot(page, shots('02-proposal-card'))
       await axeClean(page, 'the proposal card', '[data-testid="schedule-proposal"]')
 
@@ -198,8 +201,7 @@ for (const theme of ['light', 'dark']) {
       const win = await popup
       // the stub sign-in redirects straight back: the window ends on the app's callback and closes itself
       await expect.poll(() => win.isClosed(), { timeout: 30_000 }).toBe(true)
-      await expect(card.getByRole('status')).toContainText('Agendado. Próxima execução', { timeout: 30_000 })
-      await expect(card).toContainText('Meus agendamentos')
+      await expect(card.getByRole('status')).toHaveText(/^Agendado\. Próxima execução (hoje|amanhã) às \d{2}:\d{2}\. As respostas ficam em Meus agendamentos\.$/, { timeout: 30_000 })
       await expect(card.getByRole('button', { name: 'Ver agendamentos' })).toBeVisible()
       await shot(page, shots('03-agendado'))
 
@@ -216,6 +218,16 @@ for (const theme of ['light', 'dark']) {
       expect(s.authorizes[0].method).toBe('S256')
       expect(s.tokens.map((t) => t.grant)).toEqual(['authorization_code'])
       await ctx.close() // step 2: no session, no cookie, no open tab
+    })
+
+    // DEFECT (found by this journey; product code is not patched here): the card says "Usa busca na web." but the accepted schedule records NO tools, so its runs are offered none.
+    // server/db/schedules.ts acceptScheduleProposal (~178-240) calls insertSchedule without the block's `tools` (insertSchedule writes `input.tools ?? []`, ~134-137), while
+    // server/turn.ts (~1966) offers web search to a run only when the schedule recorded it. `test.fail` keeps CI green and turns RED the day it is fixed: then delete the
+    // `test.fail` line, and step 4 should expect the run chats to carry the web search answer (ANSWER) instead of RUN_ANSWER.
+    test('1b. the schedule keeps the web search the card announced (DEFECT: it records no tools)', async () => {
+      test.fail(true, 'product defect: acceptScheduleProposal does not record the proposal\'s tools; see the PR')
+      const s = await stack.state()
+      expect(s.schedules[0].tools).toContain('web-search')
     })
 
     test('2-3. the browser is closed; two hours later two runs have fired in the server, with no request from a browser', async () => {
@@ -266,7 +278,7 @@ for (const theme of ['light', 'dark']) {
       for (let i = 0; i < 2; i++) {
         await row.getByTestId('run-item').nth(i).getByRole('button', { name: 'Abrir conversa' }).click()
         await expect(page.getByText(QUESTION).first()).toBeVisible({ timeout: 30_000 })
-        await expect(page.getByText('OK', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+        await expect(page.getByText(RUN_ANSWER, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
         if (i === 0) await shot(page, shots('05-run-chat'))
         await page.goto('/#/schedules')
         await row.getByRole('button', { name: 'Histórico' }).click()
@@ -287,6 +299,7 @@ for (const theme of ['light', 'dark']) {
       const row = page.getByTestId('schedule-row')
       await expect(row.getByTestId('schedule-state')).toHaveText('Pausado')
       await expect(row).toContainText('Aguardando a sua autorização. Autorize para voltar a rodar.')
+      await expect(page.getByTestId('grant-banner')).toHaveText(/Agendamentos desativados\. Suas tarefas começam de novo quando você autorizar\./)
       await shot(page, shots('07-desativado'))
       const s = await stack.state()
       expect(s.grants).toEqual([]) // the authorization is erased
@@ -321,8 +334,7 @@ for (const theme of ['light', 'dark']) {
       await page.goto('/#/schedules')
       const banner = page.getByTestId('grant-banner')
       await expect(banner).toBeVisible()
-      await expect(banner).toContainText('Sua autorização para agendamentos vence em')
-      await expect(banner).toContainText('Seus agendamentos continuam até lá.')
+      await expect(banner).toContainText(/^Sua autorização para agendamentos vence em 30 dias \(.+\)\. Seus agendamentos continuam até lá\./)
       await shot(page, shots('08-renew-banner'))
       await axeClean(page, 'the renew banner', '[data-testid="schedules-page"]')
       const renew = page.waitForEvent('popup')
@@ -356,30 +368,3 @@ for (const theme of ['light', 'dark']) {
     })
   })
 }
-
-// DEFECT (found by this journey, reported in the PR; product code is not patched here): the words of the acceptance journey never offer `propose_schedule`.
-// server/blocks.ts detectCapabilities -> wantsSchedule needs an explicit scheduling word OR a recurrence ("a cada hora") TOGETHER with a request verb
-// (SCHEDULE_REQUEST_RE, server/blocks.ts ~1156), and "repita" / "responda" are not in that list; the intent classifier has no `schedule` field either
-// (cls.schedule is read at blocks.ts ~1222 and never produced). `test.fail` keeps CI green and turns RED the day the product is fixed: then delete the `test.fail` line
-// and fold this phrase into the journey (ASK_TO_REPEAT).
-test.describe('the brief\'s literal words', () => {
-  test.describe.configure({ timeout: 180_000 })
-  test('"repita a cada hora" offers the proposal card (DEFECT: it does not yet)', async ({ browser }) => {
-    test.fail(true, 'product defect: server/blocks.ts SCHEDULE_REQUEST_RE has no "repita"; see the PR')
-    const stack = await startStack()
-    const log = { pages: [], navs: [], requests: [] }
-    try {
-      const ctx = await newCtx(browser, stack, 'light', log)
-      const page = await ctx.newPage()
-      await page.goto('/')
-      await skipTour(page)
-      await send(page, QUESTION)
-      await expect(page.getByText('OK', { exact: true }).first()).toBeVisible({ timeout: 60_000 })
-      await send(page, ASK_TO_REPEAT_LITERAL)
-      await expect(page.getByTestId('schedule-proposal')).toBeVisible({ timeout: 20_000 })
-      await ctx.close()
-    } finally {
-      await stack.stop()
-    }
-  })
-})
