@@ -78,8 +78,10 @@ export async function startFakeOidc(opts = {}) {
     state.inflight++
     state.maxInflight = Math.max(state.maxInflight, state.inflight)
     try {
-      if (state.delayMs) await sleep(state.delayMs)
+      // the scripted outcome belongs to THIS request: taken on arrival, never after the delay, so a request abandoned by its client (aborted, timed out) and still
+      // sleeping cannot take the next test's queued outcome
       const mode = state.nextToken.shift() ?? 'ok'
+      if (state.delayMs) await sleep(state.delayMs)
       if (mode === 'hang') return await new Promise(() => {})
       if (mode === '503') return reply(res, 503, { error: 'temporarily_unavailable' })
       if (mode === 'garbage') return reply(res, 200, '<html>not json</html>')
