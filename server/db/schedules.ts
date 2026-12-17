@@ -361,7 +361,8 @@ const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reaso
        lr.status AS last_status, lr.error_code AS last_error_code, lr.session_id::text AS last_session_id,
        (SELECT count(*)::int FROM schedule_runs r WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.session_id IS NOT NULL AND r.opened_at IS NULL) AS unread
   FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email
-  LEFT JOIN LATERAL (SELECT r.status, r.error_code, r.session_id FROM schedule_runs r
+  LEFT JOIN LATERAL (SELECT r.status, r.error_code, c.id AS session_id FROM schedule_runs r
+                      LEFT JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email
                       WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.status IN ('succeeded', 'failed', 'skipped')
                       ORDER BY r.slot_at DESC LIMIT 1) lr ON true`
 const toView = (r: Raw): ScheduleView => ({
@@ -422,8 +423,10 @@ export async function listScheduleRuns(ownerEmail: string, id: string): Promise<
   return withTx(ownerEmail, null, async (c: DbClient) => {
     if (!(await c.query(`SELECT 1 FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rows[0]) return null
     const r = await c.query(
-      `SELECT id::text, slot_at, trigger, status, error_code, session_id::text AS session_id, finished_at, (session_id IS NOT NULL AND opened_at IS NULL) AS unread
-         FROM schedule_runs WHERE schedule_id = $1::bigint AND owner_email = $2 ORDER BY slot_at DESC, id LIMIT 30`,
+      // a chat id leaves only when the chat is the owner's: the run's own column is a bare foreign key, not an ownership proof
+      `SELECT r.id::text, r.slot_at, r.trigger, r.status, r.error_code, c.id::text AS session_id, r.finished_at, (c.id IS NOT NULL AND r.opened_at IS NULL) AS unread
+         FROM schedule_runs r LEFT JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email
+        WHERE r.schedule_id = $1::bigint AND r.owner_email = $2 ORDER BY r.slot_at DESC, r.id LIMIT 30`,
       [id, ownerEmail]
     )
     return r.rows.map((x: Raw): RunView => ({ id: x.id, slotAt: iso(x.slot_at)!, trigger: x.trigger, status: x.status, errorCode: x.error_code, sessionId: x.session_id, finishedAt: iso(x.finished_at), unread: x.unread }))

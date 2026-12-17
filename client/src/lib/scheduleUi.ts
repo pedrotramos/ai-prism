@@ -155,6 +155,7 @@ const REASON_KEY: Record<string, string> = {
 /** The catalog key of a failure's reason: one of a few fixed sentences in the user's language. The raw code is never shown and an unknown one is "unknown". */
 export const runReasonKey = (code: string | null | undefined): string => (typeof code === 'string' && Object.hasOwn(REASON_KEY, code) ? REASON_KEY[code]! : 'schedules.reason.unknown')
 
-export const runStatusKey = (s: string | null | undefined): string => (s && RUN_STATUS_KEY[s]) || 'schedules.run.unknown'
+/** own properties only: '__proto__', 'constructor' and the like are not statuses */
+export const runStatusKey = (s: string | null | undefined): string => (typeof s === 'string' && Object.hasOwn(RUN_STATUS_KEY, s) ? RUN_STATUS_KEY[s]! : 'schedules.run.unknown')
 
 export const FREQUENCIES: Cadence['freq'][] = ['hourly', 'daily', 'weekdays', 'weekly', 'monthly']
