@@ -225,8 +225,8 @@ function assertBuildDeploySmokeOrder(res) {
 }
 
 const SHELLS = [
-  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], account: ['--account-profile'], only: ['--schedules-oauth-only'], skip: false },
-  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], account: ['-AccountProfile'], only: ['-SchedulesOauthOnly'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
+  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], account: ['--account-profile'], keyStore: '--key-store', only: ['--schedules-oauth-only'], skip: false },
+  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], account: ['-AccountProfile'], keyStore: '-KeyStore', only: ['-SchedulesOauthOnly'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
 ]
 
 for (const sh of SHELLS) {
@@ -284,6 +284,45 @@ for (const sh of SHELLS) {
     assert.equal(key.code, 0, key.out)
     assert.ok(at(key.calls, 'databricks grants update schema keycat.keyschema ') >= 0, key.calls.join('\n'))
     assert.equal(at(key.calls, 'databricks grants update schema ai_prism.myschema '), -1)
+  })
+
+  // K1b: the key ladder lives in scripts/schedules-oauth.*; the deploy passes the override through and never lets a previous run's OUTPUT steer the next run's input
+  t('--key-store secret_scope reaches the script: no grant, and the chosen backend is printed', () => {
+    const res = sh.run([...sh.account, 'ACCT', sh.keyStore, 'secret_scope', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks grants update')).length, 0, res.calls.join('\n'))
+    assert.match(res.out, /key store: secret_scope/i)
+  })
+
+  t('--key-store uc reaches the script: the grant is made as usual', () => {
+    const res = sh.run([...sh.account, 'ACCT', sh.keyStore, 'uc', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks grants update schema ai_prism.default ') >= 0, res.calls.join('\n'))
+    assert.match(res.out, /key store: uc/i)
+  })
+
+  t('--key-store with a bad value, or without an account profile, is a usage error before any call', () => {
+    const bad = sh.run([...sh.account, 'ACCT', sh.keyStore, 'vault', 'DEV'])
+    assert.notEqual(bad.code, 0)
+    assert.equal(bad.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
+    const noAccount = sh.run([sh.keyStore, 'uc', 'DEV'])
+    assert.notEqual(noAccount.code, 0)
+    assert.match(noAccount.out, /account/i)
+    assert.equal(noAccount.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
+  })
+
+  t('a previous run\'s block output (SCHEDULES_KEY_SCHEMA=ai_prism_keys inside the schedules-oauth block) never changes where rung 1 grants', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], {
+      env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' },
+      appYaml: (t) => {
+        const out = t.replace(/# - name: SCHEDULES_KEY_SCHEMA(\r?\n)(\s*)#   value: ''/, "- name: SCHEDULES_KEY_SCHEMA$1$2  value: 'ai_prism_keys'")
+        if (out === t) throw new Error('app.yaml has no SCHEDULES_KEY_SCHEMA entry in the schedules-oauth block')
+        return out
+      },
+    })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks grants update schema ai_prism.default ') >= 0, res.calls.join('\n'))
+    assert.equal(at(res.calls, 'databricks grants update schema ai_prism.ai_prism_keys'), -1)
   })
 
   t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {
