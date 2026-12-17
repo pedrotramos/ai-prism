@@ -25,7 +25,7 @@ enforced in three places: the deploy script, a lint test over the two lists and 
 ## Consequences
 
 - AI Prism now stores a credential (encrypted, owner-only under row-level security). The kill switch is the envelope, or
-  deleting the integration (all grants die in about 30 minutes).
+  deleting the integration (every refresh is then refused with `401 invalid_client`).
 - Tools that need an excluded scope fail admission on a scheduled turn with a disclosed reason.
 - The earlier bridge mechanism is superseded; its code is retired in a later change.
 - Rejected: the bridge through jobs, sandbox or workspace scopes (code execution as the user); admin `run_as`; running on

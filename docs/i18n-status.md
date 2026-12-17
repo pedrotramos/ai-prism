@@ -30,9 +30,9 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/onboarding-deployment.md` | `2660ac4` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
 | `docs/operations.md` | `ccc59c8` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
-| `docs/schedules.md` | `ef84a1e` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
+| `docs/schedules.md` | `8fa6eae` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `01da7ab` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-threat-model.md` | `e33860b` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/tags.md` | `a0c1fcc` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |
 | `docs/user-guide.md` | `606b980` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |

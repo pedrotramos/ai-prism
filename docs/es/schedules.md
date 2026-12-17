@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=ef84a1ee86bfda94e2899d456002f76e94b1fa56 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=8fa6eae1ed9587c0e8a06b5721e72943140b8d96 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -79,8 +79,7 @@ Después de ese paso nadie rota nada, nunca.
   forma de rotarlo (la plataforma no tiene llamada de rotación; el único camino a un secreto nuevo es una integración
   nueva, lo que haría que todos los usuarios autoricen de nuevo). La RFC 9700 §2.2.2 acepta un cliente público cuyos
   refresh tokens rotan, y estos rotan.
-- **Refresh tokens de un solo uso.** Cada uso devuelve un refresh token nuevo e invalida el anterior; el nuevo se guarda en la
-  misma transacción de la base de datos antes de usar el access token.
+- **Refresh tokens de un solo uso.** Cada uso devuelve un refresh token nuevo y el anterior queda gastado; el nuevo se guarda en la misma transacción de la base de datos antes de usar el access token. La plataforma tolera la reutilización de un token gastado durante un instante muy corto (alrededor de un segundo funcionó en la comprobación en vivo), pero no por mucho tiempo: una reutilización tras unos dos minutos fue rechazada y **revocó también el token más nuevo**, terminando toda la autorización. Por eso un token gastado nunca se presenta de nuevo, y la app lo garantiza con un lock de base de datos por dueño y un marcador de operación en curso (`shared/schedulesOauth.ts:50-51`).
 - **Refresh deslizante de 90 días, autorización de 365 días.** Un refresh token vale 90 días desde su último uso y, con tokens de un solo uso, la plataforma exige un límite absoluto de como máximo un año; por eso cada autorización dura 365 días desde que se dio (la app guarda la fecha final; una rotación nunca la mueve). **Renovar** en los últimos 30 días da una nueva. Las programaciones siguen hasta la fecha. Una política cambiada vale solo para autorizaciones nuevas. La app mantiene el refresh vivo sola: como máximo una vez por hora, una autorización no renovada en 7 días se usa una vez (el access token se
   descarta), pero solo para un dueño que aún tiene una programación activa, que sigue activo y que sigue con `CAN_USE` en
   la app. Un usuario que no vuelve y no tiene programación no se mantiene vivo: su autorización caduca y su fila se borra
@@ -111,12 +110,10 @@ Después de ese paso nadie rota nada, nunca.
 Ningún token, refresh token, clave ni código se escribe en un log, un cuerpo de respuesta ni una fila de auditoría. Solo
 códigos fijos.
 
-**La lista de scopes permitidos.** Un turno programado se ejecuta exactamente con los scopes de `OFFLINE_SCOPES`
-(`shared/schedulesOauth.ts`): model serving, SQL, Genie, vector search, AI Gateway y lectura del usuario
+**La lista de scopes permitidos.** Un turno programado solicita `OFFLINE_SCOPES` más los scopes de inicio de sesión `BASE_SCOPES` (`openid`, `email`, `offline_access`) y nada más (`server/scheduler/offlineGrant.ts:351`). `OFFLINE_SCOPES` (`shared/schedulesOauth.ts:7`) es: model serving, SQL, Genie, vector search, AI Gateway y lectura del usuario
 actual. Nunca tiene `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` ni `postgres`
 (`FORBIDDEN_SCOPES`): nada que pueda escribir o ejecutar código como el usuario. Esto se impone tres veces: el script de
-despliegue, una prueba de lint sobre las dos listas y el callback de autorización, que rechaza una autorización que traiga
-alguno (`grant_scope_invalid`).
+despliegue, una prueba de lint sobre las dos listas y el callback de autorización, que rechaza una autorización que traiga alguno (`grant_scope_invalid`). El callback solo acepta una autorización que tenga todos los scopes offline y ninguno de los prohibidos; no exige que el eco de la plataforma sea idéntico y compara nombres de scope equivalentes por alias (`SCOPE_ALIASES`, `shared/schedulesOauth.ts:95-100`).
 
 **Qué puede hacer el scope `genie`.** El scope `genie` de la plataforma permite a AI Prism, actuando como tú, también editar los espacios de Genie que tú puedes editar. Las ejecuciones programadas de AI Prism solo listan, leen y preguntan: una prueba de lint hace fallar el build si algún código del servidor llama a PATCH, PUT o DELETE sobre `/api/2.0/genie/spaces` (`server/scheduler/schedule.lint.test.ts:128-142`, PR #380). `dashboards.genie` no se solicita.
 
@@ -148,8 +145,7 @@ Si la comprobación de arranque de la propia app descubre que el gateway rechaza
 - **Por usuario:** un máximo de programaciones (sobre). **Por ejecución:** el tope de costo (`maxRunCostUsd`) y los budgets
   del usuario, como en el chat.
 - **Sobre (admin, Configuración → Agentes → Tareas programadas):** encendido/apagado, costo máximo por ejecución, máximo de
-  programaciones por usuario, piso por hora. Apagarlo detiene al instante las reclamaciones y las emisiones de token:
-  **cero llamadas de token mientras esté apagado**. Enciende o apaga las programaciones solo ahí (o con
+  programaciones por usuario, piso por hora. Apagarlo detiene al instante las reclamaciones y, mientras esté apagado, **ningún token de usuario se presenta por ningún motivo**: ni ejecuciones, ni emisiones del keep-alive, ni la autoverificación de arranque (la rotación del llavero puede continuar; no usa token de usuario). Las autorizaciones siguen envejeciendo: al encenderlo, el keep-alive se reanuda en el siguiente despertar de la base de datos ya existente, y una autorización que supere la ventana de 90 días de refresh con el sobre apagado exige que su dueño use **Renovar**. Enciende o apaga las programaciones solo ahí (o con
   `PUT /api/admin/schedules/settings`): la escritura y cada reclamación se serializan en la base de datos, así que ninguna
   ejecución nueva empieza después de confirmado el apagado. Un `UPDATE` manual de `schedules_enabled` en SQL se salta esa
   barrera.
@@ -165,11 +161,10 @@ Si la comprobación de arranque de la propia app descubre que el gateway rechaza
 2. Haz el [paso único del despliegue](#el-paso-único-del-despliegue), define `SCHEDULES_ENABLED` como `'1'` en `app.yaml` y vuelve a desplegar.
 3. Un administrador activa el sobre en **Configuración → Agentes → Tareas programadas**.
 4. **Interruptores, del más suave.**
-   - *Sobre apagado* (inmediato): nada se reclama, emite ni ejecuta. Las programaciones y las autorizaciones se conservan;
-     al volver a encenderlo se reanudan sin recuperar horarios perdidos.
+   - *Sobre apagado* (inmediato): nada se reclama, ejecuta ni emite para un usuario. Las programaciones y las autorizaciones se conservan; al volver a encenderlo se reanudan sin recuperar horarios perdidos (una autorización que superó los 90 días mientras tanto exige **Renovar**).
    - *Quitar `SCHEDULES_ENABLED` y volver a desplegar*: las rutas responden 404 y el motor se detiene. Las tablas quedan.
    - *Borrar la integración* (un account admin, `databricks account custom-app-integration delete <id>`): todo refresh token
-     muere, en unos 30 minutos: el endpoint de token responde `401 invalid_client`. Es el interruptor para todos. Consulta el [runbook](#runbook-de-incidente).
+     se rechaza: el endpoint de token responde `401 invalid_client` (observado en vivo; cuánto tarda en detenerse una autorización activa no se midió). Es el interruptor para todos. Consulta el [runbook](#runbook-de-incidente).
    - Mientras no se retire el bridge por usuario anterior, `SCHEDULES_IDENTITY=bridge` lo restaura. El valor por defecto es
      `grant`.
 
@@ -209,14 +204,14 @@ cuenta como fallo; nada se pausa).
 | Código | Horario | Significado | Solución |
 |---|---|---|---|
 | `not_authorized` | pausa | Sin autorización (nunca autorizó, o Desactivar) | Programa de nuevo o **Renovar** |
-| `grant_expired` | pausa | La autorización de 365 días terminó, el refresh caducó (90 días sin uso, o se recreó la integración), o la fila estaba en una clave retirada | **Renovar** |
-| `grant_revoked` | pausa | La plataforma respondió que la autorización fue revocada | **Renovar**; si es inesperado, consulta el [runbook](#runbook-de-incidente) |
+| `grant_expired` | pausa | La autorización de 365 días terminó, el refresh caducó (90 días sin uso), o la fila estaba en una clave retirada | **Renovar** |
+| `grant_revoked` | pausa | La plataforma respondió que la autorización fue revocada, **o se recreó la integración**: el client id de la autorización ya no coincide, así que no se envía nada a la plataforma y no se escribe nada (`server/scheduler/offlineGrant.ts:456`) | **Renovar**; si es inesperado, consulta el [runbook](#runbook-de-incidente) |
 | `owner_inactive` | pausa | El dueño no es un miembro activo del workspace | Reactiva la cuenta y luego reanuda las programaciones |
 | `app_access_revoked` | pausa | El dueño ya no tiene `CAN_USE` en la app | Concede `CAN_USE` y reanuda |
 | `grant_identity_mismatch` | pausa | La cuenta que autorizó no es el usuario con sesión (un navegador compartido) | Entra como el usuario correcto y **Renovar** |
 | `grant_scope_invalid` | pausa | A la autorización le falta un scope offline o trae uno prohibido | Un admin vuelve a ejecutar el script de despliegue (scopes) y luego **Renovar** |
 | `grant_undecryptable` | pausa | No se puede descifrar la fila (su clave ya no existe) | **Renovar**; si son muchos usuarios, revisa el llavero en la tarjeta del admin |
-| `oauth_not_configured` | omitir | Nivel admin: la integración no existe o está desactivada (`invalid_client`) | Un account admin ejecuta `scripts/schedules-oauth.sh --recreate-integration`; los usuarios no se pausan |
+| `oauth_not_configured` | omitir | Nivel admin: la integración no existe o está desactivada (`invalid_client`) | Un account admin ejecuta `scripts/schedules-oauth.sh --account-profile <ACCOUNT_PROFILE> --recreate-integration <PROFILE>`; los usuarios no se pausan |
 | `token_endpoint_unavailable` | reintento | El endpoint de token respondió 5xx o agotó el tiempo | Nada; transitorio |
 | `key_unavailable` | reintento | La API de secretos de Unity Catalog es inalcanzable y no hay llavero en caché | Nada; transitorio, nunca es culpa del usuario |
 | `lease_lost` | reintento | Otro proceso estaba renovando la misma autorización | Nada; transitorio |
@@ -231,7 +226,9 @@ cuenta como fallo; nada se pausa).
 | `denied` (400) | callback | El usuario rechazó en la ventana |
 | `grant_scope_invalid` / `grant_expired` / `grant_revoked` / `grant_undecryptable` / `not_authorized` (400) | callback | Consulta la tabla anterior |
 | `app_access_revoked` / `owner_inactive` / `grant_identity_mismatch` (403) | callback | Consulta la tabla anterior |
-| `oauth_not_configured` / `token_endpoint_unavailable` / `key_unavailable` (503, `Retry-After: 30`) | start, callback | Nivel admin o transitorio; inténtalo de nuevo |
+| `key_unavailable` (503, `Retry-After: 30`) | start, callback | Transitorio; inténtalo de nuevo (`server/routes/schedulesGrant.ts:188,213`) |
+| `token_endpoint_unavailable` (503, `Retry-After: 30`) | callback | Transitorio; empieza de nuevo |
+| `oauth_not_configured` (503, sin `Retry-After`) | start, callback | Nivel admin; el administrador debe corregir la integración |
 | `invalid_return` / `invalid_request` (400) | start | La ruta de retorno no es una ruta hash permitida |
 | `internal_error` (500) | cualquiera | El log del servidor tiene un código fijo; inténtalo de nuevo y luego revisa la base de datos y el log de la app |
 
@@ -267,10 +264,9 @@ Acciones puntuales. Nada de esto es rutina.
 1. **Sospecha de compromiso de la app o de lectura de la clave** (una fila inesperada en la consulta de auditoría, o un pico de
    posible reutilización):
    1. un administrador **apaga** el sobre;
-   2. un account admin borra la integración (`databricks account custom-app-integration delete <id>`): todo refresh token
-      muere, en unos 30 minutos;
+   2. un account admin borra la integración (`databricks account custom-app-integration delete <id>`): todo refresh token se rechaza (`401 invalid_client`);
    3. un administrador elige **Rotar clave ahora** en la tarjeta del admin (`POST /api/admin/schedules/rotate-key`, auditado antes de actuar), para que la siguiente clave sea nueva;
-   4. un account admin ejecuta `scripts/schedules-oauth.sh --recreate-integration <PROFILE>` (la integración nueva tiene un
+   4. un account admin ejecuta `scripts/schedules-oauth.sh --account-profile <ACCOUNT_PROFILE> --recreate-integration <PROFILE>` (la integración nueva tiene un
       client id nuevo, así que toda autorización antigua queda inutilizable por construcción);
    5. un administrador **enciende** el sobre. Cada usuario elige **Renovar** una vez.
 2. **Sospecha sobre la autorización de un usuario:** un administrador borra la autorización de ese dueño (la fila desaparece).

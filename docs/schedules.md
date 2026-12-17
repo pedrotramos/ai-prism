@@ -78,8 +78,7 @@ After that step nobody rotates anything, ever.
 - **No client secret.** The integration is a *public client*: there is no secret to expire or leak, and no way to rotate one
   anyway (the platform has no rotate call; the only way to a new secret is a new integration, which would make every user
   authorize again). RFC 9700 §2.2.2 accepts a public client whose refresh tokens rotate, and these do.
-- **Single-use refresh tokens.** Every use returns a new refresh token and invalidates the old one; the new one is saved in
-  the same database transaction before the access token is used.
+- **Single-use refresh tokens.** Every use returns a new refresh token and the old one is spent; the new one is saved in the same database transaction before the access token is used. The platform tolerates a reuse of a spent token for a very short while (about a second worked in the live check) but not for long: a reuse after about two minutes was refused and **also revoked the newer token**, ending the whole grant. So a spent token is never presented again, and the app guards that with a per-owner database lock and an in-flight marker (`shared/schedulesOauth.ts:50-51`).
 - **90-day sliding refresh, 365-day authorization.** A refresh token is good for 90 days from its last use, and the
   platform requires an absolute limit with single-use tokens, at most one year, so each authorization lasts 365 days from the
   moment it was given (the app records the end date; a rotation never moves it). **Renew** in the last 30 days gives a new one.
@@ -116,11 +115,10 @@ one-click **Renew**, once a year, shown 30 days ahead. The admin card has an inc
 
 No token, refresh token, key or code is ever written to a log, a response body or an audit row. Only fixed codes are.
 
-**The scope allowlist.** A scheduled turn runs with exactly the scopes in `OFFLINE_SCOPES`
-(`shared/schedulesOauth.ts`): model serving, SQL, Genie, vector search, AI Gateway and reading the
+**The scope allowlist.** A scheduled turn requests `OFFLINE_SCOPES` plus the sign-in scopes `BASE_SCOPES` (`openid`, `email`, `offline_access`) and nothing more (`server/scheduler/offlineGrant.ts:351`). `OFFLINE_SCOPES` (`shared/schedulesOauth.ts:7`) is: model serving, SQL, Genie, vector search, AI Gateway and reading the
 current user. It never has `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` or `postgres`
 (`FORBIDDEN_SCOPES`): nothing that can write or run code as the user. This is enforced three times: the deploy script, a
-lint test over the two lists and the authorization callback, which refuses a grant carrying one (`grant_scope_invalid`).
+lint test over the two lists and the authorization callback, which refuses a grant carrying one (`grant_scope_invalid`). The callback accepts a grant only if it holds every offline scope and none of the forbidden ones; it does not require the platform's echo to be identical, and compares equivalent scope names by alias (`SCOPE_ALIASES`, `shared/schedulesOauth.ts:95-100`).
 
 **What the `genie` scope can do.** The platform's `genie` scope lets AI Prism, acting as you, also edit Genie spaces that you
 can edit. AI Prism's scheduled runs only list, read and ask: a lint test fails the build if any server code calls PATCH, PUT
@@ -159,7 +157,7 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
 - **Per user:** a maximum number of schedules (envelope). **Per run:** the cost cap (`maxRunCostUsd`) and the user's budgets,
   as in chat.
 - **Envelope (admin, Settings → Agents → Scheduled tasks):** on/off, maximum cost per run, maximum schedules per user, hourly
-  floor. Turning it off stops claims and mints at once: **zero token calls while it is off**. Turn schedules on or off only
+  floor. Turning it off stops claims at once, and while it is off **no user token is presented for any reason**: no runs, no keep-alive mints, no boot self-check (key-ring rotation may continue; it holds no user token). Grants keep ageing meanwhile: turning it on resumes the keep-alive on the next existing database wake, and a grant that passes its 90-day refresh window while the envelope was off needs its owner to **Renew**. Turn schedules on or off only
   there (or `PUT /api/admin/schedules/settings`): the write and every claim are serialised in the database, so no new run
   starts after the off is committed. A manual SQL `UPDATE` of `schedules_enabled` bypasses that fence.
 - **Never run the engine locally against a shared database.** The engine, the keep-alive and the key rotation start only
@@ -178,12 +176,10 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
 2. Do the [one-time deploy step](#the-one-time-deploy-step), set `SCHEDULES_ENABLED` to `'1'` in `app.yaml`, redeploy.
 3. An administrator turns the envelope on in **Settings → Agents → Scheduled tasks**.
 4. **Kill switches, from the gentlest.**
-   - *Envelope off* (immediate): nothing is claimed, minted or run. Schedules and grants stay; turning it on resumes them
-     with no back-fill.
+   - *Envelope off* (immediate): nothing is claimed, run or minted for a user. Schedules and grants stay; turning it on resumes them with no back-fill (a grant that aged past 90 days meanwhile needs **Renew**).
    - *Remove `SCHEDULES_ENABLED` and redeploy*: the routes answer 404 and the engine stops. Tables stay.
    - *Delete the integration* (an account admin, `databricks account custom-app-integration delete <id>`): every refresh
-     token dies, within about 30 minutes: the token endpoint answers `401 invalid_client`. This is the kill switch for
-     everyone. See the [runbook](#incident-runbook).
+     token is refused: the token endpoint answers `401 invalid_client` (observed live; how long a live grant takes to stop was not measured). This is the kill switch for everyone. See the [runbook](#incident-runbook).
    - Until the old per-user bridge is removed, `SCHEDULES_IDENTITY=bridge` restores it. The default is `grant`.
 
 ## Offboarding
@@ -221,14 +217,14 @@ pause as `paused_system` with this reason), **retry** (retried at the next tick 
 | Code | Slot | Meaning | Fix |
 |---|---|---|---|
 | `not_authorized` | pause | No grant (never authorized, or Deactivate) | Schedule again or **Renew** |
-| `grant_expired` | pause | The 365-day authorization ended, the refresh lapsed (90 days unused, or the integration was recreated), or the row was on a retired key | **Renew** |
-| `grant_revoked` | pause | The platform answered that the grant was revoked | **Renew**; if unexpected, see the [runbook](#incident-runbook) |
+| `grant_expired` | pause | The 365-day authorization ended, the refresh lapsed (90 days unused), or the row was on a retired key | **Renew** |
+| `grant_revoked` | pause | The platform answered that the grant was revoked, **or the integration was recreated**: the grant's client id no longer matches, so nothing is sent to the platform and nothing is written (`server/scheduler/offlineGrant.ts:456`) | **Renew**; if unexpected, see the [runbook](#incident-runbook) |
 | `owner_inactive` | pause | The owner is not an active workspace member | Re-activate the account, then resume the schedules |
 | `app_access_revoked` | pause | The owner no longer has `CAN_USE` on the app | Grant `CAN_USE`, then resume |
 | `grant_identity_mismatch` | pause | The account that authorized is not the signed-in user (a shared browser) | Sign in as the right user and **Renew** |
 | `grant_scope_invalid` | pause | The grant lacks an offline scope or carries a forbidden one | An admin re-runs the deploy script (scopes), then **Renew** |
 | `grant_undecryptable` | pause | The row cannot be decrypted (its key is gone) | **Renew**; if many users, check the key ring on the admin card |
-| `oauth_not_configured` | skip | Admin-level: the integration is missing or disabled (`invalid_client`) | An account admin runs `scripts/schedules-oauth.sh --recreate-integration`; users are not paused |
+| `oauth_not_configured` | skip | Admin-level: the integration is missing or disabled (`invalid_client`) | An account admin runs `scripts/schedules-oauth.sh --account-profile <ACCOUNT_PROFILE> --recreate-integration <PROFILE>`; users are not paused |
 | `token_endpoint_unavailable` | retry | The token endpoint answered 5xx or timed out | Nothing; transient |
 | `key_unavailable` | retry | The Unity Catalog secrets API is unreachable and no key ring is cached | Nothing; transient, never the user's fault |
 | `lease_lost` | retry | Another process was refreshing the same grant | Nothing; transient |
@@ -243,7 +239,9 @@ pause as `paused_system` with this reason), **retry** (retried at the next tick 
 | `denied` (400) | callback | The user declined in the window |
 | `grant_scope_invalid` / `grant_expired` / `grant_revoked` / `grant_undecryptable` / `not_authorized` (400) | callback | See the table above |
 | `app_access_revoked` / `owner_inactive` / `grant_identity_mismatch` (403) | callback | See the table above |
-| `oauth_not_configured` / `token_endpoint_unavailable` / `key_unavailable` (503, `Retry-After: 30`) | start, callback | Admin-level or transient; try again |
+| `key_unavailable` (503, `Retry-After: 30`) | start, callback | Transient; try again (`server/routes/schedulesGrant.ts:188,213`) |
+| `token_endpoint_unavailable` (503, `Retry-After: 30`) | callback | Transient; start again |
+| `oauth_not_configured` (503, no `Retry-After`) | start, callback | Admin-level; the administrator must fix the integration |
 | `invalid_return` / `invalid_request` (400) | start | The return route is not an allowed hash route |
 | `internal_error` (500) | any | The server log has a fixed code; try again, then check the database and the app log |
 
@@ -281,10 +279,10 @@ One-off actions. Nothing here is routine.
 1. **Suspected app compromise or key read** (an unexpected row in the audit query, or a spike in possible reuse):
    1. an administrator turns the envelope **off**;
    2. an account admin deletes the integration (`databricks account custom-app-integration delete <id>`): every refresh
-      token dies, within about 30 minutes;
+      token is refused (`401 invalid_client`);
    3. an administrator selects **Rotate key now** on the admin card (`POST /api/admin/schedules/rotate-key`, audited before it
       acts), so the next key is a new one;
-   4. an account admin runs `scripts/schedules-oauth.sh --recreate-integration <PROFILE>` (the new integration has a new
+   4. an account admin runs `scripts/schedules-oauth.sh --account-profile <ACCOUNT_PROFILE> --recreate-integration <PROFILE>` (the new integration has a new
       client id, so every old grant is unusable by construction);
    5. an administrator turns the envelope **on**. Each user selects **Renew** once.
 2. **One user's grant suspected:** an administrator deletes that owner's grant (the row goes). The platform token lives until
