@@ -665,6 +665,7 @@ export function parseVisionReply(text: string): { issues: VisionFinding[]; recov
     const f = visionFindingOf(it)
     if (f) issues.push(f)
   }
+  if (recovered && !issues.length) return null // a cut reply with nothing usable in it: nothing was recovered
   return { issues, recovered }
 }
 /** The issues of a vision reply, or null when there is none to read (the vision pass is then `failed`). */
@@ -974,6 +975,11 @@ export async function reviewSlide(input: { html: string; brief: Partial<SlideBri
           }
           if (review.vision === 'issues') review.visionRules = [...new Set(high.map((i) => i.rule))]
         }
+        // a reply the output cap cut is never a clean verdict: what was cut was never seen (a fixed high issue does not clear it either)
+        if (seen.recovered) {
+          review.vision = 'issues'
+          if (high.length) review.visionRules = [...new Set(high.map((i) => i.rule))]
+        }
       }
     }
   }
@@ -1229,7 +1235,8 @@ export async function createDeckReviewer(opts: DeckReviewerOptions): Promise<Dec
           const { text, usage, finishReason } = await completeWithUsage(opts.token as string, visionModel, buildVisionMessages(`data:image/png;base64,${png.toString('base64')}`) as never, { maxTokens: Math.min(maxTokens, VISION_MAX_TOKENS), temperature: 0, signal: guard, usageKind: USAGE_KIND })
           add(usage)
           const parsed = parseVisionReply(text)
-          if (parsed) return { issues: parsed.issues, usage, recovered: parsed.recovered }
+          // a reply that ended by the cap is partial even when what it holds parses whole (an empty one is complete: nothing was cut)
+          if (parsed) return { issues: parsed.issues, usage, recovered: parsed.recovered || (finishReason === 'length' && parsed.issues.length > 0) }
           return failed(finishReason === 'length' ? 'truncated' : 'parse', '', usage)
         } catch (e) {
           if (timer.aborted && !sig.aborted) return failed('timeout')
