@@ -355,9 +355,12 @@ function Get-AppYamlValue([string]$name) {
 
 # Scheduled runs as the user (design 15.7, 15.20.6): the one-time account step. It needs the app (it exists after `bundle deploy`) AND the schema the
 # key ring lives in (the auto-config creates it), so a full deploy runs it right after the auto-config, still BEFORE the database hand-off and
-# `apps deploy`: the app.yaml it edits (the client id, a plain value) is what gets published, and a first deploy is ONE pass. No secrets and no bundle
-# resources, so no second `bundle deploy`.
+# `apps deploy`, and a first deploy is ONE pass. No secrets and no bundle resources, so no second `bundle deploy`.
+# The step edits the LOCAL app.yaml (the client id and the key-store values, plain), but `apps deploy` publishes the WORKSPACE source that `bundle deploy`
+# synced BEFORE the edit (K1a QA r1, B1). So when the step changed app.yaml, ONE `bundle sync` (no resources, no second deploy) puts it there; a failing
+# sync stops the deploy, because publishing without it would silently leave the schedules off.
 function Invoke-SchedulesOauthSetup {
+  $appYamlBefore = Read-Text $AppYaml
   $keyCatalog = Get-AppYamlValue 'SCHEDULES_KEY_CATALOG'; if (-not $keyCatalog) { $keyCatalog = Get-AppYamlValue 'TOOLS_CATALOG' }; if (-not $keyCatalog) { $keyCatalog = $Catalogo }
   $keySchema = Get-AppYamlValue 'SCHEDULES_KEY_SCHEMA'; if (-not $keySchema) { $keySchema = Get-AppYamlValue 'TOOLS_SCHEMA' }; if (-not $keySchema) { $keySchema = 'default' }
   $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $keyCatalog; Schema = $keySchema }
@@ -365,6 +368,11 @@ function Invoke-SchedulesOauthSetup {
   if ($RecreateIntegration) { $oauthArgs.RecreateIntegration = $true }
   & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') @oauthArgs
   if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "scripts/schedules-oauth.ps1 failed (exit code $LASTEXITCODE)" }
+  if ((Read-Text $AppYaml) -ne $appYamlBefore) {
+    Write-Host '==> bundle sync (the schedules settings changed app.yaml: the published source must carry them)'
+    try { Invoke-Db bundle sync -p $Perfil -t $Target @Vars }
+    catch { throw "bundle sync failed: the app was NOT published, because it would run without the schedules settings ($($_.Exception.Message)). Fix the error and rerun .\deploy.ps1." }
+  }
 }
 function Invoke-SchedulesOauthVerify {
   & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') -Perfil $Perfil -App $App -VerifyOnly

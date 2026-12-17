@@ -427,10 +427,14 @@ PY
 
 # Scheduled runs as the user (design §15.7, §15.20.6): the one-time account step. It needs the app (it exists after `bundle deploy`) AND the schema
 # the key ring lives in (the auto-config creates it), so a full deploy runs it right after the auto-config, still BEFORE the database hand-off and
-# `apps deploy`: the app.yaml it edits (the client id, a plain value) is what gets published, and a first deploy is ONE pass. There are no secrets
-# and no bundle resources to add, so no second `bundle deploy`. Without an account profile it only prints the one line for the account admin and succeeds.
+# `apps deploy`, and a first deploy is ONE pass. There are no secrets and no bundle resources to add, so no second `bundle deploy`. Without an account
+# profile it only prints the one line for the account admin and succeeds.
+# The step edits the LOCAL app.yaml (the client id and the key-store values, plain), but `apps deploy` publishes the WORKSPACE source that `bundle deploy`
+# synced BEFORE the edit (K1a QA r1, B1). So when the step changed app.yaml, ONE `bundle sync` (no resources, no second deploy) puts it there; a failing
+# sync stops the deploy, because publishing without it would silently leave the schedules off.
 schedules_oauth_setup() {
-  local args=() key_catalog key_schema
+  local args=() key_catalog key_schema before after
+  before="$(cat app.yaml)"
   if [ -n "$ACCOUNT_PROFILE" ]; then
     # only an account run uses the location (no account profile: the script just prints the one line), so the no-account path pays nothing for it
     key_catalog="$(app_yaml_value SCHEDULES_KEY_CATALOG)"; [ -n "$key_catalog" ] || key_catalog="$(app_yaml_value TOOLS_CATALOG)"; [ -n "$key_catalog" ] || key_catalog="$CATALOG"
@@ -439,6 +443,14 @@ schedules_oauth_setup() {
   fi
   [ "$RECREATE" != 1 ] || args+=(--recreate-integration)
   scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --app "$APP" "$PROFILE" || return 1
+  after="$(cat app.yaml)"
+  if [ "$before" != "$after" ]; then
+    echo "==> bundle sync (the schedules settings changed app.yaml: the published source must carry them)"
+    databricks bundle sync -p "$PROFILE" -t "$TARGET" "${VARS[@]}" || {
+      echo "bundle sync failed: the app was NOT published, because it would run without the schedules settings. Fix the error above and rerun ./deploy.sh." >&2
+      return 1
+    }
+  fi
 }
 
 echo "==> bundle deploy"
