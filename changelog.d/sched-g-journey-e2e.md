@@ -1,0 +1,3 @@
+### Added
+
+- **The automated CEO journey for schedules** (`client/e2e/schedules-journey.spec.mjs`, light and dark): a real server on a local Postgres, a stubbed platform (OIDC, SCIM, AI Gateway) and a fake clock. A chat question and a request to repeat it become a proposal card, one self-closing window authorizes it, the browser closes, two hours later two runs fire inside the server with no browser request (asserted at the server: two succeeded runs at least an hour apart, every gateway call carrying a token minted from the offline grant), and a new browser shows the two run chats under "Meus agendamentos". "Desativar" stops the next slot; at day 335 the renew banner and [Renovar] work. Tests only; the e2e job gets a Postgres service for it.

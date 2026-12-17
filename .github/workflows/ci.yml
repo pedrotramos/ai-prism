@@ -357,12 +357,27 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.65.0-noble
       options: --ipc=host
+    # The schedules journey (client/e2e/schedules-journey.spec.mjs) boots the real server on this Postgres (it creates and drops its own scratch database).
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ai_prism
+          POSTGRES_PASSWORD: ai_prism
+          POSTGRES_DB: ai_prism
+        options: >-
+          --health-cmd "pg_isready -U ai_prism"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
       E2E_STRICT: ${{ vars.E2E_STRICT || '0' }}
+      JOURNEY_PGHOST: postgres
+      JOURNEY_PGPORT: '5432'
     steps:
       - uses: actions/checkout@v5
 
