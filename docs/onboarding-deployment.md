@@ -75,8 +75,7 @@ and seeds the person who deployed as the **bootstrap admin**.
   privilege model 1.0, where `CREATE SECRET` does not exist, a **workspace secret scope** that the app creates itself (the
   deploy grants nothing; the scope's ACL must be exactly the app's service principal with `MANAGE`); any other grant failure
   leaves schedules disabled, with the reason. Read the line `key store: <backend> (<ref>), reason: <reason>` the step prints.
-  There is no client secret and no key to rotate afterwards: the app rotates its own key ring. On the first deploy, look for
-  `key rotation: created k1` in the app log before you remove the last app admin. No job, notebook or serverless network
+  There is no client secret and no key to rotate afterwards: the app rotates its own key ring. The first key is created by itself after the first request, with no restart; as a sanity check after the first deploy, look for `key rotation: created k1` in the app log. No job, notebook or serverless network
   access is needed.
 - **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+), with
   `npm ci --include=dev` done: `deploy.sh` / `deploy.ps1` build the artifacts before the deploy

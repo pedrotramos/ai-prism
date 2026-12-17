@@ -25,7 +25,7 @@ reserved and no ADR will be backfilled under them.
 | [0024](./0024-unity-gateway-agents.md) | Unity Gateway agents: Model Serving OBO, agent services behind a probe | Accepted | 2026-12-10 | `server/agents/unitySource.ts` |
 | [0025](./0025-agent-run-clock.md) | One run clock for Studio agents: active and waiting time | Accepted | 2026-12-10 | `server/agentFlow/runClock.ts`, `server/agentFlow/runner.ts` |
 | [0026](./0026-offline-grant-for-schedules.md) | Offline schedules use a per-user refresh token, with an exact scope allowlist | Accepted | 2026-12-16 | `shared/schedulesOauth.ts`, `server/scheduler/offlineGrant.ts`, `server/routes/schedulesGrant.ts`, `scripts/schedules-oauth.sh` |
-| [0027](./0027-public-client-and-uc-key-ring.md) | A public OAuth client, and a token key ring in Unity Catalog secrets rotated by the app | Accepted | 2026-12-16 | `server/tokenKeyStore.ts`, `server/ucSecrets.ts`, `server/scheduler/keyRotation.ts` |
+| [0027](./0027-public-client-and-uc-key-ring.md) | A public OAuth client, and a token key ring rotated by the app (Unity Catalog secrets by default) | Accepted | 2026-12-16 | `server/tokenKeyStore.ts`, `server/ucSecrets.ts`, `server/scheduler/keyRotation.ts` |
 
 Status values: **Proposed** (under review), **Accepted** (in force), **Superseded** (replaced by
 a later ADR, named in the file). To add one, copy the structure of the latest ADR and use the

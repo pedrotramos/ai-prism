@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=6450a04e8d1c7f762fa1fa2b317cb926fe8e8d5e status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=d49a89d6de6780c1948194e43563ff11b2ae516c status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -79,8 +79,7 @@ quien hizo el despliegue como **bootstrap de admin**.
   workspace** que la app crea por sí misma (el despliegue no concede nada; la ACL del scope debe ser exactamente el service
   principal de la app con `MANAGE`); cualquier otro fallo al conceder deja las programaciones desactivadas, con el motivo. Lee
   la línea `key store: <backend> (<ref>), reason: <reason>` que imprime el paso. No hay client secret ni clave que rotar
-  después: la app rota su propio llavero. En el primer despliegue, busca `key rotation: created k1` en el log de la app antes
-  de quitar al último admin de la app. No se necesita job, notebook ni acceso de red serverless.
+  después: la app rota su propio llavero. La primera clave se crea sola después de la primera solicitud, sin reiniciar; como comprobación de cordura tras el primer despliegue, busca `key rotation: created k1` en el log de la app. No se necesita job, notebook ni acceso de red serverless.
 - **Node.js 22.18+** y **npm** (`engines` de `package.json`; los tests end-to-end necesitan
   22.19+), con `npm ci --include=dev` hecho: `deploy.sh` / `deploy.ps1` compilan los artefactos
   antes del despliegue y ejecutan el smoke después (ver el paso 3).
