@@ -9,11 +9,11 @@ const SHOTS = process.env.SCHED_K4_SHOTS_DIR || ''
 const SETTINGS = { enabled: false, maxRunCostUsd: 1, maxPerUser: 10, minFrequency: 'hourly', ranges: { maxRunCostUsd: [0.05, 50], maxPerUser: [1, 50] }, frequencies: ['hourly', 'daily', 'weekly', 'monthly'], featureFlag: true }
 const NAMES = { en: { settings: 'Settings', org: 'Organization', agents: 'Agents', title: 'Scheduled tasks' }, pt: { settings: 'Configurações', org: 'Organização', agents: 'Agentes', title: 'Agendamentos' } }
 
-async function open(browser, { lang = 'en', theme = 'dark', readiness }) {
+async function open(browser, { lang = 'en', theme = 'dark', readiness, readinessSlow = false }) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), lang)
   const page = await ctx.newPage()
-  const server = { settings: { ...SETTINGS, readiness }, bodies: [] }
+  const server = { settings: { ...SETTINGS, readiness, ...(readinessSlow ? { readinessSlow: true } : {}) }, bodies: [] }
   const json = (route, body) => route.fulfill({ status: 200, json: body })
   await page.route('**/api/agents/status', (r) => json(r, { enabled: false, reason: 'admin_off' }))
   await page.route('**/api/admin/schedules/settings', (r) => {
@@ -78,6 +78,27 @@ for (const theme of ['light', 'dark']) {
     const r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
     expect(r.violations.map((v) => `${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([])
     await shot(page, dialog, `admin-panel-${theme}-pt`, 'pt')
+    await ctx.close()
+  })
+}
+
+// sched-k6 (4): a slow key-store probe is a neutral "still checking" note, never a silent green
+test('slow probe: the neutral note replaces the ready line', async ({ browser }) => {
+  const { ctx, dialog } = await open(browser, { readiness: { integration: true, keyStore: true, ready: true }, readinessSlow: true })
+  await expect(dialog.getByTestId('schedules-readiness-slow')).toContainText('still checking the key store')
+  await expect(dialog.getByTestId('schedules-readiness-ok')).toHaveCount(0)
+  await expect(dialog.getByTestId('schedules-readiness')).toHaveCount(0)
+  await ctx.close()
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`sched-k6: pt, ${theme}: the slow note is accessible`, async ({ browser }) => {
+    const { ctx, page, dialog } = await open(browser, { lang: 'pt', theme, readiness: { integration: true, keyStore: true, ready: true }, readinessSlow: true })
+    await expect(dialog.getByTestId('schedules-readiness-slow')).toContainText('Ainda verificando')
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity))
+    const r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(r.violations.map((v) => `${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([])
+    await shot(page, dialog, `admin-panel-slow-${theme}-pt`, 'pt')
     await ctx.close()
   })
 }

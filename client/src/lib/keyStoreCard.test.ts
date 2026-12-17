@@ -43,6 +43,42 @@ test('sched-k4: no keyStore block (an older server): no card; and nothing but na
 type Parts = Record<string, Record<string, Record<string, string>>>
 test('sched-k4: the card copy exists in pt, en and es', async () => {
   const { PARTS } = (await import('./locales/index.ts')) as unknown as { PARTS: Parts }
-  const keys = ['title', 'backend', 'location', 'reason', 'state.ok', 'state.draining', 'state.exposed', 'state.missing', 'state.unavailable', 'action.draining', 'action.exposed', 'action.missing', 'action.unavailable', 'action.notConfigured', 'backend.uc', 'backend.secret_scope', 'reason.privilege_model_1_0', 'reason.operator']
+  const keys = ['title', 'backend', 'location', 'reason', 'state.ok', 'state.draining', 'state.exposed', 'state.missing', 'state.unavailable', 'action.draining', 'action.exposed', 'action.missing', 'action.unavailable', 'action.notConfigured', 'backend.uc', 'backend.secret_scope', 'reason.privilege_model_1_0.secret_scope', 'reason.privilege_model_1_0.uc', 'reason.operator', 'exposedPrincipals', 'exposedMore', 'scopeAudit', 'scopeAuditLink']
   for (const lang of ['pt', 'en', 'es']) for (const k of keys) assert.ok(PARTS[lang]!.admin![`admin.oauthConnection.keyStore.${k}`], `${lang} ${k}`)
+})
+
+// ---- sched-k6 ---------------------------------------------------------------------------------------------------------------------------------------------------
+const R = 'admin.oauthConnection.keyStore.reason.'
+
+test('sched-k6 (1): the privilege_model_1_0 sentence depends on the backend: a secret scope says scope, the owned-schema uc says schema (never "secret scope")', () => {
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks({ backend: 'secret_scope', reason: 'privilege_model_1_0' }) })!.reasonKey, `${R}privilege_model_1_0.secret_scope`)
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks({ backend: 'uc', reason: 'privilege_model_1_0' }) })!.reasonKey, `${R}privilege_model_1_0.uc`)
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks({ reason: 'operator' }) })!.reasonKey, `${R}operator`)
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks() })!.reasonKey, null)
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks({ reason: 'surprise' }) })!.reasonKey, null)
+})
+
+test('sched-k6 (1): the copy of the uc sentence never says secret scope, in pt, en and es; the scope one does', async () => {
+  const { PARTS } = (await import('./locales/index.ts')) as unknown as { PARTS: Record<string, Record<string, Record<string, string>>> }
+  for (const lang of ['pt', 'en', 'es']) {
+    const a = PARTS[lang]!.admin!
+    assert.doesNotMatch(a[`${R}privilege_model_1_0.uc`]!, /secret.?scope/i, `${lang} uc`)
+    assert.match(a[`${R}privilege_model_1_0.uc`]!, /schema/i, `${lang} uc names the schema`)
+    assert.match(a[`${R}privilege_model_1_0.secret_scope`]!, /secret.?scope/i, `${lang} scope`)
+  }
+})
+
+test('sched-k6 (2): the extra ACL principals are listed (names or ids), capped, trimmed and only strings', () => {
+  const c = keyStoreCard({ keyRingState: 'ok', keyStore: ks({ backend: 'secret_scope', warnings: ['key_store_exposed'], exposedPrincipals: ['ana@example.com', 'group:admins', 7, null, 'x'.repeat(400)] }) })!
+  assert.deepEqual(c.exposedPrincipals.slice(0, 2), ['ana@example.com', 'group:admins'])
+  assert.ok(c.exposedPrincipals.every((p) => typeof p === 'string' && p.length <= 128))
+  const many = keyStoreCard({ keyRingState: 'ok', keyStore: ks({ backend: 'secret_scope', warnings: ['key_store_exposed'], exposedPrincipals: Array.from({ length: 14 }, (_, i) => `p${i}@x.test`) }) })!
+  assert.equal(many.exposedPrincipals.length, 10)
+  assert.equal(many.exposedMore, 4)
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks() })!.exposedMore, 0)
+})
+
+test('sched-k6 (3): the audit note is for the secret scope only', () => {
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks({ backend: 'secret_scope' }) })!.scopeAuditNote, true)
+  assert.equal(keyStoreCard({ keyRingState: 'ok', keyStore: ks({ backend: 'uc' }) })!.scopeAuditNote, false)
 })
