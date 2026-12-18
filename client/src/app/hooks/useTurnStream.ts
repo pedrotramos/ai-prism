@@ -467,8 +467,6 @@ const browserTimeZone = (): string | undefined => {
 
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
-  // the handler of the turn on screen: Stop freezes its paced reveal
-  const handlerRef = useRef<ReturnType<typeof makeSSEHandler> | null>(null)
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
   // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
@@ -479,6 +477,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   // the POST connection of the turn (dropped on a visibilitychange, the turn goes on) and the armed re-attach of the follower
   const legRef = useRef<AbortController | null>(null)
   const kickRef = useRef<{ current: (() => void) | null }>({ current: null })
+  // the handler of the turn on screen: Stop freezes its paced reveal
+  const handlerRef = useRef<ReturnType<typeof makeSSEHandler> | null>(null)
   // the chat whose last run ended `interrupted` (the server stopped before it finished): ChatView offers Continue
   const [interruptedId, setInterruptedId] = useState<Id | null>(null)
   // live copies for the callbacks that outlive a render (the probe, the visibility listener, the end of a turn)
