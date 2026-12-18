@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createPacer, FRAME_MS, MAX_LAG_MS, INSTANT_BACKLOG } from './streamPacer.ts'
+import { createPacer, snapFallback, FRAME_MS, MAX_LAG_MS, INSTANT_BACKLOG } from './streamPacer.ts'
 
 // a fake browser: a clock, a frame queue (one frame every FRAME_MS) and a text the test appends to
 function rig(paced = true) {
@@ -115,8 +115,10 @@ test('freeze keeps what is shown: nothing more is revealed, and the loop is idle
   r.run(1000)
   assert.equal(r.pacer.shown(), was)
   assert.equal(r.pending(), 0)
-  r.pacer.flush() // the end of the turn still lands the rest
-  assert.equal(r.paints.at(-1)!.shown, r.text().length)
+  const n = r.paints.length
+  r.pacer.flush() // a sequence point after Stop (a notice, the end of the turn) never reveals the buffered answer
+  assert.equal(r.paints.length, n)
+  assert.equal(r.pacer.shown(), was)
 })
 
 test('graphemes stay whole: no paint lands inside a surrogate pair, a ZWJ emoji, a flag or a combining mark', () => {
@@ -176,5 +178,17 @@ test('steady small chunks (a token every few ms) never fall behind by more than 
     r.feed('tok ')
     r.run(15)
     assert.ok(r.text().length - r.pacer.shown() <= 4 * 5, `behind by ${r.text().length - r.pacer.shown()} chars at chunk ${i}`)
+  }
+})
+
+test('the fallback without Intl.Segmenter cuts on grapheme boundaries too (every cut of a mixed text is one the real segmenter also allows)', () => {
+  const text = 'ok e\u0301 👨‍👩‍👧‍👦 🇧🇷🇺🇸 👍🏽 ❤️ ação 😀 a\u0308\u0323 🏴󠁧󠁢󠁥󠁮󠁧󠁿 x'.repeat(5)
+  const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  const ok = new Set<number>([0])
+  for (const g of seg.segment(text)) ok.add(g.index + g.segment.length)
+  for (let want = 0; want <= text.length; want++) {
+    const cut = snapFallback(text, 0, want)
+    assert.ok(cut <= want, 'never reveals more than asked')
+    assert.ok(ok.has(cut), `cut ${cut} (wanted ${want}) is inside a grapheme`)
   }
 })

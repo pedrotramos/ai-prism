@@ -5,3 +5,7 @@
 ### Performance
 
 - **Long answers no longer re-parse the whole markdown on every frame**: while an answer streams, its finished blocks (paragraphs, headings, code fences) are parsed once and only the block being written is parsed per frame. On a 47k-character stream the script time drops from 16 s to 3.6 s and the frames past 33 ms disappear.
+
+### Fixed
+
+- **Stop no longer abandons a turn that is still being admitted**: when Stop was clicked before the run id reached the tab and the lookups kept answering "no run", the tab dropped its connection and the server turn went on unwatched and uncancelled. The Stop now stays pending (the lookup slows to every 5 s) and the cancel goes out the moment the run is announced; only a legacy stream that produced frames and no run ends by dropping the connection. The server also sends a `replay_end` frame on a re-attach once the stored events are out, so a replay is never re-typed however long it takes.

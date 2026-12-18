@@ -330,8 +330,8 @@ test('a replayed stretch is shown at its next frame; Stop freezes what is shown'
   flushFrame()
   assert.equal(live.msg.content.length, was)
   assert.equal(frames.length, 0)
-  live.h.finalize()
-  assert.equal(live.msg.content.length, 600)
+  live.h.finalize() // after Stop the end of the turn does not type out the buffer either: the reload brings what the server kept
+  assert.equal(live.msg.content.length, was)
 })
 
 test('replay frames remain instant when replay delivery lasts longer than the replay window', () => {
@@ -361,4 +361,33 @@ test('after Stop, a sequence-point notice does not reveal buffered text before c
   assert.ok(x.msg.content.startsWith(shownAtStop))
   assert.ok(x.msg.content.endsWith('late notice'))
   assert.ok(!x.msg.content.includes('buffered answer'))
+})
+
+test('a replay lasts until the server says it is over (replay_end), however long it takes; live tokens after it are paced again', () => {
+  const x = harness()
+  x.h.markReplay()
+  x.h({ type: 'token', value: 'a'.repeat(200) })
+  flushFrame()
+  assert.equal(x.msg.content.length, 200)
+  x.h({ type: 'token', value: 'b'.repeat(200) }) // still replaying (no clock involved)
+  flushFrame()
+  assert.equal(x.msg.content.length, 400)
+  x.h({ type: 'replay_end' })
+  x.h({ type: 'token', value: 'c'.repeat(300) })
+  flushFrame()
+  assert.ok(x.msg.content.length > 400 && x.msg.content.length < 700, 'live again: paced, not instant')
+})
+
+test('after Stop, an error and a tool marker also show themselves without the buffered answer; the server blocks then settle the text', () => {
+  const x = harness()
+  x.h({ type: 'token', value: 'buffered answer that is long enough to be cut' })
+  flushFrame()
+  const shown = x.msg.content
+  x.h.freeze()
+  x.h({ type: 'error', error: 'boom' })
+  assert.ok(x.msg.content.startsWith(shown) && x.msg.content.includes('boom') && !x.msg.content.includes('long enough'))
+  x.h({ type: 'blocks', content: 'the stored answer', blocks: [] } as never)
+  assert.equal(x.msg.content, 'the stored answer')
+  x.h.finalize()
+  assert.equal(x.msg.content, 'the stored answer')
 })

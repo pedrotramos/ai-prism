@@ -40,8 +40,9 @@ export interface Pacer {
   push: (budgetMs?: number) => void
   /** show everything now (a sequence point: a tool call, the blocks, the end of the turn) */
   flush: () => void
-  /** Stop: keep what is on screen, reveal nothing more until flush */
+  /** Stop: keep what is on screen; nothing more is revealed, not even by flush */
   freeze: () => void
+  frozen: () => boolean
   shown: () => number
 }
 
@@ -62,9 +63,48 @@ export function snapToGrapheme(text: string, from: number, want: number): number
     }
     return best
   }
-  // no segmenter: at least never split a surrogate pair
-  const c = text.charCodeAt(want - 1)
-  return c >= 0xd800 && c <= 0xdbff ? Math.max(from, want - 1) : want
+  return snapFallback(text, from, want)
+}
+
+// A cut at index b (between b-1 and b) is not allowed before a code point that extends the previous one, or after a ZWJ.
+const EXTENDS = /^(?:\p{M}|\u200d|\p{Variation_Selector}|\p{Emoji_Modifier}|[\u{E0020}-\u{E007F}])/u
+const isRegional = (cp: number) => cp >= 0x1f1e6 && cp <= 0x1f1ff
+
+/** the code point that ends at index i (exclusive) */
+const cpBefore = (text: string, i: number): number => {
+  const lo = text.charCodeAt(i - 1)
+  if (lo >= 0xdc00 && lo <= 0xdfff && i >= 2) {
+    const hi = text.charCodeAt(i - 2)
+    if (hi >= 0xd800 && hi <= 0xdbff) return text.codePointAt(i - 2)!
+  }
+  return lo
+}
+const unitsOf = (cp: number) => (cp > 0xffff ? 2 : 1)
+
+/** snapToGrapheme without Intl.Segmenter: never cuts a surrogate pair, before a combining mark / ZWJ / variation selector / emoji modifier / tag, after a ZWJ, or inside a flag. */
+export function snapFallback(text: string, from: number, want: number): number {
+  let b = Math.min(want, text.length)
+  while (b > from) {
+    const hi = text.charCodeAt(b - 1)
+    const lo = text.charCodeAt(b)
+    if (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) {
+      b-- // inside a surrogate pair
+      continue
+    }
+    const here = b < text.length ? text.codePointAt(b)! : -1
+    const prev = cpBefore(text, b)
+    let bad = here >= 0 && EXTENDS.test(String.fromCodePoint(here))
+    bad = bad || prev === 0x200d // after a ZWJ: the next one is part of the sequence
+    if (!bad && here >= 0 && isRegional(here) && isRegional(prev)) {
+      // a flag is two regional indicators: cut only between pairs
+      let n = 0
+      for (let i = b; i > from && isRegional(cpBefore(text, i)); i -= 2) n++
+      bad = n % 2 === 1
+    }
+    if (!bad) return b
+    b -= unitsOf(prev)
+  }
+  return from
 }
 
 interface Chunk {
@@ -156,9 +196,10 @@ export function createPacer(o: PacerOptions): Pacer {
     },
     flush() {
       cancelFrame()
-      frozen = false
       queue = []
       owed = 0
+      // after Stop nothing of the buffered answer is revealed any more: the end of the turn shows what the server kept
+      if (frozen) return
       const total = o.getText().length
       seen = total
       if (total !== shown) paint(total)
@@ -169,6 +210,7 @@ export function createPacer(o: PacerOptions): Pacer {
       queue = []
       owed = 0
     },
+    frozen: () => frozen,
     shown: () => shown,
   }
 }

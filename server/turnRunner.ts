@@ -82,6 +82,8 @@ export interface StopInfo {
 export interface Subscriber {
   send(e: SeqEvent): void
   end(status: TurnRunStatus): void
+  /** a re-attach: everything the run already had was sent (the next events are live); the events route turns it into a `replay_end` frame */
+  replayEnd?(): void
 }
 
 export interface BeginInput {
@@ -583,6 +585,7 @@ export class TurnRunner {
       if (held.run.ownerEmail !== ownerEmail) return 'not_found'
       const run = held.run
       for (let i = after; i < run.events.length; i++) sub.send({ seq: i + 1, event: run.events[i] as TurnEvent })
+      sub.replayEnd?.()
       run.subscribers.add(sub)
       return () => void run.subscribers.delete(sub)
     }
@@ -590,6 +593,7 @@ export class TurnRunner {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | null = null
     let polls = 0
+    let replayed = false
     const step = async (first: boolean): Promise<'not_found' | 'ok'> => {
       for (;;) {
         const r = await this.store.readTurnEvents(ownerEmail, token, runId, cursor, POLL_PAGE)
@@ -602,6 +606,10 @@ export class TurnRunner {
           cursor = e.seq
         }
         if (r.events.length >= POLL_PAGE) continue // more to read right now
+        if (!replayed) {
+          replayed = true
+          sub.replayEnd?.() // what the run had when this connection opened has been sent: the rest is live
+        }
         if (r.status !== 'running') {
           stopped = true
           sub.end(r.status)
