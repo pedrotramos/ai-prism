@@ -28,7 +28,9 @@ import { useReceivedShares } from '../components/share/useReceivedShares.ts'
 import { useIsOverlay } from '../components/studio/StudioChrome.tsx'
 import { useProjectsList } from '../components/projects/useProjectsList.ts'
 import { mergeProjectChats, useProjectChats } from '../components/projects/useProjectChats.ts'
-import { useMonthSpend } from '../components/CostMeter.tsx'
+import { useMonthSpend, type UsageSummary } from '../components/CostMeter.tsx'
+import CostDialog from '../components/CostDialog.tsx'
+import { getJSON } from '../api.ts'
 import { firstNameFromEmail } from '../components/welcome/suggestions.ts'
 import ChatView from './ChatView.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -164,7 +166,13 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   const agents = useAgentsStatus()
   // the chats of scheduled runs the user has not opened (the dot on their row); opening one clears it
   const scheduleUnread = useScheduleUnread(s.view === 'chat' ? s.currentId : null, s.view)
-  const monthSpend = useMonthSpend(s.streaming)
+  const monthSpend = useMonthSpend(s.streaming, s.view === 'chat' && s.currentId ? String(s.currentId) : null)
+  // the sidebar's month line opens the cost dialog (the breakdown lives there, with the open chat's when there is one)
+  const [spendSummary, setSpendSummary] = useState<UsageSummary | null>(null)
+  const openSpend = () => {
+    const q = s.view === 'chat' && s.currentId ? `?sessionId=${encodeURIComponent(String(s.currentId))}` : ''
+    getJSON<UsageSummary>(`/api/usage/summary${q}`).then(setSpendSummary, () => {})
+  }
   const overlay = useIsOverlay() // ≤ 1100 px: the deck panel floats over the chat and gets a scrim
 
   // Share (Q4-B): put the open chat in a project, then open that project's members
@@ -326,6 +334,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         // sidebar there overlays the chat instead of squeezing it further
         overlay={layout.focused}
         monthSpend={monthSpend}
+        onOpenSpend={openSpend}
         displayName={firstNameFromEmail(cfg.email)}
         received={received.items.map((r) => ({ token: r.token, mode: r.mode, title: r.title, owner: r.owner, sessionId: r.sessionId }))}
         // a live chat opens as the chat itself; a snapshot as the frozen copy (the share link)
@@ -575,6 +584,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         </div>
       )}
 
+      {spendSummary && <CostDialog summary={spendSummary} onClose={() => setSpendSummary(null)} />}
       <Toasts toasts={toasts.toasts} onDismiss={toasts.dismissToast} />
     </div>
   )

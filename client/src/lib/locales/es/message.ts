@@ -41,6 +41,8 @@ const catalog: Record<keyof typeof en, string> = {
   'message.routeChipTitle': 'Elegido por OpenJev para este mensaje (nivel {tier}). El nivel de razonamiento que pidió aparece después del modelo.',
   'message.routeCostBy': 'enrutado por OpenJev',
   'message.routeCostTitle': 'OpenJev leyó tu solicitud para elegir el modelo y el nivel de razonamiento antes de la respuesta. El pequeño costo de ese paso está incluido en la estimación.',
+  'message.turnCost': 'Este turno: respuesta {answer} + overhead {overhead}',
+  'message.turnUnpriced': '{n} llamada(s) sin precio no están incluidas.',
   'message.estimatedCost': 'Costo estimado (precios de lista públicos)',
   'message.tableRegion': 'Tabla (desplazable)',
   'message.codePlain': 'texto',

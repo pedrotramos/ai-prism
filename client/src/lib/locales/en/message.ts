@@ -38,6 +38,8 @@ export default {
   'message.routeChipTitle': 'Chosen by OpenJev for this message ({tier} tier). The reasoning level it asked for is shown after the model.',
   'message.routeCostBy': 'routed by OpenJev',
   'message.routeCostTitle': 'OpenJev read your request to pick the model and the reasoning level before the answer. The small cost of that step is included in the estimate.',
+  'message.turnCost': 'This turn: answer {answer} + overhead {overhead}',
+  'message.turnUnpriced': '{n} call(s) with no price are not included.',
   'message.estimatedCost': 'Estimated cost (public list prices)',
   'message.tableRegion': 'Table (scrollable)',
   'message.codePlain': 'text',

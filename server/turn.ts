@@ -1731,6 +1731,8 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
             completionTokens: hadUsage ? usage.completion_tokens : null,
             // priced like the ledger rows it will flush (cache discount included): the footer and the month figure agree
             costUsd: turnAnswerCost(req.usageScope),
+            // the ledger rows of this turn carry the same id (0058): the footer shows answer + this turn's overhead
+            turnId: req.usageScope?.turnId ?? null,
             ...message,
             // smart routing: what the router saw and decided, its status and its cost (disclosed like intentClassify)
             modelRoute,

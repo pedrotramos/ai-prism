@@ -2,11 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { getJSON } from '../api.ts'
-import { fmtCost } from './CostBadge.tsx'
-import { USAGE_EVENT, type UsageSummary } from './CostMeter.tsx'
-
-// $0 reads better as "$0.00" than "<$0.01"
-const money = (v?: number) => (v !== undefined && v > 0 ? fmtCost(v) : '$0.00')
+import { fmtSessionTotal } from '../../../shared/costRecon.ts'
+import { USAGE_EVENT, publishChatCost, type UsageSummary } from './CostMeter.tsx'
 
 /**
  * The chat header's cost chip: what the open conversation has cost so far, from the same ledger (GET
@@ -26,7 +23,10 @@ export default function SessionCostChip({ sessionId, streaming, onOpen }: { sess
     if (!sid) return
     try {
       const summary = await getJSON<UsageSummary>(`/api/usage/summary?sessionId=${encodeURIComponent(sid)}`)
-      if (mine === seq.current) setData({ sid, summary })
+      if (mine === seq.current) {
+        setData({ sid, summary })
+        publishChatCost(sid, summary.session)
+      }
     } catch {
       // informational: a failed load keeps the last figure for this chat, or nothing
     }
@@ -53,7 +53,7 @@ export default function SessionCostChip({ sessionId, streaming, onOpen }: { sess
 
   const session = data && data.sid === sid ? data.summary.session : null
   if (!data || !session) return null
-  const amount = `${session.estimated ? '≈' : ''}${money(session.usd)}`
+  const amount = `${session.estimated ? '≈' : ''}${fmtSessionTotal(session)}`
   return (
     <button
       type="button"

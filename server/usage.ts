@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { insertUsageLedger, usageTotals } from './db.ts'
 import { resolvePrice } from './serving.ts'
 import type { PriceOverrides } from './serving.ts'
+import { randomUUID } from 'node:crypto'
 import { logger } from './log.ts'
 import { withUsageTags } from './usageTags.ts'
 
@@ -39,6 +40,10 @@ interface UsageScope {
   held: UsageRow[] | null
   turnRows: UsageRow[] | null
   dropTurn: boolean
+  // cost-reconcile (0058): the id of this request/run; every row it writes carries it, and the answer it commits too, so a
+  // footer can show the whole turn. `context` marks spend the month dialog lists on its own line: 'smoke' | 'scheduled'
+  turnId: string
+  context: string | null
   // what the turn's own model calls ('chat' rows) cost so far: the cost the answer message is stored with (turnAnswerCost)
   answer?: { usd: number; unpriced: boolean } | null
   // set only by runWithUsageScope (an unattended run, W4-4b)
@@ -61,6 +66,7 @@ export interface UsageScopeInit {
 
 // the slice of an Express req/res/next the scope middleware touches
 interface ScopeReq {
+  headers?: Record<string, string | string[] | undefined>
   email?: string
   token?: string
   usageScope?: UsageScope
@@ -95,7 +101,20 @@ const scope = new AsyncLocalStorage<UsageScope>()
 // context (multer parses multipart on stream events) can re-enter it — see
 // rebindUsageScope.
 export function openUsageScope(req: ScopeReq, res: { on(event: 'close', cb: () => void): unknown }, next: () => void): void {
-  const store: UsageScope = { email: req.email, token: req.token, sessionId: null, kind: null, held: null, turnRows: null, dropTurn: false }
+  // the deploy check (scripts/smoke.mjs) declares itself, so its spend is its own line in the month, not an unexplained remainder.
+  // It only labels the caller's OWN rows (RLS keeps them theirs); an unknown value is ignored.
+  const declared = String(req.headers?.['x-prism-usage-context'] ?? '').toLowerCase()
+  const store: UsageScope = {
+    email: req.email,
+    token: req.token,
+    sessionId: null,
+    kind: null,
+    held: null,
+    turnRows: null,
+    dropTurn: false,
+    turnId: randomUUID(),
+    context: declared === 'smoke' ? 'smoke' : null,
+  }
   req.usageScope = store
   // rows held for a session that never materialized (the turn failed before
   // creating it) still count toward the month — written session-less at the end
@@ -178,6 +197,8 @@ export async function runWithUsageScope<T>(init: UsageScopeInit, fn: () => Promi
     held: null,
     turnRows: null,
     dropTurn: false,
+    turnId: randomUUID(),
+    context: init.kind,
     tags: init.tags
       ? Object.freeze({ ai_prism_run_kind: init.kind, ai_prism_agent_id: init.tags.agent_id, ai_prism_agent_run_id: init.tags.agent_run_id })
       : null,
@@ -438,7 +459,7 @@ function emitRow(s: UsageScope, row: UsageRow): void {
 }
 
 function writeRow(s: UsageScope, row: UsageRow): void {
-  const p = insertUsageLedger(s.email as string, s.token, row).catch((e) => logger.warn('usage ledger insert failed', { err: e }))
+  const p = insertUsageLedger(s.email as string, s.token, { ...row, turnId: s.turnId, context: s.context }).catch((e) => logger.warn('usage ledger insert failed', { err: e }))
   track(s.email as string, p)
   s.writes?.add(p)
 }

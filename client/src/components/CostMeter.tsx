@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { chatDecimals } from '../../../shared/costRecon.ts'
 import { getJSON } from '../api.ts'
 
 // Fired by surfaces that spend outside a chat turn (studio AI edits) so the
@@ -10,6 +11,8 @@ export function notifyUsageChanged() {
 
 export interface MonthSpend {
   amountUsd: number
+  /** the month's lines, as the dialog shows them: the sidebar's figure is derived from the dialog's displayed total, so it needs them */
+  buckets?: UsageMonthBucket[]
   estimated: boolean
   loading: boolean
   /** the last load failed; `amountUsd` is then the last known figure (stale) or 0 when there never was one */
@@ -27,17 +30,18 @@ export interface MonthSpend {
  * older response never overwrites a newer total. A failed load is reported
  * (`error`), keeping the last known figure marked stale, with `retry`.
  */
-export function useMonthSpend(streaming?: boolean): MonthSpend {
-  const [state, setState] = useState<{ amountUsd: number; estimated: boolean } | null>(null)
+export function useMonthSpend(streaming?: boolean, sessionId?: string | null): MonthSpend {
+  const [state, setState] = useState<{ amountUsd: number; estimated: boolean; buckets?: UsageMonthBucket[] } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const seq = useRef(0)
   const load = useCallback(async () => {
     const mine = ++seq.current
     try {
-      const d = await getJSON<UsageSummary>('/api/usage/summary')
+      // with the open chat, so the buckets are the ones the dialog will show (its precision depends on them)
+      const d = await getJSON<UsageSummary>(sessionId ? `/api/usage/summary?sessionId=${encodeURIComponent(sessionId)}` : '/api/usage/summary')
       if (mine !== seq.current) return
-      setState({ amountUsd: d.month?.usd ?? 0, estimated: !!d.month?.estimated })
+      setState({ amountUsd: d.month?.usd ?? 0, estimated: !!d.month?.estimated, buckets: d.month?.buckets })
       setError(false)
     } catch {
       if (mine !== seq.current) return
@@ -45,7 +49,7 @@ export function useMonthSpend(streaming?: boolean): MonthSpend {
     } finally {
       if (mine === seq.current) setLoading(false)
     }
-  }, [])
+  }, [sessionId])
   useEffect(() => {
     load()
     window.addEventListener(USAGE_EVENT, load)
@@ -60,14 +64,31 @@ export function useMonthSpend(streaming?: boolean): MonthSpend {
     if (was.current && !streaming) load()
     was.current = streaming
   }, [streaming, load])
-  return { amountUsd: state?.amountUsd ?? 0, estimated: state?.estimated ?? false, loading, error, stale: error && !!state, retry: load }
+  return { amountUsd: state?.amountUsd ?? 0, buckets: state?.buckets, estimated: state?.estimated ?? false, loading, error, stale: error && !!state, retry: load }
 }
 
 // What the ledger reports (GET /api/usage/summary; server/usage.js). The month feeds the sidebar's spend
 // card; the open chat's own figure is read on demand by the /cost command.
-interface KindUsage {
+export interface KindUsage {
   calls: number
   usd: number
+  /** calls of this kind that had no price (their cost is unknown, not $0) */
+  unpricedCalls?: number
+}
+
+export interface UsageMonthBucket {
+  key: 'thisChat' | 'otherChats' | 'deleted' | 'scheduled' | 'deploy' | 'other'
+  usd: number
+  calls: number
+  /** distinct chats behind the line (otherChats, deleted) */
+  chats?: number
+}
+
+/** A ledger item with calls that have no price (never "$0.00": it is unknown). `model` is the provider for a tool kind. */
+export interface UnpricedItem {
+  kind: string
+  model: string | null
+  calls: number
 }
 
 interface UsageBucket {
@@ -81,7 +102,33 @@ interface UsageBucket {
 }
 
 export interface UsageSummary {
-  month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number }
-  /** `usd` is the chat's whole life; `monthUsd` the part of it inside the same month window as `month` */
-  session?: (UsageBucket & { monthUsd?: number; byKind: Record<string, KindUsage> }) | null
+  month?: Partial<UsageBucket> & { resetsAt?: string; timezone?: string; unattributedUsd?: number; buckets?: UsageMonthBucket[]; unpricedItems?: UnpricedItem[] }
+  /** `usd` is the chat's whole life; `monthUsd` the part of it inside the same month window as `month`;
+   *  `outsideTurnsUsd` the part no message footer carries (studio edits, failed or removed messages) */
+  session?: (UsageBucket & { monthUsd?: number; outsideTurnsUsd?: number; minFooterUsd?: number | null; unpricedItems?: UnpricedItem[]; byKind: Record<string, KindUsage> }) | null
+}
+
+
+// The open chat's figures the message footers are reconciled against (the header chip loads them; the footers are a table at the
+// chat's precision, with what no footer carries as a hidden line, so footers + that = the chip). One entry: the chat on screen.
+export interface ChatCost {
+  sid: string
+  decimals: 2 | 3 | 4
+  outsideUsd: number
+}
+let chatCost: ChatCost | null = null
+const chatCostListeners = new Set<() => void>()
+export function publishChatCost(sid: string, session: NonNullable<UsageSummary['session']> | null | undefined): void {
+  const next = session ? { sid, decimals: chatDecimals(session.byKind, session.minFooterUsd), outsideUsd: session.outsideTurnsUsd ?? 0 } : null
+  if (next?.sid === chatCost?.sid && next?.decimals === chatCost?.decimals && next?.outsideUsd === chatCost?.outsideUsd) return
+  chatCost = next
+  chatCostListeners.forEach((l) => l())
+}
+export function useChatCost(sid: string | null): ChatCost | null {
+  const cur = useSyncExternalStore(
+    (l) => (chatCostListeners.add(l), () => void chatCostListeners.delete(l)),
+    () => chatCost,
+    () => null
+  )
+  return cur && sid && cur.sid === sid ? cur : null
 }

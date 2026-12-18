@@ -33,6 +33,8 @@ test('QA regression probe: /cost exposes the current chat usage by kind', async 
   const { ctx, page } = await openCostScreen(browser, baseURL)
   try {
     await expect(page.getByText(/Answers\s·\s3×/)).toBeVisible()
+    // the overhead (images among it) is one line that opens into its parts
+    await page.getByTestId('meter-session-overhead').getByRole('button').click()
     await expect(page.getByText(/Images\s·\s2×/)).toBeVisible()
   } finally {
     await ctx.close()

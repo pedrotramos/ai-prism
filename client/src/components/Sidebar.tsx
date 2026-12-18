@@ -6,7 +6,7 @@ import Skeleton from './Skeleton.tsx'
 import { timeGroupKey } from '../lib/date.ts'
 import { useI18n } from '../lib/i18n.tsx'
 import { pendingBadge } from '../lib/observabilityUi.ts'
-import { fmtCost } from './CostBadge.tsx'
+import { fmtMonthTotal } from '../../../shared/costRecon.ts'
 import type { MonthSpend } from './CostMeter.tsx'
 import { projectDotClass } from '../lib/projectColor.ts'
 import { useBranding } from '../lib/branding.tsx'
@@ -171,6 +171,8 @@ interface SidebarProps {
   overlay: boolean
   /** this month's spend at list price (GET /api/usage/summary); null hides the card */
   monthSpend?: MonthSpend | null
+  /** the month line opens the cost dialog (the whole breakdown lives there; the sidebar keeps its one line) */
+  onOpenSpend?: () => void
   /** first name derived from the e-mail (same rule as Welcome); null shows the e-mail */
   displayName?: string | null
   /** SH8: the chats other people shared with the caller, live and snapshot (GET /api/shares?direction=in), apart from her own chats */
@@ -232,6 +234,7 @@ export default function Sidebar({
   onToggleCollapse,
   overlay,
   monthSpend = null,
+  onOpenSpend,
   displayName = null,
   received = [],
   onOpenReceived,
@@ -519,11 +522,11 @@ export default function Sidebar({
   const spendFigure = monthSpend && (
     <strong className={`text-label font-semibold tabular-nums ${monthSpend.stale ? 'text-[var(--muted)]' : 'text-[var(--text)]'}`}>
       {monthSpend.estimated ? '≈' : ''}
-      {monthSpend.amountUsd > 0 ? fmtCost(monthSpend.amountUsd) : '$0.00'}
+      {fmtMonthTotal(monthSpend.amountUsd, monthSpend.buckets)}
     </strong>
   )
   const spendCard = monthSpend && (
-    <div data-testid="sidebar-spend" className="rounded-card px-3 py-2" title={t('sidebar.spendNote')}>
+    <div data-testid="sidebar-spend" className="relative rounded-card px-3 py-2" title={t('sidebar.spendNote')}>
       <div className="flex items-baseline justify-between gap-2 text-caption text-[var(--muted)]">
         <span className="truncate">{t('sidebar.spendMonth', { month: monthName })}</span>
         {monthSpend.loading ? <Skeleton className="h-3 w-12" rounded="rounded-full" /> : monthSpend.error && !monthSpend.stale ? null : spendFigure}
@@ -542,6 +545,16 @@ export default function Sidebar({
         </div>
       ) : (
         <div className="mt-0.5 text-caption text-[var(--faint)]">{t('sidebar.spendNote')}</div>
+      )}
+      {onOpenSpend && !monthSpend.loading && !monthSpend.error && (
+        // the whole card is the target; it adds nothing to the layout. The breakdown lives in the dialog it opens
+        <button
+          type="button"
+          onClick={onOpenSpend}
+          aria-haspopup="dialog"
+          aria-label={`${t('sidebar.spendMonth', { month: monthName })} ${monthSpend.estimated ? '≈' : ''}${fmtMonthTotal(monthSpend.amountUsd, monthSpend.buckets)}`}
+          className="absolute inset-0 rounded-card"
+        />
       )}
     </div>
   )
