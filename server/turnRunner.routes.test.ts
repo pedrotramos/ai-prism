@@ -452,6 +452,11 @@ for (const route of ROUTES) {
     const rows = await assistantRows(sessionId)
     assert.match(rows[rows.length - 1].content, /OK/, 'the answer was saved in full')
     assert.ok((await q(`SELECT count(*)::int AS n FROM usage_ledger WHERE session_id = $1`, [sessionId]))[0].n >= 1, 'the ledger rows of the turn were written')
+    // the cost footer reads the same ledger: the turn that was left shows its calls to its owner, as if they had stayed, and to nobody else
+    const footer = await call('GET', `/api/usage/summary?sessionId=${sessionId}`, A)
+    assert.equal(footer.status, 200)
+    assert.ok(footer.body.session.usd > 0 && footer.body.session.byKind.chat.calls >= 1, JSON.stringify(footer.body.session))
+    assert.equal(Number((await call('GET', `/api/usage/summary?sessionId=${sessionId}`, B)).body.session?.usd ?? 0), 0, 'another user sees none of it')
     const done = await call('GET', '/api/turns/unread', A)
     assert.deepEqual(done.body.unread.map((u: Loose) => ({ sessionId: String(u.sessionId), status: u.status })), [{ sessionId, status: 'succeeded' }])
     assert.deepEqual(Object.keys(done.body.unread[0]).sort(), ['sessionId', 'status'], 'ids and a status only: never message content')

@@ -103,7 +103,7 @@ type RetryPlan =
 // Fires a desktop notification when a turn finishes — only if the user enabled
 // it AND the tab is in the background (no point notifying about something
 // they're already watching). Best-effort: silently no-ops without permission.
-function notifyTurnDone(enabled: boolean, t: Translate, name: string): void {
+export function notifyTurnDone(enabled: boolean, t: Translate, name: string): void {
   if (!enabled) return
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
   if (typeof document !== 'undefined' && document.visibilityState === 'visible') return
@@ -436,6 +436,8 @@ interface UseTurnStreamArgs {
   assistantName?: string
   /** the user left a chat whose turn goes on in the background (the sidebar starts watching it for its dot) */
   onBackground?: (chatId: Id | null) => void
+  /** the turn the user left ended and this tab saw it on its own stream (a stream that was not dropped: the production path reads the end from the unread list) */
+  onBackgroundEnd?: (chatId: Id | null) => void
 }
 
 /** waits between the retries of a failed cancel (ms) */
@@ -452,12 +454,14 @@ const browserTimeZone = (): string | undefined => {
   }
 }
 
-export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName, onBackground }: UseTurnStreamArgs) {
+export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName, onBackground, onBackgroundEnd }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
   // The turns this tab let go of when the user left their chat (bg-turns): the turn goes on in the server, nothing of it may touch the screen
   // any more (its frames, its final reload), and the run is told it was left behind (the unread dot) as soon as its id is known.
   const detachedRef = useRef(new WeakSet<AbortController>())
   const detachChatRef = useRef(new WeakMap<AbortController, Id | null>())
+  const releasedRef = useRef(new WeakSet<AbortController>()) // the run was told it was left behind (once)
+  const endedRef = useRef(new WeakSet<AbortController>()) // the end of the left turn was reported (once)
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
   // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
@@ -535,10 +539,16 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     setInterruptedId(null)
     const onFrame: OnFrame = (ev, id) => {
       if (!tracker.onFrame(ev, id)) return // a replayed seq
+      // The user left this chat: nothing of this turn may touch the screen or the refs of the turn on screen now. If the run had not announced itself
+      // yet, it is told it was left behind the moment its id is known (the connection is let go; the run goes on without us). A stream that is still
+      // open (not dropped: the legacy runner, a shim) may deliver the turn's own end: that is the turn finishing in the background.
+      if (detachedRef.current.has(ctrl)) {
+        if (tracker.runId) releaseToBackground(ctrl, tracker.runId)
+        if (ev.type === 'done' || ev.type === 'run_end') endedInBackground(ctrl)
+        return
+      }
       sawFrameRef.current = true
       if (tracker.runId) runIdRef.current = tracker.runId
-      // the user left this chat before the run announced itself: now it can be told, and the connection let go (the run goes on without us)
-      if (tracker.runId && detachedRef.current.has(ctrl)) return void releaseToBackground(ctrl, tracker.runId)
       if (stopPendingRef.current && tracker.runId) {
         stopPendingRef.current = false
         // the id just arrived: the Stop clicked before it goes out now. A frame without one (`meta`) changes nothing: the lookup running since the
@@ -912,10 +922,18 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   // The user opened another chat (or a new one) while this turn streams: the turn keeps running on the server and this tab stops watching it.
   // The run is told it was left behind (so its end becomes an unread dot) and the connection is dropped; an explicit Stop is the only abort.
   function releaseToBackground(ctrl: AbortController, runId: string) {
+    if (releasedRef.current.has(ctrl)) return
+    releasedRef.current.add(ctrl)
     const chat = detachChatRef.current.get(ctrl) ?? null
     void backgroundTurn(runId).catch(() => undefined) // a failed mark only loses the dot: the answer is stored either way
     onBackground?.(chat)
     ctrl.abort()
+  }
+  // The left turn finished and this tab saw it: one report per turn (the unread list reports the same end, and whoever comes second finds it done).
+  function endedInBackground(ctrl: AbortController) {
+    if (endedRef.current.has(ctrl)) return
+    endedRef.current.add(ctrl)
+    onBackgroundEnd?.(detachChatRef.current.get(ctrl) ?? null)
   }
   const leaveTurn = () => {
     const ctrl = abortRef.current

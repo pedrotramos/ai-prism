@@ -13,7 +13,7 @@ import { useSettingsState } from './app/hooks/useSettingsState.ts'
 import { useSessions } from './app/hooks/useSessions.ts'
 import { useStudios } from './app/hooks/useStudios.ts'
 import { useDeckFocus } from './app/hooks/useDeckFocus.ts'
-import { useTurnStream } from './app/hooks/useTurnStream.ts'
+import { notifyTurnDone, useTurnStream } from './app/hooks/useTurnStream.ts'
 import { useTurnUnread } from './lib/useTurnUnread.ts'
 import { useOauthReturn } from './app/hooks/useOauthReturn.ts'
 
@@ -40,8 +40,9 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const layout = useDeckFocus({ deckStudioId: studios.deckStudioId, navKey: s.navKey })
   const assistantName = useAssistantName()
   // the chats whose turn the user left (it ends in the background): a dot on their row while unseen, cleared when the chat is opened
-  const turnUnread = useTurnUnread(s.view === 'chat' ? s.currentId : null, s.view)
-  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName, onBackground: (id) => (id != null ? turnUnread.leftChat(id) : void turnUnread.reload()) })
+  // its end is reported once, however this tab learns it; the opt-in desktop alert follows (only with the tab hidden, as for a turn on screen)
+  const turnUnread = useTurnUnread(s.view === 'chat' ? s.currentId : null, s.view, { onEnded: () => notifyTurnDone(cfg.notify, t, assistantName) })
+  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName, onBackground: (id) => (id != null ? turnUnread.leftChat(id) : void turnUnread.reload()), onBackgroundEnd: turnUnread.endedChat })
   const [voiceOpen, setVoiceOpen] = useState(false)
   useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
 

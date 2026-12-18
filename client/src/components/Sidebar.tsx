@@ -464,8 +464,9 @@ export default function Sidebar({
             ) : unreadSessionIds?.has(String(sNode.id)) || turnUnread?.has(String(sNode.id)) ? (
               <span className="flex items-center gap-2 min-w-0">
                 <span className="truncate">{sNode.title}</span>
-                {turnUnread?.get(String(sNode.id)) === 'failed' && !unreadSessionIds?.has(String(sNode.id)) ? (
-                  <span data-testid="chat-unread-dot" data-failed role="img" aria-label={t('turn.bgFailed')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--danger)]" />
+                {turnUnread?.get(String(sNode.id)) === 'failed' ? (
+                  // a failed turn is told even when a scheduled run marks the same chat: the failure is what the user has to act on
+                  <span data-testid="chat-unread-dot" data-failed="" role="img" aria-label={t('turn.bgFailed')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--danger)]" />
                 ) : (
                   <span data-testid="chat-unread-dot" role="img" aria-label={turnUnread?.has(String(sNode.id)) && !unreadSessionIds?.has(String(sNode.id)) ? t('turn.bgReady') : t('schedules.unread')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
                 )}
