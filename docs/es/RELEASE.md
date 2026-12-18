@@ -1,4 +1,4 @@
-<!-- i18n: source=RELEASE.md source-hash=c4147e7ee25ddf25742165491572755c014bb4bf status=current -->
+<!-- i18n: source=RELEASE.md source-hash=6594c619586939618f1dd2898581e21a7c2c748a status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · [Português (Brasil)](../pt-BR/RELEASE.md) · **Español**
@@ -70,6 +70,25 @@ esta página es la versión corta: qué hay de nuevo, qué hacer al actualizar, 
   hace el turno, y esa versión guarda el resultado (la migración `0053` agrega `incomplete`).
 - Los artefactos tienen **miniaturas** (`ARTIFACT_THUMBNAILS`).
 
+### Programaciones y chat
+
+- **Las programaciones se ejecutan con usted sin conexión, con su propia credencial.** Pida en el chat, confirme la tarjeta de la
+  programación y AI Prism vuelve a hacer la pregunta a la hora elegida, como usted, con sus permisos. Pasa por una **integración
+  OAuth pública** a nivel de cuenta que `scripts/deploy.sh` crea (`scripts/schedules-oauth.sh`): **no hay client secret** que
+  rotar. Las claves de los tokens se guardan por defecto en **secretos de Unity Catalog**, con un respaldo a un secret scope del
+  service principal de la app en metastores que usan el modelo de privilegios 1.0. Viene **desactivado por defecto**
+  (`SCHEDULES_ENABLED`); un administrador define el envelope en Configuración: activado o desactivado, y la frecuencia mínima.
+  Cada tarjeta de programación muestra la **última ejecución** (la hora y un punto verde o rojo) y la **próxima**. **Desactivar**
+  elimina la autorización guardada, y **Reanudar** la pide de nuevo. Vea [schedules.md](schedules.md) y
+  [oauth-connection.md](oauth-connection.md).
+- **Las respuestas siguen ejecutándose cuando sale del chat.** Abra otro chat o empiece uno nuevo y la respuesta continúa; un punto
+  de no leído marca el chat cuando termina (rojo si falló).
+- **El texto en streaming tiene ritmo**, así que fluye con suavidad en lugar de llegar a ráfagas.
+- **Un Detener sin confirmar se informa con honestidad:** si el servidor no confirmó la detención en 30 s, el chat muestra un aviso.
+- **El diálogo "Gasto del mes" cuadra:** las líneas suman el total, el gasto de la verificación del deploy está rotulado, los
+  valores se redondean por mayor resto, y un ítem sin precio, como la búsqueda web, lo dice. Vea [cost-reconciliation.md](cost-reconciliation.md).
+- El crédito **Powered by** lleva a la página de Unity Gateway.
+
 ### Centro de Observabilidad
 
 - Una página solo para admins (`#/observability`) con cuatro pestañas: **Actividad**, **Recursos compartidos**, **Aprobaciones de
@@ -125,16 +144,20 @@ el dashboard de costos siguen.
 
 ### Base de datos
 
-- **Las migraciones se ejecutan al arrancar, hasta la `0053`.** Una base nueva tiene 48 migraciones; los números `0004`,
-  `0013`, `0022`, `0023` y `0041` no existen. Las migraciones desde la 1.4.0 van de `0031` a `0053` (usos compartidos que
+- **Las migraciones se ejecutan al arrancar, hasta la `0059`.** Una base nueva tiene 54 migraciones; los números `0004`,
+  `0013`, `0022`, `0023` y `0041` no existen. Las migraciones desde la 1.4.0 van de `0031` a `0059` (usos compartidos que
   nunca vencen, costo por mensaje, preferencias del usuario, tour, versiones de artefactos, enrutamiento de modelo,
   ejecuciones de turno, conexión OAuth, agentes de Studio y su uso compartido, el catálogo de agentes, endurecimiento de la
-  lectura de admin, observabilidad, el registro del `state` del OAuth A2A y el resultado de la revisión de decks, entre otras).
+  lectura de admin, observabilidad, el registro del `state` del OAuth A2A, el resultado de la revisión de decks, las programaciones y las claves de sus tokens, y la conciliación de costos, entre otras).
 - Toda migración tiene un `down`. Después del deploy, como dueño de las tablas, ejecute `node scripts/migrate.mjs grants` (o
   la secuencia completa `prepare`/`up --role`): vea [operations.md](operations.md), sección 6.4.
 - La `0047` crea cinco índices que bloquean escrituras unos segundos: aplíquela en una ventana tranquila.
 - La `0053` solo reemplaza la función del disparador `aipv_head_after` (para que una versión pueda guardar `incomplete`): DDL
   idempotente, no se toca ninguna fila, y su `down` restaura la función de la `0036`.
+- Las `0054` a `0057` crean las tablas de las programaciones, las autorizaciones sin conexión (el refresh token en un envelope
+  AES-256-GCM) y los metadatos del anillo de claves de los tokens (dónde se guarda cada clave). Las `0058` y `0059` agregan
+  `usage_ledger.turn_id`, `context` y `session_ref` (y un disparador que completa `session_ref`) para que cada cifra de costo
+  cuadre. Son aditivas; cada una tiene un `down`.
 - La `0048` permite una `/` en `project_files.name` (hasta 512 caracteres). Su `down` falla si existen miembros de ZIP con `/`.
 - Las tablas `app_budget_settings`, `app_budget_rules` y `user_budget_snapshot` dejan de usarse y **no** se borran al
   arrancar. Para limpiar, como dueño del schema: `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`.
@@ -151,6 +174,8 @@ el dashboard de costos siguen.
 | `APP_AUDIT_HASH_KEY` | un recurso de secreto (`bundle/optional/audit-hash-key-secret.yml.example`), `valueFrom: 'audit-hash-key'` | El hash con clave de la pista de auditoría del admin. Sin ella, la app vuelve al hash antiguo sin sal y registra un aviso al arrancar (`APP_AUDIT_HASH_KEY is not set`). Mantenga la misma clave entre deploys: una clave nueva cambia todo hash nuevo. |
 | `USAGE_TIMEZONE` | `app.yaml` | La zona horaria del mes del taxímetro. Si tenía una zona en los budgets antiguos, defínala aquí. |
 | `AGENTS_ENABLED` | `app.yaml` (`'1'`) | Agentes programados. Desactivado si no se define; un admin también debe activar la función en Configuración. |
+| `SCHEDULES_ENABLED` | `app.yaml` (`'1'`) | Programaciones que se ejecutan como el usuario. Desactivado si no se define; un admin también debe activar el envelope en Configuración. Ejecute `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>` una vez (un administrador de la cuenta): vea [schedules.md](schedules.md). |
+| `OAUTH_CONNECTION_CLIENT_ID`, `SCHEDULES_KEY_STORE`, `SCHEDULES_KEY_SCHEMA`, `SCHEDULES_KEY_SCOPE`, `SCHEDULES_KEY_STORE_REASON` | `app.yaml`, escritos por el deploy | El client id de la integración y dónde la app guarda las claves de los tokens (`uc` por defecto). Valores simples, ninguno es un secreto. |
 
 ### Valores por defecto que cambiaron o son nuevos
 
@@ -164,6 +189,7 @@ el dashboard de costos siguen.
 | `GENIE_FULL_EXPORT` | desactivado | La "descarga del resultado completo (CSV)" de las respuestas de Genie One no se ofrece hasta que defina `GENIE_FULL_EXPORT=on`. |
 | `ARTIFACT_THUMBNAILS` | activado | `off` desactiva las miniaturas, o `deck:off`, `spreadsheet:off`, `document:off` para un solo tipo. |
 | `AGENTS_ENABLED` | desactivado | Vea arriba. |
+| `SCHEDULES_ENABLED` | desactivado | Vea arriba. |
 
 ### Qué cambia el comportamiento
 
@@ -189,9 +215,13 @@ el dashboard de costos siguen.
   **pausa** por el admin llega en la 2.x. Hasta entonces, cada dueño gestiona las suyas en `#/agents/schedules`, y los admins aprueban,
   rechazan o revocan un agente programado y definen el tope de costo por las rutas de admin de agentes
   ([operations.md](operations.md), secciones 6.22 y 6.15).
-- **La conexión OAuth de la app** (programaciones sin conexión que leen datos de la empresa con el permiso del dueño, y el uso
-  del consumo de budget) está prevista para una versión futura, no para la 2.0.0 ([oauth-connection.md](oauth-connection.md)).
-  El menú del usuario reserva un lugar para el consumo de budget, y no se llama a ninguna API de budget.
+- **Primeros deploys simultáneos** de la misma app pueden crear dos integraciones OAuth. Volver a ejecutar el deploy es seguro.
+  Es una condición de carrera conocida que ya existía, y está dispensada en la 2.0.0.
+- **Respuestas en segundo plano:** un chat a la vez hace streaming en vivo en una pestaña; los demás terminan en el servidor y
+  muestran el punto de no leído. Un Detener sin confirmar tras 30 s aún puede dejar que la respuesta aparezca al recargar.
+- **La búsqueda web por un proveedor MCP no tiene precio** salvo que un administrador defina `WEB_SEARCH_PRICE_PER_1K_USD` o un
+  override de precio ([web-search.md](web-search.md)); hasta entonces el diálogo dice que no tiene precio. Brave, Tavily y
+  SearXNG tienen precios incorporados.
 - **WebRTC desde frames con sandbox:** un script en línea en una tarjeta de design system o en un slide todavía puede abrir una
   conexión WebRTC; cerrarlo exige esos frames en su propio origen y política (previsto para la 2.x).
 - Un límite de solicitudes no es un tope de gasto: los límites de tasa son por usuario y por proceso, así que varias
@@ -201,8 +231,9 @@ el dashboard de costos siguen.
     pero el **contraste** llega a cero en solo el 13% (referencia) y el 50% (control), frente a una meta del 95%. 46 de los 60
     decks terminan `incomplete`: un hallazgo queda y se informa, nunca se oculta.
   - Los tokens por deck suben 66% (control) a 96% (referencia).
-  - El primer elemento visible todavía tarda unos 14 s: es la latencia del modelo antes del primer token del slide, no de la
-    revisión.
+  - El primer elemento visible tarda unos **16 a 18 s** (mediana, 12 decks de la última ejecución): es la latencia del modelo
+    antes del primer token del slide, no de la revisión. La meta de 3 s no se cumple en la 2.0.0; el trabajo de latencia pasa a la 2.0.x.
+  - La **comparación raster del `.pptx` no se ejecutó** en esta medición: el host de prueba no tiene LibreOffice.
   - El verificador deja pasar algunos defectos visibles: un logo claro sobre fondo claro (casi invisible en 27 de las 30
     portadas de la referencia; ninguna regla se dispara y la pasada de visión no lo corrige), un título de portada oscuro sobre
     fondo oscuro, invisible (1 deck), un texto cortado bajo un panel (1 deck), un pie de página en portugués dentro de decks en
