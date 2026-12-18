@@ -53,9 +53,9 @@ test('reference-style links and footnotes keep the whole text in one piece (a la
   assert.deepEqual(splitStableMarkdown('a[^1]\n\nb\n\n[^1]: note\n\nc').frozen, [])
 })
 
-test('parsing work is counted, not timed: growing a 40k answer char by char parses a small fraction of the quadratic cost', () => {
+test('parsing work is counted, not timed: growing a 40k+ answer char by char parses a small fraction of the quadratic cost', () => {
   const para = (i: number) => `## Section ${i}\n\nThe revenue grew **${i}%** with \`retail\`.\n\n- item ${i}\n- other ${i}\n\n\`\`\`sql\nSELECT ${i};\n\n-- x\n\`\`\`\n\n`
-  const doc = Array.from({ length: 130 }, (_, i) => para(i)).join('')
+  const doc = Array.from({ length: 400 }, (_, i) => para(i)).join('')
   let naive = 0
   let chunked = 0
   const seen = new Set<string>()
@@ -65,6 +65,6 @@ test('parsing work is counted, not timed: growing a 40k answer char by char pars
     chunked += s.tail.length
     for (const f of s.frozen) if (!seen.has(f)) { seen.add(f); chunked += f.length } // a finished block is parsed once
   }
-  assert.ok(doc.length > 30000)
+  assert.ok(doc.length > 40000)
   assert.ok(chunked < naive * 0.1, `chunked ${chunked} vs naive ${naive}`)
 })

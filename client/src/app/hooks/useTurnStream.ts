@@ -5,6 +5,7 @@ import type { ReviewSummaryLike } from '../../components/deck/deckReview.ts'
 import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
+import { createPacer } from '../../lib/streamPacer.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
@@ -146,14 +147,21 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // and any event that rewrites content (blocks/error) also updates accRef so
   // the next flush stays consistent. A pending frame fires within ~16ms; the
   // stream's `finally` reload then overwrites with authoritative server content.
-  let rafId: number | null = null
-  const scheduleContentFlush = () => {
-    if (rafId != null) return
-    rafId = requestAnimationFrame(() => {
-      rafId = null
-      setTarget({ content: accRef.value })
-    })
-  }
+  //
+  // smooth-stream: the text is not painted as it arrives but through a pacer (lib/streamPacer.ts) that reveals a growing prefix of it every frame,
+  // so a burst from the network shows as a steady flow (the lag behind the network is bounded). Anything that rewrites the text apart from a
+  // token (a tool marker, the blocks, a notice, an error, the end of the turn) is a sequence point: it reveals everything first.
+  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const pacer = createPacer({
+    getText: () => accRef.value,
+    paint: (n) => setTarget({ content: n >= accRef.value.length ? accRef.value : accRef.value.slice(0, n) }),
+    now: () => performance.now(),
+    raf: (cb) => requestAnimationFrame(cb),
+    caf: (h) => cancelAnimationFrame(h),
+    paced: !reduced,
+  })
+  // a re-attach replays the frames it missed (or the whole run): until this time tokens are history, shown at the next frame, not re-typed
+  let replayUntil = 0
   const streamErrors: string[] = []
   const handler = (raw: RawStreamEvent) => {
     // cast: the SSE parser yields untyped frames; the shapes are the server's contract
@@ -164,7 +172,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'token':
         accRef.value += ev.value
-        scheduleContentFlush()
+        pacer.push(performance.now() < replayUntil ? 0 : undefined)
         break
       case 'usage':
         setTarget({ prompt_tokens: ev.usage.prompt_tokens, completion_tokens: ev.usage.completion_tokens })
@@ -236,6 +244,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
           content: accRef.value,
           toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running', startedAt: Date.now() }],
         }))
+        pacer.flush()
         break
       case 'tool_progress':
         setTarget((m) => ({
@@ -266,6 +275,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         // what gets persisted/reloaded. `sources` (when the turn had any) is the
         // final registry with the display numbers of the cited ones.
         accRef.value = ev.content
+        pacer.flush()
         setTarget((m) => {
           // the stored content carries the refusal notice as text: the live element is replaced, never shown twice
           const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, refusals: undefined, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
@@ -310,6 +320,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         if (ev.message) {
           accRef.value += (accRef.value ? '\n\n' : '') + ev.message
           setTarget({ content: accRef.value })
+          pacer.flush()
         }
         break
       case 'error':
@@ -317,6 +328,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         onError?.(ev.error)
         accRef.value += (accRef.value ? '\n\n' : '') + `⚠️ ${errorText ? errorText(ev.error) : ev.error}`
         setTarget({ content: accRef.value })
+        pacer.flush()
         break
       default:
         break
@@ -324,14 +336,17 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   }
   handler.streamErrors = streamErrors
   handler.text = () => accRef.value
+  /** Stop: what is on screen stays (nothing more is typed out); the end of the turn then shows what the server kept */
+  handler.freeze = () => pacer.freeze()
+  /** the frames that follow are a replay (a re-attach): shown at the next frame, not re-typed */
+  handler.markReplay = (ms = 500) => {
+    replayUntil = performance.now() + ms
+  }
   // Cancel any scheduled frame and paint the final accumulated text once, so
   // the last tokens land even if the stream ends between frames. Callers invoke
   // this before their authoritative reload.
   handler.finalize = () => {
-    if (rafId != null) {
-      cancelAnimationFrame(rafId)
-      rafId = null
-    }
+    pacer.flush()
     setTarget({ content: accRef.value })
     // Streaming deck announced but never delivered → tear down the "Building the
     // slides…" state so the Studio doesn't spin forever, and tell the user why.
@@ -452,6 +467,8 @@ const browserTimeZone = (): string | undefined => {
 
 export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
+  // the handler of the turn on screen: Stop freezes its paced reveal
+  const handlerRef = useRef<ReturnType<typeof makeSSEHandler> | null>(null)
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
   // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
@@ -517,7 +534,11 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     { start, resume }: { start?: (onFrame: OnFrame, signal: AbortSignal) => Promise<void>; resume?: { runId: string } }
   ): Promise<Error | null> => {
     const tracker = createRunTracker()
-    if (resume) tracker.runId = resume.runId
+    handlerRef.current = handler
+    if (resume) {
+      tracker.runId = resume.runId
+      handler.markReplay() // the run is replayed from its start
+    }
     runIdRef.current = tracker.runId
     stopPendingRef.current = false
     sawFrameRef.current = false
@@ -554,7 +575,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const refused = thrown != null && (thrown as { status?: number }).status != null
     if (tracker.runId && !tracker.done && !refused) {
       const end = await followRun(
-        { attach: streamTurnEvents, sleep: (ms, signal) => new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(h); r() }, { once: true }) }) },
+        { attach: (...a: Parameters<typeof streamTurnEvents>) => (handler.markReplay(), streamTurnEvents(...a)), sleep: (ms, signal) => new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(h); r() }, { once: true }) }) },
         { runId: tracker.runId, after: tracker.lastSeq, onFrame, signal: ctrl.signal, kick: kickRef.current }
       )
       thrown = null
@@ -915,6 +936,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     }
   }
   const stop = () => {
+    handlerRef.current?.freeze() // what is on screen stays; the backlog is not typed out while the cancel goes
     const runId = runIdRef.current
     if (runId) return void cancelRun(runId)
     if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
