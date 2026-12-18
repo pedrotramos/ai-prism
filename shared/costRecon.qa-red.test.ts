@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chatDecimals, fmtSessionTotal, monthDecimals, reconcileCosts, reconcileFooters } from './costRecon.ts'
 
-const displayedMicros = (text: string) => Math.round(Number(text.replace(/[^0-9.]/g, '')) * 1e6)
+// a '<$0.01' footer is a sub-cent amount carried by no unit of the table: it counts as zero
+const displayedMicros = (text: string) => text.startsWith('<') ? 0 : Math.round(Number(text.replace(/[^0-9.]/g, '')) * 1e6)
 
 // r2, by decision of the requester: this test encoded per-footer rounding (fmtUsdSolo, one footer at a time), the very defect being fixed. Same scenario,
 // now through reconcileFooters: the chat's footers are ONE table at the chat's precision, so the displayed footers sum to the displayed chat total.
