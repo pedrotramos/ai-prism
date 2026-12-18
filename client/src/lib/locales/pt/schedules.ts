@@ -156,6 +156,9 @@ export default {
   'schedules.grant.disabled': 'Agendamentos desativados. Nenhuma tarefa será executada.',
   'schedules.grant.turnOffButton': 'Desativar agendamentos',
   'schedules.grant.pausedNote': 'Aguardando a sua autorização. Autorize para voltar a rodar.',
+  'schedules.resume.needsAuthHint': 'Ao retomar, vamos pedir sua autorização de novo.',
+  'schedules.resume.stillPaused': 'A tarefa continua pausada: a autorização não foi concluída. Tente retomar de novo.',
+  'schedules.resume.waiting': 'Aguardando a autorização para retomar…',
   // D-6′ and offline readiness (sched-g-t5, design §15.19)
   'schedules.grant.expiringOne': 'Sua autorização para agendamentos vence em 1 dia ({date}). Seus agendamentos continuam até lá.',
   'schedules.grant.renewed': 'Autorização renovada até {date}.',

@@ -156,6 +156,9 @@ export default {
   'schedules.grant.disabled': 'Schedules turned off. No task will run.',
   'schedules.grant.turnOffButton': 'Turn off schedules',
   'schedules.grant.pausedNote': 'Waiting for your authorization. Authorize to run again.',
+  'schedules.resume.needsAuthHint': 'Resuming will ask for your authorization again.',
+  'schedules.resume.stillPaused': 'The task is still paused: the authorization was not completed. Try resuming again.',
+  'schedules.resume.waiting': 'Waiting for the authorization to resume…',
   // D-6′ and offline readiness (sched-g-t5, design §15.19)
   'schedules.grant.expiringOne': 'Your authorization for schedules expires in 1 day ({date}). Your schedules keep running until then.',
   'schedules.grant.renewed': 'Authorization renewed until {date}.',

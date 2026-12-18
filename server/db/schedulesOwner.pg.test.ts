@@ -293,6 +293,21 @@ test('deleting a schedule invalidates its lone claimed dispatch before Jobs can 
   assert.equal(await sched.markDispatching(queued.dispatch.dispatchId, a), false, 'deleted schedule must not dispatch an empty job run')
 })
 
+test('resuming an already-active schedule is a no-op: it does not recompute next_run_at (a duplicate Resume cannot move the slot)', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const slot = '2031-01-02T03:04:05.000Z'
+  await q(`UPDATE schedules SET next_run_at = $2::timestamptz WHERE id = $1::bigint`, [s.id, slot])
+  const before = (await q(`SELECT next_run_at, updated_at FROM schedules WHERE id = $1::bigint`, [s.id]))[0]
+  assert.equal(await S.setSchedulePaused(a, s.id, false), true, 'the answer is still "yours"')
+  const after = (await q(`SELECT status, next_run_at, updated_at FROM schedules WHERE id = $1::bigint`, [s.id]))[0]
+  assert.equal(after.status, 'active')
+  assert.equal(new Date(after.next_run_at).toISOString(), slot, 'the slot is untouched')
+  assert.equal(new Date(after.updated_at).getTime(), new Date(before.updated_at).getTime(), 'no write at all')
+  assert.equal(await S.setSchedulePaused(a, '999999999', false), false, 'not hers / not there is still false')
+})
+
 test('pause and resume; delete removes the content and the runs; admin_paused refuses edit, pause and resume but not delete', { skip }, async () => {
   await clean()
   const a = owner('a')
@@ -406,4 +421,19 @@ test('a schedule card/history never exposes another user\'s chat id', { skip }, 
   const view = (await S.listScheduleViews(a))[0]!
   const runs = await S.listScheduleRuns(a, schedule.id)
   assert.deepEqual({ card: view.lastRunSessionId, history: runs?.[0]?.sessionId }, { card: null, history: null })
+})
+
+test('a run pointing at another user\'s chat: the unread list, the unread count and the history never reveal or count it', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const b = owner('b')
+  const schedule = await make(a)
+  const mine = await addRun(schedule.id, a, { session: true })
+  const foreign = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'Other user', 'm') RETURNING id::text`, [b]))[0].id
+  await q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, session_id, finished_at) VALUES ($1::bigint, $2, now() + interval '1 hour', 'succeeded', $3::bigint, now())`, [schedule.id, a, foreign])
+  assert.deepEqual(await S.unreadRunSessions(a), [mine.sessionId], 'only the owner\'s own chat is listed as unread')
+  assert.equal((await S.listScheduleViews(a))[0]!.unread, 1, 'and the count agrees with the list')
+  const runs = (await S.listScheduleRuns(a, schedule.id))!
+  assert.deepEqual(runs.map((r) => r.sessionId).sort(), [mine.sessionId, null].sort(), 'the history returns no foreign chat id')
+  assert.equal(runs.filter((r) => r.unread).length, 1, 'and does not flag the foreign pointer as unread')
 })

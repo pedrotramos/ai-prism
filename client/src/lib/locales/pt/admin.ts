@@ -670,6 +670,7 @@ const catalog: Record<keyof typeof en, string> = {
   'schedAdmin.errors.not_found': 'Esse agendamento não existe mais.',
   'schedAdmin.errors.not_active': 'Esse agendamento não está ativo, então não dá para pausar.',
   'schedAdmin.errors.not_paused': 'Esse agendamento não está pausado por um admin.',
+  'schedAdmin.errors.grant_required': 'O dono precisa autorizar o AI Prism de novo. Um admin não pode autorizar por ele; peça ao dono para abrir Agendamentos e autorizar.',
   'schedAdmin.errors.network': 'Sem conexão. Tente de novo.',
   'schedAdmin.errors.internal_error': 'Algo deu errado. Tente de novo.',
 }

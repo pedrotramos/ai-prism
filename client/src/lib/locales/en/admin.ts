@@ -667,6 +667,7 @@ export default {
   'schedAdmin.errors.not_found': 'That schedule no longer exists.',
   'schedAdmin.errors.not_active': 'That schedule is not active, so it cannot be paused.',
   'schedAdmin.errors.not_paused': 'That schedule is not paused by an admin.',
+  'schedAdmin.errors.grant_required': 'The owner has to authorize AI Prism again. An admin cannot authorize on their behalf; ask the owner to open Schedules and authorize.',
   'schedAdmin.errors.network': 'No connection. Try again.',
   'schedAdmin.errors.internal_error': 'Something went wrong. Try again.',
 }
