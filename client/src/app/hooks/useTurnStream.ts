@@ -623,8 +623,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       beforeReload?: () => Promise<void>
     }
   ) => {
-    if (abandonedRef.current.has(handler)) return // the Stop gave up on it: the screen is past this turn; the persisted thread is read when the chat is opened
     const knownIds = failure.knownIds
+    if (abandonedRef.current.has(handler)) return // the Stop gave up on it: the screen is past this turn; the persisted thread is read when the chat is opened
     handler.finalize()
     setStreaming(false)
     abortRef.current = null
