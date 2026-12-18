@@ -87,7 +87,8 @@ for (const theme of ['light', 'dark']) {
       const chip = page.getByTestId('session-cost-chip')
       // the sidebar is always 2 decimals; the dialog may show 3
       await expect(sidebar).toContainText(/\$0\.11(?!\d)/)
-      await expect(chip).toContainText('$0.049')
+      await expect(chip).toContainText('$0.05') // the chip is cents; the dialog's chat total keeps 3 decimals
+      await expect(chip).not.toContainText('$0.049')
       const box = page.getByRole('textbox', { name: 'Message' })
       await box.fill('/cost')
       await box.press('Enter')
@@ -105,9 +106,9 @@ for (const theme of ['light', 'dark']) {
       await expect(page.getByTestId('meter-bucket-deploy')).toContainText('Deploy checks')
       await expect(page.getByTestId('meter-bucket-otherChats')).toHaveCount(0)
 
-      // one chat total (the chat does not span months), the same as the header chip
+      // one chat total (the chat does not span months); the chip is its 2-dp rounding (the dialog keeps 3-4 dp)
       const chatTotal = mills(await page.getByTestId('meter-session-total').innerText())
-      expect(chatTotal).toBe(mills(await chip.innerText()))
+      expect(mills(await chip.innerText())).toBe(Math.round(chatTotal / 10) * 10)
       await expect(page.getByTestId('meter-session-month')).toHaveCount(0)
       const answers = mills(await page.getByTestId('meter-session-answers').locator('[data-amount]').innerText())
       const overhead = mills(await page.getByTestId('meter-session-overhead').locator('[data-amount]').first().innerText())

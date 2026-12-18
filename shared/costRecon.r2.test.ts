@@ -3,7 +3,7 @@
 //   node --test shared/costRecon.r2.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fmtMonthTotal, monthDecimals, reconcileCosts, reconcileFooters } from './costRecon.ts'
+import { fmtMonthTotal, fmtSessionTotal, monthDecimals, reconcileCosts, reconcileFooters } from './costRecon.ts'
 
 const micros = (text: string) => Math.round(Number(text.replace(/[^0-9.]/g, '')) * 1e6)
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -54,20 +54,30 @@ test('the month precision is chosen from every displayed bucket, never from merg
   assert.equal(monthDecimals([{ key: 'thisChat', usd: 0.5 }, { key: 'otherChats', usd: 0 }]), 2)
 })
 
-test('footers: three turns of $0.0052 add up to the chat total shown at the chat precision', () => {
+test('footers: always at most 2 decimals; three turns of $0.0052 add up to the 2-decimal chip, a sub-cent one reads <$0.01', () => {
   const items = [1, 2, 3].map((id) => ({ id, usd: 0.0052 }))
-  const t = reconcileFooters(items, { decimals: 3 })
-  const chatTotal = reconcileCosts([{ key: 'chat', usd: 0.0156 }], { decimals: 3 }).total.text
-  assert.equal(sum(items.map((i) => micros(t.get(i.id)!))), micros(chatTotal))
-  assert.deepEqual(items.map((i) => t.get(i.id)), ['$0.006', '$0.005', '$0.005'] /* a tie: the extra unit goes to the earlier footer */)
+  for (const decimals of [undefined, 3, 4] as const) {
+    const t = reconcileFooters(items, { decimals }) // the chat's finer dialog precision is ignored
+    const chatTotal = fmtSessionTotal({ usd: 0.0156, byKind: { chat: { usd: 0.0156 } } })
+    assert.equal(chatTotal, '$0.02')
+    assert.equal(sum(items.map((i) => (t.get(i.id)!.startsWith('<') ? 0 : micros(t.get(i.id)!)))), micros(chatTotal))
+    assert.deepEqual(items.map((i) => t.get(i.id)), ['$0.01', '$0.01', '<$0.01'] /* a tie: the extra units go to the earlier footers */)
+  }
+})
+
+test('chip: at most 2 decimals, sub-cent reads <$0.01, zero reads $0.00', () => {
+  assert.equal(fmtSessionTotal({ usd: 0.0123, byKind: { chat: { usd: 0.0123 } } }), '$0.01')
+  assert.equal(fmtSessionTotal({ usd: 0.004, byKind: { chat: { usd: 0.004 } }, minFooterUsd: 0.004 }), '<$0.01')
+  assert.equal(fmtSessionTotal({ usd: 0.0001 }), '<$0.01')
+  assert.equal(fmtSessionTotal({ usd: 0, byKind: {} }), '$0.00')
 })
 
 test('footers: what no footer carries is a hidden line, so footers + it = the chat total', () => {
   const items = [{ id: 'a', usd: 0.0236 }, { id: 'b', usd: 0.0249 }]
   const t = reconcileFooters(items, { decimals: 3, outsideUsd: 0.0031 })
-  const total = reconcileCosts([{ key: 'chat', usd: 0.0516 }], { decimals: 3 })
-  const outside = total.totalUnits - sum(items.map((i) => micros(t.get(i.id)!) / 1000))
-  assert.ok(outside >= 0 && outside <= 4, `the remainder left for the note is small and non-negative (${outside})`)
+  const total = reconcileCosts([{ key: 'chat', usd: 0.0516 }], { decimals: 2 })
+  const outside = total.totalUnits - sum(items.map((i) => micros(t.get(i.id)!) / 10000))
+  assert.ok(outside >= 0 && outside <= 1, `the remainder left for the note is small and non-negative (${outside})`)
 })
 
 test('footers: property — for any chat the visible footers never exceed the chat total and are within one unit per footer of the exact', () => {
@@ -78,7 +88,7 @@ test('footers: property — for any chat the visible footers never exceed the ch
     const outsideUsd = Math.round(next() * 20000) / 1e6
     const decimals = ([2, 3, 4] as const)[Math.floor(next() * 3)]!
     const t = reconcileFooters(items, { decimals, outsideUsd })
-    const unit = 10 ** (6 - decimals)
+    const unit = 10 ** 4 // always cents
     const total = Math.round((sum(items.map((i) => Math.round(i.usd * 1e6))) + Math.round(outsideUsd * 1e6)) / unit)
     // '<$0.001' marks an amount under one unit: it reads as "less than a unit", not as a unit
     const shown = sum(items.map((i) => (t.get(i.id)!.startsWith('<') ? 0 : Math.round(micros(t.get(i.id)!) / unit))))
