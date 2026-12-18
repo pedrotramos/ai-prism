@@ -1,6 +1,6 @@
 // The admin side of scheduled tasks against a real Postgres as the non-owner app role with FORCE RLS (sched-t7, design-schedules-jobs.md §5.5, design-runner.md D.5).
 //
-//   AC1 the admin list carries EXACTLY the allowlisted keys (plus bridgeState), never content, handles or the owner's chat ids
+//   AC1 the admin list carries EXACTLY the allowlisted keys , never content, handles or the owner's chat ids
 //   AC2 an admin pause makes the owner's pause/resume throw admin_paused; the admin's resume clears it
 //   AC4 every audit row (settings, pause, resume, owner pause) is free of content: no prompt, no name, no reason text
 //   AC5 admin queries run as the app role under FORCE: the admin identity still cannot read schedule_contents
@@ -100,7 +100,7 @@ const SECRET_PROMPT = 'list every salary above 50k for the finance team'
 const REASON = 'the reason text an admin typed, 38 chars long'
 
 async function reset() {
-  for (const t of ['schedule_runs', 'schedule_dispatches', 'schedule_bridges', 'schedules']) await q(`DELETE FROM ${t}`)
+  for (const t of ['schedule_runs', 'schedule_dispatches', 'schedules']) await q(`DELETE FROM ${t}`)
   await q(`DELETE FROM app_settings WHERE key LIKE 'schedules_%'`)
   await q(`DELETE FROM admin_audit`)
   await q(`DELETE FROM app_admins WHERE principal = $1`, [ADMIN])
@@ -113,18 +113,17 @@ async function mk(owner: string, cadence: any = DAILY) {
 }
 
 // The binding D.5 key set (design-runner.md D.5, the "admin sees" table), copied from the spec and NOT from the implementation. The allowed set is derived:
-// minus `identityMode` (design-schedules-jobs.md 5.3 dropped the identity mode), plus `bridgeState` and `bridgeCode` (5.5).
+// minus `identityMode` (design-schedules-jobs.md 5.3 dropped the identity mode).
 const D5 = [
   'id', 'ownerEmail', 'frequency', 'cadenceLabel', 'status', 'pausedBy', 'pausedReason', 'pausedAt', 'disabledReason', 'identityMode', 'toolNames', 'model', 'createdAt', 'nextRunAt',
   'lastRunAt', 'lastRunStatus', 'lastErrorCode', 'runCount', 'avgCostUsd', 'totalCostUsd', 'consecutiveFailures', 'ownerLastAccessedAt',
 ]
-const ALLOWED = [...D5.filter((k) => k !== 'identityMode'), 'bridgeState', 'bridgeCode'].sort()
+const ALLOWED = [...D5.filter((k) => k !== 'identityMode')].sort()
 
-test('AC1 the admin list: exactly the allowlisted keys, bridgeState from the bridge row, no content anywhere in the payload', { skip }, async () => {
+test('AC1 the admin list: exactly the allowlisted keys, no content anywhere in the payload', { skip }, async () => {
   await reset()
   const ana = email('ana')
   const s = await mk(ana)
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state, code) VALUES ($1, 4242, 'broken', 'bridge_missing')`, [ana])
   const page = await adm((e, t) => A.listSchedulesForAdmin(e, t, {}))
   assert.equal(page.items.length, 1)
   const row = page.items[0]
@@ -132,8 +131,6 @@ test('AC1 the admin list: exactly the allowlisted keys, bridgeState from the bri
   assert.deepEqual(Object.keys(row).sort(), [...A.ADMIN_SCHEDULE_KEYS].sort(), 'the exported allowlist is the one asserted')
   assert.equal(row.id, s.id)
   assert.equal(row.ownerEmail, ana)
-  assert.equal(row.bridgeState, 'broken')
-  assert.equal(row.bridgeCode, 'bridge_missing')
   assert.deepEqual(row.toolNames, ['web_search', 'genie_one'])
   assert.equal(row.cadenceLabel, 'daily · America/Sao_Paulo')
   const text = JSON.stringify(page)
@@ -158,7 +155,7 @@ test('AC1 lastErrorCode is the last finished run\'s error CODE (never text); a n
   assert.ok(!JSON.stringify(await adm((e, t) => A.listSchedulesForAdmin(e, t, {}))).includes('schedule_runs'))
 })
 
-test('AC1 an owner with no bridge row reads bridgeState none; filters and paging work', { skip }, async () => {
+test('AC1 filters and paging work', { skip }, async () => {
   await reset()
   const a = email('a')
   const b = email('b')
@@ -167,7 +164,6 @@ test('AC1 an owner with no bridge row reads bridgeState none; filters and paging
   const sb = await mk(b)
   const all = await adm((e, t) => A.listSchedulesForAdmin(e, t, {}))
   assert.equal(all.items.length, 3)
-  assert.ok(all.items.every((r: any) => r.bridgeState === 'none' && r.bridgeCode === null))
   const ownerOnly = await adm((e, t) => A.listSchedulesForAdmin(e, t, { owner: b }))
   assert.deepEqual(ownerOnly.items.map((r: any) => r.id), [sb.id])
   const p1 = await adm((e, t) => A.listSchedulesForAdmin(e, t, { limit: 2 }))
@@ -253,7 +249,6 @@ test('AC5 as the app role under FORCE, the admin identity reads the schedule met
     await probe.query(`SET LOCAL search_path TO ai_prism, public`)
     await probe.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'on', true)`, [ADMIN])
     assert.equal((await probe.query(`SELECT count(*)::int AS n FROM schedule_contents`)).rows[0].n, 0)
-    assert.equal((await probe.query(`SELECT count(*)::int AS n FROM schedule_bridges`)).rows[0].n, 0, 'nor the bridge rows: bridgeState comes through the scheduler read of state + code only')
     await probe.query('ROLLBACK')
   } finally {
     await probe.end()
@@ -302,7 +297,6 @@ test('a replica with a stale enabled cache cannot claim after another replica tu
   const owner = email('stale-replica')
   const schedule = await mk(owner, HOURLY)
   await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
   const { loadScheduleState, claimScheduleDispatches } = await import('./agentScheduler.ts')
   const cached = await loadScheduleState()
   assert.equal(cached.enabled, true)
@@ -324,7 +318,6 @@ test('the claim with the envelope off: nothing is claimed, due slots stay put, t
   const owner = email('off-claim')
   const schedule = await mk(owner, HOURLY)
   await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
   const { claimScheduleDispatches } = await import('./agentScheduler.ts')
   const claim = () => claimScheduleDispatches({ instanceId: 'qa-off', limit: 50, graceMs: 60 * 60_000, staleMs: 30 * 60_000, now: new Date(), next: S.nextSlot, failureThreshold: 3 })
   const off = await claim() // no setting at all = off
@@ -342,7 +335,6 @@ test('releasing claimed dispatches: the runs are skipped (envelope_off), the dis
   const owner = email('release')
   const schedule = await mk(owner, HOURLY)
   await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
   const { claimScheduleDispatches, skipClaimedDispatches } = await import('./agentScheduler.ts')
   const got = await claimScheduleDispatches({ instanceId: 'qa-release', limit: 50, graceMs: 60 * 60_000, staleMs: 30 * 60_000, now: new Date(), next: S.nextSlot, failureThreshold: 3 })
   assert.equal(got.dispatches.length, 1)
@@ -361,7 +353,6 @@ test('an envelope-off commit while a claim is committing cannot produce a dispat
   const owner = email('off-commit-race')
   const schedule = await mk(owner, HOURLY)
   await q(`UPDATE schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::bigint`, [schedule.id])
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 4242, 'active')`, [owner])
   await q(`CREATE FUNCTION qa_hold_schedule_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(61371, 219); RETURN NEW; END $$`)
   await q(`CREATE TRIGGER qa_hold_schedule_dispatch BEFORE INSERT ON schedule_dispatches FOR EACH ROW EXECUTE FUNCTION qa_hold_schedule_dispatch()`)
   const locker = new pg.Client(conn(SCRATCH, SUPERUSER))

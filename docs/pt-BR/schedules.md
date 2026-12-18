@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=11ea062b63ca23a86efb4fe2f0c5ea711e288332 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=212ff5960b716bbc21808d05d622fb32fac261b9 status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -226,7 +226,7 @@ Se a verificação de boot do próprio app descobrir que o gateway recusa a auto
    - *Remover `SCHEDULES_ENABLED` e fazer o redeploy*: as rotas respondem 404 e o motor para. As tabelas ficam.
    - *Apagar a integração* (um account admin, `databricks account custom-app-integration delete <id>`): todo refresh token
      é recusado: o endpoint de token responde `401 invalid_client` (observado ao vivo; quanto tempo uma autorização ativa leva para parar não foi medido). É o interruptor para todos. Veja o [runbook](#runbook-de-incidente).
-   - Até a bridge por usuário anterior ser removida, `SCHEDULES_IDENTITY=bridge` a restaura. O padrão é `grant`.
+   - A concessão é a única identidade: `SCHEDULES_IDENTITY` não existe mais. Um valor sobrando no ambiente de um deploy antigo é ignorado e o servidor registra isso uma vez na inicialização.
 
 ## Desligamento de pessoas
 

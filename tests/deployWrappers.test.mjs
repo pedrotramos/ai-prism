@@ -391,16 +391,6 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
   })
 
-  t('writes the activation path into _app.json before bundle deploy', () => {
-    const res = sh.run(['DEV'])
-    assert.equal(res.code, 0, res.out)
-    const record = res.calls.find((call) => call.startsWith('APP_JSON_AT_BUNDLE_DEPLOY='))
-    assert.ok(record, `bundle deploy did not inspect _app.json:\n${res.calls.join('\n')}`)
-    const app = JSON.parse(record.slice('APP_JSON_AT_BUNDLE_DEPLOY='.length))
-    assert.equal(app.APP_NAME, 'ai-prism')
-    assert.equal(app.SCHEDULES_ACTIVATE_PATH, '/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files/bundle/schedules/activate')
-  })
-
   // Setup gap 1: CLI 1.28 rejects \`bundle summary\` when the profile's workspace_id
   // is stale; the raw error does not say how to fix it.
   t('a workspace_id mismatch from bundle summary prints the ~/.databrickscfg fix (with the right id) and stops before apps deploy', () => {

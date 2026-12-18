@@ -6,7 +6,6 @@
 import { createKeyRotation } from './keyRotation.ts'
 import type { KeyRotation, KeyRotationOptions, TickResult } from './keyRotation.ts'
 import { withTx } from '../db/pool.ts'
-import { schedulesIdentity } from './grantDispatch.ts'
 import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
 import { createKeyStores, keyStoreConfig, keyStoreLocation } from '../keyStores.ts'
 import { createPgKeyRotationStore } from '../db/scheduleTokenKeys.ts'
@@ -21,11 +20,11 @@ export interface KeyRotationWiringDeps {
 
 let created: KeyRotation | null = null
 
-/** The process's rotation, or null (schedules off, the bridge identity, or a key-store config the app cannot read). Idempotent. It is never started: callers `tick()` it. */
+/** The process's rotation, or null (schedules off, or a key-store config the app cannot read). Idempotent. It is never started: callers `tick()` it. */
 export function scheduleKeyRotation(d: KeyRotationWiringDeps = {}): KeyRotation | null {
   const env = d.env ?? process.env
   if (created) return created
-  if (env.SCHEDULES_ENABLED !== '1' || schedulesIdentity(env) === 'bridge') return null
+  if (env.SCHEDULES_ENABLED !== '1') return null
   const config = keyStoreConfig(env)
   if (!config.ok) return null // fails closed: a config the app cannot read rotates nothing
   const provider = d.provider ?? sharedTokenKeyProvider()
@@ -66,7 +65,7 @@ async function defaultSchemaCurrent(): Promise<boolean> {
  */
 export async function tickKeyRotation(d: KeyRotationWiringDeps = {}): Promise<TickResult | RotationDeferred | null> {
   const env = d.env ?? process.env
-  if (env.SCHEDULES_ENABLED !== '1' || schedulesIdentity(env) === 'bridge' || !keyStoreConfig(env).ok) return null
+  if (env.SCHEDULES_ENABLED !== '1' || !keyStoreConfig(env).ok) return null
   let current = false
   try {
     current = await (d.schemaCurrent ?? defaultSchemaCurrent)()

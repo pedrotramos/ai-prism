@@ -217,8 +217,9 @@ env:
 
   # Scheduled tasks that run as the user (docs/schedules.md). OFF unless SCHEDULES_ENABLED is '1' (default: unset = off). Off: the routes
   # answer 404, the dispatcher does not start and the Schedules tab shows the "not configured" hover. An admin must also turn the
-  # envelope on in Settings. Rollback: remove the line and redeploy the SAME build; the tables stay and the bridges go dormant.
-  # SCHEDULES_ACTIVATE_PATH (the activation page) is written by deploy.sh / deploy.ps1 into bundle/schedules/_app.json, never set here.
+  # envelope on in Settings. Rollback: remove the line and redeploy the SAME build, or turn the envelope off in Settings; the tables stay. Runs happen in the app with
+  # each owner's offline grant (the account-level OAuth integration of scripts/schedules-oauth.sh); there is no job, notebook or workspace page. A leftover
+  # SCHEDULES_IDENTITY from an older deploy is ignored (the server logs it once).
   # - name: SCHEDULES_ENABLED
   #   value: '1'
 

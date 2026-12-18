@@ -98,7 +98,6 @@ const q = async (sql: string, params: unknown[] = []) => (await raw.query(sql, p
 const clean = async () => {
   await q(`DELETE FROM schedule_runs`)
   await q(`DELETE FROM schedule_dispatches`)
-  await q(`DELETE FROM schedule_bridges`)
   await q(`DELETE FROM schedules`)
   // the claim is gated by the admin's envelope switch (sched-t7): every claim test runs with it on, and the gate itself is tested in schedulesAdmin.pg.test.ts
   await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', 'true'::jsonb) ON CONFLICT (key) DO UPDATE SET value = 'true'::jsonb`)
@@ -142,7 +141,7 @@ async function asApp<T>(who: Who, fn: (c: pg.Client) => Promise<T>): Promise<T> 
 const rows = (who: Who, sql: string, params: unknown[] = []) => asApp(who, async (c) => (await c.query(sql, params)).rows)
 const count = async (who: Who, table: string) => (await rows(who, `SELECT count(*)::int AS n FROM ${table}`))[0].n as number
 const denied = (p: Promise<unknown>) => assert.rejects(p, /row-level security|permission denied|schedules_guard|violates/i)
-const TABLES = ['schedules', 'schedule_contents', 'schedule_runs', 'schedule_dispatches', 'schedule_bridges'] as const
+const TABLES = ['schedules', 'schedule_contents', 'schedule_runs', 'schedule_dispatches'] as const
 
 async function fixture() {
   await clean()
@@ -151,24 +150,23 @@ async function fixture() {
   for (const s of [ana, bob]) {
     const d = (await q(`INSERT INTO schedule_dispatches (owner_email) VALUES ($1) RETURNING id`, [s.owner]))[0].id
     await q(`INSERT INTO schedule_runs (schedule_id, owner_email, dispatch_id, slot_at, status) VALUES ($1, $2, $3, now(), 'claimed')`, [s.id, s.owner, d])
-    await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 42, 'active')`, [s.owner])
   }
   return { ana, bob }
 }
 
-test('AC1 all five tables have ENABLE + FORCE row-level security and are owned by the table owner, never the app role', { skip }, async () => {
+test('AC1 all four tables have ENABLE + FORCE row-level security and are owned by the table owner, never the app role', { skip }, async () => {
   const r = await q(
     `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner) AS owner, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies
        FROM pg_class c WHERE c.relnamespace = 'ai_prism'::regnamespace AND c.relname = ANY($1) ORDER BY 1`,
     [TABLES]
   )
-  assert.equal(r.length, 5)
+  assert.equal(r.length, 4)
   for (const t of r) {
     assert.equal(t.relrowsecurity, true, t.relname)
     assert.equal(t.relforcerowsecurity, true, t.relname)
     assert.notEqual(t.owner, APP_ROLE, t.relname)
   }
-  assert.deepEqual(Object.fromEntries(r.map((t) => [t.relname, t.policies])), { schedule_bridges: 2, schedule_contents: 1, schedule_dispatches: 5, schedule_runs: 5, schedules: 5 })
+  assert.deepEqual(Object.fromEntries(r.map((t) => [t.relname, t.policies])), { schedule_contents: 1, schedule_dispatches: 5, schedule_runs: 5, schedules: 5 })
 })
 
 test('AC1 the matrix: the owner sees her rows only, another user none, an admin the schedule metadata only, the scheduler no content, no identity nothing', { skip }, async () => {
@@ -185,14 +183,13 @@ test('AC1 the matrix: the owner sees her rows only, another user none, an admin 
   assert.deepEqual((await rows(B, `SELECT owner_email FROM schedules`)).map((r) => r.owner_email), [bob.owner])
   for (const t of TABLES) assert.equal(await count(B, t), 1, `bob reads his ${t} only`)
   assert.equal((await rows(B, `SELECT 1 FROM schedule_contents WHERE schedule_id = $1`, [ana.id])).length, 0)
-  // an admin: every schedule's metadata, nothing of the content, the runs, the dispatches or the bridges
+  // an admin: every schedule's metadata, nothing of the content, the runs or the dispatches
   assert.equal(await count(ADM, 'schedules'), 2)
-  for (const t of ['schedule_contents', 'schedule_runs', 'schedule_dispatches', 'schedule_bridges'] as const) assert.equal(await count(ADM, t), 0, `an admin reads no ${t}`)
-  // the scheduler identity: active schedules, runs, dispatches and bridges, but never a content row
+  for (const t of ['schedule_contents', 'schedule_runs', 'schedule_dispatches'] as const) assert.equal(await count(ADM, t), 0, `an admin reads no ${t}`)
+  // the scheduler identity: active schedules, runs and dispatches, but never a content row
   assert.equal(await count(SCH, 'schedules'), 2)
   assert.equal(await count(SCH, 'schedule_runs'), 2)
   assert.equal(await count(SCH, 'schedule_dispatches'), 2)
-  assert.equal(await count(SCH, 'schedule_bridges'), 2)
   assert.equal(await count(SCH, 'schedule_contents'), 0, 'the scheduler cannot read contents')
   // the admin flag WITHOUT an identity and the scheduler flag WITH a user are not those roles
   assert.equal(await count({ admin: true }, 'schedules'), 0)
@@ -213,9 +210,8 @@ test('AC1 writes: nobody writes another owner\'s rows; contents are owner-only f
   assert.equal((await asApp(B, (c) => c.query(`DELETE FROM schedule_contents WHERE schedule_id = $1`, [ana.id]))).rowCount, 0)
   await denied(asApp(B, (c) => c.query(`INSERT INTO schedules (owner_email, cadence) VALUES ($1, '{}'::jsonb)`, [ana.owner])))
   await denied(asApp(B, (c) => c.query(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt) VALUES ($1, $2, 'n', 'p')`, [ana.id, ana.owner])))
-  await denied(asApp(B, (c) => c.query(`INSERT INTO schedule_bridges (owner_email, job_id) VALUES ($1, 9)`, [ana.owner])))
-  // an admin: no write on contents, runs, dispatches, bridges; on schedules only the pause columns
-  for (const t of ['schedule_contents', 'schedule_runs', 'schedule_dispatches', 'schedule_bridges']) {
+  // an admin: no write on contents, runs, dispatches; on schedules only the pause columns
+  for (const t of ['schedule_contents', 'schedule_runs', 'schedule_dispatches']) {
     assert.equal((await asApp(ADM, (c) => c.query(`DELETE FROM ${t}`))).rowCount, 0, `an admin deletes no ${t}`)
   }
   assert.equal((await asApp(ADM, (c) => c.query(`UPDATE schedule_contents SET name = 'x'`))).rowCount, 0)
@@ -239,9 +235,6 @@ test('AC1 writes: nobody writes another owner\'s rows; contents are owner-only f
   assert.equal((await asApp(SCH, (c) => c.query(`UPDATE schedules SET run_count = run_count + 1, total_cost_usd = total_cost_usd + 1 WHERE id = $1`, [ana.id]))).rowCount, 1, 'counters still add up on a paused schedule')
   // the owner may resume her own system pause
   assert.equal((await asApp(A, (c) => c.query(`UPDATE schedules SET status = 'active', paused_at = NULL, disabled_reason = NULL WHERE id = $1`, [ana.id]))).rowCount, 1)
-  // the scheduler cannot write a bridge, an admin cannot read one
-  await denied(asApp(SCH, (c) => c.query(`INSERT INTO schedule_bridges (owner_email, job_id) VALUES ('x@test.invalid', 1)`)))
-  assert.equal((await asApp(SCH, (c) => c.query(`UPDATE schedule_bridges SET job_id = 1`))).rowCount, 0)
 })
 
 test('AC2 two processes claim a slot exactly once (concurrent claims over 30 due schedules)', { skip }, async () => {
@@ -278,16 +271,12 @@ test('AC4 one owner, one instant: ONE dispatch with two runs, each run linked to
   const a1 = await seed({ owner: ana, dueAt: at })
   const a2 = await seed({ owner: ana, dueAt: at })
   const b1 = await seed({ owner: bob, dueAt: at })
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, state) VALUES ($1, 77, 'active')`, [ana])
   const r = await claim()
   assert.equal(r.dispatches.length, 2)
   const da = r.dispatches.find((d) => d.ownerEmail === ana)!
   const db = r.dispatches.find((d) => d.ownerEmail === bob)!
   assert.deepEqual(da.runs.map((x) => x.scheduleId).sort(), [a1.id, a2.id].sort())
   assert.deepEqual(db.runs.map((x) => x.scheduleId), [b1.id])
-  assert.equal(da.bridgeJobId, 77)
-  assert.equal(da.bridgeState, 'active')
-  assert.equal(db.bridgeJobId, null, 'no bridge: the dispatcher decides (bridge_missing)')
   const runs = await q(`SELECT owner_email, dispatch_id, status FROM schedule_runs`)
   assert.equal(runs.length, 3)
   for (const x of runs) assert.equal(x.status, 'claimed')
@@ -479,7 +468,7 @@ async function envelope(o: { max?: number; floor?: string } = {}) {
   if (o.floor) await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_min_frequency', $1::jsonb)`, [JSON.stringify(o.floor)])
 }
 
-test('proposal accept (sched-t6): the schedule is made from the STAGED record, paused without a bridge, and the block remembers it', { skip }, async () => {
+test('proposal accept (sched-t6): the schedule is made from the STAGED record, paused without a grant, and the block remembers it', { skip }, async () => {
   await clean()
   const ana = owner('ana')
   const id = await stageProposal(ana)
@@ -487,7 +476,7 @@ test('proposal accept (sched-t6): the schedule is made from the STAGED record, p
   assert.equal(r.kind, 'created')
   if (r.kind !== 'created') return
   assert.equal(r.schedule.status, 'paused_system')
-  assert.equal(r.schedule.disabledReason, 'not_activated')
+  assert.equal(r.schedule.disabledReason, 'not_authorized')
   assert.equal(r.schedule.nextRunAt, null, 'no slot, so the engine never claims it')
   assert.equal(r.needsActivation, true)
   assert.deepEqual(await S.getScheduleContent(ana, r.schedule.id), { name: 'Resumo', prompt: 'the staged prompt', language: 'en' })
@@ -514,18 +503,6 @@ test('proposal accept (sched-g-journey-fix): the schedule records the tools the 
   assert.deepEqual((await q(`SELECT tools FROM schedules WHERE owner_email = $1`, [cy]))[0].tools, ['image-gen'])
 })
 
-test('proposal accept: an active bridge makes it active; a broken one keeps its code', { skip }, async () => {
-  await clean()
-  const ana = owner('ana')
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, verified_at) VALUES ($1, 7, 1, 'active', now())`, [ana])
-  const r = await S.acceptScheduleProposal(ana, await stageProposal(ana))
-  assert.ok(r.kind === 'created' && r.schedule.status === 'active' && r.needsActivation === false && r.schedule.nextRunAt instanceof Date)
-  const bob = owner('bob')
-  await q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, code, verified_at) VALUES ($1, 8, 1, 'broken', 'bridge_missing', now())`, [bob])
-  const b = await S.acceptScheduleProposal(bob, await stageProposal(bob))
-  assert.ok(b.kind === 'created' && b.schedule.status === 'paused_system' && b.schedule.disabledReason === 'bridge_missing')
-})
-
 /** A grant row as the callback leaves it (envelope bytes are opaque here: the accept only reads the state). */
 async function seedGrant(email: string, state: 'active' | 'invalid' = 'active') {
   const h = 'a'.repeat(64)
@@ -536,37 +513,29 @@ async function seedGrant(email: string, state: 'active' | 'invalid' = 'active') 
   )
 }
 
-test('proposal accept, identity=grant (sched-g-t5): active only with an active grant; otherwise paused as not_authorized, which the grant callback resumes', { skip }, async () => {
+test('proposal accept (sched-g-t5): active only with an active grant; otherwise paused as not_authorized, which the grant callback resumes', { skip }, async () => {
   await clean()
   await q(`DELETE FROM schedule_grants`)
   const ana = owner('ana')
-  const none = await S.acceptScheduleProposal(ana, await stageProposal(ana), new Date(), 'grant')
+  const none = await S.acceptScheduleProposal(ana, await stageProposal(ana), new Date())
   assert.ok(none.kind === 'created' && none.schedule.status === 'paused_system' && none.schedule.disabledReason === 'not_authorized' && none.needsActivation === true)
   assert.equal(none.kind === 'created' && none.schedule.nextRunAt, null, 'no slot, so the engine never claims it')
   const bob = owner('bob')
   await seedGrant(bob)
-  const ok = await S.acceptScheduleProposal(bob, await stageProposal(bob), new Date(), 'grant')
+  const ok = await S.acceptScheduleProposal(bob, await stageProposal(bob), new Date())
   assert.ok(ok.kind === 'created' && ok.schedule.status === 'active' && ok.needsActivation === false && ok.schedule.nextRunAt instanceof Date)
   const cy = owner('cy')
   await seedGrant(cy, 'invalid')
-  const bad = await S.acceptScheduleProposal(cy, await stageProposal(cy), new Date(), 'grant')
+  const bad = await S.acceptScheduleProposal(cy, await stageProposal(cy), new Date())
   assert.ok(bad.kind === 'created' && bad.schedule.status === 'paused_system' && bad.schedule.disabledReason === 'not_authorized' && bad.needsActivation === true)
   // another user's grant is not hers (RLS and the owner in every statement)
   const dee = owner('dee')
-  const other = await S.acceptScheduleProposal(dee, await stageProposal(dee), new Date(), 'grant')
+  const other = await S.acceptScheduleProposal(dee, await stageProposal(dee), new Date())
   assert.ok(other.kind === 'created' && other.schedule.status === 'paused_system')
   // what the callback does next: the paused schedule resumes from now, with no back-fill
   await seedGrant(ana)
   assert.equal(await S.resumeSchedulesAfterGrant(ana), 1)
   assert.equal((await q(`SELECT status FROM schedules WHERE id = $1`, [none.kind === 'created' ? none.schedule.id : '0']))[0].status, 'active')
-})
-
-test('proposal accept, identity=bridge: the grant is ignored and the bridge decides as before', { skip }, async () => {
-  await clean()
-  const ana = owner('ana')
-  await seedGrant(ana)
-  const r = await S.acceptScheduleProposal(ana, await stageProposal(ana), new Date(), 'bridge')
-  assert.ok(r.kind === 'created' && r.schedule.status === 'paused_system' && r.schedule.disabledReason === 'not_activated')
 })
 
 test('proposal accept: another user\'s id, an unknown id and a malformed id are all not_found, and nothing is written', { skip }, async () => {
@@ -712,7 +681,7 @@ test('countSchedules is the owner\'s own', { skip }, async () => {
   assert.equal(await S.countSchedules(owner('bob')), 0)
 })
 
-test('AC7 the down migration round-trips: 0054 down drops all five tables and the guard, up restores them; each file runs twice', { skip }, async () => {
+test('AC7 the down migration round-trips: 0054 down drops its tables and the guard, up restores them; each file runs twice', { skip }, async () => {
   const { migrateDown, migrateUp } = await import('./migrate.ts')
   const { applyAppGrants } = await import('./grants.ts')
   const exists = async () => (await q(`SELECT relname FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = ANY($1) ORDER BY 1`, [TABLES])).map((r) => r.relname)
@@ -720,7 +689,7 @@ test('AC7 the down migration round-trips: 0054 down drops all five tables and th
   assert.deepEqual(await exists(), [...TABLES].sort())
   assert.equal(await guard(), 1)
   const down = await migrateDown(raw, { log: grantsLog, to: 53 })
-  assert.deepEqual(down.reverted, [60, 59, 58, 57, 56, 55, 54], '0060, 0059, 0058, 0057, 0056 and 0055 sit above 0054 and go first')
+  assert.deepEqual(down.reverted, [61, 60, 59, 58, 57, 56, 55, 54], '0061, 0060, 0059, 0058, 0057, 0056 and 0055 sit above 0054 and go first')
   assert.deepEqual(await exists(), [])
   assert.equal(await guard(), 0)
   await migrateUp(raw, { log: grantsLog })
@@ -734,5 +703,6 @@ test('AC7 the down migration round-trips: 0054 down drops all five tables and th
   await raw.query(dn)
   await raw.query(up)
   assert.deepEqual(await exists(), [...TABLES].sort())
+  await raw.query(`DROP TABLE IF EXISTS ai_prism.schedule_bridges`) // the 0054 up file still creates it; 0061 drops it (a fully migrated database has none)
   await applyAppGrants(raw, { role: APP_ROLE, log: grantsLog })
 })

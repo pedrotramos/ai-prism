@@ -9,7 +9,7 @@
 // The claim is the single source of truth (server/db/agentScheduler.ts claimScheduleDispatches): another replica's edit, a stale cache or a late signal can
 // make a wake early or empty (one extra claim, which also returns the real next slot), never lose a slot and never run one twice.
 //
-// What a claimed dispatch DOES (run-now of the owner's bridge job) is sched-t3: `onDispatch` is the seam. The engine is not started by the server yet.
+// What a claimed dispatch DOES (the grant's in-process fire, server/scheduler/grantDispatch.ts) is behind `onDispatch`, the seam.
 import { claimScheduleDispatches, finishScheduleRun, loadScheduleState, skipClaimedDispatches } from '../db/agentScheduler.ts'
 import type { ClaimedDispatch, ScheduleClaimOptions, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
 import { nextSlot } from '../db/schedules.ts'
@@ -45,7 +45,7 @@ export interface ScheduleEngineOptions {
   failureThreshold?: number
   stopTimeoutMs?: number
   log?: Logger
-  /** what to do with a claimed dispatch (sched-t3: run-now of the owner's bridge). Errors are logged; the claim's stale watchdog fails what never fires. */
+  /** what to do with a claimed dispatch (the owner's grant fires it in process). Errors are logged; the claim's stale watchdog fails what never fires. */
   onDispatch: (d: ClaimedDispatch) => unknown
   /** false = claim nothing this tick (memory only; re-checked every minute). The offline grant's "integration not configured" (sched-g-t4, §15.8). */
   claimGate?: () => boolean

@@ -1,4 +1,4 @@
-// The fire claim (sched-t3, design-schedules-jobs.md 5.4, 14.1): the bridge, running as the user, asks the app to start a dispatch's runs. Everything here runs
+// The fire claim (sched-t3, design-schedules-jobs.md 5.4, 14.1): the owner's grant fires a claimed dispatch in the app, and its runs start. Everything here runs
 // AS THE OWNER (RLS: owner_email = the caller, FORCE on) and every statement also names the owner, so another user's dispatch is indistinguishable from none.
 //
 // ONE transaction decides: the dispatch row is locked, its state read, and for a `dispatched` one in its window the dispatch moves to `fired` and its runs to
@@ -22,9 +22,9 @@ export interface FireOptions {
   /** a dispatch older than this is expired (the watchdog's 30 minutes) */
   windowMs: number
   /**
-   * The offline grant's in-process fire (sched-g-t4): the dispatch is still `claimed` (no bridge hop, so nothing marked it dispatched) and its runs `claimed`. It
-   * fires from there in the SAME transaction that reads the text, so a slot costs one owner-side call. The bridge path (false) is unchanged and still refuses a
-   * claimed dispatch.
+   * The offline grant's in-process fire (sched-g-t4): the dispatch is still `claimed` (nothing marks a dispatch dispatched any more) and its runs `claimed`. It
+   * fires from there in the SAME transaction that reads the text, so a slot costs one owner-side call. Without it the dispatch must be `dispatched` (no caller does
+   * that since the jobs-based path was retired; it stays for the tests of the state machine).
    */
   fromClaimed?: boolean
 }

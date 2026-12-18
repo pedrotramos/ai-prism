@@ -374,20 +374,12 @@ test('admin resume: the owner has no usable grant -> 409 grant_required and noth
   }
 })
 
-test('admin resume: an unknown schedule is 404 (not grant_required); the bridge identity skips the rule', async () => {
+test('admin resume: an unknown schedule is 404 (not grant_required)', async () => {
   const s = await serve({ SCHEDULES_ENABLED: '1' }, undefined, { [USER]: 'none' })
   try {
     s.db.owner = null
     assert.equal((await s.call('POST', '/api/admin/schedules/7/resume', ADMIN, {})).status, 404)
   } finally {
     await s.close()
-  }
-  const b = await serve({ SCHEDULES_ENABLED: '1', SCHEDULES_IDENTITY: 'bridge' }, undefined, { [USER]: 'none' })
-  try {
-    assert.equal((await b.call('POST', '/api/admin/schedules/7/resume', ADMIN, {})).status, 200)
-    assert.equal((await b.call('POST', '/api/admin/schedule-owners/resume', ADMIN, { owner: USER })).status, 200)
-    assert.equal(b.grantLookups.length, 0)
-  } finally {
-    await b.close()
   }
 })
