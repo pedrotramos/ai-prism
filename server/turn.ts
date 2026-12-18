@@ -56,6 +56,7 @@ import { analyzeSpreadsheet, isSpreadsheet } from './analysis.ts'
 import {
   buildBlocksInstruction,
   detectCapabilities,
+  wantsLiveData,
   shouldClassifyIntent,
   activeSystemSkills,
   extractPrismBlocks,
@@ -69,6 +70,8 @@ import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
+import { scheduleCapabilityState, scheduleDirective } from './scheduleDirective.ts'
+import { schedulesEnvelopeEnabled } from './scheduler/envelope.ts'
 import { warmWebSearch, webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { logEgress } from './egressLog.ts'
@@ -1383,7 +1386,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
     : !headless && (webSearchOptedOut(opts.enabledToolRefs) || (opts.offline && (!opts.offline.webSearch || opts.offline.dropped?.some((d: DroppedTool) => d.tool === 'web_search'))))
       ? { registered: false, shadowedServices: new Set<string>(), reason: opts.offline ? 'offline' : 'conversation off' }
-      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, env: await webSearchEngine.env(req.email, req.token) })
+      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, liveData: wantsLiveData(userText), env: await webSearchEngine.env(req.email, req.token) })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
   // evidence: none
   if (blocksInstruction) apiMessages.push({ role: 'system', content: blocksInstruction })
@@ -1452,6 +1455,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // to this session. Skip entirely for models flagged tools:false or if
   // provisioning failed (e.g. no SQL_WAREHOUSE_ID / no CREATE FUNCTION grant).
   const lang = msgLang(opts.responseLang, opts.uiLang)
+  // sched-intent: what the app can do about a recurring task right now (flag, org policy, admin envelope); the tool and the prompt line below both follow it
+  const scheduleState = scheduleCapabilityState({ flag: process.env.SCHEDULES_ENABLED, policyAllowed: (toolPolicy as Loose)?.schedules !== false, envelope: schedulesEnvelopeEnabled() })
   // agents (T5): mentioned agents first, then the toggled ones, at most 8; an `@` works even with nothing toggled
   const { toolDefs, toolResolvers, toolGuide, offlineDropped } = await resolveToolDefs(req, model, selectAgentRefs(opts.enabledToolRefs, opts.mentionedAgents), {
     agentLang: lang,
@@ -1461,7 +1466,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     suppressDataTools: caps.suppressDataTools,
     artifacts: { deck: !!caps.deck, spreadsheet: !!caps.spreadsheet, document: !!caps.document, known: knownArtifacts(history) },
     // the proposal card says what the question used and what a scheduled run cannot use (the assistant message that answered it: the last one before this turn)
-    schedule: caps.schedule ? { tz: opts.tz, ...proposalOffline(usedToolIds(lastAnswerToolNames(history)), offlineGatewayStatus()) } : null,
+    schedule: caps.schedule && scheduleState === 'on' ? { tz: opts.tz, ...proposalOffline(usedToolIds(lastAnswerToolNames(history)), offlineGatewayStatus()) } : null,
     toolPolicy,
     webSearch,
     headless: !!headless,
@@ -1471,6 +1476,10 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // whether/how to call a tool
   // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
+  // the scheduling capability, said once on a turn that asks for a recurring task (never on a plain one: no growth for trivial chat)
+  const scheduleLine = scheduleDirective(scheduleState, lang, { wanted: !!caps.schedule })
+  // evidence: none
+  if (scheduleLine) apiMessages.push({ role: 'system', content: scheduleLine })
   // an offline (scheduled) run says what it does not have, to the model (one line) and, in finishTurn, to the reader (the notice at the top of the chat)
   const offline: { dropped: DroppedTool[] } | null = opts.offline ? { dropped: [...(opts.offline.dropped ?? []), ...(offlineDropped ?? [])] } : null
   if (offline && caps.image && !!imageModel) offline.dropped.push({ tool: 'image_generation', reason: 'files' })

@@ -28,11 +28,16 @@ async function sentBody(model: string, opts: Record<string, unknown> = {}): Prom
     body = JSON.parse(String(init?.body))
     return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } })
   }
+  // sched-intent: the GPT models that refuse function tools next to a reasoning level (toolsReasoningNone / toolsViaResponses, llm.toolFamilies.test.ts) are measured WITHOUT tools here, so this
+  // file keeps proving what it is about (the effort field alone); the tools key is put back so the frozen fixtures still compare
+  const info = MODELS.find((m) => m.id === model) as Record<string, unknown> | undefined
+  const toolShy = !!(info?.toolsReasoningNone || info?.toolsViaResponses)
   try {
-    for await (const _ of streamChat('tok', model, msgs, { tools, temperature: 0.7, ...opts }));
+    for await (const _ of streamChat('tok', model, msgs, { tools: toolShy ? undefined : tools, temperature: 0.7, ...opts }));
   } finally {
     globalThis.fetch = real
   }
+  if (toolShy) body.tools = tools
   return body
 }
 

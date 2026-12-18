@@ -28,6 +28,10 @@ interface ModelInfo {
   promptCache?: boolean
   // the endpoint honours `tool_choice` naming a function (probed, like the other flags); none of the curated models is flagged until probed live
   toolChoice?: boolean
+  // sched-intent, probed live on ws3 2026-12-18: chat/completions answers 400 "Function tools with reasoning_effort are not supported" for these GPT models unless reasoning_effort is 'none'
+  toolsReasoningNone?: boolean
+  // ...and for GPT-6.1 Sol / GPT-6 Astra 'none' is not a value either: function tools exist only on /serving-endpoints/responses (tool rounds go there; plain rounds stay on chat/completions)
+  toolsViaResponses?: boolean
   defaultOn?: boolean
   reasoning?: ReasoningFlag
 }
@@ -119,10 +123,10 @@ export const MODELS: ModelInfo[] = [
   { id: 'databricks-claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
   { id: 'databricks-claude-fable-5-1', label: 'Claude Fable 5.1', provider: 'Anthropic', blurb: 'O topo da família Claude: raciocínio profundo e escrita criativa', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true },
   { id: 'databricks-claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'Anthropic', blurb: 'Rápido e muito econômico', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
-  { id: 'databricks-gpt-6-1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', blurb: 'Agentes, código e raciocínio longo com ótimo custo', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
-  { id: 'databricks-gpt-6-1-terra', label: 'GPT-6.1 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade para o dia a dia', in: 1, out: 5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
-  { id: 'databricks-gpt-6-luna', label: 'GPT-6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família GPT-6', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
-  { id: 'databricks-gpt-6-astra', label: 'GPT-6 Astra', provider: 'OpenAI', blurb: 'Carro-chefe da OpenAI para os problemas mais difíceis', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
+  { id: 'databricks-gpt-6-1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', blurb: 'Agentes, código e raciocínio longo com ótimo custo', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsViaResponses: true, maxOut: 32768, reasoning: effortFlag('openai') },
+  { id: 'databricks-gpt-6-1-terra', label: 'GPT-6.1 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade para o dia a dia', in: 1, out: 5, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsReasoningNone: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-6-luna', label: 'GPT-6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família GPT-6', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsReasoningNone: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-6-astra', label: 'GPT-6 Astra', provider: 'OpenAI', blurb: 'Carro-chefe da OpenAI para os problemas mais difíceis', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsViaResponses: true, maxOut: 32768, reasoning: effortFlag('openai') },
   { id: 'databricks-gemini-4-argon', label: 'Gemini 4 Argon', provider: 'Google', blurb: 'Multimodal de fronteira do Google, contexto longo', in: 4, out: 20, vision: true, streamUsage: false, noTemperature: true, tools: true, maxOut: 32768 },
   { id: 'databricks-gemini-3-8-flash', label: 'Gemini 3.8 Flash', provider: 'Google', blurb: 'Multimodal, rápido e eficiente para alto volume', in: 0.75, out: 3.75, vision: true, streamUsage: false, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai') },
   { id: 'databricks-kimi-k3', label: 'Kimi K3', provider: 'Moonshot AI', blurb: 'Contexto longo, multimodal e forte em trabalho agentivo', in: 3, out: 15, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, reasoning: effortFlag('openai', true) },
@@ -142,9 +146,9 @@ export const MODELS: ModelInfo[] = [
   { id: 'databricks-claude-opus-5', label: 'Claude Opus 5', provider: 'Anthropic', blurb: 'Geração anterior do Opus', in: 5, out: 25, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-claude-fable-5', label: 'Claude Fable 5', provider: 'Anthropic', blurb: 'Geração anterior do Fable', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false },
   { id: 'databricks-claude-haiku-4-5', label: 'Claude Haiku 4.5', provider: 'Anthropic', blurb: 'Rápido e econômico (geração anterior)', in: 1, out: 5, vision: true, streamUsage: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false },
-  { id: 'databricks-gpt-5-6-luna', label: 'GPT-5.6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família 5.6', in: 0.2, out: 1.2, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
-  { id: 'databricks-gpt-5-6-terra', label: 'GPT-5.6 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade da família 5.6', in: 2, out: 12, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
-  { id: 'databricks-gpt-5-6-sol', label: 'GPT-5.6 Sol', provider: 'OpenAI', blurb: 'O topo da família 5.6', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-5-6-luna', label: 'GPT-5.6 Luna', provider: 'OpenAI', blurb: 'O mais rápido e econômico da família 5.6', in: 0.2, out: 1.2, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsReasoningNone: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-5-6-terra', label: 'GPT-5.6 Terra', provider: 'OpenAI', blurb: 'Equilíbrio de custo e capacidade da família 5.6', in: 2, out: 12, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsReasoningNone: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
+  { id: 'databricks-gpt-5-6-sol', label: 'GPT-5.6 Sol', provider: 'OpenAI', blurb: 'O topo da família 5.6', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsReasoningNone: true, maxOut: 32768, defaultOn: false, reasoning: effortFlag('openai', true) },
   { id: 'databricks-gemini-3-6-flash', label: 'Gemini 3.6 Flash', provider: 'Google', blurb: 'Geração anterior do Gemini Flash', in: 1.5, out: 7.5, vision: true, streamUsage: false, noTemperature: true, tools: true, maxOut: 32768, defaultOn: false },
   { id: 'databricks-glm-5-2', label: 'GLM-5.2', provider: 'Zhipu AI', blurb: 'Geração anterior do GLM', in: 1.4, out: 4.4, vision: false, streamUsage: true, tools: true, maxOut: 32768, defaultOn: false },
   // Image-generation endpoints. Sondado ao vivo (jul/2026, e2-demo-field-eng):
@@ -685,7 +689,15 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
     // per-turn reasoning effort: merged only for models flagged in the catalog,
     // so a default turn's body is byte-identical to before
     if (opts.reasoningEffort) Object.assign(body, reasoningParams(model, opts.reasoningEffort))
+    // function tools and any reasoning level other than 'none' are refused together by these endpoints (a 400 the tool loop used to answer by silently dropping the tools)
+    if (opts.tools?.length && info.toolsReasoningNone) body.reasoning_effort = 'none'
     return body
+  }
+
+  // Sol / Astra: tool rounds go to the Responses API
+  if (opts.tools?.length && info.toolsViaResponses) {
+    yield* streamResponsesRaw(token, model, outMessages, opts, span)
+    return
   }
 
   // opts.signal: a client that leaves mid-turn aborts the request and the
@@ -752,6 +764,139 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
     reportUsage(kind, model, { prompt_tokens: estimateTokens(outMessages), completion_tokens: out }, { estimated: true }, span)
   }
   yield { usage: usage || null, toolCalls: toolCalls.length ? toolCalls : null, finishReason }
+}
+
+
+// ---------------------------------------------------------------------------
+// Responses API adapter (sched-intent). GPT-6.1 Sol and GPT-6 Astra take function tools only on /serving-endpoints/responses. This maps one chat-completions round onto it and back, so the
+// tool loop (modelToolLoop) reads the SAME chunks ({delta}, {reasoning}, {usage, toolCalls, finishReason}) whatever the endpoint.
+// ---------------------------------------------------------------------------
+function responsesUrl() {
+  return `${host()}/serving-endpoints/responses`
+}
+
+function textOfContent(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) return content.map((p: Payload) => (typeof p === 'string' ? p : p?.type === 'text' || p?.type === 'input_text' ? String(p.text ?? '') : '')).join('')
+  return content == null ? '' : String(content)
+}
+
+/** chat messages → Responses `input` items (tool history becomes function_call / function_call_output). Exported for the tests. */
+export function toResponsesInput(messages: ChatMessage[]): Payload[] {
+  const items: Payload[] = []
+  for (const m of messages) {
+    if (m.role === 'tool') {
+      items.push({ type: 'function_call_output', call_id: m.tool_call_id, output: textOfContent(m.content) })
+      continue
+    }
+    if (m.role === 'assistant') {
+      const text = textOfContent(m.content)
+      if (text) items.push({ role: 'assistant', content: text })
+      for (const tc of (m.tool_calls as Payload[]) || []) {
+        items.push({ type: 'function_call', call_id: tc.id, name: tc.function?.name, arguments: tc.function?.arguments || '{}' })
+      }
+      continue
+    }
+    if (Array.isArray(m.content) && m.role === 'user') {
+      const parts = m.content.map((p: Payload) => {
+        if (p?.type === 'image_url') return { type: 'input_image', image_url: typeof p.image_url === 'string' ? p.image_url : p.image_url?.url }
+        return { type: 'input_text', text: textOfContent([p]) }
+      })
+      items.push({ role: 'user', content: parts })
+      continue
+    }
+    items.push({ role: m.role, content: textOfContent(m.content) })
+  }
+  return items
+}
+
+async function* streamResponsesRaw(token: string, model: string, messages: ChatMessage[], opts: ChatOpts, span: Span): AsyncGenerator<StreamChunk> {
+  const info = modelById(model)
+  const body: Record<string, unknown> = {
+    model,
+    input: toResponsesInput(messages),
+    tools: (opts.tools as Payload[]).map((t) => ({ type: 'function', name: t.function?.name, description: t.function?.description, parameters: t.function?.parameters })),
+    stream: true,
+    max_output_tokens: effectiveMaxTokens(model, opts.maxTokens || info.maxOut || 8192),
+  }
+  if (opts.toolChoice && info.toolChoice === true) body.tool_choice = { type: 'function', name: opts.toolChoice.function.name }
+  if (opts.reasoningEffort && supportsReasoning(model, opts.reasoningEffort) && opts.reasoningEffort !== 'none') body.reasoning = { effort: opts.reasoningEffort }
+  const res = await fetchTagged(responsesUrl(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: opts.signal }, body)
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`)
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let usage: Payload = null
+  let incomplete = false
+  let outChars = 0
+  const calls = new Map<number, Payload>()
+  const callAt = (i: number) => {
+    let c = calls.get(i)
+    if (!c) calls.set(i, (c = { id: '', type: 'function', function: { name: '', arguments: '' } }))
+    return c
+  }
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let nl: number
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl).trim()
+      buffer = buffer.slice(nl + 1)
+      if (!line.startsWith('data:')) continue
+      const data = line.slice(5).trim()
+      if (!data || data === '[DONE]') continue
+      let ev: Payload
+      try {
+        ev = JSON.parse(data)
+      } catch {
+        continue
+      }
+      switch (ev.type) {
+        case 'response.output_text.delta':
+          if (ev.delta) {
+            outChars += String(ev.delta).length
+            yield { delta: String(ev.delta) }
+          }
+          break
+        case 'response.reasoning_summary_text.delta':
+        case 'response.reasoning_text.delta':
+          if (ev.delta) yield { reasoning: String(ev.delta) }
+          break
+        case 'response.output_item.added':
+        case 'response.output_item.done':
+          if (ev.item?.type === 'function_call') {
+            const c = callAt(ev.output_index ?? 0)
+            if (ev.item.call_id) c.id = ev.item.call_id
+            if (ev.item.name) c.function.name = ev.item.name
+            if (ev.type === 'response.output_item.done' && ev.item.arguments) c.function.arguments = ev.item.arguments
+          }
+          break
+        case 'response.function_call_arguments.delta':
+          callAt(ev.output_index ?? 0).function.arguments += ev.delta || ''
+          break
+        case 'response.function_call_arguments.done':
+          if (ev.arguments != null) callAt(ev.output_index ?? 0).function.arguments = ev.arguments
+          break
+        case 'response.completed':
+        case 'response.incomplete':
+          if (ev.response?.usage) usage = { prompt_tokens: ev.response.usage.input_tokens ?? 0, completion_tokens: ev.response.usage.output_tokens ?? 0 }
+          incomplete = ev.type === 'response.incomplete' || ev.response?.status === 'incomplete'
+          break
+        case 'response.failed':
+        case 'error':
+          throw new Error(`Endpoint ${model} failed: ${String(ev.response?.error?.message || ev.message || 'unknown').slice(0, 300)}`)
+      }
+    }
+  }
+  const toolCalls = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c).filter((c) => c.function.name)
+  const kind = opts.usageKind || 'chat'
+  if (usage) reportUsage(kind, model, usage, undefined, span)
+  else reportUsage(kind, model, { prompt_tokens: estimateTokens(messages), completion_tokens: Math.ceil((outChars + (toolCalls.length ? JSON.stringify(toolCalls).length : 0)) / 4) }, { estimated: true }, span)
+  yield { usage: usage || null, toolCalls: toolCalls.length ? toolCalls : null, finishReason: toolCalls.length ? 'tool_calls' : incomplete ? 'length' : 'stop' }
 }
 
 /** Non-streaming completion (used for title generation). */
