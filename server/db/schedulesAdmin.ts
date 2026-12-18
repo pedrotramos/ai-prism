@@ -2,14 +2,13 @@
 //
 // The envelope (app_settings, written with ONE audit row), the metadata-only list, and the pause and resume of one schedule or one owner.
 // Every function opens the admin flag itself (withTx {admin:true}); the ROUTE decides who may call (requireAdmin). The list selects metadata columns of
-// `schedules` only: the text the user typed is in schedule_contents, which no admin policy reaches, and the bridge row (it carries a job id) is read as
-// state + code only, through the scheduler identity (readBridgeStates). The audit rows hold ids, counts and lengths: never the pause reason, a name or a prompt.
+// `schedules` only: the text the user typed is in schedule_contents, which no admin policy reaches, The audit rows hold ids, counts and lengths: never the pause reason, a name or a prompt.
 import { frequencyBelowFloor, frequencyTooHigh } from '../scheduler/frequency.ts'
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, principalTarget, recordAdminAction } from '../audit.ts'
 import { ScheduleError, nextSlot, parseCadence } from './schedules.ts'
-import { readBridgeStates, readLastRunErrors } from './agentScheduler.ts'
+import { readLastRunErrors } from './agentScheduler.ts'
 import { schedulesEnvelopeLockName, schedulesLockName } from '../lockKeys.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 
@@ -110,10 +109,10 @@ export async function assertWithinEnvelope(c: Q, ownerEmail: string, freq: strin
 
 // ---- the list ----------------------------------------------------------------------------------------------------------------------------------
 
-/** The EXACT keys of an admin list row (design-runner.md D.5 minus `identityMode`, plus `bridgeState` and `bridgeCode` of §5.5). A test pins the set. */
+/** The EXACT keys of an admin list row (design-runner.md D.5 minus `identityMode`). A test pins the set. */
 export const ADMIN_SCHEDULE_KEYS = [
   'id', 'ownerEmail', 'frequency', 'cadenceLabel', 'status', 'pausedBy', 'pausedReason', 'pausedAt', 'disabledReason', 'toolNames', 'model', 'createdAt', 'nextRunAt', 'lastRunAt', 'lastRunStatus', 'lastErrorCode',
-  'runCount', 'avgCostUsd', 'totalCostUsd', 'consecutiveFailures', 'ownerLastAccessedAt', 'bridgeState', 'bridgeCode',
+  'runCount', 'avgCostUsd', 'totalCostUsd', 'consecutiveFailures', 'ownerLastAccessedAt',
 ] as const
 export interface AdminScheduleRow {
   id: string
@@ -140,8 +139,6 @@ export interface AdminScheduleRow {
   totalCostUsd: number
   consecutiveFailures: number
   ownerLastAccessedAt: string | null
-  bridgeState: 'active' | 'broken' | 'pending' | 'none'
-  bridgeCode: string | null
 }
 export interface AdminSchedulePage {
   items: AdminScheduleRow[]
@@ -181,10 +178,8 @@ export async function listSchedulesForAdmin(
     { admin: true }
   )
   const page = rows.slice(0, limit)
-  const bridges = await readBridgeStates([...new Set(page.map((r) => r.owner_email as string))])
   const lastErrors = await readLastRunErrors(page.map((r) => r.id as string))
   const items = page.map((r): AdminScheduleRow => {
-    const b = bridges.get(r.owner_email)
     const total = Number(r.total_cost_usd)
     return {
       id: r.id,
@@ -208,8 +203,6 @@ export async function listSchedulesForAdmin(
       totalCostUsd: total,
       consecutiveFailures: r.consecutive_failures,
       ownerLastAccessedAt: iso(r.last_accessed_at),
-      bridgeState: (b?.state as AdminScheduleRow['bridgeState']) ?? 'none',
-      bridgeCode: b?.code ?? null,
     }
   })
   return { items, nextCursor: rows.length > limit && page.length ? (page[page.length - 1]!.id as string) : null }

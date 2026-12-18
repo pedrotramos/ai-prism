@@ -24,7 +24,7 @@ function clockAndDb(enabled: boolean) {
     },
     async claim() {
       calls.push('claim')
-      return { dispatches: [{ dispatchId: 'd1', ownerEmail: 'a@test.invalid', slotAt: new Date(t).toISOString(), bridgeJobId: 1, bridgeState: 'active', runs: [{ runId: 'r1', scheduleId: '1', slotAt: new Date(t).toISOString() }] }], skipped: 0, locked: false, recovered: 0, nextDueAt: new Date(t + 3600_000) }
+      return { dispatches: [{ dispatchId: 'd1', ownerEmail: 'a@test.invalid', slotAt: new Date(t).toISOString(), runs: [{ runId: 'r1', scheduleId: '1', slotAt: new Date(t).toISOString() }] }], skipped: 0, locked: false, recovered: 0, nextDueAt: new Date(t + 3600_000) }
     },
     async finishRun() {
       calls.push('finishRun')
@@ -110,7 +110,7 @@ test('AC3 an off signal during an in-flight claim prevents that claim from dispa
     e.signal({ enabled: false })
     const slotAt = new Date(c.now()).toISOString()
     resolveClaim({
-      dispatches: [{ dispatchId: 'd1', ownerEmail: 'a@test.invalid', slotAt, bridgeJobId: 1, bridgeState: 'active', runs: [{ runId: 'r1', scheduleId: '1', slotAt }] }],
+      dispatches: [{ dispatchId: 'd1', ownerEmail: 'a@test.invalid', slotAt, runs: [{ runId: 'r1', scheduleId: '1', slotAt }] }],
       skipped: 0,
       locked: false,
       recovered: 0,

@@ -59,11 +59,6 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"state\":\"none\",\"capability\":\"feature_off\"}"
   },
-  "GET /api/schedules/bridge": {
-   "status": 200,
-   "contentType": "application/json; charset=utf-8",
-   "body": "{\"state\":\"none\",\"capability\":\"feature_off\",\"degraded\":false,\"activateUrl\":null,\"jobTags\":{},\"minVersion\":1,\"appName\":\"ai-prism\"}"
-  },
   "GET /api/admin/oauth-connection": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",
