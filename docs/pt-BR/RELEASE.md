@@ -1,4 +1,4 @@
-<!-- i18n: source=RELEASE.md source-hash=dbe334384f7ccc37f6d99034fc05e4c9c2920d15 status=current -->
+<!-- i18n: source=RELEASE.md source-hash=2771df715f9dac857c9d25a2b5ab1fb4182fb5b8 status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · **Português (Brasil)** · [Español](../es/RELEASE.md)
@@ -68,7 +68,7 @@ página é a versão curta: o que há de novo, o que fazer ao atualizar, o que a
 
 - **Os agendamentos rodam com você offline, com a sua própria credencial.** Peça no chat, confirme o cartão do agendamento e o AI
   Prism refaz a pergunta no horário escolhido, como você, com as suas permissões. Isso passa por uma **integração OAuth pública**
-  no nível da conta que o `scripts/deploy.sh` cria (`scripts/schedules-oauth.sh`): **não há client secret** para rotacionar. As
+  no nível da conta que o `./deploy.sh` (`deploy.ps1` no Windows) cria (`scripts/schedules-oauth.sh`): **não há client secret** para rotacionar. As
   chaves dos tokens ficam por padrão em **segredos do Unity Catalog**, com um fallback para um secret scope pertencente ao service
   principal do app em metastores que usam o modelo de privilégios 1.0. Vem **desligado por padrão** (`SCHEDULES_ENABLED`); um
   administrador define o envelope em Configurações: ligado ou desligado, e a frequência mínima. Cada cartão de agendamento mostra a
@@ -182,6 +182,7 @@ continuam.
 | `ARTIFACT_THUMBNAILS` | ligado | `off` desliga as miniaturas, ou `deck:off`, `spreadsheet:off`, `document:off` para um tipo só. |
 | `AGENTS_ENABLED` | desligado | Veja acima. |
 | `SCHEDULES_ENABLED` | desligado | Veja acima. |
+| `SCHEDULES_OWNED_SCHEMA_RUNG` | desligado | Lido pelo deploy, não pelo app (`scripts/schedules-oauth.sh`). Com `1`, o deploy tenta um schema do próprio app (`<catalog>.ai_prism_keys`) quando um metastore no modelo de privilégios 1.0 recusa `CREATE SECRET`; sem isso, esse caso cai num secret scope. Deixe desligado até a sua equipe de plataforma comprovar ao vivo ([schedules.md](schedules.md)). |
 
 ### O que muda o comportamento
 
@@ -210,9 +211,11 @@ continuam.
   condição de corrida conhecida que já existia, e está dispensada na 2.0.0.
 - **Respostas em segundo plano:** um chat por vez faz streaming ao vivo numa aba; os outros terminam no servidor e mostram o ponto
   de não lido, que o app procura a cada poucos segundos enquanto uma resposta deixada para trás roda. Um Parar não confirmado após 30 s ainda pode deixar a resposta aparecer ao recarregar.
-- **Os resultados dos agendamentos não são ao vivo.** O ponto de não lido, a última execução do cartão e o histórico se atualizam
-  quando você abre o app, muda de página ou volta à aba, não enquanto a aba fica aberta. Um canal de push chega na 2.0.1. As
-  respostas de chat em segundo plano se atualizam ao vivo enquanto um turno deixado para trás está rodando.
+- **Os resultados dos agendamentos não são ao vivo.** O **ponto de não lido** se atualiza quando você abre o app, muda de página
+  ou volta à aba. O **cartão do agendamento** (última e próxima execução) se atualiza quando você abre a página de agendamentos, e
+  o **histórico de execuções** de um agendamento quando você o expande; nenhum deles se atualiza enquanto a aba fica aberta em
+  outra página. Um canal de push chega na 2.0.1. As respostas de chat em segundo plano são diferentes: enquanto uma resposta
+  deixada para trás roda, o app verifica o fim dela a cada poucos segundos.
 - **A busca na web por um provedor MCP não tem preço** a menos que um administrador defina `WEB_SEARCH_PRICE_PER_1K_USD` ou um
   override de preço ([web-search.md](web-search.md)); até lá o diálogo diz que ela não tem preço. Brave, Tavily e SearXNG têm
   preços embutidos.

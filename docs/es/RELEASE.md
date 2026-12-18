@@ -1,4 +1,4 @@
-<!-- i18n: source=RELEASE.md source-hash=dbe334384f7ccc37f6d99034fc05e4c9c2920d15 status=current -->
+<!-- i18n: source=RELEASE.md source-hash=2771df715f9dac857c9d25a2b5ab1fb4182fb5b8 status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · [Português (Brasil)](../pt-BR/RELEASE.md) · **Español**
@@ -74,7 +74,7 @@ esta página es la versión corta: qué hay de nuevo, qué hacer al actualizar, 
 
 - **Las programaciones se ejecutan con usted sin conexión, con su propia credencial.** Pida en el chat, confirme la tarjeta de la
   programación y AI Prism vuelve a hacer la pregunta a la hora elegida, como usted, con sus permisos. Pasa por una **integración
-  OAuth pública** a nivel de cuenta que `scripts/deploy.sh` crea (`scripts/schedules-oauth.sh`): **no hay client secret** que
+  OAuth pública** a nivel de cuenta que `./deploy.sh` (`deploy.ps1` en Windows) crea (`scripts/schedules-oauth.sh`): **no hay client secret** que
   rotar. Las claves de los tokens se guardan por defecto en **secretos de Unity Catalog**, con un respaldo a un secret scope del
   service principal de la app en metastores que usan el modelo de privilegios 1.0. Viene **desactivado por defecto**
   (`SCHEDULES_ENABLED`); un administrador define el envelope en Configuración: activado o desactivado, y la frecuencia mínima.
@@ -193,6 +193,7 @@ el dashboard de costos siguen.
 | `ARTIFACT_THUMBNAILS` | activado | `off` desactiva las miniaturas, o `deck:off`, `spreadsheet:off`, `document:off` para un solo tipo. |
 | `AGENTS_ENABLED` | desactivado | Vea arriba. |
 | `SCHEDULES_ENABLED` | desactivado | Vea arriba. |
+| `SCHEDULES_OWNED_SCHEMA_RUNG` | desactivado | Lo lee el deploy, no la app (`scripts/schedules-oauth.sh`). Con `1`, el deploy prueba un schema propio de la app (`<catalog>.ai_prism_keys`) cuando un metastore con el modelo de privilegios 1.0 rechaza `CREATE SECRET`; sin eso, ese caso recurre a un secret scope. Déjelo desactivado hasta que su equipo de plataforma lo compruebe en vivo ([schedules.md](schedules.md)). |
 
 ### Qué cambia el comportamiento
 
@@ -222,9 +223,11 @@ el dashboard de costos siguen.
   Es una condición de carrera conocida que ya existía, y está dispensada en la 2.0.0.
 - **Respuestas en segundo plano:** un chat a la vez hace streaming en vivo en una pestaña; los demás terminan en el servidor y
   muestran el punto de no leído, que la app busca cada pocos segundos mientras corre una respuesta que dejó atrás. Un Detener sin confirmar tras 30 s aún puede dejar que la respuesta aparezca al recargar.
-- **Los resultados de las programaciones no son en vivo.** El punto de no leído, la última ejecución de la tarjeta y el historial
-  se actualizan cuando abre la app, cambia de página o vuelve a la pestaña, no mientras la pestaña queda abierta. Un canal de push
-  llega en la 2.0.1. Las respuestas de chat en segundo plano se actualizan en vivo mientras un turno que dejó atrás sigue en ejecución.
+- **Los resultados de las programaciones no son en vivo.** El **punto de no leído** se actualiza cuando abre la app, cambia de
+  página o vuelve a la pestaña. La **tarjeta de la programación** (última y próxima ejecución) se actualiza cuando abre la página
+  de programaciones, y el **historial de ejecuciones** de una programación cuando lo expande; ninguno se actualiza mientras la
+  pestaña queda abierta en otra página. Un canal de push llega en la 2.0.1. Las respuestas de chat en segundo plano son distintas:
+  mientras corre una respuesta que dejó atrás, la app verifica su final cada pocos segundos.
 - **La búsqueda web por un proveedor MCP no tiene precio** salvo que un administrador defina `WEB_SEARCH_PRICE_PER_1K_USD` o un
   override de precio ([web-search.md](web-search.md)); hasta entonces el diálogo dice que no tiene precio. Brave, Tavily y
   SearXNG tienen precios incorporados.
