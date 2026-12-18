@@ -358,7 +358,7 @@ export async function pauseSchedulesNotAuthorized(ownerEmail: string): Promise<n
 
 const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() : d ? new Date(d as string).toISOString() : null)
 const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reason, s.next_run_at, s.last_run_at, s.last_run_status, s.run_count, k.name, k.prompt, k.language,
-       (SELECT count(*)::int FROM schedule_runs r WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.session_id IS NOT NULL AND r.opened_at IS NULL) AS unread
+       (SELECT count(*)::int FROM schedule_runs r JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.opened_at IS NULL) AS unread
   FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email`
 const toView = (r: Raw): ScheduleView => ({
   id: r.id, name: r.name, prompt: r.prompt, language: r.language, cadence: r.cadence, status: r.status, disabledReason: r.disabled_reason, nextRunAt: iso(r.next_run_at),
@@ -418,8 +418,10 @@ export async function listScheduleRuns(ownerEmail: string, id: string): Promise<
   return withTx(ownerEmail, null, async (c: DbClient) => {
     if (!(await c.query(`SELECT 1 FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rows[0]) return null
     const r = await c.query(
-      `SELECT id::text, slot_at, trigger, status, error_code, session_id::text AS session_id, finished_at, (session_id IS NOT NULL AND opened_at IS NULL) AS unread
-         FROM schedule_runs WHERE schedule_id = $1::bigint AND owner_email = $2 ORDER BY slot_at DESC, id LIMIT 30`,
+      // a chat id leaves only when the chat is the owner's: the run's own column is a bare foreign key, not an ownership proof
+      `SELECT r.id::text, r.slot_at, r.trigger, r.status, r.error_code, c.id::text AS session_id, r.finished_at, (c.id IS NOT NULL AND r.opened_at IS NULL) AS unread
+         FROM schedule_runs r LEFT JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email
+        WHERE r.schedule_id = $1::bigint AND r.owner_email = $2 ORDER BY r.slot_at DESC, r.id LIMIT 30`,
       [id, ownerEmail]
     )
     return r.rows.map((x: Raw): RunView => ({ id: x.id, slotAt: iso(x.slot_at)!, trigger: x.trigger, status: x.status, errorCode: x.error_code, sessionId: x.session_id, finishedAt: iso(x.finished_at), unread: x.unread }))
@@ -435,7 +437,7 @@ export async function markRunOpened(ownerEmail: string, sessionId: string): Prom
 /** The chats of the owner's runs that she has not opened (the sidebar's dots). */
 export async function unreadRunSessions(ownerEmail: string): Promise<string[]> {
   return withTx(ownerEmail, null, async (c: DbClient) =>
-    (await c.query(`SELECT DISTINCT session_id::text AS id FROM schedule_runs WHERE owner_email = $1 AND session_id IS NOT NULL AND opened_at IS NULL ORDER BY 1 LIMIT 200`, [ownerEmail])).rows.map((x: Raw) => x.id)
+    (await c.query(`SELECT DISTINCT c.id::text AS id FROM schedule_runs r JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email WHERE r.owner_email = $1 AND r.opened_at IS NULL ORDER BY 1 LIMIT 200`, [ownerEmail])).rows.map((x: Raw) => x.id)
   )
 }
 
