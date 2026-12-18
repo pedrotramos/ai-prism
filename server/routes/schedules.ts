@@ -30,7 +30,6 @@ import type { FireDeps, RunNowResult } from '../scheduler/fireRuns.ts'
 import { grantUsable } from '../scheduler/grantUsable.ts'
 import type { GrantStateFn } from '../scheduler/grantUsable.ts'
 import { schedulesIdentity } from '../scheduler/grantDispatch.ts'
-import { sharedOfflineGrant } from '../scheduler/offlineGrant.ts'
 import { isSchedulesDegraded } from '../scheduler/degraded.ts'
 import type { ScheduleService } from '../scheduler/scheduleService.ts'
 export type { ScheduleService } from '../scheduler/scheduleService.ts'
@@ -336,7 +335,7 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
       try {
         // Resuming under the grant identity needs a usable grant of the CALLER (never a request parameter): else 409 and the schedule stays paused,
         // and the client starts the authorization (a stale view of the grant lands here too).
-        if (!paused && schedulesIdentity(env) === 'grant' && !(await grantUsable(deps.grantState ?? ((o) => sharedOfflineGrant().state(o)), authed(req).email))) {
+        if (!paused && schedulesIdentity(env) === 'grant' && !(await grantUsable(deps.grantState ?? getFireDeps()?.grantState ?? (async () => { throw new Error('schedules_unavailable') }), authed(req).email))) {
           return void res.status(409).json({ error: 'grant_required', code: 'grant_required' })
         }
         if (!(await svc().setPaused(authed(req).email, id, paused))) return notFound(res)
