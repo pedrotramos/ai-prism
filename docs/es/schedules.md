@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=11ea062b63ca23a86efb4fe2f0c5ea711e288332 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=212ff5960b716bbc21808d05d622fb32fac261b9 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**

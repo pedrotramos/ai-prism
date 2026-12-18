@@ -215,7 +215,7 @@ async function seedChatFor(d: Deployment, owner: string) {
 
 // ---- static guards --------------------------------------------------------------
 
-test('the RLS lists name the new tables, 0015 forces RLS on both, and app.scheduler appears only in 0015, 0054 and 0056', async () => {
+test('the RLS lists name the new tables, 0015 forces RLS on both, and app.scheduler appears only in 0015, 0054, 0056 and 0061', async () => {
   const rls = await import('./db/rls.ts')
   assert.deepEqual([...(rls as any).RLS_0015_TABLES], ['agents', 'agent_runs'])
   for (const t of ['agents', 'agent_runs']) assert.ok(rls.RLS_TABLES.includes(t), `${t} in RLS_TABLES`)
@@ -224,8 +224,8 @@ test('the RLS lists name the new tables, 0015 forces RLS on both, and app.schedu
     assert.ok(up.includes(`ai_prism.${t}`), `0015 creates ${t}`)
     assert.ok(new RegExp(`${t} FORCE ROW LEVEL SECURITY`).test(up), `0015 forces RLS on ${t}`)
   }
-  const offenders = fs.readdirSync(MIGRATIONS).filter((f) => !f.startsWith('0015_') && !f.startsWith('0054_') && !f.startsWith('0056_') && fs.readFileSync(path.join(MIGRATIONS, f), 'utf8').includes('app.scheduler'))
-  assert.deepEqual(offenders, [], 'only 0015, 0054 (sched-t1: the schedule tables) and 0056 (sched-g-t1: the key ring metadata) mention the scheduler identity')
+  const offenders = fs.readdirSync(MIGRATIONS).filter((f) => !f.startsWith('0015_') && !f.startsWith('0054_') && !f.startsWith('0056_') && !f.startsWith('0061_') && fs.readFileSync(path.join(MIGRATIONS, f), 'utf8').includes('app.scheduler'))
+  assert.deepEqual(offenders, [], 'only 0015, 0054 (sched-t1: the schedule tables), 0056 (sched-g-t1: the key ring metadata) and 0061 (the down file recreates the 0054 table and policies) mention the scheduler identity')
 })
 
 test('every identity read of 0015 goes through NULLIF (an empty identity matches nobody)', () => {

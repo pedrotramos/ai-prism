@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=d49a89d6de6780c1948194e43563ff11b2ae516c status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=69b16fad61d814cd30560e4309f1fd4ee82035fd status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
