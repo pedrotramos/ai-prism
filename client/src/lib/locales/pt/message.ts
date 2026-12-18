@@ -55,6 +55,7 @@ const catalog: Record<keyof typeof en, string> = {
   'turn.bgReady': 'Resposta pronta',
   'turn.bgFailed': 'A resposta falhou',
   'turn.stopNoAccess': 'Você não tem mais acesso a este chat, então o Parar não consegue confirmar a execução. Ela ainda pode estar rodando no servidor.',
+  'turn.stopUnconfirmed': 'O Parar não consegue confirmar que o servidor recebeu este pedido. A resposta ainda pode aparecer ao recarregar ou reabrir este chat.',
   'message.retry': 'Tentar de novo',
   'message.tool.failed': 'Falhou',
   'message.tool.done': 'Concluída',

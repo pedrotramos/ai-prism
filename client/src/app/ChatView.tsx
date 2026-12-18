@@ -484,7 +484,13 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                   )}
                 </div>
               )}
-              {!streaming && !turn.interrupted && last?.role === 'user' && (
+              {/* a Stop that never got an answer from the server: the run may still finish there, and the thread shows it when the chat is opened again */}
+              {!streaming && turn.stopUnconfirmed && (
+                <div data-turn-unconfirmed role="alert" className="flex flex-col items-center gap-2 py-2 text-center animate-fade-in">
+                  <p className="text-body text-[var(--muted)]">{t('turn.stopUnconfirmed')}</p>
+                </div>
+              )}
+              {!streaming && !turn.interrupted && !turn.stopUnconfirmed && last?.role === 'user' && (
                 <div className="flex flex-col items-center gap-2 py-2 text-center animate-fade-in">
                   <p className="text-body text-[var(--muted)]">{t('chat.unanswered')}</p>
                   <button

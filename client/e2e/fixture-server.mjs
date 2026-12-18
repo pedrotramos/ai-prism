@@ -161,6 +161,7 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
       res.write('retry: 2000\n\n')
       for (const f of turn.frames) if (f.seq > after) res.write(sseFrame(f.seq, f.event))
+      res.write(`data: ${JSON.stringify({ type: 'replay_end' })}\n\n`) // the live point, as the real route sends it
       if (turn.status === 'running') {
         turn.subs.add(res)
         res.on('close', () => turn.subs.delete(res))

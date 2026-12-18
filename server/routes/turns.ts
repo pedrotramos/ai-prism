@@ -70,6 +70,10 @@ export default function registerTurnRoutes(app: Express) {
           open()
           sendWithId(res, e.seq, e.event)
         },
+        replayEnd() {
+          open()
+          if (!res.writableEnded) res.write(`data: ${JSON.stringify({ type: 'replay_end' })}\n\n`)
+        },
         end(status: string) {
           open()
           if (!res.writableEnded) res.write(`data: ${JSON.stringify({ type: 'run_end', status })}\n\n`)

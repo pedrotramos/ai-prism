@@ -292,3 +292,102 @@ test('deck_slide_delta builds the live view per slide; the finished slide replac
   assert.deepEqual(a.deck.live, { 1: '<section>B' }, 'the finished slide drops its live copy')
   assert.equal(a.deck.slides[0], '<section><h2>Olá</h2></section>')
 })
+
+// smooth-stream: the handler paints through the pacer
+test('a burst is revealed over several frames, a tool call and the end of the turn reveal the rest at once', () => {
+  const x = harness()
+  const burst = 'palavra '.repeat(50).trim() // 399 chars
+  x.h({ type: 'token', value: burst })
+  const t0 = performance.now()
+  const seen: number[] = []
+  for (let i = 0; i < 3; i++) {
+    const f = frames
+    frames = []
+    f.forEach((cb) => cb(t0 + 16 * i))
+    seen.push(x.msg.content.length)
+  }
+  assert.ok(seen[0]! > 0 && seen[0]! < 399, `first frame shows part of the burst (${seen[0]})`)
+  assert.ok(seen[2]! > seen[0]!, 'it keeps growing')
+  x.h({ type: 'tool_call', id: 't1', name: 'genie', label: 'Genie', args: {} })
+  assert.equal(x.msg.content, burst + '\n\n{{toolcall:t1}}\n\n', 'a sequence point reveals everything')
+  x.h({ type: 'token', value: ' mais' })
+  x.h.finalize()
+  assert.equal(x.msg.content, burst + '\n\n{{toolcall:t1}}\n\n mais')
+})
+
+test('a replayed stretch is shown at its next frame; Stop freezes what is shown', () => {
+  const x = harness()
+  x.h.markReplay()
+  x.h({ type: 'token', value: 'x'.repeat(2000) })
+  flushFrame()
+  assert.equal(x.msg.content.length, 2000)
+  const live = harness()
+  live.h({ type: 'token', value: 'y'.repeat(300) })
+  flushFrame()
+  const was = live.msg.content.length
+  live.h.freeze()
+  live.h({ type: 'token', value: 'z'.repeat(300) })
+  flushFrame()
+  assert.equal(live.msg.content.length, was)
+  assert.equal(frames.length, 0)
+  live.h.finalize() // after Stop the end of the turn does not type out the buffer either: the reload brings what the server kept
+  assert.equal(live.msg.content.length, was)
+})
+
+test('replay frames remain instant when replay delivery lasts longer than the replay window', () => {
+  const originalNow = performance.now
+  let now = 0
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => now })
+  try {
+    const x = harness()
+    x.h.markReplay()
+    now = 501
+    x.h({ type: 'token', value: 'replayed answer' })
+    flushFrame()
+    assert.equal(x.msg.content, 'replayed answer')
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, value: originalNow })
+  }
+})
+
+test('after Stop, a sequence-point notice does not reveal buffered text before cancellation ends', () => {
+  const x = harness()
+  x.h({ type: 'token', value: 'buffered answer' })
+  flushFrame()
+  const shownAtStop = x.msg.content
+  assert.ok(shownAtStop.length > 0 && shownAtStop.length < 'buffered answer'.length)
+  x.h.freeze()
+  x.h({ type: 'notice', message: 'late notice' })
+  assert.ok(x.msg.content.startsWith(shownAtStop))
+  assert.ok(x.msg.content.endsWith('late notice'))
+  assert.ok(!x.msg.content.includes('buffered answer'))
+})
+
+test('a replay lasts until the server says it is over (replay_end), however long it takes; live tokens after it are paced again', () => {
+  const x = harness()
+  x.h.markReplay()
+  x.h({ type: 'token', value: 'a'.repeat(200) })
+  flushFrame()
+  assert.equal(x.msg.content.length, 200)
+  x.h({ type: 'token', value: 'b'.repeat(200) }) // still replaying (no clock involved)
+  flushFrame()
+  assert.equal(x.msg.content.length, 400)
+  x.h({ type: 'replay_end' })
+  x.h({ type: 'token', value: 'c'.repeat(300) })
+  flushFrame()
+  assert.ok(x.msg.content.length > 400 && x.msg.content.length < 700, 'live again: paced, not instant')
+})
+
+test('after Stop, an error and a tool marker also show themselves without the buffered answer; the server blocks then settle the text', () => {
+  const x = harness()
+  x.h({ type: 'token', value: 'buffered answer that is long enough to be cut' })
+  flushFrame()
+  const shown = x.msg.content
+  x.h.freeze()
+  x.h({ type: 'error', error: 'boom' })
+  assert.ok(x.msg.content.startsWith(shown) && x.msg.content.includes('boom') && !x.msg.content.includes('long enough'))
+  x.h({ type: 'blocks', content: 'the stored answer', blocks: [] } as never)
+  assert.equal(x.msg.content, 'the stored answer')
+  x.h.finalize()
+  assert.equal(x.msg.content, 'the stored answer')
+})

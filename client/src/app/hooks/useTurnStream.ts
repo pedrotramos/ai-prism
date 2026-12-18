@@ -5,6 +5,7 @@ import type { ReviewSummaryLike } from '../../components/deck/deckReview.ts'
 import { backgroundTurn, cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
+import { createPacer } from '../../lib/streamPacer.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
@@ -31,6 +32,7 @@ type SetTarget = (patch: Partial<ChatMessage> | ((m: ChatMessage) => ChatMessage
 type TurnEvent =
   | { type: 'meta'; sessionId: Id; isNew?: boolean; title?: string }
   | { type: 'token'; value: string }
+  | { type: 'replay_end' }
   | { type: 'usage'; usage: { prompt_tokens: number; completion_tokens: number } }
   | { type: 'model_route'; model: string; tier: string; reasoning?: string | null }
   | { type: 'deck_stream_start'; title?: string; total?: number }
@@ -146,13 +148,29 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // and any event that rewrites content (blocks/error) also updates accRef so
   // the next flush stays consistent. A pending frame fires within ~16ms; the
   // stream's `finally` reload then overwrites with authoritative server content.
-  let rafId: number | null = null
-  const scheduleContentFlush = () => {
-    if (rafId != null) return
-    rafId = requestAnimationFrame(() => {
-      rafId = null
-      setTarget({ content: accRef.value })
-    })
+  //
+  // smooth-stream: the text is not painted as it arrives but through a pacer (lib/streamPacer.ts) that reveals a growing prefix of it every frame,
+  // so a burst from the network shows as a steady flow (the lag behind the network is bounded). Anything that rewrites the text apart from a
+  // token (a tool marker, the blocks, a notice, an error, the end of the turn) is a sequence point: it reveals everything first.
+  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const pacer = createPacer({
+    getText: () => accRef.value,
+    paint: (n) => setTarget({ content: n >= accRef.value.length ? accRef.value : accRef.value.slice(0, n) }),
+    now: () => performance.now(),
+    raf: (cb) => requestAnimationFrame(cb),
+    caf: (h) => cancelAnimationFrame(h),
+    paced: !reduced,
+  })
+  // a re-attach replays the frames it missed (or the whole run): until the server's `replay_end` frame (the live point) tokens are history, shown at the
+  // next frame, not re-typed
+  let replaying = false
+  // after Stop the buffered answer is never shown: what a notice, an error or a tool marker adds is kept here and painted after the frozen prefix
+  let late = ''
+  let settled = false // the server's final `blocks` came: its content is the truth, whatever was frozen
+  const visible = () => (pacer.frozen() && !settled ? accRef.value.slice(0, pacer.shown()) + late : accRef.value)
+  const append = (s: string) => {
+    accRef.value += s
+    if (pacer.frozen()) late += s
   }
   const streamErrors: string[] = []
   const handler = (raw: RawStreamEvent) => {
@@ -164,7 +182,7 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'token':
         accRef.value += ev.value
-        scheduleContentFlush()
+        pacer.push(replaying ? 0 : undefined)
         break
       case 'usage':
         setTarget({ prompt_tokens: ev.usage.prompt_tokens, completion_tokens: ev.usage.completion_tokens })
@@ -230,12 +248,13 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
       case 'tool_call':
         // inline {{toolcall:ID}} marker (mirrors the server) so the chip renders
         // at this exact point in the narrative, not grouped before the answer
-        accRef.value += `\n\n{{toolcall:${ev.id}}}\n\n`
+        append(`\n\n{{toolcall:${ev.id}}}\n\n`)
         setTarget((m) => ({
           ...m,
-          content: accRef.value,
+          content: visible(),
           toolCalls: [...(m.toolCalls || []), { id: ev.id, name: ev.name, label: ev.label, args: ev.args, status: 'running', startedAt: Date.now() }],
         }))
+        pacer.flush()
         break
       case 'tool_progress':
         setTarget((m) => ({
@@ -266,6 +285,8 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         // what gets persisted/reloaded. `sources` (when the turn had any) is the
         // final registry with the display numbers of the cited ones.
         accRef.value = ev.content
+        settled = true
+        pacer.flush()
         setTarget((m) => {
           // the stored content carries the refusal notice as text: the live element is replaced, never shown twice
           const next: WithSources = { ...m, content: ev.content, blocks: ev.blocks, refusals: undefined, ...(Array.isArray(ev.sources) ? { sources: ev.sources } : {}) }
@@ -283,6 +304,10 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
         break
       case 'title':
         onTitle?.(ev)
+        break
+      case 'replay_end':
+        // the server has sent everything it had when this connection opened: what follows is live
+        replaying = false
         break
       // versioning-v4: an AI edit holds an artifact (the studio of that artifact locks), its sealed version landed (it unlocks and reloads), or the edit was refused
       // (no row, no version: a notice under the answer, once per artifact). The three turn routes share this handler, so they stay in parity.
@@ -308,15 +333,17 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
       case 'notice':
         // an informational line the server also persists in the answer (e.g. the image model it replaced): inline, not a failure
         if (ev.message) {
-          accRef.value += (accRef.value ? '\n\n' : '') + ev.message
-          setTarget({ content: accRef.value })
+          append((accRef.value ? '\n\n' : '') + ev.message)
+          setTarget({ content: visible() })
+          pacer.flush()
         }
         break
       case 'error':
         streamErrors.push(ev.error)
         onError?.(ev.error)
-        accRef.value += (accRef.value ? '\n\n' : '') + `⚠️ ${errorText ? errorText(ev.error) : ev.error}`
-        setTarget({ content: accRef.value })
+        append((accRef.value ? '\n\n' : '') + `⚠️ ${errorText ? errorText(ev.error) : ev.error}`)
+        setTarget({ content: visible() })
+        pacer.flush()
         break
       default:
         break
@@ -324,15 +351,18 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   }
   handler.streamErrors = streamErrors
   handler.text = () => accRef.value
+  /** Stop: what is on screen stays (nothing more is typed out); the end of the turn then shows what the server kept */
+  handler.freeze = () => pacer.freeze()
+  /** the frames that follow are a replay (a re-attach), up to the server's replay_end frame: shown at the next frame, not re-typed */
+  handler.markReplay = () => {
+    replaying = true
+  }
   // Cancel any scheduled frame and paint the final accumulated text once, so
   // the last tokens land even if the stream ends between frames. Callers invoke
   // this before their authoritative reload.
   handler.finalize = () => {
-    if (rafId != null) {
-      cancelAnimationFrame(rafId)
-      rafId = null
-    }
-    setTarget({ content: accRef.value })
+    pacer.flush()
+    setTarget({ content: visible() })
     // Streaming deck announced but never delivered → tear down the "Building the
     // slides…" state so the Studio doesn't spin forever, and tell the user why.
     if (deckStreamStarted && !deckDelivered) {
@@ -445,6 +475,8 @@ const STOP_RETRY_MS = [1000, 2000]
 /** a Stop clicked before the run id exists looks for the run this often (ms), this many times */
 const STOP_CHASE_MS = 1000
 const STOP_CHASE_TRIES = 15
+/** a Stop with no run frame and no run on the chat for this long (ms of chase) ends in an honest "could not be confirmed" state; counted from the waits, not the wall clock */
+export const STOP_CONFIRM_MS = 30_000
 
 const browserTimeZone = (): string | undefined => {
   try {
@@ -472,8 +504,14 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   // the POST connection of the turn (dropped on a visibilitychange, the turn goes on) and the armed re-attach of the follower
   const legRef = useRef<AbortController | null>(null)
   const kickRef = useRef<{ current: (() => void) | null }>({ current: null })
+  // the handler of the turn on screen: Stop freezes its paced reveal
+  const handlerRef = useRef<ReturnType<typeof makeSSEHandler> | null>(null)
   // the chat whose last run ended `interrupted` (the server stopped before it finished): ChatView offers Continue
   const [interruptedId, setInterruptedId] = useState<Id | null>(null)
+  // the chat whose Stop could not be confirmed (no run ever announced): the screen says so, the answer may still land on the server
+  const [unconfirmedId, setUnconfirmedId] = useState<Id | null>(null)
+  // the turns whose Stop gave up: their late frames touch nothing (a `run` one still sends the cancel), and their end reloads nothing
+  const abandonedRef = useRef(new WeakSet<object>())
   // live copies for the callbacks that outlive a render (the probe, the visibility listener, the end of a turn)
   const currentIdRef = useRef<Id | null>(null)
   const streamingRef = useRef(false)
@@ -532,13 +570,23 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     { start, resume }: { start?: (onFrame: OnFrame, signal: AbortSignal) => Promise<void>; resume?: { runId: string } }
   ): Promise<Error | null> => {
     const tracker = createRunTracker()
-    if (resume) tracker.runId = resume.runId
+    handlerRef.current = handler
+    if (resume) {
+      tracker.runId = resume.runId
+      handler.markReplay() // the run is replayed from its start
+    }
     runIdRef.current = tracker.runId
     stopPendingRef.current = false
     sawFrameRef.current = false
     setInterruptedId(null)
+    setUnconfirmedId(null)
     const onFrame: OnFrame = (ev, id) => {
       if (!tracker.onFrame(ev, id)) return // a replayed seq
+      if (abandonedRef.current.has(handler)) {
+        // the Stop gave up on this turn and the screen moved on: a run announced this late is still cancelled, nothing else is applied
+        if (tracker.runId && (ev as { type?: string }).type === 'run') void cancelRun(tracker.runId)
+        return
+      }
       // The user left this chat: nothing of this turn may touch the screen or the refs of the turn on screen now. If the run had not announced itself
       // yet, it is told it was left behind the moment its id is known (the connection is let go; the run goes on without us). A stream that is still
       // open (not dropped: the legacy runner, a shim) may deliver the turn's own end: that is the turn finishing in the background.
@@ -577,7 +625,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const refused = thrown != null && (thrown as { status?: number }).status != null
     if (tracker.runId && !tracker.done && !refused) {
       const end = await followRun(
-        { attach: streamTurnEvents, sleep: (ms, signal) => new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(h); r() }, { once: true }) }) },
+        { attach: (...a: Parameters<typeof streamTurnEvents>) => (handler.markReplay(), streamTurnEvents(...a)), sleep: (ms, signal) => new Promise<void>((r) => { const h = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(h); r() }, { once: true }) }) },
         { runId: tracker.runId, after: tracker.lastSeq, onFrame, signal: ctrl.signal, kick: kickRef.current }
       )
       thrown = null
@@ -602,6 +650,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     // let go of when the user left the chat: the screen belongs to another chat now, and the turn's own end is read from the server when its chat is opened
     if (detachedRef.current.has(ctrl)) return
     const knownIds = failure.knownIds
+    if (abandonedRef.current.has(handler)) return // the Stop gave up on it: the screen is past this turn; the persisted thread is read when the chat is opened
     handler.finalize()
     setStreaming(false)
     abortRef.current = null
@@ -980,6 +1029,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     }
   }
   const stop = () => {
+    handlerRef.current?.freeze() // what is on screen stays; the backlog is not typed out while the cancel goes
     const runId = runIdRef.current
     if (runId) return void cancelRun(runId)
     if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
@@ -993,6 +1043,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
     void (async () => {
       let confirmedNone = 0
+      let waited = 0
       while (live()) {
         // A NEW chat has no id yet. The server announces the run (`run` frame, which sends the cancel from onFrame) BEFORE `meta` (the chat id), so
         // nothing here may let go of the stream: wait for either frame, and read the id fresh every round (`meta` sets it). The stream ending with
@@ -1022,18 +1073,43 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
               stopPendingRef.current = false
               return
             }
-            // 204: the chat has no run. Give it a few more looks (the run may still be starting), then let go.
+            // 204: the chat has no run. Give it a few more looks (the run may still be starting). After them: frames came and none was a run =
+            // the legacy runner, where dropping the connection IS the stop. NO frame at all = the request is still being admitted, a run may yet be
+            // announced: dropping now would abandon it running unwatched and unstoppable, so the Stop stays pending (the `run` frame sends the cancel
+            // the moment it arrives) and the lookup goes on, once a second, until it finds the run, the stream ends, another turn begins, or STOP_CONFIRM_MS pass.
             if (++confirmedNone >= STOP_CHASE_TRIES) {
-              stopPendingRef.current = false
-              return hardStop()
+              if (sawFrameRef.current) {
+                stopPendingRef.current = false
+                return hardStop()
+              }
+              if (waited >= STOP_CONFIRM_MS) return giveUpStop(turnCtrl)
             }
           } catch {
             confirmedNone = 0 // an unavailable lookup proves nothing: keep listening
           }
         }
+        waited += STOP_CHASE_MS
         await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
       }
     })()
+  }
+  // The Stop found no run in STOP_CONFIRM_MS and no frame ever came: end in a terminal, honest state instead of waiting for ever. The Stop button
+  // goes, the thinking row goes, and a notice says the stop could not be confirmed (the answer may still land: it shows when the chat is opened).
+  // The connection is left to end by itself (a run announced late is still cancelled, see driveTurn); nothing it carries touches the screen.
+  function giveUpStop(turnCtrl: AbortController | null) {
+    if (!turnCtrl || abortRef.current !== turnCtrl) return
+    const handler = handlerRef.current
+    if (handler) {
+      abandonedRef.current.add(handler)
+      handler.freeze()
+    }
+    stopPendingRef.current = false
+    abortRef.current = null
+    runIdRef.current = null
+    streamingRef.current = false
+    setStreaming(false)
+    setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)))
+    setUnconfirmedId(currentIdRef.current)
   }
 
   // Opening a chat (or reloading the page on it): is a run of this chat still going? Then the answer comes back (replayed from the start, so the
@@ -1095,7 +1171,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  return { sendMessage, regenerateMessage, continueMessage, switchVariant, editUserMessage, submitQuestionAnswers, retryTurn, stop, compactCurrentConversation, interrupted: interruptedId != null && String(interruptedId) === String(currentId) }
+  return { sendMessage, regenerateMessage, continueMessage, switchVariant, editUserMessage, submitQuestionAnswers, retryTurn, stop, compactCurrentConversation, interrupted: interruptedId != null && String(interruptedId) === String(currentId), stopUnconfirmed: unconfirmedId != null && String(unconfirmedId) === String(currentId) }
 }
 
 export type TurnActions = ReturnType<typeof useTurnStream>
