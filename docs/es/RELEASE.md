@@ -1,4 +1,4 @@
-<!-- i18n: source=RELEASE.md source-hash=6594c619586939618f1dd2898581e21a7c2c748a status=current -->
+<!-- i18n: source=RELEASE.md source-hash=17a61e8e600a61a7e35e32992501153272235eb5 status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · [Português (Brasil)](../pt-BR/RELEASE.md) · **Español**
@@ -219,6 +219,9 @@ el dashboard de costos siguen.
   Es una condición de carrera conocida que ya existía, y está dispensada en la 2.0.0.
 - **Respuestas en segundo plano:** un chat a la vez hace streaming en vivo en una pestaña; los demás terminan en el servidor y
   muestran el punto de no leído. Un Detener sin confirmar tras 30 s aún puede dejar que la respuesta aparezca al recargar.
+- **Los resultados de las programaciones no son en vivo.** El punto de no leído, la última ejecución de la tarjeta y el historial
+  se actualizan cuando abre la app, cambia de página o vuelve a la pestaña, no mientras la pestaña queda abierta. Un canal de push
+  llega en la 2.0.1. Las respuestas de chat en segundo plano se actualizan en vivo mientras un turno que dejó atrás sigue en ejecución.
 - **La búsqueda web por un proveedor MCP no tiene precio** salvo que un administrador defina `WEB_SEARCH_PRICE_PER_1K_USD` o un
   override de precio ([web-search.md](web-search.md)); hasta entonces el diálogo dice que no tiene precio. Brave, Tavily y
   SearXNG tienen precios incorporados.

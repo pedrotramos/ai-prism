@@ -199,6 +199,9 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
   known race that was already there, and it is waived for 2.0.0.
 - **Background answers:** one chat at a time streams live in a tab; the others finish on the server and show the unread dot. An
   unconfirmed Stop after 30 s may still let the answer appear when you reload.
+- **Scheduled-run results are not live.** The unread dot, the card's last run and the history refresh when you open the app,
+  change page or come back to the tab, not while the tab sits open. A push channel comes in 2.0.1. Background chat answers do
+  update live while a left turn is running.
 - **Web search through an MCP provider has no price** unless an administrator sets `WEB_SEARCH_PRICE_PER_1K_USD` or a price
   override ([docs/web-search.md](docs/web-search.md)); until then the dialog says it has no price. Brave, Tavily and SearXNG have
   built-in prices.
