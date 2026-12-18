@@ -366,12 +366,7 @@ function maxTokensCapFrom(status: number, text: string, sent: number): number | 
 // read: an aborted signal rejects with AbortError and never reaches the gateway.
 async function postChat(token: string, model: string, buildBody: (withTemp: boolean) => Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
   const send = (withTemp: boolean) =>
-    fetch(chatUrl(), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(withUsageContext(buildBody(withTemp))),
-      signal,
-    })
+    fetchTagged(chatUrl(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal }, buildBody(withTemp))
   let withTemp = sendsTemperature(model, modelById(model))
   let res = await send(withTemp)
   if (res.ok) return res
@@ -406,6 +401,24 @@ async function postChat(token: string, model: string, buildBody: (withTemp: bool
 function withUsageContext(body: Record<string, unknown>): Record<string, unknown> {
   // an unattended run adds its run kind and agent ids (never an e-mail); the run's tags win over the operator's
   return { ...body, usage_context: { ...usageContext(), ...currentUsageTags() } }
+}
+
+/**
+ * POSTs a gateway call WITH the usage_context tag (sched-obs): the one way a call that is not chat/completions (the typesafe routers, the Responses hop of a Unity agent)
+ * reaches the gateway, so its row in system.serving.endpoint_usage is scoped to AI Prism like every other. A gateway that REJECTS the tag (HTTP 400/422 whose error names
+ * usage_context) is retried once without it: the call matters more than its label, and only then is the tag lost (logged once, never the body).
+ */
+let loggedTagRejected = false
+export async function fetchTagged(url: string, init: RequestInit, body: Record<string, unknown>, impl: typeof fetch = fetch): Promise<Response> {
+  const res = await impl(url, { ...init, body: JSON.stringify(withUsageContext(body)) })
+  if (res.status !== 400 && res.status !== 422) return res
+  const said = await res.clone().text().catch(() => '')
+  if (!/usage_context/i.test(said)) return res // only an error that NAMES the tag is about the tag: any other 400/422 is the caller's to handle, never retried here
+  if (!loggedTagRejected) {
+    loggedTagRejected = true
+    logger.warn('gateway: an endpoint rejected usage_context; retrying that call without it (its spend is not tagged)')
+  }
+  return impl(url, { ...init, body: JSON.stringify(body) })
 }
 
 // Cost-ledger sink (the taxímetro). index.js wires it to usage.recordUsage;
@@ -461,13 +474,16 @@ export function embed(token: string, inputs: string | string[], { signal }: { si
 }
 async function embedRaw(token: string, inputs: string | string[], span: Span, signal?: AbortSignal): Promise<number[][]> {
   const arr = Array.isArray(inputs) ? inputs : [inputs]
-  const res = await fetch(`${host()}/serving-endpoints/embeddings`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(withUsageContext({ model: EMBED_MODEL, input: arr })),
-    // the turn's signal (history retrieval), when there is one
-    signal,
-  })
+  const res = await fetchTagged(
+    `${host()}/serving-endpoints/embeddings`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      // the turn's signal (history retrieval), when there is one
+      signal,
+    },
+    { model: EMBED_MODEL, input: arr }
+  )
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(`Embeddings ${res.status}: ${text.slice(0, 200)}`)
@@ -836,13 +852,16 @@ async function generateImageRaw(token: string, model: string, { prompt, baseImag
     messages: [{ role: 'user', content: baseImages.length ? userContent : (prompt || '') }],
     max_tokens: info.maxOut || 8192,
   }
-  const res = await fetch(chatUrl(), {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(withUsageContext(body)),
-    // the turn's signal: a cancelled turn generates (and stores) no image
-    signal,
-  })
+  const res = await fetchTagged(
+    chatUrl(),
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      // the turn's signal: a cancelled turn generates (and stores) no image
+      signal,
+    },
+    body
+  )
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(`Image endpoint ${model} returned ${res.status}: ${text.slice(0, 300)}`)
@@ -1105,13 +1124,16 @@ async function classifyIntentRaw(token: string, userText: string, { timeoutMs = 
     // deterministic when the model allows it; never for noTemperature models
     if (sendsTemperature(FAST_INTENT_MODEL, modelById(FAST_INTENT_MODEL))) body.temperature = 0
     Object.assign(body, reasoningParams(FAST_INTENT_MODEL, AUX_EFFORT))
-    const res = await fetch(chatUrl(), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(withUsageContext(body)),
-      // its own timeout, or the turn's signal (the client left)
-      signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal,
-    })
+    const res = await fetchTagged(
+      chatUrl(),
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        // its own timeout, or the turn's signal (the client left)
+        signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal,
+      },
+      body
+    )
     if (!res.ok) return null
     const json = await res.json()
     reportUsage('intent', FAST_INTENT_MODEL, json.usage, undefined, span)

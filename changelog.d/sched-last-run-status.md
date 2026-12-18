@@ -1,0 +1,3 @@
+### Changed
+
+- **Schedules: "My scheduled tasks" shows the last run like the next one, with a status you can read**: each card has "Next run: <date>" and "Last run: <date> ● Success / Failed" (or "Has not run yet"). The dot is green for a success, red for a failure and neutral for a skipped or running run, always next to its word, and it uses the theme colors. A failed run says why in one fixed sentence in your language (the authorization expired, the cost or step limit was reached, a service was unavailable, a tool or model is no longer allowed), never the raw error, and both the card and the history rows link to the run's chat. pt-BR, en and es. The chat link only appears for a chat that belongs to the schedule's owner.

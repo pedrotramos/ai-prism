@@ -82,3 +82,61 @@ test('begin with a decrypt-only ring (a stale key cache) refuses with key_unavai
   const g = createOfflineGrant({ tx: noDb, ring: () => RING.decryptOnly(), config: () => cfg })
   await assert.rejects(g.begin('ana@test.invalid', 'popup'), (e: unknown) => e instanceof OfflineGrantError && e.code === 'key_unavailable')
 })
+
+// ---- sched-obs (1): the production sink writes ONE info line per mint ----------------------------------------------------------------------------------------
+import { logGrantEvent } from './offlineGrant.ts'
+import { setLogWriter } from '../log.ts'
+
+function capture(fn: () => void): Array<Record<string, unknown>> {
+  const lines: string[] = []
+  const prev = setLogWriter((l) => lines.push(l))
+  try {
+    fn()
+  } finally {
+    setLogWriter(prev)
+  }
+  return lines.map((l) => JSON.parse(l))
+}
+
+test('sched-obs: logGrantEvent writes one info line for a mint: owner hash in user_hash, versions, refreshed/reused and the elapsed ms; never an e-mail or a token', () => {
+  const out = capture(() => logGrantEvent({ event: 'mint', code: 'ok', mode: 'refreshed', ownerHash: 'abc123def456', versionBefore: 4, versionAfter: 9, elapsedMs: 123 }))
+  assert.equal(out.length, 1)
+  assert.equal(out[0]!.level, 'info')
+  assert.equal(out[0]!.user_hash, 'abc123def456')
+  assert.match(String(out[0]!.msg), /refreshed/)
+  assert.match(String(out[0]!.msg), /v4/)
+  assert.match(String(out[0]!.msg), /v9/)
+  assert.match(String(out[0]!.msg), /123 ?ms/)
+  const reused = capture(() => logGrantEvent({ event: 'mint', code: 'ok', mode: 'reused', ownerHash: 'abc123def456', versionBefore: 4, versionAfter: 9, elapsedMs: 5 }))
+  assert.match(String(reused[0]!.msg), /reused/)
+})
+
+test('sched-obs: a failed mint is one warn line with its fixed code; other events (begin, complete) write nothing', () => {
+  const out = capture(() => {
+    logGrantEvent({ event: 'mint', code: 'token_endpoint_unavailable', transient: true, ownerHash: 'abc123def456', elapsedMs: 9 })
+    logGrantEvent({ event: 'begin' })
+    logGrantEvent({ event: 'complete', code: 'ok' })
+  })
+  assert.equal(out.length, 1)
+  assert.equal(out[0]!.level, 'warn')
+  assert.match(String(out[0]!.msg), /token_endpoint_unavailable/)
+})
+
+test('sched-obs: the shared grant is built WITH the log sink (it was built with none)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('./offlineGrant.ts', import.meta.url), 'utf8')
+  assert.match(src, /createOfflineGrant\(\{[^}]*log: logGrantEvent/)
+})
+
+test('sched-obs QA r1: diagnostic mint events are not failures: ambiguous_retry and possible_reuse are info, only a terminal code is a warn', () => {
+  const out = capture(() => {
+    logGrantEvent({ event: 'mint', code: 'ambiguous_retry', ownerHash: 'abc123def456' })
+    logGrantEvent({ event: 'mint', code: 'possible_reuse', ownerHash: 'abc123def456' })
+    logGrantEvent({ event: 'mint', code: 'lease_lost', transient: true, ownerHash: 'abc123def456', elapsedMs: 3 })
+  })
+  assert.deepEqual(out.map((l) => l.level), ['info', 'info', 'warn'])
+  for (const l of out.slice(0, 2)) assert.doesNotMatch(String(l.msg), /failed/)
+  assert.match(String(out[0]!.msg), /ambiguous_retry/)
+  assert.match(String(out[1]!.msg), /possible_reuse/)
+  assert.match(String(out[2]!.msg), /failed.*lease_lost/)
+})

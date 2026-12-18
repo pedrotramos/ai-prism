@@ -358,11 +358,16 @@ export async function pauseSchedulesNotAuthorized(ownerEmail: string): Promise<n
 
 const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() : d ? new Date(d as string).toISOString() : null)
 const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reason, s.next_run_at, s.last_run_at, s.last_run_status, s.run_count, k.name, k.prompt, k.language,
+       lr.status AS last_status, lr.error_code AS last_error_code, lr.session_id::text AS last_session_id,
        (SELECT count(*)::int FROM schedule_runs r JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.opened_at IS NULL) AS unread
-  FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email`
+  FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email
+  LEFT JOIN LATERAL (SELECT r.status, r.error_code, c.id AS session_id FROM schedule_runs r
+                      LEFT JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email
+                      WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.status IN ('succeeded', 'failed', 'skipped')
+                      ORDER BY r.slot_at DESC LIMIT 1) lr ON true`
 const toView = (r: Raw): ScheduleView => ({
   id: r.id, name: r.name, prompt: r.prompt, language: r.language, cadence: r.cadence, status: r.status, disabledReason: r.disabled_reason, nextRunAt: iso(r.next_run_at),
-  lastRunAt: iso(r.last_run_at), lastRunStatus: r.last_run_status, runCount: r.run_count, unread: r.unread,
+  lastRunAt: iso(r.last_run_at), lastRunStatus: r.last_run_status, lastRunErrorCode: r.last_status === 'failed' ? (r.last_error_code ?? null) : null, lastRunSessionId: r.last_session_id ?? null, runCount: r.run_count, unread: r.unread,
 })
 
 /** The owner's schedules with their text and unread count, newest first. */
