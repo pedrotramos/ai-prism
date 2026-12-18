@@ -1,5 +1,5 @@
 import { useAssistantName } from './lib/branding.tsx'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { speak, plainForSpeech } from './lib/speech.ts'
 import { READ_ALOUD_LANG, readVoiceRate } from './lib/voicePrefs.ts'
@@ -13,7 +13,9 @@ import { useSettingsState } from './app/hooks/useSettingsState.ts'
 import { useSessions } from './app/hooks/useSessions.ts'
 import { useStudios } from './app/hooks/useStudios.ts'
 import { useDeckFocus } from './app/hooks/useDeckFocus.ts'
-import { useTurnStream } from './app/hooks/useTurnStream.ts'
+import { notifyTurnDone, useTurnStream } from './app/hooks/useTurnStream.ts'
+import { useTurnUnread } from './lib/useTurnUnread.ts'
+import { withNewSession } from './app/hooks/useSessions.ts'
 import { useOauthReturn } from './app/hooks/useOauthReturn.ts'
 
 // The app's state, wired together. Each concern lives in its own hook:
@@ -38,7 +40,16 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const studios = useStudios({ currentId: s.currentId, navKey: s.navKey })
   const layout = useDeckFocus({ deckStudioId: studios.deckStudioId, navKey: s.navKey })
   const assistantName = useAssistantName()
-  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName })
+  // the chats whose turn the user left (it ends in the background): a dot on their row while unseen, cleared when the chat is opened
+  // its end is reported once, however this tab learns it; the opt-in desktop alert follows (only with the tab hidden, as for a turn on screen)
+  const knownSessionIds = useMemo(() => new Set(s.sessions.map((x) => String(x.id))), [s.sessions])
+  const turnUnread = useTurnUnread(s.view === 'chat' ? s.currentId : null, s.view, {
+    onEnded: () => notifyTurnDone(cfg.notify, t, assistantName),
+    // a new chat left before the server announced it: the unread list reports it, and its row (the one the first message gave it) joins the sidebar
+    knownIds: knownSessionIds,
+    onAdopt: (id, row) => s.setSessions((prev) => withNewSession(prev, { id, ...row })),
+  })
+  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName, onBackground: (id, newChat) => (id != null ? turnUnread.leftChat(id) : turnUnread.leftNewChat(newChat ?? null)), onBackgroundEnd: turnUnread.endedChat })
   const [voiceOpen, setVoiceOpen] = useState(false)
   useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
 
@@ -92,6 +103,7 @@ export default function App({ uiLang, setUiLang }: AppProps) {
         s={s}
         cfg={cfg}
         turn={turn}
+        turnUnread={turnUnread.unread}
         studios={studios}
         layout={layout}
         toasts={toasts}

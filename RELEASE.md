@@ -61,6 +61,25 @@ short version: what is new, what to do when you upgrade, what is not there yet, 
   review's fixes do not create a new artifact version: they are written in the one version the turn makes, and that version records the outcome (migration `0053` adds `incomplete`).
 - Artifacts have **thumbnails** (`ARTIFACT_THUMBNAILS`).
 
+### Scheduled tasks and chat
+
+- **Scheduled tasks run while you are offline, with your own credential.** Ask in chat, confirm the schedule card, and AI Prism
+  asks the question again at the time you chose, as you, with your permissions. It goes through an account-level **public OAuth
+  integration** that `./deploy.sh` (`deploy.ps1` on Windows) creates (`scripts/schedules-oauth.sh`): there is **no client secret** to rotate. The
+  token keys are kept in **Unity Catalog secrets** by default, with a fallback to a secret scope owned by the app's service
+  principal on metastores that use privilege model 1.0. It is **off by default** (`SCHEDULES_ENABLED`); an administrator sets the
+  envelope in Settings: on or off, and the minimum frequency. Each schedule card shows the **last run** (its time and a green
+  or red dot) and the **next run**. **Turn off** removes the stored authorization, and **Resume** asks for it again.
+  See [docs/schedules.md](docs/schedules.md) and [docs/oauth-connection.md](docs/oauth-connection.md).
+- **Answers keep running when you leave the chat.** Open another chat or start a new one and the answer carries on; an unread dot
+  marks the chat when it ends (red if it failed); opening the chat clears it. A turn that ends while you watch it leaves no dot.
+- **The streamed text is paced**, so it flows smoothly instead of arriving in bursts.
+- **An unconfirmed Stop is said honestly:** if the server has not confirmed the stop after 30 s, the chat shows a notice.
+- **The "Spent this month" dialog adds up:** its lines sum to the total, the deploy check's spend is labelled, the figures are
+  rounded by largest remainder, and an item with no price, such as web search, says so. See
+  [docs/cost-reconciliation.md](docs/cost-reconciliation.md).
+- The **Powered by** credit links to the Unity Gateway page.
+
 ### Observability Center
 
 - An admin-only page (`#/observability`) with four tabs: **Activity**, **Shares**, **Agent approvals** and **Audit**.
@@ -108,15 +127,21 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 
 ### Database
 
-- **Migrations run at boot and up to `0053`.** A fresh database has 48 migrations; the numbers `0004`, `0013`, `0022`, `0023`
-  and `0041` do not exist. The migrations since 1.4.0 are `0031` to `0053` (shares that never expire, message cost, user
+- **Migrations run at boot and up to `0060`.** A fresh database has 55 migrations; the numbers `0004`, `0013`, `0022`, `0023`
+  and `0041` do not exist. The migrations since 1.4.0 are `0031` to `0060` (shares that never expire, message cost, user
   preferences, tour, artifact versions, model routing, turn runs, OAuth connection, studio agents and agent sharing, the agent
-  catalog, admin read hardening, observability, the A2A OAuth `state` ledger and the deck review outcome, among others).
+  catalog, admin read hardening, observability, the A2A OAuth `state` ledger, the deck review outcome, scheduled tasks and their token keys, the cost reconciliation and answers that keep running in the background, among others).
 - Every migration has a `down`. After the deploy, as the table owner, run `node scripts/migrate.mjs grants` (or the full
   `prepare`/`up --role` sequence): see [docs/operations.md §6.4](docs/operations.md#64-database-migrations).
 - `0047` builds five indexes that block writes for a few seconds: apply it in a quiet window.
 - `0053` only replaces the function of the trigger `aipv_head_after` (so a version can record `incomplete`): idempotent DDL, no
   row is touched, and its `down` restores the function from `0036`.
+- `0054` to `0057` create the tables of scheduled tasks, the offline grants (the refresh token as an AES-256-GCM envelope) and the
+  metadata of the token key ring (where each key is stored). `0058` and `0059` add `usage_ledger.turn_id`, `context` and
+  `session_ref` (and a trigger that fills `session_ref`) so every cost figure adds up. They are additive; each has a `down`.
+- `0060` adds two nullable timestamps to `turn_runs`, `backgrounded_at` and `opened_at`, and a partial index (`turn_runs_unread`). They
+  record that you left a chat while its answer ran and when you opened it again, which is what the unread dot reads. No content is
+  stored. Idempotent DDL; its `down` drops them.
 - `0048` lets `project_files.name` carry a `/` (up to 512 characters). Its `down` fails if ZIP members with a `/` exist.
 - The tables `app_budget_settings`, `app_budget_rules` and `user_budget_snapshot` are no longer used and are **not** dropped at
   boot. To clean up, as the schema owner: `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`.
@@ -133,6 +158,8 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 | `APP_AUDIT_HASH_KEY` | a secret resource (`bundle/optional/audit-hash-key-secret.yml.example`), `valueFrom: 'audit-hash-key'` | The keyed hash of the admin audit trail. Without it the app falls back to the old unsalted hash and logs one boot warning (`APP_AUDIT_HASH_KEY is not set`). Keep the same key across deploys: a new key changes every new hash. |
 | `USAGE_TIMEZONE` | `app.yaml` | The time zone of the cost meter's month. If you had set a zone in the old budgets, set it here. |
 | `AGENTS_ENABLED` | `app.yaml` (`'1'`) | Scheduled agents. Off unless set; an admin must also turn the feature on in Settings. |
+| `SCHEDULES_ENABLED` | `app.yaml` (`'1'`) | Scheduled tasks that run as the user. Off unless set; an admin must also turn the envelope on in Settings. Run `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>` once (an account administrator): see [docs/schedules.md](docs/schedules.md). |
+| `OAUTH_CONNECTION_CLIENT_ID`, `SCHEDULES_KEY_STORE`, `SCHEDULES_KEY_SCHEMA`, `SCHEDULES_KEY_SCOPE`, `SCHEDULES_KEY_STORE_REASON` | `app.yaml`, written by the deploy | The integration's client id and where the app keeps its token keys (`uc` by default). Plain values, none is a secret. |
 
 ### Defaults that changed or are new
 
@@ -146,6 +173,8 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 | `GENIE_FULL_EXPORT` | off | The "download full result (CSV)" for Genie One answers is not offered until you set `GENIE_FULL_EXPORT=on`. |
 | `ARTIFACT_THUMBNAILS` | on | `off` turns the thumbnails off, or `deck:off`, `spreadsheet:off`, `document:off` for one kind. |
 | `AGENTS_ENABLED` | off | See above. |
+| `SCHEDULES_ENABLED` | off | See above. |
+| `SCHEDULES_OWNED_SCHEMA_RUNG` | off | Read by the deploy, not by the app (`scripts/schedules-oauth.sh`). Set to `1` to let the deploy try an app-owned schema (`<catalog>.ai_prism_keys`) when a metastore on privilege model 1.0 refuses `CREATE SECRET`; otherwise that case falls back to a secret scope. Leave it off until your platform team has proven it live ([docs/schedules.md](docs/schedules.md)). |
 
 ### What breaks behaviour
 
@@ -170,9 +199,17 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
   schedule with its average cost per run, frequency, last access and an admin **pause** comes in 2.x. Until then, owners manage
   their own schedules at `#/schedules`, and admins approve, reject or revoke a scheduled agent and set the cost cap through the
   admin agents routes ([operations.md §6.22](docs/operations.md#622-observability-center-200-what-admins-see-and-do) and §6.15).
-- **The OAuth app connection** (offline schedules that read company data with the owner's permission, and the use of the budget
-  consumption) is planned for a later version, not 2.0.0 ([docs/oauth-connection.md](docs/oauth-connection.md)). The
-  user menu holds a place for budget consumption, and no budget API is called.
+- **Concurrent first deploys** of the same app can create two OAuth integrations. Running the deploy again is safe. This is a
+  known race that was already there, and it is waived for 2.0.0.
+- **Background answers:** one chat at a time streams live in a tab; the others finish on the server and show the unread dot, which the app looks for every few seconds while a left answer runs. An
+  unconfirmed Stop after 30 s may still let the answer appear when you reload.
+- **Scheduled-run results are not live.** The **unread dot** refreshes when you open the app, change page or come back to the
+  tab. The **schedule card** (last and next run) refreshes when you open the schedules page, and a schedule's **run history** when
+  you expand it; none of them refreshes while the tab sits open on another page. A push channel comes in 2.0.1. Background chat
+  answers are different: while a left answer runs, the app checks for its end every few seconds.
+- **Web search through an MCP provider has no price** unless an administrator sets `WEB_SEARCH_PRICE_PER_1K_USD` or a price
+  override ([docs/web-search.md](docs/web-search.md)); until then the dialog says it has no price. Brave, Tavily and SearXNG have
+  built-in prices.
 - **WebRTC from sandboxed frames:** inline script in a design-system card or a slide can still open a WebRTC connection; closing it
   needs those frames on their own origin and policy (planned for 2.x).
 - A request limit is not a spending cap: rate limits are per user and per process, so several instances multiply the ceiling.
@@ -181,7 +218,8 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
     zero in only 13% (reference) and 50% (control), against a 95% target. 46 of the 60 decks end `incomplete`: a finding is left
     and reported, never hidden.
   - Tokens per deck rise by 66% (control) to 96% (reference).
-  - The first visible element still takes about 14 s: that is the model's latency before its first slide token, not the review.
+  - The first visible element takes about **16 to 18 s** (median, 12 decks of the last run): that is the model's latency before its first slide token, not the review. The 3 s target is not met in 2.0.0; latency work moves to 2.0.x.
+  - The **`.pptx` raster comparison was not run** in this measurement: the test host has no LibreOffice.
   - The checker misses some visible defects: a light logo on a light background (nearly invisible on 27 of the 30 reference
     covers; no rule fires and the vision pass does not fix it), an invisible dark-on-dark cover title (1 deck), text clipped
     under a panel (1 deck), a Portuguese footer inside English decks (2 decks) and a footnote touching the card grid (3 decks).

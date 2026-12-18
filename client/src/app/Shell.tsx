@@ -103,6 +103,8 @@ interface ShellProps {
   s: SessionsState
   cfg: SettingsState
   turn: TurnActions
+  /** chats whose turn ended unseen after the user left them (id → how it ended): a dot on their row */
+  turnUnread: ReadonlyMap<string, 'succeeded' | 'failed'>
   studios: StudiosState
   layout: DeckFocusState
   toasts: ToastsState
@@ -151,7 +153,7 @@ function useStudioFocus(kind: 'deck' | 'sheet' | 'doc', open: boolean, focus: St
   }, [open, kind, focus])
 }
 
-export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, personal, onCreateSkill, speakText }: ShellProps) {
+export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toasts, voice, personal, onCreateSkill, speakText }: ShellProps) {
   const closeDrawer = () => layout.setSidebarOpen(false)
   // the caller's projects: the sidebar groups chats by them, the Projects screen manages them
   const projects = useProjectsList()
@@ -314,6 +316,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
         onOpenAgentSchedules={agents.enabled ? () => (closeDrawer(), s.openAgentSchedules()) : undefined}
         agentSchedulesActive={s.view === 'agentSchedules' && agents.enabled}
         unreadSessionIds={scheduleUnread.ids}
+        turnUnread={turnUnread}
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
         onOpenProjects={() => (closeDrawer(), s.openProjects())}
         projectsActive={s.view === 'projects'}

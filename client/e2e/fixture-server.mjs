@@ -141,6 +141,12 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
         })
       }
     }
+    // the turns the user left (bg-turns): none here; the client reads the list on every load and opens/marks are accepted, none is a fixture miss
+    if (u.pathname === '/api/turns/unread' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ unread: [], running: [] }))
+    }
+    if (/^\/api\/sessions\/\d+\/turn\/opened$/.test(u.pathname) && req.method === 'POST') return res.writeHead(204).end()
     const turnProbe = /^\/api\/sessions\/(\d+)\/turn$/.exec(u.pathname)
     // every other chat has no run: opening it is a plain 204 (the client probes on open, and a probe is not a fixture miss)
     if (turnProbe && req.method === 'GET') {
