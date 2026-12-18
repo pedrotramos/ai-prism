@@ -293,6 +293,21 @@ test('deleting a schedule invalidates its lone claimed dispatch before Jobs can 
   assert.equal(await sched.markDispatching(queued.dispatch.dispatchId, a), false, 'deleted schedule must not dispatch an empty job run')
 })
 
+test('resuming an already-active schedule is a no-op: it does not recompute next_run_at (a duplicate Resume cannot move the slot)', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const slot = '2031-01-02T03:04:05.000Z'
+  await q(`UPDATE schedules SET next_run_at = $2::timestamptz WHERE id = $1::bigint`, [s.id, slot])
+  const before = (await q(`SELECT next_run_at, updated_at FROM schedules WHERE id = $1::bigint`, [s.id]))[0]
+  assert.equal(await S.setSchedulePaused(a, s.id, false), true, 'the answer is still "yours"')
+  const after = (await q(`SELECT status, next_run_at, updated_at FROM schedules WHERE id = $1::bigint`, [s.id]))[0]
+  assert.equal(after.status, 'active')
+  assert.equal(new Date(after.next_run_at).toISOString(), slot, 'the slot is untouched')
+  assert.equal(new Date(after.updated_at).getTime(), new Date(before.updated_at).getTime(), 'no write at all')
+  assert.equal(await S.setSchedulePaused(a, '999999999', false), false, 'not hers / not there is still false')
+})
+
 test('pause and resume; delete removes the content and the runs; admin_paused refuses edit, pause and resume but not delete', { skip }, async () => {
   await clean()
   const a = owner('a')

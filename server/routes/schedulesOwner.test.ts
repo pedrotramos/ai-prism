@@ -108,7 +108,7 @@ function fakeService() {
 }
 
 import type { GrantView as GrantViewT } from '../../shared/schedulesOauth.ts'
-async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; identity?: string } = {}) {
+async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; identity?: string; grantThrows?: boolean } = {}) {
   const f = fakeService()
   const runNowCalls: string[] = []
   const grantLookups: string[] = []
@@ -121,6 +121,7 @@ async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string
     // the caller's own grant, by e-mail (an owner not listed has an active one: the older tests never meet the rule)
     grantState: async (owner: string) => {
       grantLookups.push(owner)
+      if (o.grantThrows) throw new Error('grant read failed')
       return (o.grant ?? {})[owner] ?? { state: 'active', capability: 'ok' }
     },
     runNow: async (owner, id) => {
@@ -411,6 +412,20 @@ test('IDOR: the grant is looked up by the caller, never by a request parameter; 
     assert.equal(own.status, 409)
     assert.deepEqual([...new Set(s.grantLookups)].sort(), [ANA, BOB].sort())
     assert.equal(s.rows.get('1')!.status, 'paused_user')
+  } finally {
+    await s.close()
+  }
+})
+
+test('resume when the grant read fails: 409 grant_required (closed), the service never resumes, and the schedule stays paused', async () => {
+  const s = await serve({ grantThrows: true })
+  try {
+    s.add(ANA, '1', { status: 'paused_user' })
+    const r = await s.call('POST', '/api/schedules/1/resume', ANA)
+    assert.equal(r.status, 409)
+    assert.equal(r.json!.code, 'grant_required')
+    assert.equal(s.rows.get('1')!.status, 'paused_user')
+    assert.ok(!s.calls.some((c) => c.startsWith('resume:')))
   } finally {
     await s.close()
   }

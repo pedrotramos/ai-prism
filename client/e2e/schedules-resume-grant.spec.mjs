@@ -16,21 +16,22 @@ const sched = (id, over = {}) => ({
   nextRunAt: '2026-12-21T18:00:00.000Z', lastRunAt: null, lastRunStatus: null, runCount: 0, unread: 0, ...over,
 })
 const windowPage = (tab, how) => {
+  const msg = how.startsWith('fail:') ? { ok: false, code: how.slice(5) } : { ok: true, code: null }
   const body =
     how === 'close'
       ? '<script>window.close()</script>'
-      : `<p>Connecting…</p><script>try{var c=new BroadcastChannel('aiprism-grant');c.postMessage(${JSON.stringify({ type: 'aiprism-grant', tabId: tab, ok: true, code: null })});c.close()}catch(e){};window.close()</script>`
+      : `<p>Connecting…</p><script>try{var c=new BroadcastChannel('aiprism-grant');c.postMessage(${JSON.stringify({ type: 'aiprism-grant', tabId: tab, ...msg })});c.close()}catch(e){};window.close()</script>`
   return `<!doctype html><title>stub</title>${body}`
 }
 
-async function open(browser, { theme = 'light', uiLang = 'pt', grant = GRANT({ state: 'active' }), schedules = [], window: how = 'ok', blockWindow = false, staleView = false } = {}) {
+async function open(browser, { theme = 'light', uiLang = 'pt', grant = GRANT({ state: 'active' }), schedules = [], window: how = 'ok', blockWindow = false, staleView = false, holdResume = false } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   if (blockWindow) await ctx.addInitScript(() => (window.open = () => null))
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
-  const s = { grant, starts: 0, resumes: [], deletes: 0, schedules: structuredClone(schedules), window: how }
+  const s = { grant, starts: 0, resumes: [], resumeReleases: [], deletes: 0, schedules: structuredClone(schedules), window: how }
   const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   await page.route('**/api/me', (r) => json(r, { email: 'ceo@example.com', isAdmin: false }))
   await ctx.route('**/api/schedules/grant**', async (r) => {
@@ -48,7 +49,7 @@ async function open(browser, { theme = 'light', uiLang = 'pt', grant = GRANT({ s
     }
     return json(r, staleView ? GRANT({ state: 'active' }) : s.grant)
   })
-  await page.route(/\/api\/schedules(\/(?!grant|proposals).*)?$/, (r) => {
+  await page.route(/\/api\/schedules(\/(?!grant|proposals).*)?$/, async (r) => {
     const req = r.request()
     const path = new URL(req.url()).pathname
     if (req.method() === 'GET') {
@@ -59,6 +60,7 @@ async function open(browser, { theme = 'light', uiLang = 'pt', grant = GRANT({ s
     const m = path.match(/^\/api\/schedules\/(\d+)\/resume$/)
     if (m) {
       s.resumes.push({ id: m[1], grant: s.grant.state })
+      if (holdResume) await new Promise((resolve) => s.resumeReleases.push(resolve))
       if (s.grant.state !== 'active') return json(r, { error: 'grant_required', code: 'grant_required' }, 409) // what the server answers
       Object.assign(s.schedules.find((x) => x.id === m[1]), { status: 'active', nextRunAt: '2026-12-21T18:00:00.000Z' })
     }
@@ -133,6 +135,23 @@ test('with an active grant Resume is one click: no window, one request', async (
   await ctx.close()
 })
 
+test('after authorization succeeds, a pending resume cannot be triggered twice', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { schedules: PAUSED(), grant: GRANT(), window: 'ok', holdResume: true })
+  try {
+    const button = row(page).getByTestId('schedule-resume')
+    const popup = page.waitForEvent('popup')
+    await button.click()
+    await popup
+    await expect.poll(() => s.resumes.length).toBe(1)
+    await expect(page.getByTestId('grant-banner')).toHaveCount(0)
+    if (await button.isEnabled()) await button.click()
+    await expect.poll(() => s.resumes.length).toBe(1)
+  } finally {
+    for (const release of s.resumeReleases) release()
+    await ctx.close()
+  }
+})
+
 test('a stale view (the page thinks the grant is active, the server says grant_required): the authorization starts and the schedule stays paused if the window is blocked', async ({ browser }) => {
   const { ctx, page, s } = await open(browser, { schedules: PAUSED(), grant: GRANT(), staleView: true, blockWindow: true })
   await row(page).getByTestId('schedule-resume').click()
@@ -140,6 +159,42 @@ test('a stale view (the page thinks the grant is active, the server says grant_r
   await expect(row(page).getByTestId('schedule-resume-auth')).toContainText('bloqueou')
   await expect(row(page).getByTestId('schedule-state')).toContainText('Pausad')
   await ctx.close()
+})
+
+test('a blocked stale-view authorization returns and resumes the pending schedule after same-tab authorization', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { schedules: PAUSED(), grant: GRANT(), staleView: true, blockWindow: true })
+  try {
+    await page.route('**/api/schedules/grant/start**', async (route) => {
+      s.starts++
+      s.grant = GRANT({ state: 'active' })
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><script>location.replace("/#/schedules")</script>' })
+    })
+    const button = row(page).getByTestId('schedule-resume')
+    await button.click()
+    await expect.poll(() => s.resumes.length).toBe(1)
+    await expect(row(page).getByTestId('schedule-resume-auth')).toContainText('bloqueou')
+    const returned = page.waitForURL('**/#/schedules')
+    await button.click()
+    await returned
+    await expect.poll(() => s.starts).toBe(1)
+    await expect(row(page).getByTestId('schedule-state')).toContainText('Ativ')
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('an authorization the provider refuses keeps the schedule paused, says why, and sends no resume (denied, then a mismatch)', async ({ browser }) => {
+  for (const [how, want] of [['fail:denied', 'continua pausada'], ['fail:grant_identity_mismatch', 'não é a mesma']]) {
+    const { ctx, page, s } = await open(browser, { schedules: PAUSED(), grant: GRANT(), window: how })
+    const popup = page.waitForEvent('popup')
+    await row(page).getByTestId('schedule-resume').click()
+    await popup
+    await expect(row(page).getByTestId('schedule-resume-auth')).toContainText(want)
+    await expect(row(page).getByTestId('schedule-state')).toContainText('Pausad')
+    expect(s.resumes).toHaveLength(0)
+    expect(s.starts).toBe(1)
+    await ctx.close()
+  }
 })
 
 test('the hint and the messages exist in en and es too', async ({ browser }) => {
