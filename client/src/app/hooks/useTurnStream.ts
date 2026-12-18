@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { applySlideDelta } from '../../components/deck/liveSlide.ts'
 import { applySlideReview, createDeckPhaseTracker } from '../../components/deck/deckReview.ts'
 import type { ReviewSummaryLike } from '../../components/deck/deckReview.ts'
-import { cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
+import { backgroundTurn, cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, patchJSON, postJSON, streamChat, streamContinue, streamRegenerate, streamTurnEvents } from '../../api.ts'
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
@@ -434,6 +434,8 @@ interface UseTurnStreamArgs {
   uiLang: string
   /** the name the assistant answers under (the branded one while branding is on); the desktop notification carries it */
   assistantName?: string
+  /** the user left a chat whose turn goes on in the background (the sidebar starts watching it for its dot) */
+  onBackground?: (chatId: Id | null) => void
 }
 
 /** waits between the retries of a failed cancel (ms) */
@@ -450,8 +452,12 @@ const browserTimeZone = (): string | undefined => {
   }
 }
 
-export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName }: UseTurnStreamArgs) {
+export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName: brandedName, onBackground }: UseTurnStreamArgs) {
   const abortRef = useRef<AbortController | null>(null)
+  // The turns this tab let go of when the user left their chat (bg-turns): the turn goes on in the server, nothing of it may touch the screen
+  // any more (its frames, its final reload), and the run is told it was left behind (the unread dot) as soon as its id is known.
+  const detachedRef = useRef(new WeakSet<AbortController>())
+  const detachChatRef = useRef(new WeakMap<AbortController, Id | null>())
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
   // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
@@ -504,8 +510,13 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     },
   }
 
-  const handlerFor = (setTarget: SetTarget, extra: Pick<SSEHandlerArgs, 'onMeta' | 'onTitle'> = {}) =>
-    makeSSEHandler({ setTarget, accRef: { value: '' }, onError: (e) => (isRefusalCode(e) ? undefined : notifyError(e)) /* an archive refusal is explained in the thread; no second, generic toast */, setDeckStudioId, setStreamingDeck, deckFailMsg: t('message.deck.failed'), errorText: (e) => refusalText(t, e), ...extra })
+  const handlerFor = (rawTarget: SetTarget, ctrl: AbortController, extra: Pick<SSEHandlerArgs, 'onMeta' | 'onTitle'> = {}) => {
+    // a turn that was let go writes nowhere: its target row is no longer the one on screen
+    const setTarget: SetTarget = (patch) => {
+      if (!detachedRef.current.has(ctrl)) rawTarget(patch)
+    }
+    return makeSSEHandler({ setTarget, accRef: { value: '' }, onError: (e) => (isRefusalCode(e) ? undefined : notifyError(e)) /* an archive refusal is explained in the thread; no second, generic toast */, setDeckStudioId, setStreamingDeck, deckFailMsg: t('message.deck.failed'), errorText: (e) => refusalText(t, e), ...extra })
+  }
 
   // Runs one turn's connection and, when it drops before the turn's own `done` (a network blip, a dropped tab, a server that restarted), keeps
   // following the run from the last seq seen: the turn runs on the server, the connection is only how we watch it. Resolves to what finishTurn
@@ -526,6 +537,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       if (!tracker.onFrame(ev, id)) return // a replayed seq
       sawFrameRef.current = true
       if (tracker.runId) runIdRef.current = tracker.runId
+      // the user left this chat before the run announced itself: now it can be told, and the connection let go (the run goes on without us)
+      if (tracker.runId && detachedRef.current.has(ctrl)) return void releaseToBackground(ctrl, tracker.runId)
       if (stopPendingRef.current && tracker.runId) {
         stopPendingRef.current = false
         // the id just arrived: the Stop clicked before it goes out now. A frame without one (`meta`) changes nothing: the lookup running since the
@@ -568,13 +581,16 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   // on top of the reloaded thread
   const finishTurn = async (
     handler: ReturnType<typeof makeSSEHandler>,
-    { thrown, sessionId, failure, beforeReload }: {
+    { ctrl, thrown, sessionId, failure, beforeReload }: {
+      ctrl: AbortController
       thrown: Error | null
       sessionId: Id | null | (() => Id | null)
       failure: TurnFailure
       beforeReload?: () => Promise<void>
     }
   ) => {
+    // let go of when the user left the chat: the screen belongs to another chat now, and the turn's own end is read from the server when its chat is opened
+    if (detachedRef.current.has(ctrl)) return
     const knownIds = failure.knownIds
     handler.finalize()
     setStreaming(false)
@@ -695,9 +711,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       fd.append('payload', JSON.stringify({ sessionId: currentId, ...(startsTemporary ? { ephemeral: true } : {}), ...inProject, ...bundleOrigin, ...(skills?.length ? { skills } : {}), ...(!currentId && skillModes && Object.keys(skillModes).length ? { skillModes } : {}), ...turnBody, prompt }))
       for (const f of uploadFiles) fd.append('files', f)
 
-      const handler = handlerFor(setLast, {
+      const handler = handlerFor(setLast, ctrl, {
         onMeta: (ev) => {
           createdId = ev.sessionId
+          if (detachedRef.current.has(ctrl)) return // the user already left: the screen is another chat's
           if (ev.isNew) {
             if (startsTemporary) s.markTemporary?.(ev.sessionId)
             // the chat is listed now, under its provisional title; the title event renames this same row
@@ -720,6 +737,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       // queries `WHERE id = 'undefined'` and Postgres throws
       // "invalid input syntax for type bigint".
       await finishTurn(handler, {
+        ctrl,
         thrown,
         sessionId: () => createdId || currentId,
         failure: { route: 'send', prompt, attachments, files: fileList, knownIds },
@@ -760,9 +778,9 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       setStreaming(true)
       const ctrl = new AbortController()
       abortRef.current = ctrl
-      const handler = handlerFor(setTarget)
+      const handler = handlerFor(setTarget, ctrl)
       const thrown = await driveTurn(handler, ctrl, { start: (onFrame, signal) => streamRegenerate(currentId, messageId, turnBody, onFrame, signal) })
-      await finishTurn(handler, { thrown, sessionId: currentId, failure: { route: 'regenerate', messageId } })
+      await finishTurn(handler, { ctrl, thrown, sessionId: currentId, failure: { route: 'regenerate', messageId } })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentId, model, imageModel, systemPrompt, responseLang, uiLang, enabledTools, streaming, notifyError]
@@ -787,9 +805,9 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
         next[next.length - 1] = typeof patch === 'function' ? patch(last) : { ...last, ...patch }
         return next
       })
-    const handler = handlerFor(setLast)
+    const handler = handlerFor(setLast, ctrl)
     const thrown = await driveTurn(handler, ctrl, { start: (onFrame, signal) => streamContinue(currentId, turnBody, onFrame, signal) })
-    await finishTurn(handler, { thrown, sessionId: currentId, failure: { route: 'continue', knownIds } })
+    await finishTurn(handler, { ctrl, thrown, sessionId: currentId, failure: { route: 'continue', knownIds } })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, model, imageModel, systemPrompt, responseLang, uiLang, enabledTools, streaming, notifyError])
 
@@ -891,6 +909,35 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   // so the thread reloads to what was stored. The turn runs detached, so dropping our connection would NOT stop it: Stop never drops the stream
   // until the server has the cancel. A failed request is retried, then reported, and Stop stays on screen (click again). Only a run the server
   // no longer knows (404), or the legacy runner (no run at all), ends by dropping the connection.
+  // The user opened another chat (or a new one) while this turn streams: the turn keeps running on the server and this tab stops watching it.
+  // The run is told it was left behind (so its end becomes an unread dot) and the connection is dropped; an explicit Stop is the only abort.
+  function releaseToBackground(ctrl: AbortController, runId: string) {
+    const chat = detachChatRef.current.get(ctrl) ?? null
+    void backgroundTurn(runId).catch(() => undefined) // a failed mark only loses the dot: the answer is stored either way
+    onBackground?.(chat)
+    ctrl.abort()
+  }
+  const leaveTurn = () => {
+    const ctrl = abortRef.current
+    if (!ctrl || !streamingRef.current) return
+    detachedRef.current.add(ctrl)
+    detachChatRef.current.set(ctrl, currentIdRef.current)
+    const runId = runIdRef.current
+    abortRef.current = null
+    runIdRef.current = null
+    stopPendingRef.current = false
+    legRef.current = null
+    streamingRef.current = false
+    setStreaming(false)
+    setInterruptedId(null)
+    // the live deck of that turn is not this chat's any more
+    setStreamingDeck?.(null)
+    setDeckStudioId?.((id) => (id === 'streaming' ? null : id))
+    if (runId) releaseToBackground(ctrl, runId)
+    // no run id yet: the run frame has not arrived; onFrame lets go the moment it does (a legacy runner never sends one: its turn then ends on its own)
+  }
+  s.leavingTurnRef.current = leaveTurn
+
   function hardStop() {
     abortRef.current?.abort()
     setStreaming(false)
@@ -1002,9 +1049,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           next[next.length - 1] = typeof patch === 'function' ? patch(last) : { ...last, ...patch }
           return next
         })
-      const handler = handlerFor(setLast, { onTitle: (ev) => setSessions((prev) => prev.map((x) => (x.id === ev.sessionId ? { ...x, title: ev.title } : x))) })
+      const handler = handlerFor(setLast, ctrl, { onTitle: (ev) => setSessions((prev) => prev.map((x) => (x.id === ev.sessionId ? { ...x, title: ev.title } : x))) })
       const thrown = await driveTurn(handler, ctrl, { resume: { runId: active.runId } })
       await finishTurn(handler, {
+        ctrl,
         thrown,
         sessionId: id,
         failure: { route: 'continue', knownIds },

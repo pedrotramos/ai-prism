@@ -176,6 +176,29 @@ export async function streamTurnEvents(runId: string, after: number, onFrame: On
   await consumeSSE(res, onFrame)
 }
 
+/** The user left the chat of this run: it keeps running on the server and, when it ends unseen, the chat shows an unread dot. */
+export async function backgroundTurn(runId: string): Promise<void> {
+  const r = await fetch(`/api/turns/${encodeURIComponent(runId)}/background`, { method: 'POST', keepalive: true })
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+}
+
+/** The turns the user left: chats whose turn ended unseen (`failed` when it did not finish) and chats whose turn is still going. Ids and a status only. */
+export interface UnreadTurns {
+  unread: { sessionId: string; status: 'succeeded' | 'failed' }[]
+  running: string[]
+}
+export async function getUnreadTurns(signal?: AbortSignal): Promise<UnreadTurns> {
+  const r = await fetch('/api/turns/unread', { signal })
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return r.json()
+}
+
+/** The chat was opened: its unread mark (and a running run's future one) clears. */
+export async function markTurnOpened(sessionId: string | number): Promise<void> {
+  const r = await fetch(`/api/sessions/${encodeURIComponent(String(sessionId))}/turn/opened`, { method: 'POST' })
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+}
+
 /** Stop: the run ends with the partial answer kept (202); a run that already ended answers not_running. */
 export async function cancelTurn(runId: string): Promise<void> {
   const r = await fetch(`/api/turns/${encodeURIComponent(runId)}/cancel`, { method: 'POST' })

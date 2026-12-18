@@ -150,6 +150,8 @@ interface SidebarProps {
   agentSchedulesActive?: boolean
   /** chats of scheduled runs the user has not opened: they carry a dot */
   unreadSessionIds?: ReadonlySet<string>
+  /** chats whose turn ended while the user was elsewhere (bg-turns): the same dot, red when the turn did not finish */
+  turnUnread?: ReadonlyMap<string, 'succeeded' | 'failed'>
   projects?: SidebarProject[]
   onOpenProjects?: () => void
   projectsActive: boolean
@@ -217,6 +219,7 @@ export default function Sidebar({
   onOpenAgentSchedules,
   agentSchedulesActive = false,
   unreadSessionIds,
+  turnUnread,
   projects = [],
   onOpenProjects,
   projectsActive,
@@ -457,10 +460,14 @@ export default function Sidebar({
                   {t('projects.chats.by', { name: sNode.owner_email })}
                 </span>
               </span>
-            ) : unreadSessionIds?.has(String(sNode.id)) ? (
+            ) : unreadSessionIds?.has(String(sNode.id)) || turnUnread?.has(String(sNode.id)) ? (
               <span className="flex items-center gap-2 min-w-0">
                 <span className="truncate">{sNode.title}</span>
-                <span data-testid="chat-unread-dot" role="img" aria-label={t('schedules.unread')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
+                {turnUnread?.get(String(sNode.id)) === 'failed' && !unreadSessionIds?.has(String(sNode.id)) ? (
+                  <span data-testid="chat-unread-dot" data-failed role="img" aria-label={t('turn.bgFailed')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--danger)]" />
+                ) : (
+                  <span data-testid="chat-unread-dot" role="img" aria-label={turnUnread?.has(String(sNode.id)) && !unreadSessionIds?.has(String(sNode.id)) ? t('turn.bgReady') : t('schedules.unread')} className="w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
+                )}
               </span>
             ) : (
               sNode.title

@@ -14,6 +14,7 @@ import { useSessions } from './app/hooks/useSessions.ts'
 import { useStudios } from './app/hooks/useStudios.ts'
 import { useDeckFocus } from './app/hooks/useDeckFocus.ts'
 import { useTurnStream } from './app/hooks/useTurnStream.ts'
+import { useTurnUnread } from './lib/useTurnUnread.ts'
 import { useOauthReturn } from './app/hooks/useOauthReturn.ts'
 
 // The app's state, wired together. Each concern lives in its own hook:
@@ -38,7 +39,9 @@ export default function App({ uiLang, setUiLang }: AppProps) {
   const studios = useStudios({ currentId: s.currentId, navKey: s.navKey })
   const layout = useDeckFocus({ deckStudioId: studios.deckStudioId, navKey: s.navKey })
   const assistantName = useAssistantName()
-  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName })
+  // the chats whose turn the user left (it ends in the background): a dot on their row while unseen, cleared when the chat is opened
+  const turnUnread = useTurnUnread(s.view === 'chat' ? s.currentId : null, s.view)
+  const turn = useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLang, assistantName, onBackground: (id) => (id != null ? turnUnread.leftChat(id) : void turnUnread.reload()) })
   const [voiceOpen, setVoiceOpen] = useState(false)
   useOauthReturn(pushToast, t) // the provider's return of an A2A agent's authorization (agents-t11)
 
@@ -92,6 +95,7 @@ export default function App({ uiLang, setUiLang }: AppProps) {
         s={s}
         cfg={cfg}
         turn={turn}
+        turnUnread={turnUnread.unread}
         studios={studios}
         layout={layout}
         toasts={toasts}

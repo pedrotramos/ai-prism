@@ -161,6 +161,8 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   const [streaming, setStreaming] = useState(false)
   const streamingRef = useRef(streaming)
   streamingRef.current = streaming
+  // set by useTurnStream: lets go of the turn on screen (it goes on in the background on the server) when the user leaves its chat
+  const leavingTurnRef = useRef<(() => void) | null>(null)
   const [systemPrompt, setSystemPrompt] = useState('')
   const [enabledTools, setEnabledTools] = useState<EnabledTool[]>(DEFAULT_TOOLS)
   const [input, setInput] = useState('')
@@ -293,6 +295,8 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   }
 
   const leaveConversation = (nextId: Id | null = null) => {
+    // a turn still streaming in the chat being left keeps running on the server: this tab stops watching it (bg-turns), before the thread is replaced
+    if (streamingRef.current) leavingTurnRef.current?.()
     discardTemporary(nextId)
     setMissingId(null)
     setLoadError(null)
@@ -304,7 +308,6 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   // `keepDraft` is for the boot: the composer is on screen while the first loads are in flight, and what was typed meanwhile is not
   // from a chat being left, so it is not cleared (an event passed by a click handler has no such flag, so it still clears).
   const resetToNewChat = (opts?: { keepDraft?: boolean }) => {
-    if (streaming) return
     leaveConversation(null)
     setPendingEphemeral(false)
     setPendingProjectId(null)
@@ -336,7 +339,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   }
 
   const loadSession = async (id: Id, sessionsOverride?: Session[] | null, force: boolean = false) => {
-    if (streaming || loadingSession) return
+    if (loadingSession) return
     setView('chat')
     if (id === currentId && !force) return
     leaveConversation(id)
@@ -460,7 +463,6 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   // navigating wrappers — used by explicit user actions (sidebar, history
   // page); these push a URL so the browser's back/forward buttons work
   const newChatNow = () => {
-    if (streaming) return
     resetToNewChat()
     pushHash('#/chat')
   }
@@ -468,7 +470,6 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   // "Temporary chat" in the + menu: a fresh chat whose first message creates a
   // temporary one (nothing exists on the server until then)
   const startTemporaryChatNow = () => {
-    if (streaming) return
     resetToNewChat()
     setPendingEphemeral(true)
     pushHash('#/chat')
@@ -479,7 +480,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   }
 
   const openSessionNow = async (id: Id) => {
-    if (streaming || loadingSession) return
+    if (loadingSession) return
     await loadSession(id)
     pushHash(routeHash({ view: 'chat', sessionId: id }))
   }
@@ -505,7 +506,6 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   // a fresh chat whose first message creates the chat INSIDE the project
   const newChatInProjectNow = (id: Id) => {
-    if (streaming) return
     resetToNewChat()
     setPendingProjectId(String(id))
     pushHash('#/chat')
@@ -515,21 +515,18 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
   // to whether the navigation happened, so a caller that does more afterwards ("Try in chat") only does it when it did.
   goRef.current = { openSession: openSessionNow, newChat: newChatNow, startTemporaryChat: startTemporaryChatNow, newChatInProject: newChatInProjectNow }
   const openSession = async (id: Id) => {
-    if (streaming || loadingSession) return false
+    if (loadingSession) return false
     // the chat already on screen: nothing is left, so nothing is asked (loadSession only brings the chat view back)
     if (String(id) === String(currentId)) return guardedLeave(() => goRef.current.openSession(id), false)
     return guardedLeave(() => goRef.current.openSession(id))
   }
   const newChat = async () => {
-    if (streaming) return false
     return guardedLeave(() => goRef.current.newChat())
   }
   const startTemporaryChat = async () => {
-    if (streaming) return false
     return guardedLeave(() => goRef.current.startTemporaryChat())
   }
   const newChatInProject = async (id: Id) => {
-    if (streaming) return false
     return guardedLeave(() => goRef.current.newChatInProject(id))
   }
 
@@ -667,7 +664,7 @@ export function useSessions({ notifyError, onSessionModel }: UseSessionsArgs) {
 
   return {
     sessions, setSessions, sessionsLoading, currentId, setCurrentId, messages, setMessages, messagesRef, stickToBottomRef,
-    loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects: viewGuarded(openProjects), newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming,
+    loadingSession, missingId, projectId, pendingProjectId, clearPendingProject: () => setPendingProjectId(null), openProjects: viewGuarded(openProjects), newChatInProject, loadError, deletingId, view, navKey, streaming, setStreaming, leavingTurnRef,
     systemPrompt, setSystemPrompt, enabledTools, changeTools, input, setInput, files, setFiles,
     pendingEphemeral, currentEphemeral, isTemporary, startTemporaryChat, markTemporary,
     searchResults, searching, doSearch, loadSessions, boot, newChat, resetToNewChat, openSession, openHistory: viewGuarded(openHistory), closeHistory: viewGuarded(closeHistory), openCosts: viewGuarded(openCosts), openObservability: viewGuarded(openObservability), obsTab, openAgents: viewGuarded(openAgents), openAgentNew: viewGuarded(openAgentNew), openAgentStudio: viewGuarded(openAgentStudio), agentStudioId, openSchedules: viewGuarded(openSchedules), openAgentSchedules: viewGuarded(openAgentSchedules), openArtifacts: viewGuarded(openArtifacts), openShare: viewGuarded(openShare), shareToken, viewLeaveRef,

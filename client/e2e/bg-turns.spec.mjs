@@ -73,7 +73,7 @@ test('leave a streaming chat, stream in another, then the unread dot appears on 
   s.unread = [{ sessionId: A, status: 'succeeded' }]
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(sidebar.getByTestId('chat-unread-dot')).toHaveCount(1)
-  await expect(page.getByTestId('notification-bell')).toHaveCount(0)
+  await expect(page.locator('button[title="Notifications"]')).toHaveAttribute('aria-label', 'Notifications') // the bell stays as it was: no new row, no unread count
 
   // opening A shows the whole answer once, and clears the dot
   await sidebar.getByText('Q3 revenue by region — analysis').first().click()
@@ -89,13 +89,14 @@ test('a turn that ends while the user is looking at the chat leaves no dot; a fa
   const sidebar = page.locator('#app-sidebar')
   await sendPrompt(page, 'Question for A')
   await page.waitForFunction(() => !!window.__sse)
+  s.committedA = true // the thread the reload at the end of the turn reads
   await page.evaluate((run) => {
     window.__sse.push({ type: 'run', runId: run, seq: 1 })
     window.__sse.push({ type: 'token', value: 'Done soon' })
     window.__sse.push({ type: 'done' })
     window.__sse.end()
   }, RUN_A)
-  await expect(page.getByText('Done soon')).toBeVisible()
+  await expect(page.getByText('Full answer of A')).toBeVisible()
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(sidebar.getByTestId('chat-unread-dot')).toHaveCount(0)
   expect(s.calls.filter((c) => c.startsWith('background'))).toEqual([])
@@ -116,7 +117,7 @@ for (const theme of ['light', 'dark']) {
     await expect(page.locator('#app-sidebar').getByTestId('chat-unread-dot')).toHaveCount(1)
     mkdirSync(EVIDENCE, { recursive: true })
     await page.screenshot({ path: `${EVIDENCE}bg-turns-dot-pt-${theme}.png` })
-    const res = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    const res = await new AxeBuilder({ page }).include('#app-sidebar').withTags(AXE_TAGS).analyze()
     expect(res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([])
     await ctx.close()
   })

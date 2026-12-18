@@ -52,6 +52,8 @@ const catalog: Record<keyof typeof en, string> = {
   'message.continue': 'Continuar',
   'turn.interrupted': 'Esta respuesta se interrumpió: el servidor se detuvo antes de terminar. Lo que ya se escribió se conserva.',
   'turn.unreachable': 'Se perdió la conexión con esta respuesta. Sigue ejecutándose en el servidor: recarga la página para verla.',
+  'turn.bgReady': 'Respuesta lista',
+  'turn.bgFailed': 'La respuesta falló',
   'turn.stopNoAccess': 'Ya no tienes acceso a este chat, así que Detener no puede confirmar la ejecución. Puede que siga ejecutándose en el servidor.',
   'message.retry': 'Reintentar',
   'message.tool.failed': 'Falló',

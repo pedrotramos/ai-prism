@@ -1,0 +1,3 @@
+### Changed
+
+- **A turn keeps running when you leave its chat**: while an answer streams you can open another chat or start a new one, and send there (two chats can stream at once). The turn you left finishes on the server and is saved in full (message, artifacts, usage and cost) exactly as if you had stayed; only an explicit Stop aborts it. Coming back before it ends re-attaches to the live answer; after it ends you see the final one. A chat whose turn ended while you were elsewhere shows the same dot as a finished scheduled run (red, "The answer failed", when it did not finish), and opening the chat clears it. A turn that ends while you watch it leaves no dot. New migration `0060_turn_runs_background` (two nullable timestamps on `turn_runs`).

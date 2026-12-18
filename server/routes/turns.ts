@@ -3,6 +3,9 @@
 //                                    other than succeeded (the client says "interrupted"); 204 otherwise; 404 for a chat the caller cannot use
 //   GET  /api/turns/:runId/events    SSE: replay of `seq > N` (Last-Event-ID header or ?after=N, default 0 = everything), then live, then
 //                                    {type:'run_end', status} and the response closes; 404 for a run that is not the caller's or was swept
+//   POST /api/turns/:runId/background  204 the user left the chat of this run (it keeps running); 404 for a run that is not the caller's
+//   GET  /api/turns/unread           200 { unread: [{sessionId, status: 'succeeded'|'failed'}], running: [sessionId] }: ids and a status, never content
+//   POST /api/sessions/:id/turn/opened 204 the chat was opened: its unread mark clears (own runs only; another user's call changes nothing)
 //   POST /api/turns/:runId/cancel    202 {state:'cancelling'|'not_running'} (a stop keeps the partial answer), 404 for a run that is not the caller's
 // Owner-scoped like everything else: row-level security plus `owner_email` in every statement (server/db/turnRuns.ts); another user's run is a 404.
 import type { Express } from 'express'
@@ -11,7 +14,7 @@ import { authed } from './authed.ts'
 import { auth } from '../middleware/auth.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { getSession } from '../db.ts'
-import { activeTurnForSession, recoverExpired, turnRunMeta } from '../db/turnRuns.ts'
+import { activeTurnForSession, markBackgrounded, markOpened, recoverExpired, turnRunMeta, unreadTurns } from '../db/turnRuns.ts'
 import { openSse, sendRetry, sendWithId, startPing } from '../sse.ts'
 import { turnRunner } from '../turnRunner.ts'
 import { logger } from '../log.ts'
@@ -87,6 +90,46 @@ export default function registerTurnRoutes(app: Express) {
       logger.warn('turn attach failed', { err: e })
       if (!opened) res.status(500).json({ error: 'turn_attach_failed' })
       else res.end()
+    }
+  })
+
+  app.post('/api/turns/:runId/background', auth, async (req, res) => {
+    try {
+      const { email, token } = authed(req)
+      const runId = String(req.params.runId)
+      if (!UUID_RE.test(runId)) return res.status(404).json({ error: 'run_not_found' })
+      await ensureReady(authed(req))
+      if (!(await markBackgrounded(email, token, runId))) return res.status(404).json({ error: 'run_not_found' })
+      return res.status(204).end()
+    } catch (e) {
+      logger.warn('turn background failed', { err: e })
+      res.status(500).json({ error: 'turn_background_failed' })
+    }
+  })
+
+  app.get('/api/turns/unread', auth, async (req, res) => {
+    try {
+      const { email, token } = authed(req)
+      await ensureReady(authed(req))
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.json(await unreadTurns(email, token))
+    } catch (e) {
+      logger.warn('turn unread failed', { err: e })
+      res.status(500).json({ error: 'turn_unread_failed' })
+    }
+  })
+
+  app.post('/api/sessions/:id/turn/opened', auth, async (req, res) => {
+    try {
+      const { email, token } = authed(req)
+      const sessionId = String(req.params.id)
+      if (!/^[0-9]{1,18}$/.test(sessionId)) return res.status(404).json({ error: 'not_found' })
+      await ensureReady(authed(req))
+      await markOpened(email, token, sessionId)
+      return res.status(204).end()
+    } catch (e) {
+      logger.warn('turn opened failed', { err: e })
+      res.status(500).json({ error: 'turn_opened_failed' })
     }
   })
 
