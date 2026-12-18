@@ -156,6 +156,9 @@ export default {
   'schedules.grant.disabled': 'Tareas programadas desactivadas. Ninguna tarea se ejecutará.',
   'schedules.grant.turnOffButton': 'Desactivar tareas programadas',
   'schedules.grant.pausedNote': 'Esperando tu autorización. Autoriza para que vuelva a ejecutarse.',
+  'schedules.resume.needsAuthHint': 'Al reanudar, te pediremos de nuevo tu autorización.',
+  'schedules.resume.stillPaused': 'La tarea sigue en pausa: no se completó la autorización. Intenta reanudar de nuevo.',
+  'schedules.resume.waiting': 'Esperando la autorización para reanudar…',
   // D-6′ and offline readiness (sched-g-t5, design §15.19)
   'schedules.grant.expiringOne': 'Tu autorización para las tareas programadas vence en 1 día ({date}). Tus tareas siguen funcionando hasta entonces.',
   'schedules.grant.renewed': 'Autorización renovada hasta el {date}.',
