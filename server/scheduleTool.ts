@@ -21,8 +21,8 @@ import { ScheduleError, countSchedules, nextSlot, parseCadence } from './db/sche
 import { frequencyBelowFloor, readScheduleEnvelope } from './db/schedulesAdmin.ts'
 import type { ScheduleEnvelope } from './db/schedulesAdmin.ts'
 
-export { SCHEDULE_TOOL_NAME }
 import { SCHEDULE_TOOL_NAME } from './scheduleToolName.ts'
+export { SCHEDULE_TOOL_NAME } from './scheduleToolName.ts'
 export const SCHEDULE_TOOL_KIND = 'schedule'
 export const MAX_NAME = 80
 export const MAX_PROMPT = 4000
