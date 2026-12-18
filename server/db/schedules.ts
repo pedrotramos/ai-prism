@@ -359,7 +359,7 @@ export async function pauseSchedulesNotAuthorized(ownerEmail: string): Promise<n
 const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() : d ? new Date(d as string).toISOString() : null)
 const VIEW_SQL = `SELECT s.id::text AS id, s.cadence, s.status, s.disabled_reason, s.next_run_at, s.last_run_at, s.last_run_status, s.run_count, k.name, k.prompt, k.language,
        lr.status AS last_status, lr.error_code AS last_error_code, lr.session_id::text AS last_session_id,
-       (SELECT count(*)::int FROM schedule_runs r WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.session_id IS NOT NULL AND r.opened_at IS NULL) AS unread
+       (SELECT count(*)::int FROM schedule_runs r JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email WHERE r.schedule_id = s.id AND r.owner_email = s.owner_email AND r.opened_at IS NULL) AS unread
   FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id AND k.owner_email = s.owner_email
   LEFT JOIN LATERAL (SELECT r.status, r.error_code, c.id AS session_id FROM schedule_runs r
                       LEFT JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email
@@ -442,7 +442,7 @@ export async function markRunOpened(ownerEmail: string, sessionId: string): Prom
 /** The chats of the owner's runs that she has not opened (the sidebar's dots). */
 export async function unreadRunSessions(ownerEmail: string): Promise<string[]> {
   return withTx(ownerEmail, null, async (c: DbClient) =>
-    (await c.query(`SELECT DISTINCT session_id::text AS id FROM schedule_runs WHERE owner_email = $1 AND session_id IS NOT NULL AND opened_at IS NULL ORDER BY 1 LIMIT 200`, [ownerEmail])).rows.map((x: Raw) => x.id)
+    (await c.query(`SELECT DISTINCT c.id::text AS id FROM schedule_runs r JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email WHERE r.owner_email = $1 AND r.opened_at IS NULL ORDER BY 1 LIMIT 200`, [ownerEmail])).rows.map((x: Raw) => x.id)
   )
 }
 

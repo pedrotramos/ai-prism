@@ -407,3 +407,18 @@ test('a schedule card/history never exposes another user\'s chat id', { skip }, 
   const runs = await S.listScheduleRuns(a, schedule.id)
   assert.deepEqual({ card: view.lastRunSessionId, history: runs?.[0]?.sessionId }, { card: null, history: null })
 })
+
+test('a run pointing at another user\'s chat: the unread list, the unread count and the history never reveal or count it', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const b = owner('b')
+  const schedule = await make(a)
+  const mine = await addRun(schedule.id, a, { session: true })
+  const foreign = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'Other user', 'm') RETURNING id::text`, [b]))[0].id
+  await q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, session_id, finished_at) VALUES ($1::bigint, $2, now() + interval '1 hour', 'succeeded', $3::bigint, now())`, [schedule.id, a, foreign])
+  assert.deepEqual(await S.unreadRunSessions(a), [mine.sessionId], 'only the owner\'s own chat is listed as unread')
+  assert.equal((await S.listScheduleViews(a))[0]!.unread, 1, 'and the count agrees with the list')
+  const runs = (await S.listScheduleRuns(a, schedule.id))!
+  assert.deepEqual(runs.map((r) => r.sessionId).sort(), [mine.sessionId, null].sort(), 'the history returns no foreign chat id')
+  assert.equal(runs.filter((r) => r.unread).length, 1, 'and does not flag the foreign pointer as unread')
+})
