@@ -4,6 +4,7 @@
 // (server/agentFlow/agentNode.ts) calls it with its own message list and a response that never ends.
 // `deps` is a test seam and the way turn.ts keeps its `turnDeps.invokeTool` indirection; production passes nothing else.
 import { streamChat as defaultStreamChat } from './llm.ts'
+import { logger } from './log.ts'
 import { invokeTool as defaultInvokeTool } from './tools.ts'
 import { toolCallLabel } from './toolLabels.ts'
 import { buildNewCandidatesHint } from './blocks.ts'
@@ -172,7 +173,14 @@ export async function runModelToolLoop({
         // some endpoints reject the `tools` field outright — degrade once,
         // on the first round, instead of failing the whole answer
         if (roundTools && round === 0 && !signal?.aborted) {
+          // never silent: a model that loses its tools answers "I cannot" about things the app can do (the GPT-6.1 Sol incident, sched-intent)
+          logger.warn('model rejected the tools; the turn continues without them', { model, err: String(e?.message || e).slice(0, 300) })
           toolDefs = null
+          // the tools are gone for the rest of the turn, so the line that says "you can propose a schedule" goes with them
+          for (let i = apiMessages.length - 1; i >= 0; i--) {
+            const m = apiMessages[i]
+            if (m?.role === 'system' && typeof m.content === 'string' && /^(?:Agendamento|Scheduling|Programación):/.test(m.content)) apiMessages.splice(i, 1)
+          }
           result = await runRound(apiMessages, null)
         } else {
           throw e

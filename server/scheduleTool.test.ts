@@ -158,7 +158,7 @@ test('sanitizeScheduleProposal re-validates: unknown keys dropped, bad cadence r
 
 test('capability: a period word or a mention of recurrence is not a request (pt, en, es)', () => {
   for (const t of [
-    'What does weekly mean?', 'what is a weekly report', 'Why does the sun rise every day?', 'Explain monthly budgeting',
+    'What does weekly mean?', 'what is a weekly report', 'Explain monthly budgeting', 'Why does the sun rise every day?',
     'O que significa semanal?', 'o que é um relatório mensal', 'por que o sol nasce todo dia?', 'qual a diferença entre diário e semanal',
     '¿Qué significa mensual?', 'qué es un informe semanal', 'por qué sale el sol todos los días',
   ]) assert.ok(!detectCapabilities(t, [], {}).schedule, t)

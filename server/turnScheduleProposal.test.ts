@@ -26,6 +26,9 @@ env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 env.SCHEDULES_ENABLED = '1'
+// sched-intent: the turn offers the tool (and says so in the prompt) only while the admin's envelope is on; the engine's cache is what answers, so the test stands in for it
+const { setEnvelopeProvider } = await import('./scheduler/envelope.ts')
+setEnvelopeProvider(() => true)
 for (const k of ['DATABRICKS_CLIENT_ID', 'DATABRICKS_CLIENT_SECRET', 'DATABRICKS_APP_NAME', 'DATABRICKS_APP_PORT', 'DATABRICKS_APP_URL']) delete env[k]
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
@@ -188,5 +191,53 @@ describe('schedule proposal card, per turn route', { skip: SKIP }, () => {
 
   test('a trivial turn is not offered the tool, on any route', async () => {
     for (const r of await viaEachRoute((m) => `quanto é 2+2? ${m}`)) assert.ok(!r.tools.includes('propose_schedule'), `${r.route}: not offered`)
+  })
+
+  // ---- sched-intent: the phrasing that failed live, the capability line in the prompt, and the budget of a trivial turn ----
+  const systemTextOf = (round: Loose) => (round.body.messages || []).filter((m: Loose) => m.role === 'system').map((m: Loose) => textOf(m.content)).join('\n')
+  async function firstRound(prompt: string, marker: string) {
+    const from = gw.requests.length
+    const r = await chat({ prompt })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    const round = roundsSince(marker, from)[0]
+    assert.ok(round, 'the turn reached the gateway')
+    return round
+  }
+
+  test('"Quero essa info toda hora cheia" after a lookup offers the tool and the prompt says scheduling is possible (on all phrasings the old regex missed)', async () => {
+    for (const phrase of ['Busque o preço da ação a cada hora', 'Quero essa info toda hora cheia', 'Execute essa tarefa uma vez por hora', 'monitore o preço do ouro']) {
+      const marker = `m${randomUUID().slice(0, 10)}`
+      const round = await firstRound(`${phrase} ${marker}`, marker)
+      assert.ok((round.body.tools || []).some((t: Loose) => (t.function?.name ?? t.name) === 'propose_schedule'), `${phrase}: tool offered`)
+      const sys = systemTextOf(round)
+      assert.match(sys, /propose_schedule/, `${phrase}: the prompt names the tool`)
+      assert.match(sys, /NUNCA diga que não consegue agendar/, `${phrase}: the prompt forbids "I cannot schedule"`)
+    }
+  })
+
+  test('envelope off: no tool, and the prompt tells the model an administrator must enable schedules instead of denying the capability', async () => {
+    setEnvelopeProvider(() => false)
+    try {
+      const marker = `m${randomUUID().slice(0, 10)}`
+      const round = await firstRound(`me avise toda segunda às 8h ${marker}`, marker)
+      assert.ok(!(round.body.tools || []).some((t: Loose) => (t.function?.name ?? t.name) === 'propose_schedule'))
+      assert.match(systemTextOf(round), /administrador precisa habilitar os agendamentos/)
+    } finally {
+      setEnvelopeProvider(() => true)
+    }
+  })
+
+  test('budget: a trivial turn carries NO scheduling line and no schedule tool; the line costs only the turns that ask for one', async () => {
+    const marker = `m${randomUUID().slice(0, 10)}`
+    const round = await firstRound(`quanto é 2+2? ${marker}`, marker)
+    const sys = systemTextOf(round)
+    assert.doesNotMatch(sys, /propose_schedule|Agendamento:/)
+    assert.ok(!(round.body.tools || []).some((t: Loose) => (t.function?.name ?? t.name) === 'propose_schedule'))
+    const m2 = `m${randomUUID().slice(0, 10)}`
+    const sched = systemTextOf(await firstRound(`a cada hora me diga a hora ${m2}`, m2))
+    // the whole growth of a schedule turn also carries what ANY tool-bearing turn carries (the tool narration policy rides with the first tool): the scheduling line itself is what this change adds
+    const line = sched.split('\n').find((l: string) => l.startsWith('Agendamento:')) ?? ''
+    console.log(`# sched-intent budget: trivial turn system prompt ${sys.length} chars (delta 0 vs base: nothing added); the scheduling line is ${line.length} chars (~${Math.round(line.length / 3.6)} tokens), only on turns that ask for a schedule`)
+    assert.ok(line.length > 0 && line.length < 900, `the scheduling line stays small (${line.length} chars)`)
   })
 })

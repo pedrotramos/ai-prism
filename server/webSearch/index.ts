@@ -187,7 +187,7 @@ export function webSearchOptedOut(refs: unknown): boolean {
 // ---- 3. the per-turn decision ---------------------------------------------------
 
 /** Reads cached state only; never awaits a probe. One call per turn. */
-export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = true, env = process.env }: Usage & { toolPolicy?: Record<string, unknown> | null; modelTools?: boolean; env?: Env } = {}): { registered: boolean; shadowedServices: Set<string>; reason: string; unavailable?: boolean } {
+export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = true, liveData = false, env = process.env }: Usage & { toolPolicy?: Record<string, unknown> | null; modelTools?: boolean; liveData?: boolean; env?: Env } = {}): { registered: boolean; shadowedServices: Set<string>; reason: string; unavailable?: boolean } {
   bootCheck(env)
   const none = (reason: string, unavailable = false) => ({ registered: false, shadowedServices: new Set<string>(), reason, unavailable })
   const plan = resolveWebSearchBackend(env)
@@ -200,7 +200,8 @@ export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = t
     maybeProbe(token, email, cand, st)
     // a configured keyed backend is up until a call fails; an implicit
     // candidate (managed under auto) counts only when up (invariant 8)
-    const counts = st.state === 'up' || (st.state === 'unknown' && (!cand.implicit))
+    // sched-intent: a live-data ask (price, news) does not wait for the first probe of the implicit managed candidate: the call-time walk handles a miss, a missing tool cannot
+    const counts = st.state === 'up' || (st.state === 'unknown' && (!cand.implicit || liveData))
     if (counts) registered = true
   }
   if (!registered) {

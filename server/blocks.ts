@@ -1115,6 +1115,8 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
   if (/^\s*perguntas respondidas\s*:/i.test(t)) return false
   // a cadence phrasing ("repita a cada hora") has no artifact or data noun, and the regex cannot tell a request from a topic: the classifier decides
   if (hasScheduleSignal(t)) return true
+  // an informational question ("I have a question about daily reports", "uma dúvida sobre os relatórios") names an artifact noun without asking for one: the regexes read it, no classifier call
+  if (/^\s*(?:i\s+have\s+a\s+(?:quick\s+)?question|quick\s+question|tenho\s+uma\s+d[úu]vida|uma\s+d[úu]vida|tengo\s+una\s+(?:duda|pregunta)|una\s+duda)(?![\p{L}])/iu.test(t) && !DECK_INTENT_RE.test(t) && !SPREADSHEET_STRONG_RE.test(t)) return false
   const maybeArtifact =
     DECK_INTENT_RE.test(t) ||
     SPREADSHEET_STRONG_RE.test(t) ||
@@ -1150,25 +1152,60 @@ export function shouldClassifyIntent(userText: Json, history: Json, opts: Json =
 const L = '(?<![\\p{L}])'
 const R = '(?![\\p{L}])'
 const WEEKDAYS_RE = 'segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes'
-const SCHEDULE_EXPLICIT_RE = new RegExp(`${L}(?:agende|ag[eé]ndame|programe|schedule (?:this|it|that|a|the|my)|set up a (?:recurring|scheduled)|make (?:this|it) recurring)${R}`, 'iu')
-const SCHEDULE_RECURRENCE_RE = new RegExp(
-  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a cada|every|each)\\s+(?:${WEEKDAYS_RE}|dia|dias|d[ií]a|semana|m[eê]s|mes|hora|horas|manh[aã]|ma[nñ]ana|day|week|weekday|month|hour|morning|weekdays)|(?:a\\s+cada|cada|every|each)\\s+\\d+\\s*(?:horas?|hours?|hrs?|minutos?|minutes?|mins?|dias?|days?|semanas?|weeks?|meses|months?)|de\\s+hora\\s+em\\s+hora|diariamente|semanalmente|mensalmente|mensualmente|cada\\s+d[ií]a|daily|weekly|monthly|hourly)${R}`,
+const SCHEDULE_EXPLICIT_RE = new RegExp(
+  `${L}(?:agende|ag[eé]ndame|agendar|agenda\\s+(?:uma|um|isso|essa|esse|esta|este)|programe|programar|programa\\s+(?:esto|eso|una|un)|schedule\\s+(?:this|it|that|a|the|my|me)|set\\s+up\\s+a\\s+(?:recurring|scheduled)|make\\s+(?:this|it)\\s+recurring|create\\s+a\\s+(?:recurring|scheduled)|crie\\s+(?:um\\s+)?agendamento|tarefa\\s+(?:recorrente|agendada)|recurring\\s+task|scheduled\\s+task|tarea\\s+(?:recurrente|programada)|automatize|automate\\s+(?:this|it)|automatiza\\s+(?:esto|eso))${R}`,
   'iu'
 )
-const SCHEDULE_REQUEST_RE = new RegExp(
-  `${L}(?:repita|repete|repetir|responda|me\\s+(?:responda|mande|envie|avise|lembre|diga|traga)|mande|envie|avise|lembre|fa[çc]a|gere|resuma|prepare|send|email|repeat|answer|respond|notify|remind|summari[sz]e|generate|compile|prepare|tell me|let me know|ping me|repite|responde|m[aá]ndame|env[ií]ame|env[ií]a|manda|av[ií]same|recu[eé]rdame|res[uú]meme|resume|hazme|haz|genera|gen[eé]rame|prepara|dime|resp[oó]ndeme)${R}`,
+// A cadence that names its unit ("a cada hora", "toda hora cheia", "todos los días", "every morning", "uma vez por hora", "hora a hora"): enough ON ITS OWN to offer the tool. A false positive
+// is cheap (the model just does not call propose_schedule and nothing is scheduled without the click), a miss costs the user a retry, so this leans to offering.
+const UNITS_RE = `${WEEKDAYS_RE}|dia|dias|d[ií]a|d[ií]as|semana|semanas|m[eê]s|mes|hora|horas|manh[aã]|tarde|noite|noche|ma[nñ]ana|madrugada|minuto|minutos|fim\\s+de\\s+semana|day|week|weekday|weekdays|weekend|month|hour|morning|afternoon|evening|night|minute`
+// a count in digits or in words (pt, en, es) and the units it takes: "a cada 2 horas", "de duas em duas horas", "cada dos horas", "dos veces al día"
+const NUM_RE = `(?:\\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|doze|onze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|one|two|three|four|five|six|seven|eight|nine|ten|twelve|eleven|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|uno|una|dos|tres|cuatro|siete|ocho|nueve|diez|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|treinta|cuarenta|cincuenta|sesenta)`
+const NUM_UNIT_RE = 'horas?|hours?|hrs?|h|minutos?|minutes?|mins?|dias?|d[ií]as?|days?|semanas?|weeks?|meses|mes|months?'
+const SCHEDULE_CADENCE_RE = new RegExp(
+  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a\\s+cada|every|each)\\s+(?:${UNITS_RE})|(?:a\\s+cada|cada|every|each)\\s+${NUM_RE}\\s*(?:${NUM_UNIT_RE})|de\\s+${NUM_RE}\\s+(?:em|en)\\s+${NUM_RE}\\s*(?:${NUM_UNIT_RE})|(?:a\\s+cada|cada|every|each)\\s+(?:meia\\s+hora|media\\s+hora|half\\s+(?:an\\s+)?hour|(?:um\\s+)?quarto\\s+de\\s+hora|(?:un\\s+)?cuarto\\s+de\\s+hora|quarter\\s+(?:of\\s+an\\s+)?hour)|(?:every|each)\\s+other\\s+(?:day|week|month|hour)|(?:a\\s+cada|cada)\\s+(?:outro|otro)\\s+(?:dia|d[ií]a|semana|m[eê]s|mes|hora)|${NUM_RE}\\s+(?:vezes|veces|times)\\s+(?:por|ao|al|a|per|each)\\s+(?:dia|d[ií]a|hora|semana|m[eê]s|mes|day|hour|week|month)|(?:de\\s+)?hora\\s+(?:a|em|en)\\s+hora|hour\\s+by\\s+hour|uma\\s+vez\\s+(?:por|ao|a)\\s+(?:hora|dia|semana|m[eê]s)|una\\s+vez\\s+(?:por|al|a\\s+la)\\s+(?:hora|d[ií]a|semana|mes)|once\\s+(?:an?|per|every|each)\\s+(?:hour|day|week|month)|twice\\s+(?:an?|per)\\s+(?:hour|day|week))${R}`,
+  'iu'
+)
+// A bare cadence ADVERB ("check this daily", "hourly updates"): a request, unless it is a question about what the word means.
+const SCHEDULE_ADVERB_RE = new RegExp(`${L}(?:diariamente|semanalmente|mensalmente|mensualmente|a\\s+diario)${R}`, 'iu')
+// "daily", "diário", "weekly"… are adjectives too ("a question about daily reports"): they open scheduling only next to a verb that asks for something, or alone ("daily")
+const SCHEDULE_ADJECTIVE_RE = new RegExp(`${L}(?:daily|weekly|monthly|hourly|nightly|di[aá]ri[oa]s?|semanal(?:es)?|mensal|mensais|mensual(?:es)?)${R}`, 'iu')
+const SCHEDULE_ASK_VERB_RE = new RegExp(
+  `${L}(?:me\\s+(?:mande|envie|avise|diga|traga|lembre|d[eê]|passe|responda)|mande|envie|avise|confira|verifique|consulte|gere|fa[çc]a|prepare|busque|extraia|atualize|answer|respond|responda|repeat|reply|resuma|resumir|res[uú]me(?:me)?|analise|mostre|liste|escreva|crie|compile|resumo|summari[sz]e|analy[sz]e|show|list|write|create|build|compile|make|bring|send|email|check|tell\\s+me|give\\s+me|generate|run|notify|remind|update|keep|get|fetch|pull|m[aá]ndame|env[ií]ame|dime|revisa|consulta|genera|prepara|actualiza|trae|haz|hazme|dame|mu[eé]strame|escribe|crea|gen[eé]rame|resp[oó]ndeme|res[uú]meme|please|por\\s+favor)${R}`,
+  'iu'
+)
+const adjectiveCadence = (text: string) => SCHEDULE_ADJECTIVE_RE.test(text) && (SCHEDULE_ASK_VERB_RE.test(text) || text.trim().split(/\s+/).length <= 2)
+const SCHEDULE_DEFINITIONAL_RE = new RegExp(
+  `${L}(?:what\\s+(?:does|do|is|are)|what's|o\\s+que\\s+(?:[eé]|significa|quer\\s+dizer)|qu[eé]\\s+(?:es|significa|quiere\\s+decir)|como\\s+funciona\\w*|c[oó]mo\\s+funciona\\w*|how\\s+(?:does|do)|meaning\\s+of|significado\\s+de|explain|explique|explica|expl[ií]came|difference\\s+between|diferen[çc]a\\s+entre|diferencia\\s+entre)${R}`,
+  'iu'
+)
+// a sentence that opens with "why": the cadence is the subject of the question, not a request
+const SCHEDULE_WHY_RE = new RegExp(`^\\s*(?:why|por\\s+qu[eé]|por\\s+que)${R}`, 'iu')
+// Watch / notify verbs ask for something recurring by themselves ("monitore o preço", "me avise quando", "notify me when").
+const SCHEDULE_MONITOR_RE = new RegExp(
+  `${L}(?:monitor(?:e|ar|ea|ear)|monitor\\s+(?:the|my|this|that|our|it|all)|acompanh(?:e|ar)|fique\\s+de\\s+olho|fica\\s+de\\s+olho|keep\\s+(?:an\\s+eye|track|watching|checking|me\\s+(?:posted|updated|informed))|track\\s+(?:the|my|this|that)|me\\s+avis(?:e|a|ar)|avise-?me|me\\s+notifi(?:que|car|ca)|notifique-?me|alert(?:e|a)-?me|me\\s+alerte|notify\\s+me|alert\\s+me|ping\\s+me|let\\s+me\\s+know\\s+(?:when|if)|tell\\s+me\\s+(?:when|if)|av[ií]same|notif[ií]came|dime\\s+cuando|h[aá]zme\\s+saber)${R}`,
   'iu'
 )
 // "just once": a one-off is never a recurring request, whatever else the sentence says
 const SCHEDULE_ONE_OFF_RE = new RegExp(`${L}(?:s[oó]\\s+uma\\s+vez|apenas\\s+uma\\s+vez|uma\\s+[uú]nica\\s+vez|somente\\s+uma\\s+vez|just\\s+once|only\\s+once|one[- ]time|a\\s+single\\s+time|solo\\s+una\\s+vez|una\\s+sola\\s+vez|solamente\\s+una\\s+vez)${R}`, 'iu')
 // Any cadence phrasing at all, with or without a verb: it opens the intent classifier's gate (shouldClassifyIntent) and makes the router wait for its schedule verdict.
-// A signal is NOT a request ("vendas a cada hora"); the classifier, or wantsSchedule when it did not run, decides.
 const SCHEDULE_REPEAT_RE = new RegExp(`${L}(?:repita|repete|repetir|repeat|repite|recorrente|recurring|periodicamente|periodically|regularmente|peri[oó]dicamente)${R}`, 'iu')
-export const hasScheduleSignal = (text: string) => SCHEDULE_EXPLICIT_RE.test(text) || SCHEDULE_RECURRENCE_RE.test(text) || SCHEDULE_REPEAT_RE.test(text)
-// The fallback when no classifier verdict exists (it failed, timed out, or was skipped): NARROW and high-precision. A cadence AND an imperative request verb (or an explicit
-// "agende"/"schedule this"), and never a one-off. A cadence alone, a topic noun ("agendamento"), a question and a data verb ("analise ... a cada hora") do not propose: a missed
-// proposal costs the user one more message, a false one is a misleading card.
-const wantsSchedule = (text: string) => !SCHEDULE_ONE_OFF_RE.test(text) && SCHEDULE_RECURRENCE_RE.test(text) && (SCHEDULE_REQUEST_RE.test(text) || SCHEDULE_EXPLICIT_RE.test(text))
+export const hasScheduleSignal = (text: string) =>
+  SCHEDULE_EXPLICIT_RE.test(text) || SCHEDULE_CADENCE_RE.test(text) || SCHEDULE_ADVERB_RE.test(text) || adjectiveCadence(text) || SCHEDULE_MONITOR_RE.test(text) || SCHEDULE_REPEAT_RE.test(text)
+// The regex decision (sched-intent): LOOSE on purpose. An explicit request, a cadence with its unit, a watch/notify verb or a repeat word offers the tool; only a one-off ("just once") and a
+// question about what a cadence word means do not. The classifier can ADD a yes but never vetoes one (see detectCapabilities).
+export const wantsSchedule = (text: string) => {
+  if (SCHEDULE_ONE_OFF_RE.test(text)) return false
+  if (SCHEDULE_DEFINITIONAL_RE.test(text)) return false
+  if (SCHEDULE_EXPLICIT_RE.test(text) || SCHEDULE_MONITOR_RE.test(text) || SCHEDULE_REPEAT_RE.test(text)) return true
+  return (SCHEDULE_CADENCE_RE.test(text) || SCHEDULE_ADVERB_RE.test(text) || adjectiveCadence(text)) && !SCHEDULE_WHY_RE.test(text)
+}
+// A live-data ask (price, quote, news, weather, FX, crypto) in pt, en or es: it lets the web search register before its first availability probe has landed (webSearchForTurn).
+const LIVE_DATA_RE = new RegExp(
+  `${L}(?:pre[çc]os?|cota[çc][ãa]o|cota[çc][õo]es|precios?|cotizaci[oó]n|prices?|quotes?|stocks?|a[çc][ãa]o\\s+d[ao]|a[çc][õo]es|bolsa|ticker|bitcoin|btc|ethereum|cripto\\w*|crypto\\w*|d[oó]lar|c[aâ]mbio|exchange\\s+rate|selic|not[ií]cias?|noticias?|news|headlines|manchetes|clima|previs[ãa]o\\s+do\\s+tempo|weather|el\\s+tiempo|pron[oó]sticos?)${R}`,
+  'iu'
+)
+export const wantsLiveData = (text: string) => LIVE_DATA_RE.test(String(text || ''))
 const CHART_INTENT_RE =
   /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {
@@ -1230,8 +1267,11 @@ export function detectCapabilities(userText: Json, history: Json, opts: Json = {
   const chart = CHART_INTENT_RE.test(text) || !!dataIntent || historyHasBlock(history, ['chart'])
   // a recurring task: this message asks for one, or the answer just before it was a proposal the user is now adjusting ("mude para às 9h")
   const lastBlocks = Array.isArray(history?.[history.length - 1]?.blocks) ? history[history.length - 1].blocks : []
-  // the classifier's verdict is authoritative when it ran and gave one (it reads "vendas a cada hora" as data and "me responda isso a cada hora" as a request); the regex is the fast-path and the fallback
-  const schedule = (cls && typeof cls.schedule === 'boolean' ? cls.schedule : wantsSchedule(text)) || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
+  // sched-intent: LOOSE. The regex offers the tool on any recurring request; the classifier can add a yes (a phrasing the regex does not know) but never vetoes one; a short follow-up to a
+  // recurring request ("sim, pode configurar", "quero toda hora cheia") keeps it on. The tool only stages a card: nothing is scheduled without the user's click.
+  const prevUser = [...(Array.isArray(history) ? history : [])].reverse().find((m: Json) => m?.role === 'user')
+  const followsRecurring = text.length < 200 && typeof prevUser?.content === 'string' && wantsSchedule(prevUser.content)
+  const schedule = wantsSchedule(text) || cls?.schedule === true || followsRecurring || lastBlocks.some((b: Json) => b?.type === 'schedule-proposal')
   return { deck, spreadsheet, pptxAdjust, image, document, chart, schedule, suppressDataTools }
 }
 

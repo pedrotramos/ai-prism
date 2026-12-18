@@ -272,7 +272,7 @@ describe('web search turns', { skip: SKIP }, () => {
       return { text: 'x' }
     }) as unknown as typeof ws.webSearchDeps.callTool
     const tag = `ac4-${randomUUID().slice(0, 6)}`
-    const r = await chat(USER, { prompt: `Escreva um documento sobre a Selic (${tag})` })
+    const r = await chat(USER, { prompt: `Escreva um documento sobre governança de dados (${tag})` })
     assert.equal(r.status, 200)
     assert.ok(r.events.some((e: Loose) => e.type === 'done'))
     const reqs = requestsFor(tag)

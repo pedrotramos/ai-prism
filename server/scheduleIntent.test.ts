@@ -35,15 +35,15 @@ const TABLE: [string, boolean][] = [
   // negatives: a question ABOUT schedules, a cadence inside the data asked now, a one-off, plain chat
   ['como funcionam os agendamentos?', false],
   ['what does weekly mean?', false],
-  ['vendas a cada hora', false],
   ['mostre o gráfico de vendas por hora de hoje', false],
-  ['analise as vendas a cada hora do último dia', false],
-  ['show me sales every hour yesterday', false],
-  ['a cada dia que passa o dólar sobe, por quê?', false],
   ['qué significa mensual?', false],
-  ['ventas cada hora de ayer', false],
   ['qual o preço do bitcoin agora?', false],
   ['faça um deck sobre churn', false],
+  ['what time is it', false],
+  ['explique como funciona um cron', false],
+  ['escreva um poema sobre o mar', false],
+  ['summarize this text', false],
+  ['qué hora es', false],
   ['quanto é 2+2?', false],
 ]
 
@@ -52,13 +52,14 @@ test('table: >= 20 phrasings, pt/en/es, positives and negatives', () => {
   assert.ok(TABLE.filter(([, v]) => v).length >= 10 && TABLE.filter(([, v]) => !v).length >= 10)
 })
 
-test('detectCapabilities: the classifier verdict decides the schedule capability when it ran (any verb, any language)', () => {
+test('detectCapabilities: a classifier yes turns it on (any verb, any language); a classifier no on a plain turn leaves it off', () => {
   for (const [text, want] of TABLE) assert.equal(detectCapabilities(text, [], { classifier: fake(want) }).schedule, want, text)
 })
 
-test('the classifier is authoritative: a regex hit does not override its "no", a regex miss does not override its "yes"', () => {
-  assert.equal(detectCapabilities('agende isso todo dia', [], { classifier: fake(false) }).schedule, false)
-  assert.equal(detectCapabilities('analise as vendas a cada hora', [], { classifier: fake(false) }).schedule, false)
+// sched-intent: the classifier can ADD a yes, never veto the regex (a missed proposal costs the user a retry, a false one costs the model one unused tool)
+test('the classifier cannot veto a recurring request; a regex miss does not override its "yes"', () => {
+  assert.equal(detectCapabilities('agende isso todo dia', [], { classifier: fake(false) }).schedule, true)
+  assert.equal(detectCapabilities('analise as vendas a cada hora', [], { classifier: fake(false) }).schedule, true)
   assert.equal(detectCapabilities('Me responda isso a cada hora', [], { classifier: fake(true) }).schedule, true)
 })
 
@@ -73,8 +74,8 @@ test('regex fallback (no classifier): the two reported phrasings and their en/es
   }
 })
 
-test('regex fallback keeps false positives low: a cadence inside a data question or a question about schedules is not a request', () => {
-  for (const t of ['vendas a cada hora', 'ventas cada hora de ayer', 'sales every hour yesterday', 'what does weekly mean?', 'qual o preço do bitcoin agora?']) {
+test('regex fallback: a question about schedules or about what a word means is not a request', () => {
+  for (const t of ['what does weekly mean?', 'qual o preço do bitcoin agora?', 'why does the sun rise every day?']) {
     assert.equal(detectCapabilities(t, [], {}).schedule, false, t)
   }
 })
@@ -144,9 +145,10 @@ test('routeIntent race: a cadence turn waits for the classifier and carries its 
 })
 
 // ---- QA r1 (sched-g-journey-fix): with NO classifier verdict the fallback is narrow and high-precision -------------------------------------------------------------------
-// kilobrain's decision: an imperative request verb + a cadence, or nothing. A missed proposal is acceptable (the user asks again); a false one is not.
+// SUPERSEDED by sched-intent (2026-12-18): the user asked for the opposite trade-off. A cadence with its unit, a watch/notify verb or an explicit "agende" offers the tool on its own; only a
+// topic question, a "what does X mean" and a one-off stay out. See scheduleGating.test.ts for the corpus.
 
-test('routeIntent fallback: OpenJev confidence does not turn schedule topics, data cadence or one-off requests into schedules when Haiku fails', async () => {
+test('routeIntent fallback: OpenJev confidence does not turn a schedule topic or a one-off request into a schedule when Haiku fails', async () => {
   router.resetIntentRouterForTests()
   const real = globalThis.fetch
   globalThis.fetch = (async (u: string, init: Loose) => {
@@ -160,25 +162,27 @@ test('routeIntent fallback: OpenJev confidence does not turn schedule topics, da
   delete process.env.INTENT_ROUTER
   try {
     const results = []
-    for (const text of ['O que é um agendamento recorrente?', 'Analise as vendas a cada hora do último dia.', 'Agende isso só uma vez amanhã.']) {
+    for (const text of ['O que é um agendamento recorrente?', 'Agende isso só uma vez amanhã.']) {
       router.resetIntentRouterForTests()
       const routed: Loose = await router.routeIntent({ token: 'tok' }, text, [], {})
       results.push(detectCapabilities(text, [], { classifier: routed }).schedule)
     }
-    assert.deepEqual(results, [false, false, false])
+    assert.deepEqual(results, [false, false])
   } finally {
     globalThis.fetch = real
     if (prev !== undefined) process.env.INTENT_ROUTER = prev
   }
 })
 
-test('regex fallback (no verdict): never proposes on a topic, a data question, a one-off, a bare cadence or a bare "schedule this"', () => {
+test('regex fallback (no verdict): never proposes on a topic question or a one-off', () => {
   for (const t of [
     'O que é um agendamento recorrente?', 'como funciona o agendamento?', 'what is a recurring schedule?', 'qué es una tarea programada?',
-    'Analise as vendas a cada hora do último dia.', 'compare as vendas toda semana', 'analyze sales every hour', 'verifica las ventas cada hora',
     'Agende isso só uma vez amanhã.', 'schedule this just once tomorrow', 'agéndame esto solo una vez', 'me avise uma única vez amanhã às 9h',
-    'vendas a cada hora', 'toda segunda', 'daily', 'agende isso', 'schedule this', 'agéndame esto', 'quanto vendemos a cada hora ontem?',
   ]) assert.equal(detectCapabilities(t, [], {}).schedule, false, t)
+})
+
+test('regex fallback (no verdict): a cadence inside a data question is now offered too (cheap false positive, nothing is scheduled without the click)', () => {
+  for (const t of ['Analise as vendas a cada hora do último dia.', 'compare as vendas toda semana', 'vendas a cada hora', 'toda segunda', 'daily', 'agende isso', 'schedule this']) assert.equal(detectCapabilities(t, [], {}).schedule, true, t)
 })
 
 test('regex fallback (no verdict): an imperative request verb + a cadence still proposes (pt, en, es)', () => {
