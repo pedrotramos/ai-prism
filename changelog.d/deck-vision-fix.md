@@ -1,3 +1,0 @@
-### Fixed
-
-- **The slide vision review no longer loses its verdict to the output cap**: in the Tier 2b benchmark 132 of 576 slides were `vision: failed` because the reply was cut at 600 tokens mid-JSON. The cap is now 1500, the prompt bounds the reply (at most 5 issues, `high` first, short `where`), and a cut reply keeps the complete issues it holds (`summary.visionRecovered`). A failed call now says why: `summary.visionReasons` counts `timeout`, `http_status`, `parse`, `truncated` and `other`, and the log carries the code only, never the reply or the image (`server/deckReview.ts`, `server/deckHtmlPolicy.ts`).

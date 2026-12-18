@@ -1,3 +1,0 @@
-### Changed
-
-- **Deck benchmark harness: `measure --fit`**: `scripts/deck-visual-baseline.mjs measure --fit` re-measures frozen decks with the deterministic slide fit (`shared/slideFit`) applied before the lint and the PNG, offline and with no model call. It fails closed when `shared/slideFit` cannot be loaded. The report fills the fit mix and each slide's `fit` outcome, and adds a Tier 1 section: the share of slides with layout findings that come out clean by fit alone (target 95%), with every residual required to be `over_capacity` and listed by prompt. Fitted slides are also written as `<n>.fitted.html`.

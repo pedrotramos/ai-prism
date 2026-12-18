@@ -1,4 +1,0 @@
-### Fixed
-
-- **The visual review of a deck now shows in the studio and the chat card**: the per-slide chips' summary, the banner and the "checked / adjusted / alerts left" lines were read from `deck.meta.review`, but the API returns the stored review at the top level (`deck.review`), so a reviewed deck looked unreviewed after a reload. Both now read the real shape, and a past version on screen no longer shows the head's review (`client/src/components/deck/deckReview.ts`, `DeckStudio.tsx`, `blocks/DeckBlock.tsx`).
-- **A reason typed next to "Approve this version" is now sent, audited and shown to the creator**: the approval queue sent only the reviewed hash and dropped the reason. The reason stays optional on an approval (still required to reject or revoke); the box label says so in pt, en and es (`server/routes/adminAgentShares.ts`, `client/src/components/agents/`).

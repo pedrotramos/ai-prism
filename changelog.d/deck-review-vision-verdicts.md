@@ -1,3 +1,0 @@
-### Changed
-
-- **The deck review now reports what its vision pass saw**: each slide's final review event carries the vision verdict (`ok`, `issues`, `skipped` or `failed`) and its axe-incomplete contrast count, and the review summary counts the verdicts. A failed vision call is recorded as `failed`, never as a pass, and it does not make the review incomplete. The summary also lists every refusal reason with its count (zeros included) whenever a review ran. The deck baseline harness uses both: axe-incomplete contrast on a slide the vision pass verified is no longer counted as "review incomplete".

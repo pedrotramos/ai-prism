@@ -1,3 +1,0 @@
-### Fixed
-
-- **Schedules: the Databricks consent page no longer fails on the integration name**: the integration is now named in plain ASCII (`AI Prism - <app> - agendamentos`). The old name had a middle dot that the consent page showed garbled before refusing the authorization (`Unexpected consent data received`). A rerun of the deploy with `--account-profile` recognizes an integration with the old name, never creates a second one and warns; it is not replaced automatically because that ends every stored authorization. Rerun with `--recreate-integration` to replace it (every user then authorizes again).
