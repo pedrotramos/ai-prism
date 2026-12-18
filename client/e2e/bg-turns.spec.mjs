@@ -286,6 +286,79 @@ test('Stop sent (the run id is known), then leave the chat: the stopped run is n
   await ctx.close()
 })
 
+test('QA regression: a new chat left before its first run frame shows its unread dot without reload', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser)
+  const sidebar = page.locator('#app-sidebar')
+  const newSessionId = '900000001'
+  const newSessionTitle = 'First-turn setup probe'
+  let unreadReads = 0
+  let revealSession = false
+  const existingSessions = JSON.parse(FX.routes['GET /api/sessions'].body).sessions
+
+  await page.route('**/api/sessions', (r) => json(r, { sessions: [...existingSessions, ...(revealSession ? [{
+    id: newSessionId,
+    title: newSessionTitle,
+    model: 'databricks-claude-sonnet-5-5',
+    system_prompt: null,
+    enabled_tools: [],
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    attachment_names: [],
+  }] : [])] }))
+  await page.route('**/api/turns/unread', (r) => {
+    unreadReads += 1
+    return json(r, { unread: s.unread, running: s.running })
+  })
+
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input.url
+      const isChat = /\/api\/chat$/.test(url)
+      if (isChat) window.__qaSendAt = performance.now()
+      const response = fetch(input, init)
+      if (!isChat) return response
+      return response.then((result) => {
+        const stream = window.__sse
+        const push = stream.push
+        stream.push = (event) => {
+          if (event.type === 'run') window.__qaSendToRunMs = performance.now() - window.__qaSendAt
+          return push(event)
+        }
+        return result
+      })
+    }
+  })
+
+  await sidebar.getByRole('button', { name: 'New chat', exact: true }).click()
+  await sendPrompt(page, newSessionTitle)
+  await page.waitForFunction(() => !!window.__sse)
+  await sidebar.getByText('Fix flaky pytest in ingestion job').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+
+  s.running = [newSessionId]
+  const readsBeforeRun = unreadReads
+  const fixtureWindowMs = await page.evaluate((run) => {
+    window.__sse.push({ type: 'run', runId: run, seq: 1 })
+    return window.__qaSendToRunMs
+  }, '00000000-0000-4000-8000-0000000000c1')
+  console.log(`fixture send-to-run window: ${fixtureWindowMs?.toFixed(2)} ms`)
+  await expect.poll(() => s.calls.some((c) => c.startsWith('background '))).toBe(true)
+  await expect.poll(() => unreadReads).toBeGreaterThan(readsBeforeRun)
+  s.unread = [{ sessionId: newSessionId, status: 'succeeded' }]
+  s.running = []
+  await expect.poll(() => unreadReads).toBeGreaterThan(readsBeforeRun + 1)
+
+  const visibleBeforeReload = await sidebar.getByRole('button').filter({ hasText: newSessionTitle }).count()
+  revealSession = true
+  await page.reload()
+  const createdRow = page.locator('#app-sidebar').getByRole('button').filter({ hasText: newSessionTitle })
+  await expect(createdRow).toBeVisible()
+  await expect(createdRow.getByTestId('chat-unread-dot')).toBeVisible()
+  expect(visibleBeforeReload).toBeGreaterThan(0)
+  await ctx.close()
+})
+
 for (const where of ['in the same chat', 'in another chat']) {
   test(`a late cancel after the Stop gave up never aborts the turn on screen (a new turn ${where})`, async ({ browser }) => {
     const { ctx, page, s } = await open(browser, { noRun: true, initScript: fastChase })
