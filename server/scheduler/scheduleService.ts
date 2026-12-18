@@ -13,6 +13,9 @@ export interface ScheduleView {
   nextRunAt: string | null
   lastRunAt: string | null
   lastRunStatus: string | null
+  /** the reason code of the last finished run when it failed (a fixed code, never a message), and its chat; null when there is none */
+  lastRunErrorCode: string | null
+  lastRunSessionId: string | null
   runCount: number
   /** runs whose chat the owner has not opened */
   unread: number

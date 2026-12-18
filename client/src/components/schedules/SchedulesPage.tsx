@@ -6,13 +6,35 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { fetchGrant, revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
 import { ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
 import type { RunItem, ScheduleItem } from '../../lib/schedulesApi.ts'
-import { cadenceLabel, canRunNow, errorKeyOf, runStatusKey, scheduleState } from '../../lib/scheduleUi.ts'
+import { cadenceLabel, canRunNow, errorKeyOf, runReasonKey, runStatusKey, runTone, scheduleState } from '../../lib/scheduleUi.ts'
+import type { RunTone } from '../../lib/scheduleUi.ts'
 import { formatInstant } from '../agents/agentsLogic.ts'
 import { ConfirmDialog, ghostBtn } from '../projects/ui.tsx'
 import GrantBanner, { formatGrantDate } from './GrantBanner.tsx'
 import ScheduleEditDialog from './ScheduleEditDialog.tsx'
 
 const Dot = ({ label }: { label: string }) => <span data-testid="unread-dot" role="img" aria-label={label} className="inline-block w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
+
+// The status of a run: a small dot AND its word (the dot never carries the meaning alone: it is hidden from assistive technology and the word is always there). The color is a
+// theme token: green for a success, red for a failure, muted for the rest (skipped, running, waiting).
+const TONE_BG: Record<RunTone, string> = { success: 'bg-[var(--success)]', failed: 'bg-[var(--danger)]', neutral: 'bg-[var(--faint)]' }
+function RunStatus({ status, errorCode, testId, reasonTestId }: { status: string; errorCode?: string | null; testId?: string; reasonTestId: string }) {
+  const { t } = useI18n()
+  const tone = runTone(status)
+  return (
+    <>
+      <span data-testid={testId} className="inline-flex items-center gap-1.5 text-[var(--text)]">
+        <span data-testid="run-dot" data-tone={tone} aria-hidden="true" className={`inline-block w-2 h-2 shrink-0 rounded-full ${TONE_BG[tone]}`} />
+        {t(runStatusKey(status))}
+      </span>
+      {tone === 'failed' && (
+        <span data-testid={reasonTestId} className="text-[var(--muted)]">
+          {t(runReasonKey(errorCode))}
+        </span>
+      )}
+    </>
+  )
+}
 
 interface Props {
   onOpenChat: (sessionId: string) => void
@@ -214,14 +236,30 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                         {t(st.key)}
                       </span>
                     </div>
-                    <dl className="text-label text-[var(--muted)] flex flex-wrap gap-x-5 gap-y-1">
-                      <div className="flex gap-1">
+                    <dl className="text-label text-[var(--muted)] grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 items-baseline">
+                      <div data-testid="schedule-next-run" className="contents">
                         <dt>{t('schedules.nextRun')}</dt>
-                        <dd className="text-[var(--text)]">{it.nextRunAt ? when(it.nextRunAt, tz) : t('schedules.noNextRun')}</dd>
+                        <dd className="text-[var(--text)] tabular-nums">{it.nextRunAt ? <time dateTime={it.nextRunAt}>{when(it.nextRunAt, tz)}</time> : t('schedules.noNextRun')}</dd>
                       </div>
-                      <div className="flex gap-1">
-                        <dt className="sr-only">{t('schedules.lastRun')}</dt>
-                        <dd data-testid="schedule-last-status">{it.lastRunStatus ? t('schedules.lastRunStatus', { status: t(runStatusKey(it.lastRunStatus)) }) : t('schedules.neverRan')}</dd>
+                      <div data-testid="schedule-last-run" className="contents">
+                        <dt>{t('schedules.lastRun')}</dt>
+                        <dd className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
+                        {it.lastRunAt && it.lastRunStatus ? (
+                          <>
+                            <time dateTime={it.lastRunAt} className="text-[var(--text)] tabular-nums">
+                              {when(it.lastRunAt, tz)}
+                            </time>
+                            <RunStatus status={it.lastRunStatus} errorCode={it.lastRunErrorCode} testId="schedule-last-status" reasonTestId="schedule-last-reason" />
+                            {it.lastRunSessionId && (
+                              <button type="button" onClick={() => onOpenChat(it.lastRunSessionId!)} className="underline underline-offset-2 hover:text-[var(--text)]">
+                                {t('schedules.history.open')}
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <span data-testid="schedule-last-status">{t('schedules.neverRan')}</span>
+                        )}
+                        </dd>
                       </div>
                     </dl>
                     {st.readOnly && <p className="text-label text-[var(--muted)]">{t('schedules.adminPaused.note')}</p>}
@@ -269,10 +307,12 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                           <ul className="flex flex-col divide-y divide-[var(--border-soft)]">
                             {runs.map((r) => (
                               <li key={r.id} data-testid="run-item" className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                <span className="flex items-center gap-2 text-label min-w-0">
+                                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-label min-w-0">
                                   {r.unread && <Dot label={t('schedules.unread')} />}
-                                  <span>{when(r.slotAt, tz)}</span>
-                                  <span className="text-[var(--muted)]">{t(runStatusKey(r.status))}</span>
+                                  <time dateTime={r.slotAt} className="tabular-nums">
+                                    {when(r.slotAt, tz)}
+                                  </time>
+                                  <RunStatus status={r.status} errorCode={r.errorCode} reasonTestId="run-reason" />
                                 </span>
                                 {r.sessionId && (
                                   <button type="button" onClick={() => onOpenChat(r.sessionId!)} className={`${ghostBtn} ${small}`}>

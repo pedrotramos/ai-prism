@@ -12,6 +12,9 @@ export interface ScheduleItem {
   nextRunAt: string | null
   lastRunAt: string | null
   lastRunStatus: string | null
+  /** the fixed reason code of a failed last run, and the chat of the last run (null when there is none) */
+  lastRunErrorCode?: string | null
+  lastRunSessionId?: string | null
   runCount: number
   unread: number
 }
