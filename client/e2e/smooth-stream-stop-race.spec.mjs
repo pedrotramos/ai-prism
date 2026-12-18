@@ -60,7 +60,7 @@ test('Stop before the run id: after 15 "no run" lookups the connection is kept, 
   await page.evaluate(() => {
     window.__stopRace.lookups = 0
     const nativeSetTimeout = window.setTimeout.bind(window)
-    window.setTimeout = (callback, delay, ...args) => nativeSetTimeout(callback, delay === 1000 ? 0 : delay, ...args) // the 1 s chase delay
+    window.setTimeout = (callback, delay, ...args) => nativeSetTimeout(callback, delay === 1000 && window.__stopRace.lookups < 16 ? 0 : delay, ...args) // the 1 s chase delay, skipped for the first 15 lookups only (the 30 s bound must not be reached)
   })
   await sendPrompt(page, 'Stop during slow run admission')
   await page.waitForFunction(() => !!window.__held)
