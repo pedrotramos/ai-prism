@@ -1,0 +1,35 @@
+/* Tokens de cor e tipografia da FJORD — fallback quando não há _ds_manifest.json
+ * (com manifest presente, os tokens de lá têm precedência).
+ * Os nomes importam: veja "Cores" em INSTRUCOES.md (indigo/primary → primária,
+ * teal/accent/cta → destaque, periwinkle/secondary → secundária, mist/bg → fundo). */
+:root {
+  --fjord-indigo: #2B2D6E;
+  --fjord-indigo-deep: #15173F;
+  --fjord-teal: #0E9F8E;
+  --fjord-periwinkle: #7C83FD;
+  --fjord-mist-light: #F3F6FB;
+  --fjord-mist-medium: #E3E9F3;
+  --fjord-ink: #1A1D2B;
+  --fjord-gray-text: #5F6678;
+  --fjord-green: #3FA34D;
+  --fjord-yellow: #E0A100;
+}
+
+/* Webfonts auto-hospedadas (fallback quando não declaradas no manifest):
+@font-face {
+  font-family: 'Georgia';
+  font-weight: 400;
+  src: url('fonts/COLOQUE-AQUI-Regular.ttf');
+}
+@font-face {
+  font-family: 'Georgia';
+  font-weight: 700;
+  src: url('fonts/COLOQUE-AQUI-Bold.ttf');
+}
+*/
+
+body {
+  font-family: 'Georgia', -apple-system, sans-serif;
+  color: var(--fjord-ink);
+  background: var(--fjord-mist-light);
+}

@@ -1,0 +1,32 @@
+<!-- @dsCard group="Slides" -->
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="../colors_and_type.css">
+<style>
+  html,body{margin:0;background:#101018;}
+  body{width:1280px;height:720px;position:relative;overflow:hidden;}
+  deck-stage:not(:defined){visibility:hidden}
+  section{font-family:Georgia,serif;color:var(--ink);background:var(--paper);position:absolute;inset:0;overflow:hidden;}
+  .slide{position:absolute;inset:0;padding:64px 80px;display:flex;flex-direction:column;box-sizing:border-box;}
+  .slide.dark{background:var(--night);color:#f2efe6;}
+  .kicker{font:700 13px/1.2 Verdana,sans-serif;letter-spacing:.18em;text-transform:uppercase;color:var(--ember);}
+  .headline{font-size:52px;line-height:1.06;font-weight:700;letter-spacing:-.01em;margin:14px 0 0;}
+  .lede{font-size:21px;line-height:1.45;color:var(--ink-soft);margin-top:14px;}
+  .dark .lede{color:#b9b6ab;}
+  .panel{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:22px 24px;box-shadow:0 2px 8px rgba(20,20,40,.08);}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:36px;}
+  .foot{position:absolute;left:80px;right:80px;bottom:34px;display:flex;justify-content:space-between;font:12px Verdana,sans-serif;color:var(--ink-soft);}
+  .dark .foot{color:#8c897e;}
+  ul.marks{list-style:none;margin:28px 0 0;padding:0;}
+  ul.marks li{position:relative;padding-left:30px;font-size:22px;line-height:1.4;margin-bottom:16px;}
+  ul.marks li::before{content:"";position:absolute;left:0;top:11px;width:11px;height:11px;border-radius:3px;background:var(--ember);}
+  .stat{font-size:64px;font-weight:700;color:var(--ember);line-height:1;}
+  .stat-label{font:14px Verdana,sans-serif;color:var(--ink-soft);margin-top:8px;}
+  .rule::before{content:"";display:block;width:84px;height:4px;background:var(--ember);margin-bottom:18px;}
+.tl{position:relative;margin-top:90px;display:flex;justify-content:space-between;}
+  .tl::before{content:"";position:absolute;left:0;right:0;top:13px;height:3px;background:var(--rule);}
+  .tl .step{position:relative;width:22%;padding-top:42px;font-size:19px;line-height:1.35;}
+  .tl .step::before{content:"";position:absolute;left:0;top:4px;width:20px;height:20px;border-radius:50%;background:var(--ember);}
+  .tl .step::after{content:"\2192";position:absolute;right:-18px;top:0;color:var(--moss);font:700 24px Verdana,sans-serif;}</style></head>
+<body>
+<section><div class="slide"><div class="kicker">Roteiro</div><div class="headline">Do piloto à escala em quatro passos</div><div class="tl"><div class="step"><b>Q1</b><br>Piloto controlado</div><div class="step"><b>Q2</b><br>Ajustes e medição</div><div class="step"><b>Q3</b><br>Expansão regional</div><div class="step"><b>Q4</b><br>Operação contínua</div></div><div class="foot"><span>Roteiro</span><span>05</span></div></div></section>
+</body></html>

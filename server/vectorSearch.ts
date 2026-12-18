@@ -222,8 +222,14 @@ export async function describeVectorIndexColumns(
   return columns
 }
 
-/** Runs a text query against a Vector Search index and formats matches as markdown. */
-export async function queryVectorIndex(token: string, indexName: string, columns: string[], queryText: string, numResults: number): Promise<string> {
+/** The matches of a query, formatted for the model, with the structured rows they came from (source derivation). */
+export async function queryVectorIndexRows(
+  token: string,
+  indexName: string,
+  columns: string[],
+  queryText: string,
+  numResults: number
+): Promise<{ text: string; columns: string[]; rows: unknown[][] }> {
   const body = { query_text: queryText, columns, num_results: numResults }
   const json = await apiFetch(
     `/api/2.0/vector-search/indexes/${encodeURIComponent(indexName)}/query`,
@@ -232,12 +238,18 @@ export async function queryVectorIndex(token: string, indexName: string, columns
   )
   const cols = (json.manifest?.columns || []).map((c) => c.name)
   const rows = json.result?.data_array || []
-  if (!rows.length) return '(nenhum resultado encontrado)'
+  if (!rows.length) return { text: '(nenhum resultado encontrado)', columns: cols, rows: [] }
 
-  return rows
+  const text = rows
     .map((r, i) => {
       const fields = cols.map((c, ci) => `**${c}**: ${r[ci] ?? ''}`).join('\n')
       return `### Resultado ${i + 1}\n${fields}`
     })
     .join('\n\n')
+  return { text, columns: cols, rows }
+}
+
+/** Runs a text query against a Vector Search index and formats matches as markdown. */
+export async function queryVectorIndex(token: string, indexName: string, columns: string[], queryText: string, numResults: number): Promise<string> {
+  return (await queryVectorIndexRows(token, indexName, columns, queryText, numResults)).text
 }

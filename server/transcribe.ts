@@ -36,8 +36,7 @@
 // message; the caller (index.js) turns it into an attachment note so the turn
 // still runs on the prompt + other attachments — same pattern as extractText().
 
-import { reportUsage } from './llm.ts'
-import { usageContext } from './resourceTags.ts'
+import { fetchTagged, reportUsage } from './llm.ts'
 
 // Audio/video container + codec extensions we accept. Gemini decodes the common
 // containers itself (it extracts the audio track from video), so no local
@@ -55,7 +54,8 @@ const MAX_MEDIA_BYTES = 15 * 1024 * 1024 // 15MB raw → ~20MB base64 body, unde
 
 // The multimodal model used for media understanding. Gemini is the family that
 // accepts audio/video on Databricks; overridable per workspace.
-const DEFAULT_MEDIA_MODEL = 'databricks-gemini-3-6-flash'
+// Gemini 3.8 Flash replaces 3.6 (probed 2026-12-14: accepts audio_url, and it is the cheaper of the two).
+export const DEFAULT_MEDIA_MODEL = 'databricks-gemini-3-8-flash'
 
 function ext(name: string): string {
   const i = name.lastIndexOf('.')
@@ -201,7 +201,8 @@ export async function transcribe(
   const mime = mimeFor(filename, mimetype)
   const partType = mime.startsWith('video/') ? 'video_url' : 'audio_url'
   const dataUri = `data:${mime};base64,${buffer.toString('base64')}`
-  const body = JSON.stringify({
+  // attribute the spend to AI Prism in system.serving.endpoint_usage: fetchTagged adds usage_context (and the run's tags)
+  const body = {
     messages: [
       {
         role: 'user',
@@ -212,17 +213,11 @@ export async function transcribe(
       },
     ],
     max_tokens: 8192,
-    // attribute the spend to AI Prism in system.serving.endpoint_usage
-    usage_context: usageContext(),
-  })
+  }
 
   let res
   try {
-    res = await fetch(invocationsUrl(), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body,
-    })
+    res = await fetchTagged(invocationsUrl(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }, body)
   } catch (e) {
     throw new TranscriptionError(`falha de rede ao contatar o modelo multimodal: ${(e as Error).message}`)
   }

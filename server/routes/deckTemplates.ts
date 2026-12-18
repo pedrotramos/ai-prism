@@ -11,13 +11,18 @@ import {
   selectDeckTemplate,
   deleteDeckTemplate,
   setDeckTemplateScope,
+  setDefaultDeckTemplate,
+  setDeckTemplateLogoMarks,
 } from '../db.ts'
+import { sanitizeLogoMarkInput } from '../../shared/logoMarks.ts'
 import { isAdmin } from '../authz.ts'
 import { labelDesignAssets } from '../llm.ts'
 import { auth } from '../middleware/auth.ts'
 import { requireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { validateTemplateTokens } from '../templatePayload.ts'
+import { attachDsStylesheet, withDsCssHash } from '../dsStylesheet.ts'
+import { labelMissingCardKinds } from '../dsCardKinds.ts'
 
 // any: untrusted client JSON, narrowed field by field by the validators below
 type Json = any
@@ -83,11 +88,14 @@ export default function registerDeckTemplateRoutes(app: Express) {
         listDeckTemplates(authed(req).email, authed(req).token),
         isAdmin(authed(req).email, authed(req).token),
       ])
-      // visible non-global rows are always the caller's own; global rows are
-      // read-only unless the caller is an admin (server enforces on write too)
+      // visible non-global rows are always the caller's own; a global row is editable by its owner or an admin
+      // (the same rule the write queries and the row policies enforce)
       res.json({
-        templates: templates.map((t: Json) => ({ ...templateSummary(t), canEdit: t.scope !== 'global' || admin })),
+        // a row carries dsCssHash only (the CSS itself rides on /selected and /:id)
+        templates: templates.map((t: Json) => ({ ...withDsCssHash(templateSummary(t), t), canEdit: t.scope !== 'global' || admin || t.isOwner === true })),
         isAdmin: admin,
+        // the admin-chosen default among the global design systems (null when none, or when it no longer applies)
+        defaultTemplateId: templates.find((t: Json) => t.isDefault)?.id ?? null,
       })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
@@ -115,12 +123,28 @@ export default function registerDeckTemplateRoutes(app: Express) {
     }
   })
 
+  // Admin: which global design system users with no selection of their own start on (id: null clears it).
+  // Registered before :id; a different method from every :id route, so nothing shadows it.
+  app.put('/api/deck-templates/default', auth, requireAdmin, async (req, res) => {
+    try {
+      await ensureReady(authed(req))
+      const raw = req.body?.id
+      if (raw !== null && typeof raw !== 'string' && typeof raw !== 'number') return res.status(400).json({ error: 'payload inválido nos campos: id' })
+      const ok = await setDefaultDeckTemplate(authed(req).email, authed(req).token, raw === null ? null : String(raw))
+      if (!ok) return res.status(400).json({ error: 'o padrão deve ser um design system global existente' })
+      res.json({ ok: true, defaultTemplateId: raw === null ? null : String(raw) })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
   app.get('/api/deck-templates/:id', auth, async (req, res) => {
     try {
       await ensureReady(authed(req))
       const template = await getDeckTemplate(authed(req).email, authed(req).token, (req.params.id as string))
       if (!template) return res.status(404).json({ error: 'modelo não encontrado' })
-      res.json({ template })
+      // the viewer also gets the DS's own slide CSS (derived from the full specimens, memoized), like the render bundle above
+      res.json({ template: attachDsStylesheet(template) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
@@ -133,6 +157,8 @@ export default function registerDeckTemplateRoutes(app: Express) {
       delete body._importReport // review-UI bookkeeping, never persisted
       const bad = validateTemplatePayload(body)
       if (bad.length) return res.status(400).json({ error: `payload inválido nos campos: ${bad.join(', ')}` })
+      // import time: each slide card gets its kind (cover, closing, kpi…) so a slide is later shown the specimen of its own kind
+      if (Array.isArray(body.dsCards)) body.dsCards = await labelMissingCardKinds(authed(req).token, body.dsCards)
       const template = await createDeckTemplate(authed(req).email, authed(req).token, body)
       res.json({ template })
     } catch (e) {
@@ -161,6 +187,29 @@ export default function registerDeckTemplateRoutes(app: Express) {
     }
   })
 
+  // Mark / unmark which uploaded assets are the brand logos (variant per logo). The body is tiny: only asset ids,
+  // the server copies the art from the stored assets. Same edit rule as PATCH :id (owner, or admin on a global DS).
+  app.patch('/api/deck-templates/:id/logos', auth, async (req, res) => {
+    try {
+      await ensureReady(authed(req))
+      const marks = sanitizeLogoMarkInput(req.body?.marks)
+      if (!marks) return res.status(400).json({ error: 'payload inválido nos campos: marks' })
+      const admin = await isAdmin(authed(req).email, authed(req).token)
+      let ok: boolean
+      try {
+        ok = await setDeckTemplateLogoMarks(authed(req).email, authed(req).token, (req.params.id as string), marks, admin)
+      } catch (e) {
+        if ((e as { status?: number }).status === 400) return res.status(400).json({ error: (e as Error).message })
+        throw e
+      }
+      if (!ok) return res.status(403).json({ error: 'sem permissão para editar este modelo' })
+      const template = await getDeckTemplate(authed(req).email, authed(req).token, (req.params.id as string))
+      res.json({ ok: true, logoMarks: template?.logoMarks ?? [], logoDataUrl: template?.logoDataUrl || '', logoLightDataUrl: template?.logoLightDataUrl || '' })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
   app.patch('/api/deck-templates/:id', auth, async (req, res) => {
     try {
       await ensureReady(authed(req))
@@ -168,6 +217,7 @@ export default function registerDeckTemplateRoutes(app: Express) {
       delete body._importReport
       const bad = validateTemplatePayload(body)
       if (bad.length) return res.status(400).json({ error: `payload inválido nos campos: ${bad.join(', ')}` })
+      if (Array.isArray(body.dsCards)) body.dsCards = await labelMissingCardKinds(authed(req).token, body.dsCards)
       const admin = await isAdmin(authed(req).email, authed(req).token)
       const ok = await updateDeckTemplate(authed(req).email, authed(req).token, (req.params.id as string), body, admin)
       if (!ok) return res.status(403).json({ error: 'sem permissão para editar este modelo' })

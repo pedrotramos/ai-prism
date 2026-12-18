@@ -39,6 +39,7 @@
 //
 // Used by server/db.js (ensureSchema, once per process) and by
 // scripts/migrate.mjs (up / down --to N / status / grants / prepare).
+import { MIGRATION_LOCK_KEY } from '../lockKeys.ts'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -59,12 +60,10 @@ type RunOpts = { dir?: string; pgvector?: boolean; log?: Logger; lockWaitMs?: nu
 type PgError = Error & { code?: string; hint?: string }
 type UpResult = { applied: number[]; adopted: boolean; skipped: boolean; deferred: number[] }
 
-// pg_advisory_lock key shared by every runner of this app (any constant works,
-// it only has to be the same everywhere and unlikely to collide with another
-// app's lock in the same database). 0x41505231 = "APR1".
-export const MIGRATION_LOCK_KEY = 0x41505231
+// The advisory-lock key shared by every runner of this app lives in server/lockKeys.ts (0x41505231, "APR1").
+export { MIGRATION_LOCK_KEY }
 // How long a runner waits for another one to finish. The lock is polled with
-// pg_try_advisory_lock instead of a blocking pg_advisory_lock: a blocking call
+// the try-variant of the session lock instead of the blocking one: a blocking call
 // would hit the pool's query_timeout and leave the lock request queued on a
 // pooled socket, which would then hold the lock after the caller gave up.
 export const MIGRATION_LOCK_WAIT_MS = 2 * 60 * 1000

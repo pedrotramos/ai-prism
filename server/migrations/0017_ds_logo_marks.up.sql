@@ -1,0 +1,12 @@
+-- 0017_ds_logo_marks (ui-polish-r2 T2): the brand logos an admin picked among a design system's uploaded assets.
+--
+-- Why: the importer guesses which uploaded file is the logo and sometimes picks the wrong one; the only fix was to replace it at
+-- upload time. The owner (or a global admin) now marks ANY uploaded asset as a logo, each with a variant (color / light / dark) and
+-- an optional label; generation and the HTML asset channel use the marks and pick the variant that contrasts with the slide.
+--
+-- What: deck_templates.logo_marks JSONB NULL, `[{id, assetId, variant, label, dataUrl}]`. NULL = never curated: readers fall back to
+-- logo_data_url / logo_light_data_url (every existing row), so nothing is backfilled. An explicit `[]` = the admin removed the logos.
+-- logo_data_url / logo_light_data_url are kept in step with the marks by the app, so the older readers keep working.
+--
+-- No policy or grant changes: the column rides the table's existing policies and grants. DDL only; idempotent.
+ALTER TABLE ai_prism.deck_templates ADD COLUMN IF NOT EXISTS logo_marks JSONB;

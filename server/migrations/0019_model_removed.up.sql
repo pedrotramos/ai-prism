@@ -1,0 +1,11 @@
+-- 0019_model_removed (ui-polish-r3 P5, item 9): admins can remove a model from the catalog.
+--
+-- Why: the admin Models tab could only switch a model off. "Remove" now deletes a custom (admin-added) model's override row
+-- outright; a curated (built-in) model cannot be deleted, because the catalog always unions the curated list back in, so it is
+-- HIDDEN instead: this flag keeps it out of the list, the Add-model picker and the recommendations until an admin restores it.
+--
+-- What: model_catalog_overrides.removed BOOLEAN NOT NULL DEFAULT false. Every existing row keeps false (nothing is hidden by the
+-- upgrade). A hidden row is also enabled = false, so no reader that ignores the flag can offer it.
+--
+-- No policy or grant changes: the column rides the table's existing admin-only policies and grants. DDL only; idempotent.
+ALTER TABLE ai_prism.model_catalog_overrides ADD COLUMN IF NOT EXISTS removed BOOLEAN NOT NULL DEFAULT false;

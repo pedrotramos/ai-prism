@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import * as Icon from './Icons.tsx'
+import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { getJSON, postJSON, putJSON, del } from '../api.ts'
 import { mcpTitle, prettyMcpName } from '../lib/mcp.ts'
 import { Switch, SaveStatus, inputCls as fieldCls } from './SettingsControls.tsx'
+import { McpMark } from './ProviderMark.tsx'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -117,8 +119,8 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
   // the server refuses the same two (see PUT /api/admin/mcp-catalog/:name)
   const publishable = preview && preview.status !== 'unavailable' && preview.status !== 'forbidden'
 
-  const publish = async () => {
-    if (!preview) return
+  const publish = async (): Promise<boolean> => {
+    if (!preview) return false
     setPublishing(true)
     try {
       await putJSON(`/api/admin/mcp-catalog/${encodeURIComponent(preview.serviceName)}`, {
@@ -129,8 +131,10 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
       setPreview(null)
       setInput('')
       await load()
+      return true
     } catch (e) {
       setError(errText(e))
+      return false
     } finally {
       setPublishing(false)
     }
@@ -177,6 +181,24 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
     if (await save(entry, { displayName: (editing as EditingState).displayName.trim(), comment: (editing as EditingState).comment.trim() })) setEditing(null)
   }
 
+  // the modal footer shows Save (publish) / Discard while the inspected service's name or description was edited
+  useSettingsUnsaved({
+    dirty: !!(preview && preview.status !== 'unavailable' && preview.status !== 'forbidden' && !entries?.some((e) => e.connectionName === preview.serviceName) && (preview.displayName !== prettyMcpName(preview.serviceName) || preview.description !== (preview.comment || ''))),
+    save: publish,
+    discard: () => {
+      setPreview(null)
+      setInput('')
+    },
+  })
+
+  // the modal footer shows Save / Discard while a catalog row is edited, and guards closing
+  const editedEntry = editing ? (entries || []).find((e) => e.connectionName === editing.connectionName) : undefined
+  useSettingsUnsaved({
+    dirty: !!(editing && editedEntry && (editing.displayName.trim() !== (editedEntry.displayName || '').trim() || editing.comment.trim() !== (editedEntry.comment || '').trim())),
+    save: async () => (editedEntry ? save(editedEntry, { displayName: (editing as EditingState).displayName.trim(), comment: (editing as EditingState).comment.trim() }).then((ok) => { if (ok) setEditing(null); return ok }) : false),
+    discard: () => setEditing(null),
+  })
+
   if (entries === null) {
     return <div className="text-body text-[var(--muted)]">{t('common.loading')}</div>
   }
@@ -187,7 +209,7 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
     <div className="space-y-5">
       <div>
         <h3 tabIndex={-1} className="text-title font-semibold flex items-center gap-2">
-          <Icon.Plug size={16} /> {t('mcpAdmin.title')}
+          <McpMark size={16} /> {t('mcpAdmin.title')}
         </h3>
         <p className="text-label text-[var(--muted)] mt-0.5">{t('mcpAdmin.subtitle')}</p>
         <p className="text-caption text-[var(--faint)] mt-1.5 flex items-start gap-1.5">
@@ -203,7 +225,7 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
       )}
 
       {/* add by name / URL */}
-      <section className="rounded-xl border border-[var(--border)] p-3 space-y-3">
+      <section className="rounded-card border border-[var(--border)] bg-raised p-3 space-y-3">
         <h4 className="text-body font-semibold">{t('mcpAdmin.add.title')}</h4>
         <form
           className="flex gap-2"
@@ -232,7 +254,7 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
         {preview && (
           <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-3">
             <div className="flex items-center gap-2">
-              <Icon.McpExternal size={16} className="shrink-0 text-[var(--muted)]" />
+              <McpMark size={16} className="shrink-0 text-[var(--muted)]" />
               <span className="flex-1 min-w-0 text-caption font-mono text-[var(--muted)] truncate">
                 {preview.serviceName}
               </span>
@@ -316,9 +338,9 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
               </button>
               {!alreadyIn && publishable && (
                 <button
-                  onClick={publish}
+                  onClick={() => void publish()}
                   disabled={publishing}
-                  className="rounded-lg bg-[var(--accent-strong)] hover:brightness-110 text-[var(--on-accent)] text-label font-semibold min-h-8 px-3 py-1.5 disabled:opacity-50"
+                  className="rounded-control bg-action text-on-action hover:opacity-90 text-label font-semibold min-h-9 px-3 py-1.5 disabled:opacity-50 transition duration-fast"
                 >
                   {publishing ? t('mcpAdmin.add.publishing') : t('mcpAdmin.add.publish')}
                 </button>
@@ -379,10 +401,10 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
           return (
             <div
               key={e.connectionName}
-              className={`rounded-xl border border-[var(--border)] p-3 transition ${e.hidden ? 'opacity-55' : ''}`}
+              className={`rounded-card border border-[var(--border)] bg-raised p-3 transition ${e.hidden ? 'opacity-55' : ''}`}
             >
               <div className="flex items-center gap-3">
-                <Icon.McpExternal size={16} className="shrink-0 text-[var(--muted)]" />
+                <McpMark size={16} className="shrink-0 text-[var(--muted)]" />
                 <div className="flex-1 min-w-0">
                   {isEditing ? (
                     <div className="space-y-1.5">
@@ -442,7 +464,7 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
                     <button
                       onClick={() => saveEdit(e)}
                       disabled={working}
-                      className="rounded-lg bg-[var(--accent-strong)] hover:brightness-110 text-[var(--on-accent)] text-label font-semibold min-h-8 px-3 py-1 disabled:opacity-50"
+                      className="rounded-control bg-action text-on-action hover:opacity-90 text-label font-semibold min-h-8 px-3 py-1 disabled:opacity-50 transition duration-fast"
                     >
                       {t('mcpAdmin.catalog.save')}
                     </button>

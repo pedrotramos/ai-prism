@@ -7,7 +7,7 @@
 //        undeclared domain are blocked by CSP (a violation is logged); a View tools/call asks first with the full arguments and
 //        Cancel sends nothing; ui/message fills the composer without sending; a fourth View cannot open while three are
 //        active; axe is clean
-import { test, expect } from '@playwright/test'
+import { test, expect } from './isolated.mjs'
 import AxeBuilder from '@axe-core/playwright'
 import { loadFixtures, newVariantContext, AXE_TAGS } from './lib.mjs'
 
@@ -71,6 +71,17 @@ async function serve(page, calls) {
 
 const placeholder = (page, n) => page.getByRole('button', { name: /Open app/i }).nth(n)
 const viewFrame = (page, n = 0) => page.frameLocator('iframe[data-mcp-app]').nth(n)
+// the View is ready and the host applied the height it reported (the frame follows the View's content height)
+async function viewSettled(page, n) {
+  await expect(viewFrame(page, n).locator('#status')).toHaveText('ready')
+  await expect
+    .poll(async () => {
+      const frame = await page.locator('iframe[data-mcp-app]').nth(n).evaluate((el) => el.getBoundingClientRect().height)
+      const content = await viewFrame(page, n).locator('html').evaluate((el) => el.scrollHeight)
+      return Math.abs(frame - content) <= 2
+    })
+    .toBe(true)
+}
 
 test('AC1 with the feature off there is no placeholder, and the frame is never created', async ({ browser }) => {
   const { ctx, page, errors } = await open(browser)
@@ -97,7 +108,8 @@ test('AC5 the placeholder names the service and the domains the app may contact,
   await expect(frame).toHaveCount(1)
   // opaque origin by attribute: scripts and forms, never same-origin
   expect(await frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
-  expect(await frame.getAttribute('src')).toBe('/api/mcp-apps/view/501')
+  // src is set once the host bridge is connected (it loads the bridge chunk first), so wait for it
+  await expect(frame).toHaveAttribute('src', '/api/mcp-apps/view/501')
   // the host labels it outside the frame, so a View cannot pass as host UI
   await expect(page.getByText(/Interactive app from main\.apps\.chart/i)).toBeVisible()
   await expect(viewFrame(page).locator('#status')).toHaveText('ready')
@@ -139,7 +151,9 @@ test('AC5 a View tools/call asks first with the full arguments; Cancel sends not
   await placeholder(page, 0).click()
   const v = viewFrame(page)
   await expect(v.locator('#status')).toHaveText('ready')
-  const calls = async () => (await (await page.request.get('/__fixtures/mcp-app-calls')).json()).length
+  // the fixture server keeps one call log for the whole run (and for every --repeat-each pass): count what this test adds
+  const seen = (await (await page.request.get('/__fixtures/mcp-app-calls')).json()).length
+  const calls = async () => (await (await page.request.get('/__fixtures/mcp-app-calls')).json()).length - seen
 
   await v.getByRole('button', { name: 'Call tool' }).click()
   const dialog = page.getByRole('alertdialog')
@@ -178,8 +192,14 @@ test('AC5 ui/message puts the text in the composer and sends nothing', async ({ 
 test('AC5 a fourth View cannot open while three are active', async ({ browser }) => {
   const { ctx, page, errors } = await open(browser)
   await serve(page, [uiCall(1), uiCall(2), uiCall(3), uiCall(4)])
-  // each opened placeholder turns into the open state, so the next closed one is always the first
-  for (let i = 0; i < 3; i++) await placeholder(page, 0).click()
+  // each opened placeholder turns into the open state, so the next closed one is always the first. A View is
+  // settled (its frame at the height the View reported) before the next click: the frame mounts at 240 px and
+  // grows once the View reports its size, which moves the next placeholder down and a click aimed at it can miss
+  for (let i = 0; i < 3; i++) {
+    await placeholder(page, 0).click()
+    await expect(page.locator('iframe[data-mcp-app]')).toHaveCount(i + 1)
+    await viewSettled(page, i)
+  }
   await expect(page.locator('iframe[data-mcp-app]')).toHaveCount(3)
   const fourth = page.getByRole('button', { name: /Open app/i }).last()
   await expect(fourth).toBeDisabled()

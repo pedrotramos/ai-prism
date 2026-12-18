@@ -1,7 +1,10 @@
 // Pure data rules behind the inline artifact blocks. Kept free of React so
 // node --test can pin them (blockData.test.js).
-import { contrastRatio, heatColor, readableOn } from '../../../../shared/chartValue.js'
+import { CHART_KINDS, contrastRatio, heatColor, readableOn } from '../../../../shared/chartValue.js'
 import type { ChartKind } from '../../../../shared/chartValue.js'
+import type { ChartSpec } from '../../../../shared/chartSpec.js'
+import { upgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
+import { validateChartSpec } from '../../../../shared/chartSpecValidate.js'
 
 // One point of any chart kind: value charts read label/value, scatter x/y.
 export interface ChartPoint {
@@ -21,6 +24,11 @@ export interface ChartSeries {
 export interface ChartBlockData {
   type?: string
   chartType?: ChartKind | string
+  v?: number
+  chartId?: string
+  spec?: unknown
+  /** map rows the row cap cut (server/chartBlock.ts): the shell says so */
+  truncated?: number
   title?: string
   caption?: string | null
   series?: ChartSeries[]
@@ -88,6 +96,85 @@ export function documentTeaser(markdown: unknown, max = TEASER_MAX): string {
   const cut = text.slice(0, max - 1)
   const space = cut.lastIndexOf(' ')
   return (space > 0 ? cut.slice(0, space) : cut).trimEnd() + '…'
+}
+
+/**
+ * @deprecated Not used by the UI any more (the type alternates are gone, design-charts.md §R.5). Kept as the oracle of the old fit rules that
+ * shared/chartSpecValidate.test.ts compares `compatibleTypes` against.
+ */
+/** A view of a chart block: one of its kinds, or the rows as a table. */
+export type ChartView = ChartKind | 'table'
+
+// A pie keeps one series, so it only reads right for one series of
+// non-negative shares, at least two and few enough to tell apart.
+const PIE_MAX_SLICES = 8
+
+/**
+ * The views the chart type switch offers (Q15-A): only kinds the block's own
+ * data already fits, in a fixed order, plus "table". Nothing is re-queried and
+ * no kind outside the sanitized set is ever offered. The block's own kind is
+ * always among them, so what the model drew can always be shown again. A
+ * pivot or heatmap is one matrix, so the pivot is its table and no extra
+ * "table" view is added.
+ */
+export function chartViews(block: ChartBlockData | null | undefined): ChartView[] {
+  const kind = String(block?.chartType || 'bar')
+  const series = block?.series || []
+  const first = series[0]?.data || []
+  const own: string = (CHART_KINDS as readonly string[]).includes(kind) ? kind : 'bar'
+
+  if (own === 'pivot' || own === 'heatmap') return ['heatmap', 'pivot']
+  if (own === 'scatter') return ['scatter', 'table']
+
+  const fits = new Set<string>([own])
+  if (own === 'histogram') {
+    fits.add('bar')
+  } else {
+    const values = first.map((p) => p.value)
+    fits.add('bar')
+    if (first.length >= 2) {
+      fits.add('line')
+      fits.add('area')
+    }
+    const slices = first.length
+    const shares = values.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+    if (series.length === 1 && shares && slices >= 2 && slices <= PIE_MAX_SLICES && values.some((v) => (v as number) > 0)) fits.add('pie')
+  }
+  const order: ChartKind[] = ['bar', 'line', 'area', 'pie', 'histogram']
+  return [...order.filter((k) => fits.has(k)), 'table']
+}
+
+export type ChartViewId = 'chart' | 'table' | 'pivot'
+
+/**
+ * The views a chart block offers: the chart and its table, nothing else. The type alternates are gone (design-charts.md §R.5): a format written for
+ * one type does not carry over to another, so changing the type is a request to the model. A matrix (heatmap or pivot) reads its table as the pivot.
+ */
+export function chartViewOptions(matrix: boolean): ChartViewId[] {
+  return matrix ? ['chart', 'pivot'] : ['chart', 'table']
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The spec v2 a chart block draws: a v2 block carries its spec, a v1 block (chartType + series) is upgraded. Either way the spec goes through
+ * validateChartSpec (the only input of the renderer); null means nothing renderable is left and the shell shows the data as a table.
+ */
+export function readChartSpec(block: unknown, locale = 'en'): ChartSpec | null {
+  if (!isObj(block)) return null
+  let raw: unknown
+  if (isObj(block.spec)) raw = block.spec
+  else if (block.v === 2) return null
+  else raw = upgradeChartBlock(block)
+  if (!raw) return null
+  const r = validateChartSpec(raw, { locale })
+  return r.fatal ? null : r.spec
+}
+
+export type ChartEngine = 'echarts' | 'legacy'
+/** CHART_ENGINE: `legacy` keeps today's Recharts path for the v1 kinds; anything else is ECharts (the default). */
+export function resolveChartEngine(raw: unknown): ChartEngine {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'legacy' ? 'legacy' : 'echarts'
 }
 
 /** The rows behind a chart as a `table` block, for the "View data" toggle. */
@@ -189,4 +276,27 @@ export function heatCell(palette: HeatPalette, t: number): { fill: string; text:
   const text = readableOn(fill, palette.text)
   if (contrastRatio(text, fill) >= AA || !palette.chip) return { fill, text, chip: null }
   return { fill, text: readableOn(palette.chip, palette.text), chip: palette.chip }
+}
+
+/**
+ * The data of a v2 block whose spec cannot be drawn, as a table: a best-effort read of its raw series, with every label coerced to text and every
+ * value to a finite number or an empty cell. Nothing from the raw spec is trusted beyond that (the validator already refused it).
+ */
+export function rawSpecTable(block: unknown, labelHeader: string): TableBlockData | null {
+  const spec = isObj(block) ? block.spec : null
+  const data = isObj(spec) ? spec.data : null
+  const list = isObj(data) && Array.isArray(data.series) ? data.series : null
+  if (!list) return null
+  const series: ChartSeries[] = list.filter(isObj).map((s) => ({
+    name: typeof s.name === 'string' ? s.name : undefined,
+    data: (Array.isArray(s.data) ? s.data : []).filter(isObj).map((p) => ({ label: String(p.label ?? ''), value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : null })),
+  }))
+  return chartToTable({ chartType: 'bar', series }, labelHeader)
+}
+
+/** The title a block shows when its spec could not be validated: the raw format title, as text. */
+export function rawSpecTitle(block: unknown): string | undefined {
+  const spec = isObj(block) ? block.spec : null
+  const f = isObj(spec) && isObj(spec.format) ? spec.format : null
+  return f && typeof f.title === 'string' ? f.title.slice(0, 120) : undefined
 }

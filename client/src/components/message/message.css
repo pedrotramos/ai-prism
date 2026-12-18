@@ -154,3 +154,594 @@
     justify-content: center;
   }
 }
+
+/* ---------- Answer prose: the reading size ---------- */
+.msg-prose {
+  font-size: var(--font-size-reading);
+  line-height: var(--line-height-reading);
+}
+
+/* ---------- Reasoning card: sweep, steps timeline ----------
+ * The spectrum is for AI activity only: the sweep on the top edge and the
+ * running step's dot. Under prefers-reduced-motion the global rule in
+ * index.css stops every animation; the sweep then stays as a still line. */
+.reason {
+  position: relative;
+  overflow: hidden;
+  margin: var(--space-3) 0 var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+.reason::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--spectrum);
+  background-size: 200% 100%;
+  opacity: 0;
+  transition: opacity 0.4s var(--ease-standard);
+}
+.reason[data-running='true']::before {
+  opacity: 1;
+  animation: reason-sweep 1.6s linear infinite;
+}
+@keyframes reason-sweep {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.reason-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 0 var(--space-4);
+  text-align: left;
+  color: var(--muted);
+}
+.reason-head:hover {
+  color: var(--text);
+}
+.reason-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-label);
+  font-weight: 500;
+}
+.reason[data-running='true'] .reason-label {
+  background: linear-gradient(90deg, var(--faint) 0%, var(--text) 35%, var(--faint) 70%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: reason-sweep 1.8s linear infinite;
+}
+.reason-tools {
+  display: flex;
+  gap: var(--space-1);
+}
+.tchip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-badge);
+  background: var(--surface-2);
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  white-space: nowrap;
+}
+.reason-time {
+  min-width: 2rem;
+  text-align: right;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+.chev {
+  transition: transform var(--duration-base) var(--ease-standard);
+}
+.reason[data-open='true'] .chev {
+  transform: rotate(180deg);
+}
+.reason-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--duration-slow) var(--ease-standard);
+}
+.reason[data-open='true'] .reason-body {
+  grid-template-rows: 1fr;
+}
+.reason-body > div {
+  overflow: hidden;
+  min-height: 0;
+  visibility: hidden; /* a closed card takes no focus and is not read */
+  transition: visibility 0s linear var(--duration-slow);
+}
+.reason[data-open='true'] .reason-body > div {
+  visibility: visible;
+  transition-delay: 0s;
+}
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+}
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.125rem minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+.step::before {
+  content: '';
+  position: absolute;
+  left: 0.5rem;
+  top: 1.5rem;
+  bottom: -0.5rem;
+  width: 1.5px;
+  background: var(--border-soft);
+}
+.step:last-child::before {
+  display: none;
+}
+.step-dot {
+  position: relative;
+  z-index: 1;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin: 0.3125rem 0 0 0.1875rem;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.step[data-tool-state='running'] .step-dot {
+  background: var(--spectrum-conic);
+  animation: reason-spin 0.9s linear infinite;
+}
+.step[data-tool-state='failed'] .step-dot {
+  background: var(--danger);
+}
+@keyframes reason-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.step-time {
+  padding-top: 2px;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .reason-tools {
+    display: none;
+  }
+}
+
+/* ---------- AI header ---------- */
+.ai-mark {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  flex: none;
+  border-radius: var(--radius-control);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+/* the "Thinking…" label sweeps like the reasoning card's while the turn is alive */
+.thinking-sweep {
+  background: linear-gradient(90deg, var(--faint) 0%, var(--text) 35%, var(--faint) 70%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: reason-sweep 1.8s linear infinite;
+}
+
+/* ---------- Blocked image (md-exfil): never an <img>, never interactive ---------- */
+.md-image-blocked {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  padding: 0 0.4em;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--sunk, transparent);
+  color: var(--muted);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+  cursor: default;
+  user-select: text;
+}
+
+/* ---------- Sources, citation chips, uncertainty marks (design-citations) ----------
+ * The strip names what the answer consulted; a chip in the prose and a strip card open the same popover; a
+ * provisional value gets a dotted underline in the warning role and its own popover. The popover is fixed
+ * (so a scrolling strip or a table never clips it); Disclosure sets --pop-x/--pop-y/--pop-max-h from the
+ * trigger's rect. Every value is a theme token. */
+.pop-wrap {
+  display: inline;
+}
+.src-strip {
+  margin: 0 0 var(--space-4);
+}
+/* One scroll-snapped row. --src-w sizes a card so that, when there are more than fit, the next one shows
+ * about a third: 3 cards + 1/3 + 3 gaps = 100%, so a card is (100% - 3 gaps) * 0.3. */
+.src-cards {
+  --src-gap: var(--space-2);
+  --src-w: calc((100% - 2 * var(--src-gap)) / 3);
+  display: flex;
+  gap: var(--src-gap);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.src-cards::-webkit-scrollbar {
+  display: none;
+}
+.src-cards[data-count='4+'] {
+  --src-w: calc((100% - 3 * var(--src-gap)) * 0.3);
+}
+.src-item {
+  flex: 0 0 var(--src-w);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+/* The buttons live in their own row above the cards, so they never cover card text. */
+.src-nav-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+.src-nav {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--text);
+  transition: background-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+.src-nav:hover {
+  background: var(--surface-3);
+}
+@media (pointer: coarse) {
+  .src-nav {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+.src-nav[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.src-carousel + .src-more,
+.src-more + .src-carousel {
+  margin-top: var(--space-2);
+}
+.src-strip .pop-wrap {
+  display: block;
+  min-width: 0;
+}
+.src-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  text-align: left;
+  min-width: 0;
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.src-card:hover,
+.src-card[aria-expanded='true'] {
+  border-color: var(--border);
+  background: var(--raised);
+}
+.src-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--faint);
+}
+.src-kind,
+.src-title,
+.src-via {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.src-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 1.0625rem;
+  height: 1.0625rem;
+  padding: 0 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.src-title {
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  color: var(--text);
+}
+.src-via {
+  font-size: var(--font-size-caption);
+  color: var(--muted);
+}
+.src-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+.src-more:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+/* narrower carousel (data-fit is set from its own width): fewer full cards, still a third of the next one */
+.src-cards[data-fit='2'] {
+  --src-w: calc((100% - var(--src-gap)) / 2);
+}
+.src-cards[data-fit='2'][data-count='3'],
+.src-cards[data-fit='2'][data-count='4+'] {
+  --src-w: calc((100% - 2 * var(--src-gap)) * 0.4286);
+}
+.src-cards[data-fit='1'] {
+  --src-w: 100%;
+}
+.src-cards[data-fit='1'][data-count='2'],
+.src-cards[data-fit='1'][data-count='3'],
+.src-cards[data-fit='1'][data-count='4+'] {
+  --src-w: calc((100% - var(--src-gap)) * 0.75);
+}
+
+.cite-chip {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 4px;
+  margin: 0 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 2px;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+/* a larger hit area than the visible chip (inline targets are exempt from 2.5.8, but a thumb is not) */
+.cite-chip::before {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
+}
+.cite-chip:hover,
+.cite-chip[aria-expanded='true'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.unc-mark {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: help;
+  text-decoration: underline dotted var(--warning);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+.unc-mark[aria-expanded='true'] {
+  background: var(--warning-soft);
+}
+
+.src-pop {
+  position: fixed;
+  left: var(--pop-x, 0);
+  top: var(--pop-y, -9999px);
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 20rem;
+  max-width: calc(100vw - 1rem);
+  max-height: var(--pop-max-h, 70vh);
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  text-indent: 0;
+  white-space: normal;
+}
+.src-pop-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.src-pop-kind--warn {
+  color: var(--warning);
+}
+.src-pop-title {
+  margin-top: 4px;
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.src-pop-via {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.src-pop-meta {
+  display: grid;
+  gap: 4px;
+  margin-top: var(--space-2);
+}
+.src-pop-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.src-pop-k {
+  color: var(--faint);
+}
+.src-pop-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-3);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.src-pop-link:hover {
+  text-decoration: underline;
+}
+
+/* the confidence card: a provisional value, its 3-step meter and why */
+/* the card sits inside .prose-chat: its h4/p rules (0,1,1) would win over bare .conf-* selectors, so the
+   title and text rules are scoped under .conf-card */
+.conf-card {
+  /* one row: icon | title | meter. Icon and meter get a box as tall as one title line and center in it, so
+     they stay on the title's FIRST line's axis even when a long title wraps. The reason and the review
+     date sit under the title (column 2 onward). */
+  --conf-line: calc(var(--font-size-label) * 1.4);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--warning-soft);
+}
+.conf-ico,
+.conf-meter {
+  display: inline-flex;
+  align-items: center;
+  height: var(--conf-line);
+}
+.conf-ico {
+  color: var(--warning);
+}
+.conf-card .conf-title {
+  margin: 0;
+  font-size: var(--font-size-label);
+  line-height: var(--conf-line);
+  font-weight: 600;
+}
+.conf-meter {
+  gap: 3px;
+}
+.conf-meter i {
+  width: 14px;
+  height: 5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warning) 25%, transparent);
+}
+.conf-meter i.on {
+  background: var(--warning);
+}
+.conf-card .conf-reason,
+.conf-card .conf-review {
+  grid-column: 2 / -1;
+}
+.conf-card .conf-reason {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-label);
+  line-height: 1.55;
+}
+.conf-card .conf-review {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+
+/* PDF and print: chips become small superscript numbers, popovers never print */
+@media print {
+  .src-pop {
+    display: none;
+  }
+  .cite-chip {
+    min-width: 0;
+    height: auto;
+    margin: 0 1px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 0.7em;
+    vertical-align: super;
+  }
+  .cite-chip::before {
+    display: none;
+  }
+}
+
+/* ---------- Tool results: <details>/<summary> as native collapsibles ---------- */
+.prose-chat .result-details {
+  margin: var(--space-2) 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+}
+.prose-chat .result-details > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+.prose-chat .result-details > summary::-webkit-details-marker {
+  display: none;
+}
+.prose-chat .result-details[open] > summary .result-details-chevron {
+  transform: rotate(90deg);
+}
+.prose-chat .result-details-body {
+  padding: 0 var(--space-3) var(--space-2);
+}

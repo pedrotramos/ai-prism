@@ -135,6 +135,15 @@ function workspaceAppsSuffix(env: Env): { workspaceId: string | null; suffix: st
   return { workspaceId: null, suffix: null }
 }
 
+// Plain-http loopback exists only for local dev and the offline tests. It can never authorize traffic in production: not with NODE_ENV=production, and
+// not in the Apps runtime (its markers are the reliable signal here, since npm sets NODE_ENV=production in the repo's own scripts and the runtime may not).
+const APPS_RUNTIME_MARKERS = ['DATABRICKS_APP_NAME', 'DATABRICKS_APP_PORT', 'DATABRICKS_APP_URL']
+function insecureLocalAllowed(env: Env): boolean {
+  if (env.A2A_ALLOW_INSECURE_LOCAL !== '1') return false
+  if (String(env.NODE_ENV ?? '').trim().toLowerCase() === 'production') return false
+  return !APPS_RUNTIME_MARKERS.some((n) => String(env[n] ?? '').trim())
+}
+
 /** Reads the A2A settings from the environment; cheap, so callers read it per use. */
 export function a2aConfig(env: Env = process.env): A2aConfig {
   const databricksPatterns: (HostPattern | null)[] = []
@@ -147,7 +156,7 @@ export function a2aConfig(env: Env = process.env): A2aConfig {
     else ignoredAllowlist.push(entry)
   }
   return {
-    allowInsecureLocal: env.A2A_ALLOW_INSECURE_LOCAL === '1',
+    allowInsecureLocal: insecureLocalAllowed(env),
     workspaceHost: hostOf(env.DATABRICKS_HOST),
     apps: workspaceAppsSuffix(env),
     databricksPatterns: databricksPatterns.filter((p): p is HostPattern => p !== null),

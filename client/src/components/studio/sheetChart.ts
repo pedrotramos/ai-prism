@@ -37,9 +37,11 @@ interface ChartBlock {
   series: ChartBlockSeries[]
   xLabel?: string
   yLabel?: string
+  v?: 2
+  spec?: unknown // a choropleth previews as the chat's v2 map block
 }
 
-const KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap'])
+const KINDS = new Set(['bar', 'line', 'area', 'pie', 'scatter', 'histogram', 'heatmap', 'choropleth'])
 
 const raw = (cell: unknown): unknown => (cell && typeof cell === 'object' && !Array.isArray(cell) ? (cell as { v?: unknown }).v : cell)
 const isFormulaValue = (v: unknown): v is string => typeof v === 'string' && v.trim().startsWith('=')
@@ -86,7 +88,7 @@ export function sheetChartToBlock(sheet: { blocks?: SheetBlock[] } | null | unde
       data: rows.map((r) => ({ x: num(r, cat), y: num(r, c) })).filter((p) => p.x != null && p.y != null) as unknown as ChartPoint[], // scatter points carry x/y only
     }))
   } else {
-    const cols2 = chartType === 'pie' || chartType === 'histogram' ? valueCols.slice(0, 1) : valueCols
+    const cols2 = chartType === 'pie' || chartType === 'histogram' || chartType === 'choropleth' ? valueCols.slice(0, 1) : valueCols
     series = cols2.map((c) => ({
       name: header(c),
       data: rows.map((r) => ({ label: String(valueAt(r, cat) ?? ''), value: num(r, c) })),
@@ -94,6 +96,10 @@ export function sheetChartToBlock(sheet: { blocks?: SheetBlock[] } | null | unde
   }
   if (!series.some((s) => s.data.some((d) => (chartType === 'scatter' ? true : d.value != null)))) return null
   const block: ChartBlock = { type: 'chart', chartType, title: chart.title || '', series }
+  if (chart.kind === 'choropleth') {
+    const geo = series[0]!.data.filter((d) => d.label.trim() && d.value != null).map((d) => [d.label.trim(), d.value])
+    return geo.length ? { ...block, chartType, v: 2, spec: { v: 2, type: chartType, data: { geo }, format: { title: chart.title } } } : null
+  }
   if (chartType === 'scatter') {
     block.xLabel = header(cat)
     if (valueCols.length === 1) block.yLabel = header(valueCols[0]!)

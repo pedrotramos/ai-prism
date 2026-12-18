@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/README.md source-hash=dd3c819bb2c9ff06259c533f2b6bf628731709ee status=machine -->
+<!-- i18n: source=docs/README.md source-hash=97c24fd06ef18fa2282f2359785a491a73b623a6 status=current -->
 # Documentación
 
 [English](../README.md) · [Português (Brasil)](../pt-BR/README.md) · **Español**
@@ -31,7 +31,9 @@ portugués.
 
 - [Conectar servidores MCP](mcp-connections.md): registrar un MCP Service en Unity AI Gateway, publicarlo en el catálogo MCP de la app y conectarlo dentro de AI Prism.
 - [Microsoft 365 con Microsoft Graph](../mcp-microsoft-graph.md) (en portugués por ahora): correo y calendario sin licencia de Copilot Studio Pro, con un servidor MCP propio sobre Graph.
+- [Conciliación de costos](cost-reconciliation.md): qué cuenta cada cifra de costo (pie de la respuesta, barra lateral, `/cost`, pestaña Costos) y por qué difieren.
 - [Búsqueda y lectura web](web-search.md): las dos tools web nativas y cómo desactivarlas.
+- [Tareas programadas](schedules.md): cómo se ejecutan las programaciones con tu sesión cerrada, el paso único del despliegue, nada que rotar, solución de problemas por código, la consulta de auditoría y el runbook de incidente. La antigua página de [conexión OAuth](oauth-connection.md) es ahora un puntero a ella.
 
 ## Desarrollo
 

@@ -28,6 +28,15 @@ Workspace WITHOUT serverless: -ClusterClassico <id> (or CLASSIC_CLUSTER_ID) of a
 Dedicated/Single user classic cluster. The SQL Warehouse becomes classic Pro and the
 auto-config runs on that cluster.
 
+Scheduled runs as the user while offline (optional): -AccountProfile <profile of an ACCOUNT ADMIN>
+(or AI_PRISM_ACCOUNT_PROFILE) runs scripts\schedules-oauth.ps1 after the auto-config (it needs the schema): it finds or
+creates the PUBLIC OAuth app integration (no client secret, nothing to rotate), gives the app's service
+principal the one-time UC grants to own its key ring in Unity Catalog secrets, and sets the client id in
+app.yaml. Idempotent; if the grant cannot be made the deploy still succeeds and the schedules stay
+disabled, with the reason. -RecreateIntegration is for incidents only (every user authorizes again).
+-SchedulesOauthOnly runs only that step plus the publish. Without -AccountProfile the deploy completes, schedules stay `not_configured`
+and the one command for the account admin is printed.
+
 Build and smoke (on by default): the script runs `npm run bundle` before deploying and
 `npm run smoke` against the app URL at the end, with your OAuth token; either failing
 makes the script fail. -SkipBuild (or AI_PRISM_SKIP_BUILD=1) deploys client/dist and
@@ -59,6 +68,17 @@ param(
   [string]$LakebaseSuspendMinutes = $env:LAKEBASE_SUSPEND_MINUTES,
   # Deploy client/dist + server-dist as they are on disk (no `npm run bundle`).
   [switch]$SkipBuild,
+  # Scheduled runs as the user while offline (design 15.7): profile of an ACCOUNT ADMIN. After `bundle deploy` it runs
+  # scripts\schedules-oauth.ps1 (find or create the public OAuth app integration, UC grants for the app, client id in app.yaml).
+  # Idempotent. Without it the deploy completes, schedules stay `not_configured` and the command for the account admin is printed.
+  [string]$AccountProfile = $env:AI_PRISM_ACCOUNT_PROFILE,
+  # Only that account step plus the publish (no build, auto-config, database or smoke). Needs -AccountProfile.
+  [switch]$SchedulesOauthOnly,
+  # With -AccountProfile, incidents only (the integration was deleted): create it again; every user then authorizes again.
+  # With -AccountProfile: where the app keeps its token keys. Normally pass nothing (the deploy tries Unity Catalog secrets and falls back to a workspace secret
+  # scope ONLY on privilege model 1.0); this skips that detection (operator override, shown on the admin card).
+  [string]$KeyStore = '',
+  [switch]$RecreateIntegration,
   # No `npm run smoke` against the deployed app at the end.
   [switch]$SkipSmoke
 )
@@ -88,14 +108,90 @@ function Invoke-DatabricksCli($cliArgs) {
   $std = @($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
   [pscustomobject]@{ Code = $code; Out = ($std -join "`n") }
 }
+# Like Invoke-DatabricksCli, but keeps stderr as text (Err) instead of dropping it, so a
+# caller can read the CLI's error message. Out stays stdout only (safe to parse as JSON).
+function Invoke-DatabricksCliText($cliArgs) {
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $all = @(& databricks @cliArgs 2>&1)
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  $err = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { $_.ToString() })
+  $std = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $code; Out = ($std -join "`n"); Err = ($err -join "`n") }
+}
+# `databricks bundle summary` as an object. CLI 1.28 refuses it when the profile's workspace_id
+# differs from the workspace it connects to; say how to fix that instead of the raw error.
+function Get-BundleSummary($extra) {
+  $r = Invoke-DatabricksCliText (@('bundle', 'summary', '-p', $Perfil, '-t', $Target) + @($extra) + @('-o', 'json'))
+  if ($r.Code -ne 0) {
+    $text = (($r.Err, $r.Out) | Where-Object { $_ }) -join "`n"
+    $hint = ''
+    if ($text -match 'workspace_id') {
+      $right = ''
+      if ($text -match 'connected workspace \(ID: (\d+)\)') { $right = " (the connected workspace is $($Matches[1]))" }
+      $hint = "`nThe workspace_id saved for profile '$Perfil' does not match the workspace it connects to." +
+        "`nFix: in ~/.databrickscfg, correct or remove the workspace_id line of the [$Perfil] profile$right, then rerun .\deploy.ps1."
+    }
+    # the hint goes out with Write-Host: a thrown message gets re-wrapped by the console
+    if ($hint) { Write-Host $hint }
+    throw "databricks bundle summary failed (exit code $($r.Code)): $text"
+  }
+  $r.Out | ConvertFrom-Json
+}
+# Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
+# and `apps deploy` fails with "active deployment in progress" while it runs.
+# Fails closed: if the state cannot be read, it stops instead of deploying blind.
+function Wait-IdleDeployment {
+  $limit = 600; $step = 5; $n = 0
+  if ($env:AI_PRISM_DEPLOY_WAIT_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_WAIT_SECS, [ref]$n)) { $limit = $n }
+  if ($limit -lt 0) { $limit = 0 } # a negative limit means no waiting
+  if ($env:AI_PRISM_DEPLOY_POLL_SECS -and [int]::TryParse($env:AI_PRISM_DEPLOY_POLL_SECS, [ref]$n)) { $step = $n }
+  if ($step -lt 1) { $step = 1 } # never 0: the wait must advance
+  $waited = 0; $announced = $false
+  while ($true) {
+    $r = Invoke-DatabricksCli @('apps', 'get', $App, '-p', $Perfil, '-o', 'json')
+    $busy = $null
+    if ($r.Code -eq 0) {
+      try {
+        $d = $r.Out | ConvertFrom-Json
+        if ($d -is [pscustomobject]) {
+          $busy = ($d.pending_deployment.status.state -eq 'IN_PROGRESS') -or ($d.active_deployment.status.state -eq 'IN_PROGRESS')
+        }
+      } catch { $busy = $null }
+    }
+    if ($null -eq $busy) {
+      throw ("Could not read the app's deployment status (databricks apps get $App -p $Perfil); not running apps deploy blind. " +
+        'Check your connection and the profile, then rerun .\deploy.ps1.')
+    }
+    if (-not $busy) { return }
+    if ($waited -ge $limit) {
+      throw ("The app's deployment is still in progress after ${limit}s, so 'apps deploy' would be rejected. " +
+        "Check it with 'databricks apps get $App -p $Perfil', wait for it to finish and rerun .\deploy.ps1 " +
+        '(or raise AI_PRISM_DEPLOY_WAIT_SECS).')
+    }
+    if (-not $announced) { Write-Host "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; $announced = $true }
+    Start-Sleep -Seconds $step; $waited += $step
+  }
+}
 function Read-Text($path) { [System.IO.File]::ReadAllText($path, $Utf8) }
 function Write-Text($path, $text) { [System.IO.File]::WriteAllText($path, $text, $Utf8) }
 
 if (-not (Get-Command databricks -ErrorAction SilentlyContinue)) {
   throw 'Databricks CLI not found. Install it with: winget install Databricks.DatabricksCLI (and open a new PowerShell).'
 }
+# Databricks CLI >= 1.20: from there the only bundle engine is the direct one (no Terraform).
+$cliVersion = ((& databricks --version 2>$null) -join ' ') | Select-String -Pattern '(\d+)\.(\d+)' | Select-Object -First 1
+if (-not $cliVersion) { throw 'Could not read the Databricks CLI version: install Databricks CLI >= 1.20.' }
+$cliMajor = [int]$cliVersion.Matches[0].Groups[1].Value; $cliMinor = [int]$cliVersion.Matches[0].Groups[2].Value
+if ($cliMajor -lt 1 -or ($cliMajor -eq 1 -and $cliMinor -lt 20)) {
+  throw "Databricks CLI $($cliVersion.Matches[0].Value) is too old: this release needs >= 1.20. Upgrade it and run again; nothing was deployed."
+}
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
-if ((-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+if ($SchedulesOauthOnly -and -not $AccountProfile) { throw '-SchedulesOauthOnly needs -AccountProfile <account admin profile>' }
+if ($RecreateIntegration -and -not $AccountProfile) { throw '-RecreateIntegration needs -AccountProfile <account admin profile>' }
+if ($KeyStore -notin @('', 'uc', 'secret_scope')) { throw "-KeyStore must be uc or secret_scope (got: $KeyStore)" }
+if ($KeyStore -and -not $AccountProfile) { throw '-KeyStore needs -AccountProfile <account admin profile>' }
+if (-not $SchedulesOauthOnly -and (-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
   throw ('npm not found: install Node 22 and run `npm ci` so the deploy can build the app and smoke it, ' +
     'or pass -SkipBuild -SkipSmoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy client/dist + ' +
     'server-dist exactly as they are on disk, without the post-deploy smoke.')
@@ -136,13 +232,17 @@ function Test-LakebaseProject($projectId, $perfil) {
     "See docs/onboarding-deployment.md (troubleshooting) for more context.`n"
   )
 }
-Write-Host "==> Lakebase: checking that project $App is not soft-deleted by an earlier destroy"
-Test-LakebaseProject $App $Perfil
+if (-not $SchedulesOauthOnly) {
+  Write-Host "==> Lakebase: checking that project $App is not soft-deleted by an earlier destroy"
+  Test-LakebaseProject $App $Perfil
+}
 
 # Build: client/dist + server-dist are what the App runs. Feature branches do not
 # commit them (their file names carry a content hash), so the copy on disk can be
 # older than the code. Built here, before anything is deployed; a failed build stops.
-if ($SkipBuild) {
+if ($SchedulesOauthOnly) {
+  # nothing to build
+} elseif ($SkipBuild) {
   Write-Host '==> build skipped (-SkipBuild): deploying client/dist + server-dist as they are on disk'
 } else {
   Write-Host '==> npm run bundle (client/dist + server-dist)'
@@ -239,8 +339,61 @@ $Overrides | Add-Member -NotePropertyName 'resource_tags_list' -NotePropertyValu
 Write-Text $OverridesPath ($Overrides | ConvertTo-Json -Depth 10)
 $env:BUNDLE_VAR_resource_tags_json = $ResourceTagsJson
 
+# A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
+# server/keyStores.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA. The schedules-oauth
+# block is SKIPPED: its values are the OUTPUT of an earlier run of scripts/schedules-oauth.ps1 (the key ladder), and an output must never steer the next
+# run's input (a leftover SCHEDULES_KEY_SCHEMA=ai_prism_keys would otherwise move rung 1 off the app schema).
+function Get-AppYamlValue([string]$name) {
+  $text = [regex]::Replace((Read-Text $AppYaml), '(?s)# BEGIN schedules-oauth.*?# END schedules-oauth', '')
+  $m = [regex]::Match($text, "(?m)^[ \t]*- name: $([regex]::Escape($name))\r?\n[ \t]*value: '([^']*)'")
+  if ($m.Success) { $m.Groups[1].Value.Trim() } else { '' }
+}
+
+# Scheduled runs as the user (design 15.7, 15.20.6): the one-time account step. It needs the app (it exists after `bundle deploy`) AND the schema the
+# key ring lives in (the auto-config creates it), so a full deploy runs it right after the auto-config, still BEFORE the database hand-off and
+# `apps deploy`, and a first deploy is ONE pass. No secrets and no bundle resources, so no second `bundle deploy`.
+# The step edits the LOCAL app.yaml (the client id and the key-store values, plain), but `apps deploy` publishes the WORKSPACE source that `bundle deploy`
+# synced BEFORE the edit (K1a QA r1, B1). So when the step changed app.yaml, ONE `bundle sync` (no resources, no second deploy) puts it there; a failing
+# sync stops the deploy, because publishing without it would silently leave the schedules off.
+function Invoke-SchedulesOauthSetup {
+  $appYamlBefore = Read-Text $AppYaml
+  $keyCatalog = Get-AppYamlValue 'SCHEDULES_KEY_CATALOG'; if (-not $keyCatalog) { $keyCatalog = Get-AppYamlValue 'TOOLS_CATALOG' }; if (-not $keyCatalog) { $keyCatalog = $Catalogo }
+  $keySchema = Get-AppYamlValue 'SCHEDULES_KEY_SCHEMA'; if (-not $keySchema) { $keySchema = Get-AppYamlValue 'TOOLS_SCHEMA' }; if (-not $keySchema) { $keySchema = 'default' }
+  $oauthArgs = @{ Perfil = $Perfil; App = $App; Catalog = $keyCatalog; Schema = $keySchema }
+  if ($AccountProfile) { $oauthArgs.AccountProfile = $AccountProfile }
+  if ($RecreateIntegration) { $oauthArgs.RecreateIntegration = $true }
+  if ($KeyStore) { $oauthArgs.KeyStore = $KeyStore }
+  & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') @oauthArgs
+  if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "scripts/schedules-oauth.ps1 failed (exit code $LASTEXITCODE)" }
+  if ((Read-Text $AppYaml) -ne $appYamlBefore) {
+    Write-Host '==> bundle sync (the schedules settings changed app.yaml: the published source must carry them)'
+    try { Invoke-Db bundle sync -p $Perfil -t $Target @Vars }
+    catch { throw "bundle sync failed: the app was NOT published, because it would run without the schedules settings ($($_.Exception.Message)). Fix the error and rerun .\deploy.ps1." }
+  }
+}
+function Invoke-SchedulesOauthVerify {
+  & (Join-Path $PSScriptRoot 'scripts/schedules-oauth.ps1') -Perfil $Perfil -App $App -VerifyOnly
+}
+
 Write-Host '==> bundle deploy'
 Invoke-Db bundle deploy -p $Perfil -t $Target @Vars
+
+if ($SchedulesOauthOnly) {
+  Write-Host '==> schedules: one-time account setup'
+  Invoke-SchedulesOauthSetup
+  $Src = (Get-BundleSummary @()).workspace.file_path
+  Wait-IdleDeployment
+  Write-Host "==> apps deploy ($Src)"
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  & databricks apps deploy $App --source-code-path $Src -p $Perfil > $null
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  if ($code -ne 0) { throw "databricks apps deploy failed (exit code $code)" }
+  try { Invoke-SchedulesOauthVerify } catch { Write-Warning "verify did not complete: $($_.Exception.Message)" }
+  Write-Host ''
+  Write-Host 'Done: schedules account setup applied.'
+  exit 0
+}
 
 Write-Host '==> start the app (ignored if it is already running)'
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -253,7 +406,7 @@ if (-not $ClusterClassico) {
 } else {
   # same task as the job (parameters already resolved by the bundle), as a one-off
   # run on the classic cluster: the bundle job would use serverless compute
-  $JobId = (Get-DbJson bundle summary -p $Perfil -t $Target @Vars -o json).resources.jobs.$Job.id
+  $JobId = (Get-BundleSummary $Vars).resources.jobs.$Job.id
   $task = (Get-DbJson jobs get $JobId -p $Perfil -o json).settings.tasks[0]
   $submit = @{ run_name = 'ai-prism auto-config (classic cluster)'; tasks = @(@{
       task_key = $task.task_key; notebook_task = $task.notebook_task; existing_cluster_id = $ClusterClassico }) }
@@ -272,6 +425,10 @@ if (-not $ClusterClassico) {
   if ($bad.Count -gt 0) { throw "auto-config FAILED ($($bad[0].state_message)); see the run: $($run.run_page_url)" }
   Write-Host '    auto-config done'
 }
+
+# the auto-config created the catalog and schema: now the account step can grant the app SP on them (K1a, design 15.20.6)
+Write-Host '==> schedules: one-time account setup'
+Invoke-SchedulesOauthSetup
 
 # Database: the owner hand-off (server/db/grants.js), opened and closed here. The
 # auto-config handed your app tables to the owner role. Right before the code is
@@ -373,7 +530,8 @@ try {
       'and this run will fail at the end (install Node 22 and rerun .\deploy.ps1).')
   }
 
-  $Src = (Get-DbJson bundle summary -p $Perfil -t $Target -o json).workspace.file_path
+  $Src = (Get-BundleSummary @()).workspace.file_path
+  Wait-IdleDeployment
   Write-Host "==> apps deploy ($Src)"
   $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   & databricks apps deploy $App --source-code-path $Src -p $Perfil > $null
@@ -383,6 +541,7 @@ try {
   $script:Published = $true
 
   $Url = (Get-DbJson apps get $App -p $Perfil -o json).url
+  if ($AccountProfile) { try { Invoke-SchedulesOauthVerify } catch { Write-Warning "verify did not complete: $($_.Exception.Message)" } }
 
   # Post-deploy smoke: the real user path against the deployed app. scripts/smoke.mjs
   # signs in with your OAuth token (the Apps proxy forwards your identity), runs one chat

@@ -19,11 +19,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const APP_URL = 'https://ai-prism-1234.aws.databricksapps.com'
 const FAKE_TOKEN = 'fake-oauth-token-never-printed'
 const FAKE_PG_TOKEN = 'fake-pg-credential-never-printed'
+const PT_LINE = 'Para ligar os agendamentos, um account admin roda: ./deploy.sh --account-profile <perfil-da-conta> --schedules-oauth-only <PROFILE>'
 const FAKE_SP = '00000000-1111-2222-3333-444444444444'
 
 function which(bin) {
@@ -38,10 +40,62 @@ const PWSH = process.env.PWSH || which('pwsh')
 const FAKE_DATABRICKS = `#!/bin/bash
 echo "databricks $*" >> "$FAKE_LOG"
 if [ -n "$FAKE_DB_FAIL" ] && [[ " $* " == *" $FAKE_DB_FAIL "* ]]; then echo "fake failure: $*" >&2; exit 1; fi
+# FAKE_APP_GET_FAIL_AT=<n>: fail the nth \`apps get\`, used to exercise a missing
+# deployment-status response during the poll (the second \`apps get\` in this flow).
+# FAKE_APP_GET_MALFORMED_AT=<n>: return invalid JSON on the nth \`apps get\`.
+if [ "$1 $2" = "apps get" ] && { [ -n "$FAKE_APP_GET_FAIL_AT" ] || [ -n "$FAKE_APP_GET_MALFORMED_AT" ]; }; then
+  gets=$(cat "$FAKE_LOG.gets" 2>/dev/null || echo 0)
+  gets=$((gets + 1)); echo "$gets" > "$FAKE_LOG.gets"
+  if [ "$gets" = "$FAKE_APP_GET_FAIL_AT" ]; then echo "fake apps get unavailable" >&2; exit 1; fi
+  if [ "$gets" = "$FAKE_APP_GET_MALFORMED_AT" ]; then echo '{invalid json'; exit 0; fi
+fi
+# FAKE_SUMMARY_MISMATCH=1: the CLI 1.28 workspace_id mismatch error on \`bundle summary\`.
+# FAKE_DEPLOY_BUSY=<n>: the first <n> \`apps get\` calls report a deployment IN_PROGRESS, and
+# \`apps deploy\` fails the way the platform does until it has cleared.
+busy=0
+if [ -n "$FAKE_DEPLOY_BUSY" ]; then
+  n=$(cat "$FAKE_LOG.busy" 2>/dev/null || echo 0)
+  if [ "$1 $2" = "apps get" ]; then n=$((n + 1)); echo "$n" > "$FAKE_LOG.busy"; fi
+  if [ "$n" -le "$FAKE_DEPLOY_BUSY" ]; then busy=1; fi
+fi
+if [ "$1 $2" = "apps deploy" ] && [ "$busy" = 1 ]; then
+  echo "Error: Cannot deploy app ai-prism as there is an active deployment in progress." >&2; exit 1
+fi
+# The fake WORKSPACE source: \`bundle deploy\` and \`bundle sync\` copy the local app.yaml there; \`apps deploy\` publishes THAT copy, never the local file (K1a QA r1, B1).
+# It records whether the published copy has the schedules client id enabled, and with FAKE_REQUIRE_SCHEDULES_CLIENT_ID=1 refuses to publish one that has not.
+if [ "$1 $2" = "bundle sync" ]; then cat app.yaml > "$FAKE_LOG.ws-app.yaml"; fi
+if [ "$1 $2" = "apps deploy" ] && [ "$busy" = 0 ]; then
+  if grep -Eq '^[[:space:]]*- name: OAUTH_CONNECTION_CLIENT_ID' "$FAKE_LOG.ws-app.yaml" 2>/dev/null; then echo "WS_APP_YAML_CLIENT_ID=yes" >> "$FAKE_LOG"; has=1; else echo "WS_APP_YAML_CLIENT_ID=no" >> "$FAKE_LOG"; has=0; fi
+  if [ "$FAKE_REQUIRE_SCHEDULES_CLIENT_ID" = 1 ] && [ "$has" = 0 ]; then echo 'fake workspace source did not contain the schedules OAuth client ID' >&2; exit 1; fi
+fi
+if [ "$1 $2" = "bundle summary" ] && [ -n "$FAKE_SUMMARY_MISMATCH" ]; then
+  echo "Error: workspace_id 111 in your configuration does not match the connected workspace (ID: 222); remove or correct workspace_id in your profile or bundle config to disambiguate" >&2; exit 1
+fi
+if [ "$1 $2" = "bundle deploy" ]; then
+  cat app.yaml > "$FAKE_LOG.ws-app.yaml"
+  if [ -f bundle/schedules/_app.json ]; then
+    printf 'APP_JSON_AT_BUNDLE_DEPLOY=' >> "$FAKE_LOG"
+    cat bundle/schedules/_app.json >> "$FAKE_LOG"
+    printf '\n' >> "$FAKE_LOG"
+  else
+    echo 'APP_JSON_AT_BUNDLE_DEPLOY=missing' >> "$FAKE_LOG"
+  fi
+fi
+dep='"active_deployment":{"status":{"state":"SUCCEEDED"}}'
+if [ "$busy" = 1 ]; then dep='"pending_deployment":{"status":{"state":"IN_PROGRESS"}}'; fi
+if [ "$1 $2" = "secrets put-secret" ]; then cat > /dev/null; fi
 case "$1 $2" in
+  "account custom-app-integration")
+    case "$3" in
+      list) echo '[]' ;;
+      create) echo '{"integration_id":"int-1","client_id":"cid-fake","client_secret":"secret-fake-never-printed"}' ;;
+      *) echo '{}' ;;
+    esac ;;
+  "grants get") echo '{"privilege_assignments":[]}' ;;
+  "--version ") echo "Databricks CLI v\${FAKE_DB_VERSION:-1.20.0}" ;;
   "postgres get-project") exit 1 ;;
   "bundle summary") echo '{"workspace":{"file_path":"/Workspace/Users/op@example.com/.bundle/ai-prism/dev/files"},"resources":{"jobs":{"ai_prism_auto_config":{"id":"42"}}}}' ;;
-  "apps get") echo '{"name":"ai-prism","url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
+  "apps get") echo '{"name":"ai-prism",'"$dep"',"url":"${APP_URL}","service_principal_client_id":"'"\${FAKE_SP_ID:-${FAKE_SP}}"'"}' ;;
   "auth token") echo '{"access_token":"${FAKE_TOKEN}","token_type":"Bearer","expires_in":3599,"expiry":"2099-01-01T00:00:00Z"}' ;;
   "postgres get-endpoint") echo '{"status":{"hosts":{"host":"fake-pg-host.example"}}}' ;;
   "postgres generate-database-credential") echo '{"token":"${FAKE_PG_TOKEN}","expire_time":"2099-01-01T00:00:00Z"}' ;;
@@ -82,13 +136,18 @@ if [ -n "$FAKE_NODE_FAIL_AFTER" ] && [ "$2" = "$FAKE_NODE_FAIL_AFTER" ]; then ec
 exit $rc
 `
 
-const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head']
+const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head', 'sleep']
 
-function sandbox(script, { npm = true, node = true } = {}) {
+function sandbox(script, { npm = true, node = true, fakeSleep = false, appYaml = null } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-deploy-'))
   const bin = path.join(dir, 'bin')
   mkdirSync(bin)
   for (const tool of SYSTEM_TOOLS) {
+    if (tool === 'sleep' && fakeSleep) {
+      writeFileSync(path.join(bin, tool), '#!/bin/bash\necho "sleep $*" >> "$FAKE_LOG"\n')
+      chmodSync(path.join(bin, tool), 0o755)
+      continue
+    }
     const p = which(tool)
     if (p) symlinkSync(realpathSync(p), path.join(bin, tool))
   }
@@ -103,7 +162,8 @@ function sandbox(script, { npm = true, node = true } = {}) {
     chmodSync(path.join(bin, 'node'), 0o755)
   }
   copyFileSync(path.join(ROOT, script), path.join(dir, script))
-  copyFileSync(path.join(ROOT, 'app.yaml'), path.join(dir, 'app.yaml'))
+  // appYaml: (text) => text lets a test set TOOLS_SCHEMA / SCHEDULES_KEY_SCHEMA the way an operator would
+  writeFileSync(path.join(dir, 'app.yaml'), appYaml ? appYaml(readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')) : readFileSync(path.join(ROOT, 'app.yaml'), 'utf8'))
   symlinkSync(path.join(ROOT, 'scripts'), path.join(dir, 'scripts'))
   const log = path.join(dir, 'calls.log')
   writeFileSync(log, '')
@@ -116,24 +176,24 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function runSh(args = [], { env = {}, npm = true, node = true } = {}) {
-  const box = sandbox('deploy.sh', { npm, node })
+function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false, appYaml = null } = {}) {
+  const box = sandbox('deploy.sh', { npm, node, fakeSleep, appYaml })
   const r = spawnSync(path.join(box.bin, 'bash'), [path.join(box.dir, 'deploy.sh'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
     env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
-    timeout: 60_000,
+    timeout: timeoutMs,
   })
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true } = {}) {
-  const box = sandbox('deploy.ps1', { npm, node })
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null } = {}) {
+  const box = sandbox('deploy.ps1', { npm, node, appYaml })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
     env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
-    timeout: 120_000,
+    timeout: timeoutMs,
   })
   return finish(box, r)
 }
@@ -141,7 +201,7 @@ function runPs1(args = [], { env = {}, npm = true, node = true } = {}) {
 function finish(box, r) {
   const calls = readFileSync(box.log, 'utf8').split('\n').filter(Boolean)
   rmSync(box.dir, { recursive: true, force: true })
-  return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`, calls }
+  return { code: r.status, error: r.error?.code, out: `${r.stdout || ''}${r.stderr || ''}`, calls }
 }
 
 /** Index of the first logged call that starts with `prefix` (-1 when absent). */
@@ -173,8 +233,8 @@ function assertBuildDeploySmokeOrder(res) {
 }
 
 const SHELLS = [
-  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], skip: false },
-  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
+  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], account: ['--account-profile'], keyStore: '--key-store', only: ['--schedules-oauth-only'], skip: false },
+  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], account: ['-AccountProfile'], keyStore: '-KeyStore', only: ['-SchedulesOauthOnly'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
 ]
 
 for (const sh of SHELLS) {
@@ -182,6 +242,242 @@ for (const sh of SHELLS) {
 
   t('builds before bundle deploy and runs the smoke against the app URL after the auto-config', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
+  })
+
+  t('without an account profile the deploy completes, prints the one pt line and makes no account call', () => {
+    const res = sh.run(['DEV'])
+    assert.equal(res.code, 0, res.out)
+    assert.ok(res.out.includes(PT_LINE), res.out)
+    assert.equal(res.out.split(PT_LINE).length - 1, 1)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks account') || c.startsWith('databricks secrets')).length, 0)
+  })
+
+  // K1a (design §15.20.6): the account step needs the app (it exists after `bundle deploy`) AND the schema (the auto-config creates it), and still runs before
+  // `apps deploy`, so the app.yaml it edits is what gets published. A first deploy is ONE pass.
+  t('first deploy is one pass: the UC grant comes after the auto-config and before apps deploy, on <catalog>.default; no second bundle deploy, no secrets', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(!res.out.includes(PT_LINE))
+    const firstDeploy = at(res.calls, 'databricks bundle deploy')
+    const autoConfig = at(res.calls, 'databricks bundle run')
+    const list = at(res.calls, 'databricks account custom-app-integration list')
+    const catalogGrant = at(res.calls, 'databricks grants update catalog ai_prism ')
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.default ')
+    const appsDeploy = at(res.calls, 'databricks apps deploy')
+    assert.ok(firstDeploy >= 0 && autoConfig > firstDeploy, res.calls.join('\n'))
+    assert.ok(list > autoConfig, `the account step must run AFTER the auto-config (it creates the schema):\n${res.calls.join('\n')}`)
+    assert.ok(catalogGrant > autoConfig && grant > list && grant < appsDeploy, res.calls.join('\n'))
+    assert.equal(at(res.calls, 'databricks grants update schema ai_prism.ai_prism'), -1, 'the app schema is `default`, never ai_prism')
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks account custom-app-integration list')).length, 1, 'one pass, not a second --schedules-oauth-only run')
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1, 'zero-ops: there are no new bundle resources, so no second bundle deploy')
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks secrets')).length, 0)
+    assert.ok(!res.out.includes('secret-fake-never-printed'))
+  })
+
+  // K1a QA r1, B1: `bundle deploy` syncs the source to the workspace, the account step then edits the LOCAL app.yaml (the client id), and `apps deploy` publishes the
+  // WORKSPACE copy: without a re-sync the published app has no client id. One `bundle sync` after the step (only when app.yaml changed), never a second `bundle deploy`.
+  t('first deploy publishes the schedules client id: the workspace copy of app.yaml that apps deploy publishes has it enabled', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_REQUIRE_SCHEDULES_CLIENT_ID: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=yes'), res.calls.join('\n'))
+  })
+
+  t('the re-sync is ONE `bundle sync`, after the account step and before apps deploy; still one bundle deploy and one pass', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    const syncs = res.calls.filter((c) => c.startsWith('databricks bundle sync'))
+    assert.equal(syncs.length, 1, res.calls.join('\n'))
+    assert.match(syncs[0], /-p DEV -t dev /, 'the same profile and target as bundle deploy')
+    assert.match(syncs[0], /--var tools_catalog=ai_prism/, 'the same variables, so the bundle resolves')
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.default ')
+    const sync = at(res.calls, 'databricks bundle sync')
+    assert.ok(grant >= 0 && sync > grant && sync < at(res.calls, 'databricks apps deploy') && sync < at(res.calls, 'node scripts/migrate.mjs prepare'), res.calls.join('\n'))
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 1)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks account custom-app-integration list')).length, 1)
+  })
+
+  t('--schedules-oauth-only publishes the client id too (the same re-sync, no build, auto-config, database or smoke)', () => {
+    const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_REQUIRE_SCHEDULES_CLIENT_ID: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=yes'), res.calls.join('\n'))
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle sync')).length, 1)
+  })
+
+  t('nothing written to app.yaml, nothing re-synced: a deploy without an account profile makes no `bundle sync`', () => {
+    const res = sh.run(['DEV'])
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle sync')).length, 0, res.calls.join('\n'))
+    assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=no'))
+  })
+
+  t('a failing re-sync fails the deploy before apps deploy (never a silent publish without the client id)', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_DB_FAIL: 'sync' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, res.calls.join('\n'))
+    assert.match(res.out, /sync/i)
+  })
+
+  t('the account step runs before the database hand-off opens (a failure there leaves nothing open)', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    const grant = at(res.calls, 'databricks grants update schema ai_prism.default ')
+    assert.ok(grant >= 0 && grant < at(res.calls, 'node scripts/migrate.mjs prepare'), res.calls.join('\n'))
+  })
+
+  t('the grant targets the schema of app.yaml: TOOLS_SCHEMA, and SCHEDULES_KEY_SCHEMA / SCHEDULES_KEY_CATALOG win when set (what keyStoreLocation() reads)', () => {
+    const tools = sh.run([...sh.account, 'ACCT', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' }, appYaml: (t) => t.replace(/(name: TOOLS_SCHEMA\r?\n\s*value: )'[^']*'/, "$1'myschema'") })
+    assert.equal(tools.code, 0, tools.out)
+    assert.ok(at(tools.calls, 'databricks grants update schema ai_prism.myschema ') >= 0, tools.calls.join('\n'))
+    const key = sh.run([...sh.account, 'ACCT', 'DEV'], {
+      env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' },
+      appYaml: (t) => t.replace(/(name: TOOLS_SCHEMA\r?\n\s*value: )'[^']*'/, "$1'myschema'").replace('  - name: TOOLS_CATALOG', "  - name: SCHEDULES_KEY_CATALOG\n    value: 'keycat'\n  - name: SCHEDULES_KEY_SCHEMA\n    value: 'keyschema'\n  - name: TOOLS_CATALOG"),
+    })
+    assert.equal(key.code, 0, key.out)
+    assert.ok(at(key.calls, 'databricks grants update schema keycat.keyschema ') >= 0, key.calls.join('\n'))
+    assert.equal(at(key.calls, 'databricks grants update schema ai_prism.myschema '), -1)
+  })
+
+  // K1b: the key ladder lives in scripts/schedules-oauth.*; the deploy passes the override through and never lets a previous run's OUTPUT steer the next run's input
+  t('--key-store secret_scope reaches the script: no grant, and the chosen backend is printed', () => {
+    const res = sh.run([...sh.account, 'ACCT', sh.keyStore, 'secret_scope', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks grants update')).length, 0, res.calls.join('\n'))
+    assert.match(res.out, /key store: secret_scope/i)
+  })
+
+  t('--key-store uc reaches the script: the grant is made as usual', () => {
+    const res = sh.run([...sh.account, 'ACCT', sh.keyStore, 'uc', 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks grants update schema ai_prism.default ') >= 0, res.calls.join('\n'))
+    assert.match(res.out, /key store: uc/i)
+  })
+
+  t('--key-store with a bad value, or without an account profile, is a usage error before any call', () => {
+    const bad = sh.run([...sh.account, 'ACCT', sh.keyStore, 'vault', 'DEV'])
+    assert.notEqual(bad.code, 0)
+    assert.equal(bad.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
+    const noAccount = sh.run([sh.keyStore, 'uc', 'DEV'])
+    assert.notEqual(noAccount.code, 0)
+    assert.match(noAccount.out, /account/i)
+    assert.equal(noAccount.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
+  })
+
+  t('a previous run\'s block output (SCHEDULES_KEY_SCHEMA=ai_prism_keys inside the schedules-oauth block) never changes where rung 1 grants', () => {
+    const res = sh.run([...sh.account, 'ACCT', 'DEV'], {
+      env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' },
+      appYaml: (t) => {
+        const out = t.replace(/# - name: SCHEDULES_KEY_SCHEMA(\r?\n)(\s*)#   value: ''/, "- name: SCHEDULES_KEY_SCHEMA$1$2  value: 'ai_prism_keys'")
+        if (out === t) throw new Error('app.yaml has no SCHEDULES_KEY_SCHEMA entry in the schedules-oauth block')
+        return out
+      },
+    })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks grants update schema ai_prism.default ') >= 0, res.calls.join('\n'))
+    assert.equal(at(res.calls, 'databricks grants update schema ai_prism.ai_prism_keys'), -1)
+  })
+
+  t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {
+    const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks account custom-app-integration list') >= 0)
+    assert.ok(at(res.calls, 'databricks apps deploy') > at(res.calls, 'databricks account custom-app-integration list'))
+    for (const never of ['npm run bundle', 'npm run smoke', 'databricks bundle run', 'node scripts/migrate.mjs']) assert.equal(at(res.calls, never), -1, never)
+  })
+
+  t('--schedules-oauth-only without an account profile is a usage error', () => {
+    const res = sh.run([...sh.only, 'DEV'])
+    assert.notEqual(res.code, 0)
+    assert.match(res.out, /account/i)
+    assert.equal(res.calls.filter((c) => c.startsWith('databricks bundle deploy')).length, 0)
+  })
+
+  // Setup gap 1: CLI 1.28 rejects \`bundle summary\` when the profile's workspace_id
+  // is stale; the raw error does not say how to fix it.
+  t('a workspace_id mismatch from bundle summary prints the ~/.databrickscfg fix (with the right id) and stops before apps deploy', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_SUMMARY_MISMATCH: '1' } })
+    assert.notEqual(res.code, 0, res.out)
+    // `auth login` does not rewrite a stale workspace_id: the fix is in ~/.databrickscfg
+    assert.match(res.out, /~\/\.databrickscfg/)
+    assert.match(res.out, /correct or remove the workspace_id line/)
+    assert.match(res.out, /connected workspace is 222/)
+    assert.doesNotMatch(res.out, /auth login/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy ran after the summary failed')
+  })
+
+  // Setup gap 2: \`apps start\` triggers a deployment; \`apps deploy\` fails while it runs.
+  t('waits for the in-progress deployment to clear before apps deploy', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '4', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '30' } })
+    assert.equal(res.code, 0, res.out)
+    assert.ok(at(res.calls, 'databricks apps deploy') >= 0, res.calls.join('\n'))
+    assert.match(res.out, /deployment in progress|waiting/i)
+  })
+
+  t('fails closed when deployment status cannot be read during the poll', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_APP_GET_FAIL_AT: '2', AI_PRISM_DEPLOY_POLL_SECS: '0' } })
+    assert.equal(
+      at(res.calls, 'databricks apps deploy'),
+      -1,
+      `apps deploy ran without confirming the deployment was idle:\n${res.calls.join('\n')}`
+    )
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
+  t('fails closed when deployment status JSON is malformed during the poll', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_APP_GET_MALFORMED_AT: '2', AI_PRISM_DEPLOY_POLL_SECS: '0' } })
+    assert.equal(
+      at(res.calls, 'databricks apps deploy'),
+      -1,
+      `apps deploy ran without parsing deployment status:\n${res.calls.join('\n')}`
+    )
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /deployment status|apps get|could not read/i)
+  })
+
+  t('uses the default 5-second poll interval for non-numeric input', () => {
+    const started = Date.now()
+    const res = sh.run(['DEV'], {
+      env: {
+        FAKE_DEPLOY_BUSY: '100000',
+        AI_PRISM_DEPLOY_POLL_SECS: 'not-a-number',
+        AI_PRISM_DEPLOY_WAIT_SECS: '1',
+      },
+      timeoutMs: 15_000,
+    })
+    const elapsedMs = Date.now() - started
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 1s/)
+    assert.ok(elapsedMs >= 4_500, `expected the default 5-second poll, elapsed ${elapsedMs}ms`)
+    assert.ok(elapsedMs < 12_000, `poll fallback took unexpectedly long: ${elapsedMs}ms`)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+  })
+
+  t('gives up with a clear message when the deployment never clears', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after \d+s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
+  })
+
+  t('the timeout remains bounded when the poll interval is zero', () => {
+    const res = sh.run(['DEV'], {
+      env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '2' },
+      timeoutMs: 6_000,
+    })
+    assert.notEqual(res.error, 'ETIMEDOUT', 'the wrapper hung instead of enforcing its deployment wait limit')
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 2s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
+  })
+
+  t('a negative wait limit means no waiting: it stops at once, with the same message', () => {
+    const res = sh.run(['DEV'], {
+      env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '-5' },
+      timeoutMs: 20_000,
+    })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /still in progress after 0s/)
+    assert.equal(at(res.calls, 'databricks apps deploy'), -1)
   })
 
   t('a failed build stops the run before anything is deployed', () => {
@@ -210,6 +506,21 @@ for (const sh of SHELLS) {
     const res = sh.run(['DEV'], { env: { AI_PRISM_SKIP_BUILD: '1', AI_PRISM_SKIP_SMOKE: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.equal(at(res.calls, 'npm '), -1, `npm ran:\n${res.calls.join('\n')}`)
+  })
+
+  t('a Databricks CLI older than 1.20 fails before deploying and names the minimum', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_DB_VERSION: '1.19.0' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(at(res.calls, 'databricks bundle deploy'), -1, `deployed:\n${res.calls.join('\n')}`)
+    assert.match(res.out, /1\.20/)
+  })
+
+  t('Databricks CLI 1.20.0 and 1.28.0 are accepted (the minor is compared as a number, not as text)', () => {
+    for (const v of ['1.20.0', '1.28.0']) {
+      const res = sh.run(['DEV'], { env: { FAKE_DB_VERSION: v } })
+      assert.equal(res.code, 0, `CLI ${v}: ${res.out}`)
+      assert.notEqual(at(res.calls, 'databricks bundle deploy'), -1, `CLI ${v} did not deploy:\n${res.calls.join('\n')}`)
+    }
   })
 
   t('without npm on PATH it fails before deploying and names the escape flags', () => {
@@ -354,6 +665,28 @@ for (const sh of SHELLS) {
   })
 }
 
+test('deploy.sh: clamps a negative numeric poll interval to one second', () => {
+  const res = runSh(['DEV'], {
+    env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '-1', AI_PRISM_DEPLOY_WAIT_SECS: '1' },
+    fakeSleep: true,
+  })
+  assert.notEqual(res.code, 0, res.out)
+  assert.match(res.out, /still in progress after 1s/)
+  assert.ok(res.calls.includes('sleep 1'), `expected a one-second clamp:\n${res.calls.join('\n')}`)
+  assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+})
+
+test('deploy.sh: parses a leading-zero poll interval as base 10', () => {
+  const res = runSh(['DEV'], {
+    env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '08', AI_PRISM_DEPLOY_WAIT_SECS: '1' },
+    fakeSleep: true,
+  })
+  assert.notEqual(res.code, 0, res.out)
+  assert.match(res.out, /still in progress after 1s/)
+  assert.ok(res.calls.includes('sleep 8'), `expected decimal interval 8:\n${res.calls.join('\n')}`)
+  assert.equal(at(res.calls, 'databricks apps deploy'), -1)
+})
+
 test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
   const res = runSh(['--help'])
   assert.equal(res.code, 0, res.out)
@@ -370,7 +703,7 @@ test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
 // local Postgres as server/schemaAiPrism.test.js (skipped without one).
 const PG = {
   host: process.env.PGHOST || '127.0.0.1',
-  port: Number(process.env.PGPORT || 55432),
+  port: Number(requirePgPort()),
   user: process.env.PGUSER || 'ai_prism',
   password: process.env.PGPASSWORD || 'ai_prism',
   database: process.env.PGDATABASE || 'ai_prism',

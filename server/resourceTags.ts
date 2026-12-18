@@ -38,6 +38,18 @@ const RESERVED_TAG_KEYS = new Set([APP_TAG_KEY, 'application'])
 // tests/resourceTags.test.mjs).
 const TAG_RE = /^[\p{L}\p{N}_+\-=.:/@ ]{1,255}$/u
 
+/**
+ * Value of the built-in ai_prism_app tag for THIS installation: the operator's
+ * AI_PRISM_COST_TAG when valid, else the app name, else 'ai-prism'. Preview and
+ * live installs therefore stop sharing one value (costs would blend); an invalid
+ * override is ignored so it never reaches a tag or a SQL parameter.
+ */
+export function costTagValue(env: Env = process.env): string {
+  const explicit = (env.AI_PRISM_COST_TAG || '').trim()
+  if (explicit && isValidTagValue(explicit)) return explicit
+  return env.DATABRICKS_APP_NAME || DEFAULT_APP_NAME
+}
+
 export function isValidTagKey(key: unknown): boolean {
   return typeof key === 'string' && key.length > 0 && TAG_RE.test(key)
 }
@@ -129,8 +141,7 @@ let cache: { env: Env; tags: Record<string, string> } | null = null
  */
 export function getResourceTags(env: Env = process.env): Record<string, string> {
   if (cache && cache.env === env) return cache.tags
-  const appName = env.DATABRICKS_APP_NAME || DEFAULT_APP_NAME
-  const { tags, warnings } = mergeResourceTags(parseEnvJson(env.AI_PRISM_RESOURCE_TAGS), appName)
+  const { tags, warnings } = mergeResourceTags(parseEnvJson(env.AI_PRISM_RESOURCE_TAGS), costTagValue(env))
   for (const w of warnings) logger.warn(`AI_PRISM_RESOURCE_TAGS: ${w}`)
   cache = { env, tags }
   return tags

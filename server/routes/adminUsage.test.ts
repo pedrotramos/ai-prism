@@ -79,7 +79,7 @@ async function serve(over: { overrides?: Record<string, unknown>; raw?: unknown;
   }
   const app = express()
   app.use(express.json())
-  registerAdminUsageRoutes(app, deps as Parameters<typeof registerAdminUsageRoutes>[1])
+  registerAdminUsageRoutes(app, deps as unknown as Parameters<typeof registerAdminUsageRoutes>[1])
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`

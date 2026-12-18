@@ -160,6 +160,8 @@ const NEXT = {
  */
 export function describeFailure({ status, code }: ApiFailure, ctx?: string) {
   if (status === 0) return { key: 'projects.err.offline', next: NEXT.retry }
+  if (status === 403 && code === 'sharing_disabled') return { key: 'projects.err.sharingDisabled', next: 'projects.err.next.askAdmin' }
+  if (status === 503 && code === 'scim_unavailable') return { key: 'projects.err.scimUnavailable', next: NEXT.retry }
   if (status === 403) {
     const owner = ctx === 'delete' || code === 'cannot_grant_role'
     return { key: owner ? 'projects.err.needOwner' : 'projects.err.needManage', next: NEXT.askOwner }
@@ -171,6 +173,7 @@ export function describeFailure({ status, code }: ApiFailure, ctx?: string) {
     already_a_member: ['projects.err.alreadyMember', 'projects.err.next.changeRoleInstead'],
     ephemeral_in_project: ['projects.err.ephemeral', 'projects.err.next.startNormalChat'],
     invalid_principal: ['projects.err.invalidPrincipal', 'projects.err.next.checkAddress'],
+    invalid_recipient: ['projects.err.invalidRecipient', 'projects.err.next.checkAddress'],
     invalid_role: ['projects.err.generic', NEXT.retry],
     invalid_name: ['projects.err.invalidName', 'projects.err.next.typeName'],
     unsupported_file: ['projects.err.fileType', 'projects.err.next.convertFile'],
@@ -191,20 +194,37 @@ const extOf = (name: unknown): string => (String(name).includes('.') ? String(na
  * why: size, type, count per upload, cap per project) before any byte leaves
  * the browser. `limits` is GET /api/projects `limits`; without it the server decides.
  */
-export function precheckUploads<F extends { name: string; size: number }>(files: F[], limits: ProjectLimits | null | undefined, alreadyThere = 0) {
+export function precheckUploads<F extends { name: string; size: number }>(
+  files: F[],
+  limits: ProjectLimits | null | undefined,
+  alreadyThere = 0,
+  /** when archives are on (`/api/models` archive_extensions): a .zip is accepted. It is a project upload like any other: it answers to `limits.fileMaxBytes` (the project cap, 25 MiB), never to the chat archive cap */
+  archive?: { extensions: string[] } | null
+) {
   if (!limits) return { ok: [...files], rejected: [] as { name: string; reason: string }[] }
   const ok: F[] = []
   const rejected: { name: string; reason: string }[] = []
   for (const f of files) {
     let reason: string | null = null
+    const isArchive = !!archive && archive.extensions.includes(extOf(f.name))
     if (f.size > limits.fileMaxBytes) reason = 'size'
-    else if (!(limits.supportedExtensions || []).includes(extOf(f.name))) reason = 'type'
+    else if (!isArchive && !(limits.supportedExtensions || []).includes(extOf(f.name))) reason = 'type'
     else if (ok.length >= limits.filesPerUpload) reason = 'count'
     else if (alreadyThere + ok.length >= limits.filesPerProject) reason = 'cap'
     if (reason) rejected.push({ name: f.name, reason })
     else ok.push(f)
   }
   return { ok, rejected }
+}
+
+/** What an upload did: the rows it added and, for a .zip or folder, the members the server did not take. */
+export function uploadOutcome(resp: unknown, sent: number): { added: number; skipped: { path: string; reason: string }[] } {
+  const r = (resp && typeof resp === 'object' ? resp : {}) as { files?: unknown; skipped?: unknown }
+  if (!Array.isArray(r.files)) return { added: sent, skipped: [] }
+  const skipped = (Array.isArray(r.skipped) ? r.skipped : [])
+    .filter((x): x is { path: string; reason: string } => !!x && typeof x.path === 'string' && typeof x.reason === 'string')
+    .map((x) => ({ path: x.path, reason: x.reason }))
+  return { added: r.files.length, skipped }
 }
 
 /** Who to name in "<name> is answering…": someone else's turn only. */

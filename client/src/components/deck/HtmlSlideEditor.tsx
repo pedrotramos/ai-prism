@@ -1,6 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { buildDeckTokenStyle } from './HtmlSlideFrame.tsx'
-import { buildDeckAssetMap, resolveDeckAssets, DECK_ASSET_FALLBACK_CSS } from '../../lib/deckAssets.ts'
+import type { FrameTemplate } from './HtmlSlideFrame.tsx'
+import { buildSlideDocument } from '../../../../shared/slideDocument.ts'
+import type { SlideDocVersion } from '../../../../shared/slideDocument.ts'
+import { useResolvedDeckCharts } from '../../lib/deckCharts.ts'
 
 // Editable variant of HtmlSlideFrame (manual HTML editing, Claude Design "Pro"
 // parity). The sandboxed slide iframe becomes a full design surface: the DOM IS
@@ -196,6 +198,7 @@ const RUNTIME = `
     clone.querySelectorAll('img[data-ds-asset-id],img[data-ds-logo]').forEach(function(n){
       n.removeAttribute('src'); n.removeAttribute('data-ds-missing');
     });
+    clone.querySelectorAll('svg[data-prism-chart-svg]').forEach(function(n){ n.remove(); });
     send({ kind:'html', html: clone.outerHTML });
   }
   function emitSelect(){
@@ -686,20 +689,9 @@ const RUNTIME = `
   send({ kind:'ready' });
 })();
 <\/script>`
-
-function buildEditableSrcDoc(sectionHtml: string, tokenStyle: string) {
-  return `<!doctype html><html><head><meta charset="utf-8">
-<style data-ds-tokens>${tokenStyle}</style>
-<style>
-  html,body{margin:0;padding:0;width:${STAGE_W}px;height:${STAGE_H}px;overflow:hidden;
-    background:var(--background,#fff);font-family:var(--font-body,var(--font-sans,system-ui));cursor:default;}
-  section.slide,section{box-sizing:border-box;width:${STAGE_W}px;height:${STAGE_H}px;position:relative;overflow:hidden;}
-  [contenteditable]{outline:none;cursor:text;}
-  ${DECK_ASSET_FALLBACK_CSS}
-</style>
-</head><body>${sectionHtml || ''}${RUNTIME}</body></html>`
 /* data:end */
-}
+
+
 
 // Changing `srcdoc` on a live iframe is a navigation of that frame: it adds a
 // session-history entry, so the browser/phone Back first walks the hidden frame
@@ -720,7 +712,9 @@ interface FrameMessage {
 
 interface HtmlSlideEditorProps {
   html?: string | null
-  template?: Parameters<typeof buildDeckTokenStyle>[0]
+  /** meta.docVersion of the deck: 2 loads the DS stylesheet layer (WYSIWYG with the preview and the export) */
+  docVersion?: SlideDocVersion
+  template?: FrameTemplate | null
   title?: string
   className?: string
   background?: string
@@ -749,14 +743,12 @@ interface HtmlSlideEditorHandle {
 }
 
 const HtmlSlideEditor = forwardRef<HtmlSlideEditorHandle, HtmlSlideEditorProps>(function HtmlSlideEditor(
-  { html, template, title = 'slide', className = '', background = '#0e1a1f', tool = 'select', onSelect, onDeselect, onChange, onContextMenu, onToolDone, onDismissMenu, onEscape },
+  { html, template, title = 'slide', className = '', background = '#0e1a1f', tool = 'select', onSelect, onDeselect, onChange, onContextMenu, onToolDone, onDismissMenu, onEscape, docVersion = 1 },
   ref
 ) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0.5)
-  const tokenStyle = useMemo(() => buildDeckTokenStyle(template), [template])
-  const assetMap = useMemo(() => buildDeckAssetMap(template), [template])
   // srcDoc rebuilds only when HTML changes from OUTSIDE (slide switch, AI tweak,
   // undo/redo through the parent). Self-originated edits echo back and must not
   // reset the doc — track the last html we emitted and skip re-render on a match.
@@ -771,9 +763,11 @@ const HtmlSlideEditor = forwardRef<HtmlSlideEditorHandle, HtmlSlideEditorProps>(
   // resolve DS asset ids to real art for the editable view, but KEEP the marker
   // so serialize() can strip the baked src and store the symbolic id (WYSIWYG in
   // the editor, small/re-themeable on disk).
+  // chart figures are drawn for WYSIWYG (the template's theme); serialize() takes the drawing out again so the stored slide keeps only the attribute
+  const charted = useResolvedDeckCharts(srcHtml, template)
   const srcDoc = useMemo(
-    () => buildEditableSrcDoc(resolveDeckAssets(srcHtml, assetMap, { keepMarker: true }), tokenStyle),
-    [srcHtml, assetMap, tokenStyle]
+    () => buildSlideDocument(charted, template, { version: docVersion, mode: 'edit', bodyEnd: RUNTIME }),
+    [charted, template, docVersion]
   )
   const frameKey = useMemo(() => ++frameSeq, [srcDoc]) // eslint-disable-line react-hooks/exhaustive-deps
 

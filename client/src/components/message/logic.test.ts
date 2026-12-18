@@ -3,11 +3,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  coerceAttachmentItems,
   coerceAttachments,
   splitTrailingNotice,
   toolCallView,
   showThinkingRow,
   showActionToolbar,
+  extractSql,
+  stripSqlFence,
+  stepKind,
+  artifactType,
+  groupSegments,
+  stepsSummary,
+  toolKindCounts,
+  formatSeconds,
 } from './logic.ts'
 
 // --- attachments (ux#3: an object in the list must never reach JSX as a child)
@@ -77,6 +86,20 @@ test('tool chip: running shows the live elapsed seconds', () => {
   assert.deepEqual(toolCallView({ status: 'running' }), { state: 'running', seconds: null, reason: null })
 })
 
+test('tool chip: a running call with a client start time counts from it, not from the server ping', () => {
+  // the last server ping said 7 s, but the clock has moved on to 12 s since the call started
+  const tc = { status: 'running', startedAt: 1_000, elapsedMs: 7000 }
+  assert.equal(toolCallView(tc, 13_000).seconds, '12s')
+  assert.equal(toolCallView(tc, 13_999).seconds, '12s')
+  assert.equal(toolCallView(tc, 14_000).seconds, '13s')
+  assert.equal(toolCallView({ status: 'running', startedAt: 5_000 }, 4_000).seconds, '0s', 'never negative')
+})
+
+test('tool chip: a finished call freezes at its final duration whatever the clock says', () => {
+  assert.equal(toolCallView({ status: 'ok', startedAt: 1_000, durationMs: 2500 }, 99_000).seconds, '2.5s')
+  assert.equal(toolCallView({ status: 'error', startedAt: 1_000, durationMs: 800, result: 'x' }, 99_000).seconds, '0.8s')
+})
+
 test('tool chip: done shows the duration with one decimal', () => {
   assert.deepEqual(toolCallView({ status: 'ok', durationMs: 612 }), { state: 'done', seconds: '0.6s', reason: null })
   assert.deepEqual(toolCallView({ status: 'ok' }), { state: 'done', seconds: null, reason: null })
@@ -144,4 +167,153 @@ test('toolbar: a trailing error notice makes it an error row even with prose bef
 test('toolbar: a stopped-early notice keeps it (the answer above is usable)', () => {
   const notice = { kind: 'stopped' as const, text: 'Stopped on the round limit.' }
   assert.equal(showActionToolbar({ streaming: false, notice, plainText: 'Partial data.', segments: [md] }), true)
+})
+
+// --- W1-2: the reasoning card's rules
+
+const GENIE_RESULT = 'Revenue fell.\n\nSQL executado pelo Genie:\n```sql\nSELECT 1\n```\n\nResultado:\n| a |\n|---|\n| 1 |'
+
+test('extractSql: reads the first sql fence of a Genie result, null when there is none', () => {
+  assert.equal(extractSql(GENIE_RESULT), 'SELECT 1')
+  assert.equal(extractSql('no code here'), null)
+  assert.equal(extractSql('```python\nprint(1)\n```'), null)
+  assert.equal(extractSql(undefined), null)
+  assert.equal(extractSql('```SQL\nselect 2\n```'), 'select 2')
+})
+
+test('stripSqlFence: drops the fence and its lead-in line but keeps the rest', () => {
+  const out = stripSqlFence(GENIE_RESULT)
+  assert.ok(!out.includes('SELECT 1'))
+  assert.ok(!out.includes('SQL executado'))
+  assert.ok(out.includes('Revenue fell.'))
+  assert.ok(out.includes('| a |'))
+  assert.equal(stripSqlFence('plain'), 'plain')
+})
+
+test('stepKind: names the family of a tool call from its name', () => {
+  assert.equal(stepKind('execute_python'), 'python')
+  assert.equal(stepKind('ask_genie_one'), 'genieOne')
+  assert.equal(stepKind('genie__abc'), 'genie')
+  assert.equal(stepKind('vs__index'), 'vector')
+  assert.equal(stepKind('mcp_x__y'), 'mcp')
+  assert.equal(stepKind('mcpext__x'), 'mcp')
+  assert.equal(stepKind('web_search'), 'web')
+  assert.equal(stepKind('generate_image'), 'image')
+  assert.equal(stepKind('uc__main__sales__orders'), 'uc')
+  assert.equal(stepKind('web_fetch'), 'web')
+})
+
+test('stepKind (A30-1): artifact tools are artifacts; unknown or missing names are a neutral tool, never Unity Catalog', () => {
+  for (const n of ['create_deck', 'update_deck', 'create_document', 'update_document', 'create_spreadsheet', 'update_spreadsheet']) {
+    assert.equal(stepKind(n), 'artifact', n)
+  }
+  for (const n of ['update_chart', 'uc_query', 'uc', 'something_new', 'create_deck_x', 'xcreate_deck', '']) {
+    assert.equal(stepKind(n), 'tool', n)
+  }
+  assert.equal(stepKind(undefined), 'tool')
+  assert.equal(stepKind(null), 'tool')
+})
+
+test('artifactType (A30-1): deck, document or spreadsheet for the create/update tools, else null', () => {
+  assert.equal(artifactType('create_deck'), 'deck')
+  assert.equal(artifactType('update_deck'), 'deck')
+  assert.equal(artifactType('create_document'), 'document')
+  assert.equal(artifactType('update_document'), 'document')
+  assert.equal(artifactType('create_spreadsheet'), 'spreadsheet')
+  assert.equal(artifactType('update_spreadsheet'), 'spreadsheet')
+  assert.equal(artifactType('update_chart'), null)
+  assert.equal(artifactType('ask_genie_one'), null)
+  assert.equal(artifactType(undefined), null)
+})
+
+test('toolKindCounts (A30-1): artifact and tool steps add no chip; a create_deck-only turn has none', () => {
+  assert.deepEqual(toolKindCounts([{ name: 'create_deck' }]), [])
+  assert.deepEqual(toolKindCounts([{ name: 'mystery' }, { name: undefined }]), [])
+  assert.deepEqual(toolKindCounts([{ name: 'ask_genie_one' }, { name: 'create_deck' }, { name: 'mystery' }]), [{ kind: 'genieOne', count: 1 }])
+  assert.ok(!toolKindCounts([{ name: 'create_deck' }]).some((k) => k.kind === 'uc'))
+})
+
+test('groupSegments: consecutive tool calls fold into one steps group at their position', () => {
+  const tc = (id: string) => ({ kind: 'toolcall', tc: { id, status: 'ok' } })
+  const items = groupSegments([{ kind: 'md' }, tc('a'), tc('b'), { kind: 'md' }, tc('c')], { leading: [], hasReasoning: false })
+  assert.deepEqual(
+    items.map((i) => (i.type === 'steps' ? `steps:${i.calls.map((c) => c.id).join('')}${i.tail ? ':tail' : ''}` : i.seg.kind)),
+    ['md', 'steps:ab', 'md', 'steps:c:tail']
+  )
+})
+
+test('groupSegments: reasoning or legacy calls open a lead group before the first prose', () => {
+  const items = groupSegments([{ kind: 'md' }], { leading: [{ id: 'old' }], hasReasoning: false })
+  assert.equal(items[0]!.type, 'steps')
+  assert.equal((items[0] as { lead?: boolean }).lead, true)
+  assert.deepEqual((items[0] as { calls: { id: string }[] }).calls.map((c) => c.id), ['old'])
+  // reasoning with no tool calls at all: an empty lead group still carries the card
+  const only = groupSegments([{ kind: 'md' }], { leading: [], hasReasoning: true })
+  assert.equal(only[0]!.type, 'steps')
+  assert.equal((only[0] as { calls: unknown[] }).calls.length, 0)
+  // nothing to show: no group
+  assert.equal(groupSegments([{ kind: 'md' }], { leading: [], hasReasoning: false })[0]!.type, 'seg')
+})
+
+test('groupSegments: legacy calls join a leading group instead of making a second one', () => {
+  const items = groupSegments([{ kind: 'toolcall', tc: { id: 'n' } }, { kind: 'md' }], { leading: [{ id: 'old' }], hasReasoning: true })
+  const steps = items.filter((i) => i.type === 'steps')
+  assert.equal(steps.length, 1)
+  assert.deepEqual((steps[0] as { calls: { id: string }[] }).calls.map((c) => c.id), ['old', 'n'])
+  assert.equal((steps[0] as { lead?: boolean }).lead, true)
+})
+
+test('stepsSummary: counts steps, adds up the durations and flags a running one', () => {
+  assert.deepEqual(stepsSummary([{ durationMs: 1400 }, { durationMs: 4100 }, { status: 'running', elapsedMs: 2000 }]), {
+    count: 3,
+    totalMs: 7500,
+    running: true,
+    failed: 0,
+  })
+  assert.deepEqual(stepsSummary([{ status: 'error', durationMs: 10 }, {}]), { count: 2, totalMs: 10, running: false, failed: 1 })
+  assert.deepEqual(stepsSummary([]), { count: 0, totalMs: 0, running: false, failed: 0 })
+})
+
+test('toolKindCounts: one entry per family, in first-seen order, with counts', () => {
+  const calls = [{ name: 'genie__a' }, { name: 'execute_python' }, { name: 'genie__b' }, { name: 'vs__i' }]
+  assert.deepEqual(toolKindCounts(calls), [
+    { kind: 'genie', count: 2 },
+    { kind: 'python', count: 1 },
+    { kind: 'vector', count: 1 },
+  ])
+  assert.deepEqual(toolKindCounts([]), [])
+})
+
+test('formatSeconds: one decimal under 10 s, whole seconds above, null for nothing', () => {
+  assert.equal(formatSeconds(4210), '4.2s')
+  assert.equal(formatSeconds(18400), '18s')
+  assert.equal(formatSeconds(0), null)
+  assert.equal(formatSeconds(null), null)
+})
+
+// B31-4: the object-form attachment the server stores for a ZIP or folder (read/skipped/members/skippedList)
+test('coerceAttachmentItems: strings stay plain, a bundle object carries its counts and skipped list', () => {
+  const raw = JSON.stringify([
+    'report.pdf',
+    { name: 'proj.zip', kind: 'folder', read: 2, skipped: 3, members: [{ path: 'a.md', chars: 5 }], skippedList: [{ path: 'logo.png', reason: 'unsupported_type' }, { path: '.env', reason: 'secret_like' }] },
+    { name: 'plain-object' },
+    7,
+  ])
+  const items = coerceAttachmentItems(raw)
+  assert.deepEqual(items.map((i) => i.name), ['report.pdf', 'proj.zip', 'plain-object', '7'])
+  assert.equal(items[0]!.bundle, undefined)
+  assert.equal(items[2]!.bundle, undefined)
+  const b = items[1]!.bundle!
+  assert.equal(b.kind, 'folder')
+  assert.equal(b.read, 2)
+  assert.equal(b.skipped, 3)
+  assert.deepEqual(b.skippedList, [{ path: 'logo.png', reason: 'unsupported_type' }, { path: '.env', reason: 'secret_like' }])
+  // the string view older code reads is unchanged
+  assert.deepEqual(coerceAttachments(raw), ['report.pdf', 'proj.zip', 'plain-object', '7'])
+})
+test('coerceAttachmentItems survives malformed bundle fields', () => {
+  const items = coerceAttachmentItems([{ name: 'z.zip', kind: 'zip', read: 'x', skipped: -1, skippedList: 'nope' }])
+  assert.equal(items[0]!.bundle!.read, 0)
+  assert.equal(items[0]!.bundle!.skipped, 0)
+  assert.deepEqual(items[0]!.bundle!.skippedList, [])
 })

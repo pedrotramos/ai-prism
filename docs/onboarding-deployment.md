@@ -42,11 +42,19 @@ and seeds the person who deployed as the **bootstrap admin**.
 - A **Databricks workspace** (AWS, Azure, or GCP) with Unity Catalog enabled.
 - **AI Gateway / Foundation Model APIs** available in your region (endpoints
   `databricks-claude-*`, `databricks-gpt-*`, and so on).
-- A **recent Databricks CLI (≥ ~1.x; ideally ≥ 1.8)**, authenticated to a profile
+- A **Databricks CLI ≥ 1.20** (required; `./deploy.sh` stops on an older one), authenticated to a profile
   for the workspace. Old CLIs (for example, 0.29x) fail to download the internal
-  Terraform with `openpgp: key expired` during `bundle deploy`. CLI ≥ 1.8 stores
+  Terraform with `openpgp: key expired` during `bundle deploy`. CLI ≥ 1.20 stores
   the credential in the OS keyring. If an old cached token gets in the way, run
   `databricks auth login` again or export `DATABRICKS_AUTH_STORAGE=plaintext`.
+  **Supported range:** the **minimum is 1.20** (`./deploy.sh` and `deploy.ps1` refuse anything
+  older and nothing else pins a version). The bundle is verified (`bundle validate` and
+  `bundle plan`) on CLI **v1.28.0** (recommended), and a complete fresh deploy also worked on
+  **v1.30.0**; other 1.x versions should work. All of them use the **direct** engine. The Terraform engine exists only in CLI
+  **1.19 and older** (removed in 1.20.0): on a newer CLI, leave
+  `DATABRICKS_BUNDLE_ENGINE` unset or set it to `direct`; `terraform` is an error there.
+  `bundle validate` alone does not prove a deploy will work (it does not resolve every
+  reference), so run `databricks bundle plan -p <PROFILE>` before the first deploy.
   ```bash
   # Azure: use your workspace host (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>
@@ -54,8 +62,21 @@ and seeds the person who deployed as the **bootstrap admin**.
 - Permission to create a **Databricks App**, a **SQL Warehouse**, **Lakebase**,
   and **Jobs** (the bundle creates all of them). For the Python UDF and the images
   Volume, you must be able to create the `ai_prism` catalog (or already have it).
-  If you don't have `CREATE CATALOG` on the metastore, point to an existing
-  catalog with `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`.
+  **On a shared metastore, or in a workspace where you have no `CREATE CATALOG`, the
+  default fails: pass an existing catalog you can use as the second argument,
+  `./deploy.sh <PROFILE> <CATALOG>`** (with the manual commands,
+  `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`). You need `USE CATALOG` and
+  `CREATE SCHEMA` on it.
+- **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: users with `CAN_USE` on the
+  app; and, **once**, an **account admin** to create the public OAuth app integration:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. The same step decides where the app keeps its token keys (the
+  key-store ladder): **Unity Catalog secrets** by default, which needs the deployer to own the app's schema (or a schema
+  owner to grant the app's service principal `USE CATALOG`, `USE SCHEMA` and `CREATE SECRET` once); on a metastore on
+  privilege model 1.0, where `CREATE SECRET` does not exist, a **workspace secret scope** that the app creates itself (the
+  deploy grants nothing; the scope's ACL must be exactly the app's service principal with `MANAGE`); any other grant failure
+  leaves schedules disabled, with the reason. Read the line `key store: <backend> (<ref>), reason: <reason>` the step prints.
+  There is no client secret and no key to rotate afterwards: the app rotates its own key ring. The first key is created by itself after the first request, with no restart; as a sanity check after the first deploy, look for `key rotation: created k1` in the app log. No job, notebook or serverless network
+  access is needed.
 - **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+), with
   `npm ci --include=dev` done: `deploy.sh` / `deploy.ps1` build the artifacts before the deploy
   and run the smoke after it (see step 3).
@@ -64,7 +85,7 @@ and seeds the person who deployed as the **bootstrap admin**.
 
 > **Note (cloud-agnostic):** `databricks.yml` does **not** pin a workspace host.
 > The deploy target comes entirely from the profile in `-p <PROFILE>`. The same
-> bundle deploys to AWS, Azure, or GCP without editing any file. If your CLI ≥ 1.8
+> bundle deploys to AWS, Azure, or GCP without editing any file. If your CLI ≥ 1.20
 > complains about a credential cached by an older version, export
 > `DATABRICKS_AUTH_STORAGE=plaintext` or run `databricks auth login` again.
 
@@ -99,6 +120,7 @@ they are idempotent:
 
 ```bash
 ./deploy.sh <PROFILE> [CATALOGO]                 # default for CATALOGO: ai_prism
+./deploy.sh <PROFILE> <EXISTING-CATALOG>        # no CREATE CATALOG (shared metastore): an existing catalog
 ./deploy.sh --tag cost_center=1234 --tag area=Finanças <PROFILE>
 ./deploy.sh --lakebase-suspend-minutes 30 --usage-policy-id <id> <PROFILE>
 ./deploy.sh --skip-build --skip-smoke <PROFILE>   # artifacts as on disk, no smoke
@@ -166,6 +188,37 @@ Node: there the deploy uses the pre-built artifacts from the release zip and nee
 `AI_PRISM_SKIP_BUILD=1` and `AI_PRISM_SKIP_SMOKE=1` (run the smoke afterwards from a
 machine with Node, as in Option B).
 
+> **Catalog default.** Without the second argument the deploy uses `ai_prism` and the
+> auto-config job tries to create it. That needs `CREATE CATALOG` on the metastore. On a
+> shared metastore (FEVM workspaces, most enterprise accounts) you usually do not have it:
+> pass an existing catalog (`./deploy.sh <PROFILE> main`, for example), and the app creates
+> its `default` schema and images Volume inside it.
+
+**Optional secrets (`APP_AUDIT_HASH_KEY`, the A2A token key, keyed web search).** The
+`bundle/optional/*.yml.example` files take their secret scope and key names as bundle
+variables, and `./deploy.sh` has no option for them. It does not need one: it runs
+`bundle deploy`, and the Databricks CLI reads **`BUNDLE_VAR_<variable>`** from the
+environment, so export the variables before the script. For the audit hash key:
+
+```bash
+databricks secrets create-scope ai-prism-audit -p <PROFILE>
+# generated in-process and read from stdin: never echoed, never in the process list
+printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
+cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
+export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
+./deploy.sh <PROFILE> [CATALOG]
+```
+
+Do not use `--string-value` for the secret: the value would show up in the process list and
+in your shell history. `databricks secrets put-secret <scope> <key>` reads the value from
+stdin (or prompts for it when run in a terminal), so pipe it in as above, or type it with
+`printf 'Value: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ...; unset K` (works in Bash and zsh; an empty value stops the step).
+Keep the same value across deploys. The variable names for each feature are in the header
+of its `bundle/optional/*.yml.example` file. With Option B, use `--var name=value` on
+`bundle deploy` instead of the environment variables.
+
+**Optional: `APP_AUDIT_HASH_KEY`.** It is not required to deploy. When you wire it from a secret resource (see the commented example in `app.yaml`), the admin audit trail stores *keyed* hashes of identifiers, which a dictionary of e-mails cannot reverse. Without it the app uses the legacy unkeyed digest and only logs the boot warning `APP_AUDIT_HASH_KEY is not set`; nothing else changes. Keep the same key across deploys: a new key changes every new hash.
+
 ### Option B: manual commands
 
 Three commands provision the infrastructure, publish the App code, and configure
@@ -196,7 +249,8 @@ node scripts/migrate.mjs prepare --role <app SP client id>
 databricks apps deploy ai-prism --source-code-path <SRC> -p <PROFILE>
 
 # 4) post-deploy smoke against the app URL (exits non-zero if something is broken)
-APP_URL=<URL-do-app> DATABRICKS_TOKEN=<token-oauth> npm run smoke
+DATABRICKS_TOKEN="$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")" \
+  APP_URL=<URL-do-app> npm run smoke
 
 # 5) as the database owner: pending migrations + the app SP's least-privilege grants
 #    (PGHOST/PGUSER/PGPASSWORD: see "About Lakebase roles and grants")
@@ -234,6 +288,25 @@ The bundle (`databricks.yml`) manages these resources:
 
 When it finishes, `databricks bundle summary -p <PROFILE> -t dev` shows the App's
 public URL (behind workspace OAuth).
+
+### Check the deployed app (health)
+
+`GET /api/health` lives on the **app URL**, not on the workspace host, so
+`databricks api get /api/health` answers *Not Found* (it calls the workspace host). Call the
+app URL with `curl` and an OAuth bearer token from the CLI. The token goes straight into the
+request header and is never printed:
+
+```bash
+APP_URL=$(databricks apps get ai-prism -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['url'])")
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H @<(printf 'Authorization: Bearer %s' "$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")") \
+  "$APP_URL/api/health"      # 200 = process and database answer
+```
+
+(`bash` or `zsh`; the `@<(...)` process substitution keeps the token off the command line.)
+Drop `-o /dev/null -w ...` to read the body, `{"status":"ok","db":"ok",...}`; see
+[docs/operations.md](operations.md), section 1, for the responses. A `302` or an HTML
+login page means the token was not accepted: run `databricks auth login -p <PROFILE>` again.
 
 ### About the Python UDF (`execute_python`)
 
@@ -379,8 +452,11 @@ turns verification on). `PG_SSL_VERIFY=0` turns it off for diagnostics.
 |---|---|---|
 | `bundle deploy` fails on Lakebase / endpoint | serverless Postgres resource unavailable in the region or account | confirm Lakebase serverless availability; adjust `databricks.yml` |
 | Deploy stops with "The Lakebase project ... is soft-deleted" (or the API error mentions `delete ... purge`) | a previous `databricks bundle destroy` deleted the `ai-prism` project **reversibly**, and it still holds the name | `deploy.sh`, `deploy.ps1`, and the notebook show both commands. To **recover the data**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. To **delete it for good** (destructive, data lost): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. No script purges on its own |
+| Re-install over an earlier install: deploy fails because a SQL warehouse with the same name already exists (in `dev` mode the name is `[dev <user>] ai-prism`) | the earlier install left the warehouse behind, and the new bundle state does not own it | **keep it:** `databricks warehouses list -p <PROFILE>` to get its id, then `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` and deploy again. **Or delete it** (anything using it stops working): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>`, then deploy again. For a soft-deleted Lakebase project from the same re-install, use the row above (purge) |
 | Deploy stops at "npm run bundle failed" (or "npm not found") | broken build, `npm ci` not done, or a machine without Node | run `npm ci --include=dev` and `npm run bundle` to see the error; to deploy the artifacts already on disk, use `--skip-build` (`-SkipBuild`) |
 | Deploy ends with "smoke FAILED" | the new version is live, but a user path is broken (identity, models, chat, Lakebase, or artifact) | read the smoke table (the **FAIL** row names the step and the error) and the app logs; "could not get an OAuth token" asks for `databricks auth login -p <PROFILE>`. `--skip-smoke` deploys without this check |
+| Deploy stops at `bundle summary` with "workspace_id … does not match the connected workspace" (Databricks CLI 1.28) | the profile in `~/.databrickscfg` has a stale `workspace_id` (for example the profile was copied from another workspace) | the script prints the fix (and the connected workspace's ID when the error names it): edit `~/.databrickscfg`, correct or remove the `workspace_id` line of that profile, then rerun `./deploy.sh`. `databricks auth login` does **not** rewrite a stale `workspace_id` |
+| Deploy stops with "The app's deployment is still in progress after …s" | `apps start` triggers a deployment and `apps deploy` is rejected while it runs; the script waits up to 600 s (`AI_PRISM_DEPLOY_WAIT_SECS`, polling every `AI_PRISM_DEPLOY_POLL_SECS`, default 5) | check `databricks apps get ai-prism -p <PROFILE>`, wait for the deployment to finish and rerun `./deploy.sh` |
 | Cost without the tag you passed | the tag did not reach the app runtime, or it was rejected | check the auto-config log (`AVISO`) and [docs/tags.md](tags.md). Check `AI_PRISM_RESOURCE_TAGS` in `app.yaml`, then run `apps deploy` again |
 | `migrations: 0002 schema_ai_prism deferred … ownership not normalized` in the app log | the owner hand-off did not run before the new code was published (manual deploy, or an older `deploy.sh`) | run the auto-config job (or `node scripts/migrate.mjs prepare --role <SP>` as the database owner); the app retries within a minute; then `node scripts/migrate.mjs grants --role <SP>`. See [About Lakebase roles and grants](#about-lakebase-roles-and-grants) |
 | Chat fails with **"External authorization failed"** / 0 tables in Lakebase | the SP's login to Lakebase was rejected (SQLSTATE 28000): the SP's role was not created, or `PGHOST` points to the wrong Lakebase (never hardcode the host in `app.yaml`!) | run `databricks bundle run ai_prism_auto_config` (creates the SP's role). Confirm that the `lakebase` resource is attached to the App |

@@ -8,6 +8,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // the manifest is how scripts/check-chart-chunk.mjs finds the lazy ECharts chunk (the 250 KB gzip gate, design-charts.md §R.8 CH2)
+    manifest: true,
   },
   server: {
     port: 5173,

@@ -18,6 +18,7 @@
     "mcpApps.noDomains": "Não pode contatar nenhum site externo.",
     "mcpApps.open": "Abrir app · {service}",
     "mcpApps.openLink": "Abrir link",
+    "mcpApps.otherParticipant": "App de outro participante: só quem executou vê os dados.",
     "mcpApps.streaming": "Disponível quando a resposta terminar"
   },
   "en": {
@@ -39,6 +40,7 @@
     "mcpApps.noDomains": "It cannot contact any outside site.",
     "mcpApps.open": "Open app · {service}",
     "mcpApps.openLink": "Open link",
+    "mcpApps.otherParticipant": "App from another participant: only the person who ran it sees its data.",
     "mcpApps.streaming": "Available when the answer finishes"
   },
   "es": {
@@ -60,6 +62,7 @@
     "mcpApps.noDomains": "No puede contactar ningún sitio externo.",
     "mcpApps.open": "Abrir app · {service}",
     "mcpApps.openLink": "Abrir enlace",
+    "mcpApps.otherParticipant": "App de otro participante: solo quien lo ejecutó ve los datos.",
     "mcpApps.streaming": "Disponible cuando termine la respuesta"
   }
 }

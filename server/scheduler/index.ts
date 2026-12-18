@@ -288,3 +288,7 @@ export function startAgentScheduler(o: AgentSchedulerOptions = {}): { stop(): Pr
     },
   }
 }
+
+// Scheduled tasks (sched-t1): the engine with its next-due cache lives in ./engine.ts; re-exported here so the scheduler has one entry point.
+export { startScheduleEngine, SCHEDULE_ENGINE_DEFAULTS } from './engine.ts'
+export type { ScheduleEngine, ScheduleEngineOptions, ScheduleDb } from './engine.ts'

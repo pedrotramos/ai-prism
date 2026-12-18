@@ -123,7 +123,6 @@ test('csp-report (legacy application/csp-report): 204 and ONE JSON log line, wit
     event: 'csp_violation',
     directive: 'script-src-elem',
     blocked: 'https://fonts.example.net',
-    document: '/',
     disposition: 'report',
   })
   assert.doesNotMatch(lines[0]!, /ana@|session=|secret prompt|user=/)
@@ -152,7 +151,7 @@ test('csp-report (Reporting API application/reports+json): one line per violatio
   )
   assert.equal(status, 204)
   assert.equal(lines.length, 2)
-  assert.deepEqual(JSON.parse(lines[0]!), { event: 'csp_violation', directive: 'img-src', blocked: 'https://cdn.example.org', document: '/x', disposition: 'report' })
+  assert.deepEqual(JSON.parse(lines[0]!), { event: 'csp_violation', directive: 'img-src', blocked: 'https://cdn.example.org', disposition: 'report' })
   assert.deepEqual(JSON.parse(lines[1]!), { event: 'csp_violation', directive: 'script-src-elem', blocked: 'inline', document: 'about:srcdoc', disposition: 'report' })
 })
 
@@ -424,4 +423,19 @@ test('no body-limit class is larger than the AppKit parser, which runs first (64
   for (const [name, c] of Object.entries(BODY_LIMIT_CLASSES)) {
     assert.ok((parseBytes(c.fallback) as number) <= (parseBytes(APPKIT_BODY_LIMIT) as number), `class ${name} (${c.fallback}) is capped upstream`)
   }
+})
+
+// C6 D83: a slide with a whole-Brazil municipality map (~137 KB of spec) may exceed 60,000 characters; the extra is bounded per deck (MAX_MAP_EXTRA_DECK_CHARS),
+// so the worst tweak body (every other cap maxed) still fits studioMedia.
+test('the worst deck tweak with the per-deck map allowance on top of 40 full slides still fits studioMedia', async () => {
+  const { MAX_MAP_EXTRA_DECK_CHARS } = await import('../deckCharts.ts')
+  assert.equal(typeof MAX_MAP_EXTRA_DECK_CHARS, 'number')
+  const { encodeChartAttr } = await import('../../shared/deckChartPlaceholders.ts')
+  const names = Array.from({ length: 5570 }, (_, i) => [`Município número ${i} - SP`, i % 100])
+  const figure = `<figure data-prism-chart='${encodeChartAttr({ v: 2, type: 'choropleth', data: { geo: names } })}'></figure>`
+  const maps = figure.repeat(Math.ceil(MAX_MAP_EXTRA_DECK_CHARS / figure.length))
+  const full = '<section>' + 'x'.repeat(60_000 - 19) + '</section>'
+  const slides = Array.from({ length: 40 }, (_, i) => (i === 0 ? { html: full + maps.slice(0, MAX_MAP_EXTRA_DECK_CHARS), notes: 'n'.repeat(9 * MiB) } : full))
+  const body = JSON.stringify({ instruction: 'x'.repeat(2000), slides, images: ['a', 'b', 'c', 'd'].map((t) => ({ dataUrl: rasterDataUrl(t) })), preview: true })
+  assert.ok(Buffer.byteLength(body) <= (parseBytes(BODY_LIMIT_CLASSES.studioMedia.fallback) as number), `body ${Buffer.byteLength(body)}`)
 })

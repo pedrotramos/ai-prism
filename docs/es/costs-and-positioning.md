@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/costs-and-positioning.md source-hash=6918323fe848004e39ad024f45fe1a078447810c status=machine -->
+<!-- i18n: source=docs/costs-and-positioning.md source-hash=ace6ffcd7e11ac5bd6a5ed9efd769bffb8cf6004 status=current -->
 # Costos de AI Prism y su posicionamiento
 
 [English](../costs-and-positioning.md) · [Português (Brasil)](../pt-BR/costs-and-positioning.md) · **Español**
@@ -75,8 +75,8 @@ sigue siendo el del dashboard.
 
 ### Página de costos en la app (admins)
 
-Los admins también ven los números facturados dentro de AI Prism: **Costos** en la
-barra lateral (`#/costs`). La página ejecuta las mismas consultas que el dashboard de
+Los admins también ven los números facturados dentro de AI Prism: **Costos** en el
+menú de la cuenta (haz clic en tu nombre o avatar; el menú muestra un chevron) (`#/costs`). La página ejecuta las mismas consultas que el dashboard de
 Costos de IA, en el SQL Warehouse de la app, **con el token del propio admin**. Muestra
 lo que ese admin puede leer con `SELECT`, y nadie más puede abrirla (quien no es admin
 ve "Solo administradores").
@@ -89,8 +89,8 @@ ve "Solo administradores").
 - **Período:** últimos 7, 30 o 90 días, o cualquier rango de hasta 366 días.
 - **Exportar CSV** de la tabla en pantalla.
 - **Mismos números que el dashboard** para el mismo período (± redondeo): Model
-  Serving es el costo facturado diario de cada endpoint, prorrateado entre los usuarios
-  por su parte de los tokens; el alcance es `usage_context['application'] = 'ai-prism'`
+  Serving es una estimación: el costo facturado diario de cada endpoint (que cubre a todos los
+  llamadores del workspace) por la parte de AI Prism en TODOS los tokens del endpoint ese día; el alcance es `usage_context['application'] = 'ai-prism'`
   en `system.serving.endpoint_usage`.
 
 **Requisitos.** El admin necesita `SELECT` en `system.billing.usage`,

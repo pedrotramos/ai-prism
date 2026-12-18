@@ -24,11 +24,14 @@ nothing in this folder is bound to a particular account, warehouse or user.
 ### What it shows
 
 Real **billed** cost — `DBU × list price` from `system.billing.usage` ⋈
-`system.billing.list_prices` — allocated to each user by their share of the
-endpoint's daily tokens (`system.serving.endpoint_usage` ⋈
+`system.billing.list_prices` — an estimate of AI Prism's share of each endpoint-day: the endpoint's whole
+billed cost times AI Prism's tokens over **all** the endpoint's tokens that day, any
+caller (`system.serving.endpoint_usage` ⋈
 `system.serving.served_entities` for the endpoint name). Scoped to AI Prism via
 the `usage_context['application'] = 'ai-prism'` stamp set on every gateway call
-(see `server/llm.ts`). **Note:** `usage_context` lands in
+(see `server/llm.ts`) and, like the Costs page, to this installation's app tag: the
+`app_tag` dataset parameter (default `ai-prism`; set it to the `ai_prism_app` value of
+your installation, i.e. the app name) keeps its rows plus those without a tag. **Note:** `usage_context` lands in
 `system.serving.endpoint_usage.usage_context`, *not* in
 `system.ai_gateway.usage.request_tags`; an earlier query read the wrong
 table/column and always returned "No data".

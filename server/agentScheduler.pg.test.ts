@@ -23,7 +23,8 @@ import { approvalHash } from './agents/definition.ts'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
@@ -404,8 +405,10 @@ test('finishRun writes the outcome as the owner, guarded by the lease holder', {
 
 test('AC9 every statement takes $now and falls back to the database now() when null', { skip }, async () => {
   await clean()
-  const a = await seedAgent({ dueInMs: 24 * HOUR })
   const future = new Date(Date.now() + 24 * HOUR + 10 * MIN)
+  // The hourly fixture fires at :00; put this one's minute 30 min after `future` so its next run is never inside
+  // the 2-min lease (the lease expiry must be the earliest wake-up), whatever the wall clock is when this runs.
+  const a = await seedAgent({ dueInMs: 24 * HOUR, schedule: { ...DEF.schedule, minute: (future.getUTCMinutes() + 30) % 60 } })
   assert.equal((await claim({ now: null })).claimed.length, 0, 'null: the database clock; not due')
   const r = await claim({ now: future })
   assert.equal(r.claimed.length, 1, '$now decides what is due')
@@ -456,7 +459,7 @@ function runnerWith(turn: (signal: AbortSignal) => Promise<import('./turn.ts').H
         spToken: async () => 'sp-token',
         readAgent: async () => ({ status: 'approved', approvalExpiresAt: future, definition: run.definition }),
         admissionContext: async () => ({ toolPolicy: {}, catalog: new Map() }),
-        modelAllowed: async () => true,
+        resolveModel: async (_o, _t, m) => m,
         createSession: async (email: string) => String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [email]))[0].id),
         addUserMessage: async () => {},
         runTurn: async (input) => {

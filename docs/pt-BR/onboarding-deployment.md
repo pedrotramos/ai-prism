@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=d631bff96a9c4086d7e919aa78645da4a935a767 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=69b16fad61d814cd30560e4309f1fd4ee82035fd status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -41,20 +41,41 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
 - Um **workspace Databricks** (AWS, Azure ou GCP) com Unity Catalog habilitado.
 - **AI Gateway / Foundation Model APIs** disponíveis na região (endpoints
   `databricks-claude-*`, `databricks-gpt-*`, etc.).
-- **Databricks CLI recente (≥ ~1.x; idealmente ≥ 1.8)** autenticada num profile
+- **Databricks CLI ≥ 1.20** (obrigatória; o `./deploy.sh` para numa mais antiga) autenticada num profile
   para o workspace. CLIs antigas (ex.: 0.29x) falham ao baixar o Terraform interno
-  com `openpgp: key expired` no `bundle deploy`. A CLI ≥ 1.8 guarda a credencial no
+  com `openpgp: key expired` no `bundle deploy`. A CLI ≥ 1.20 guarda a credencial no
   keyring do SO (se um token antigo em cache atrapalhar, rode `databricks auth login`
   de novo ou exporte `DATABRICKS_AUTH_STORAGE=plaintext`).
+  **Faixa suportada:** o **mínimo é a 1.20** (o `./deploy.sh` e o `deploy.ps1` recusam
+  qualquer versão mais antiga, e nada mais fixa versão). O bundle é verificado (`bundle
+  validate` e `bundle plan`) na CLI **v1.28.0** (recomendada), e um deploy novo completo
+  também funcionou na **v1.30.0**; outras versões 1.x devem funcionar. Todas usam o engine
+  **direct**. O engine Terraform só existe na CLI **1.19 ou mais
+  antiga** (removido na 1.20.0): numa CLI mais nova, deixe `DATABRICKS_BUNDLE_ENGINE`
+  sem definir ou use `direct`; `terraform` dá erro. O `bundle validate` sozinho não
+  garante que o deploy funcione (ele não resolve todas as referências), então rode
+  `databricks bundle plan -p <PROFILE>` antes do primeiro deploy.
   ```bash
   # Azure: use o host do seu workspace (adb-<id>.<n>.azuredatabricks.net)
   databricks auth login --host https://<seu-workspace> -p <PROFILE>
   ```
 - Permissão para criar **Databricks App**, **SQL Warehouse**, **Lakebase** e
   **Jobs** (o bundle cria todos). Para a UDF de Python e o Volume de imagens, você
-  precisa poder criar (ou já ter) o catálogo `ai_prism` — se não tiver `CREATE
-  CATALOG` no metastore, aponte para um catálogo existente com
-  `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`.
+  precisa poder criar (ou já ter) o catálogo `ai_prism`. **Num metastore compartilhado, ou
+  num workspace onde você não tem `CREATE CATALOG`, o padrão falha: passe um catálogo
+  existente que você possa usar como segundo argumento, `./deploy.sh <PROFILE> <CATALOGO>`**
+  (com os comandos manuais, `--var tools_catalog=<cat> --var image_volume_catalog=<cat>`).
+  Você precisa de `USE CATALOG` e `CREATE SCHEMA` nele.
+- **Tarefas agendadas (só se você ligar `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: usuários com `CAN_USE` no
+  app; e, **uma única vez**, um **account admin** para criar a integração de app OAuth pública:
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. O mesmo passo decide onde o app guarda as chaves de token (a
+  escada do key store): **segredos do Unity Catalog** por padrão, o que exige que quem faz o deploy seja dono do schema do app
+  (ou que um dono do schema conceda uma vez ao service principal do app `USE CATALOG`, `USE SCHEMA` e `CREATE SECRET`); em um
+  metastore no modelo de privilégios 1.0, onde `CREATE SECRET` não existe, um **secret scope do workspace** que o app cria
+  sozinho (o deploy não concede nada; a ACL do scope precisa ser exatamente o service principal do app com `MANAGE`); qualquer
+  outra falha de concessão deixa os agendamentos desativados, com o motivo. Leia a linha
+  `key store: <backend> (<ref>), reason: <reason>` que o passo imprime. Não há client secret nem chave a rotacionar depois: o
+  app rotaciona o próprio chaveiro. A primeira chave é criada sozinha depois da primeira requisição, sem reiniciar; como verificação de sanidade depois do primeiro deploy, procure `key rotation: created k1` no log do app. Não é preciso job, notebook nem acesso de rede serverless.
 - **Node.js 22.18+** e **npm** (`engines` do `package.json`; os testes end-to-end pedem 22.19+), com
   `npm ci --include=dev` feito: o `deploy.sh`/`deploy.ps1` compila os artefatos antes do deploy
   e roda o smoke depois (ver o passo 3).
@@ -63,7 +84,7 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
 
 > **Nota (cloud-agnóstico):** o `databricks.yml` **não** fixa host de workspace —
 > o alvo do deploy vem inteiramente do profile do `-p <PROFILE>`. O mesmo bundle
-> deploya em AWS, Azure ou GCP sem editar arquivo nenhum. Se a sua CLI ≥ 1.8
+> deploya em AWS, Azure ou GCP sem editar arquivo nenhum. Se a sua CLI ≥ 1.20
 > reclamar de credencial em cache de versão antiga, exporte
 > `DATABRICKS_AUTH_STORAGE=plaintext` ou rode `databricks auth login` de novo.
 
@@ -97,6 +118,7 @@ recebem o perfil da CLI como argumento (nenhum host é fixado) e são idempotent
 
 ```bash
 ./deploy.sh <PROFILE> [CATALOGO]                 # CATALOGO padrão: ai_prism
+./deploy.sh <PROFILE> <EXISTING-CATALOG>       # sem CREATE CATALOG (metastore compartilhado): um catálogo existente
 ./deploy.sh --tag cost_center=1234 --tag area=Finanças <PROFILE>
 ./deploy.sh --lakebase-suspend-minutes 30 --usage-policy-id <id> <PROFILE>
 ./deploy.sh --skip-build --skip-smoke <PROFILE>   # artefatos do disco, sem smoke
@@ -161,6 +183,37 @@ mesmo `deploy.sh` num cluster, onde em geral não há Node: lá o deploy usa os 
 já compilados do zip de release e precisa de `AI_PRISM_SKIP_BUILD=1` e
 `AI_PRISM_SKIP_SMOKE=1` (rode o smoke depois, de uma máquina com Node, como na Opção B).
 
+> **Catálogo padrão.** Sem o segundo argumento o deploy usa `ai_prism` e o job de
+> auto-config tenta criá-lo. Isso exige `CREATE CATALOG` no metastore. Num metastore
+> compartilhado (workspaces FEVM, a maioria das contas corporativas) você normalmente não
+> tem essa permissão: passe um catálogo existente (`./deploy.sh <PROFILE> main`, por
+> exemplo), e o app cria o schema `default` e o Volume de imagens dentro dele.
+
+**Secrets opcionais (`APP_AUDIT_HASH_KEY`, a chave de tokens A2A, busca web com chave).** Os
+arquivos `bundle/optional/*.yml.example` recebem o scope e o nome do secret como variáveis
+do bundle, e o `./deploy.sh` não tem opção para elas. Não precisa: ele roda `bundle deploy`,
+e a CLI da Databricks lê **`BUNDLE_VAR_<variável>`** do ambiente, então exporte as variáveis
+antes do script. Para a chave de hash da auditoria:
+
+```bash
+databricks secrets create-scope ai-prism-audit -p <PROFILE>
+# gerada no próprio processo e lida do stdin: nunca ecoada, nunca na lista de processos
+printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
+cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
+export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
+./deploy.sh <PROFILE> [CATALOG]
+```
+
+Não use `--string-value` para o secret: o valor apareceria na lista de processos e no
+histórico do shell. `databricks secrets put-secret <scope> <key>` lê o valor do stdin (ou
+pergunta, num terminal), então envie-o por pipe como acima, ou digite sem eco com
+`printf 'Valor: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ...; unset K` (works in Bash and zsh; an empty value stops the step).
+Mantenha o mesmo valor entre deploys. Os nomes das variáveis de cada recurso estão no
+cabeçalho do respectivo `bundle/optional/*.yml.example`. Na Opção B, use `--var nome=valor`
+no `bundle deploy` em vez das variáveis de ambiente.
+
+**Opcional: `APP_AUDIT_HASH_KEY`.** Não é necessária para fazer o deploy. Quando você a liga a um recurso de secret (veja o exemplo comentado em `app.yaml`), a trilha de auditoria do admin guarda hashes *com chave* dos identificadores, que um dicionário de e-mails não consegue reverter. Sem ela, o app usa o digest legado sem chave e apenas registra o aviso de boot `APP_AUDIT_HASH_KEY is not set`; nada mais muda. Mantenha a mesma chave entre deploys: uma chave nova muda todo hash novo.
+
 ### Opção B: comandos manuais
 
 Três comandos provisionam a infra, publicam o código da App e a configuram:
@@ -190,7 +243,8 @@ node scripts/migrate.mjs prepare --role <app SP client id>
 databricks apps deploy ai-prism --source-code-path <SRC> -p <PROFILE>
 
 # 4) smoke pós-deploy contra a URL do app (sai != 0 se algo quebrar)
-APP_URL=<URL-do-app> DATABRICKS_TOKEN=<token-oauth> npm run smoke
+DATABRICKS_TOKEN="$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")" \
+  APP_URL=<URL-do-app> npm run smoke
 
 # 5) como dono do banco: migrações pendentes + grants de menor privilégio do SP
 #    (PGHOST/PGUSER/PGPASSWORD: ver "Sobre os roles e grants do Lakebase")
@@ -227,6 +281,25 @@ O que o bundle (`databricks.yml`) gerencia:
 
 Ao final, `databricks bundle summary -p <PROFILE> -t dev` mostra a URL pública da
 App (atrás do OAuth do workspace).
+
+### Verificar o app publicado (health)
+
+O `GET /api/health` fica na **URL do app**, não no host do workspace; por isso
+`databricks api get /api/health` responde *Not Found* (ele chama o host do workspace). Chame
+a URL do app com `curl` e um bearer token OAuth da CLI. O token vai direto para o header da
+requisição e nunca é impresso:
+
+```bash
+APP_URL=$(databricks apps get ai-prism -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['url'])")
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H @<(printf 'Authorization: Bearer %s' "$(databricks auth token -p <PROFILE> -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")") \
+  "$APP_URL/api/health"      # 200 = o processo e o banco respondem
+```
+
+(`bash` ou `zsh`; a substituição de processo `@<(...)` mantém o token fora da linha de
+comando.) Tire `-o /dev/null -w ...` para ler o corpo, `{"status":"ok","db":"ok",...}`; veja
+[docs/operations.md](../operations.md), seção 1, para as respostas. Um `302` ou uma página HTML
+de login significa que o token não foi aceito: rode `databricks auth login -p <PROFILE>` de novo.
 
 ### Sobre a UDF de Python (`execute_python`)
 
@@ -366,8 +439,11 @@ verificação). `PG_SSL_VERIFY=0` desliga a verificação para diagnóstico.
 |---|---|---|
 | `bundle deploy` falha em Lakebase/endpoint | recurso serverless Postgres indisponível na região/conta | confirme disponibilidade do Lakebase serverless; ajuste `databricks.yml` |
 | Deploy para com "The Lakebase project ... is soft-deleted" (ou o erro da API cita `delete ... purge`) | um `databricks bundle destroy` anterior apagou o projeto `ai-prism` de forma **reversível**, e ele ainda reserva o nome | o `deploy.sh`/`deploy.ps1`/o notebook mostram os dois comandos. Para **recuperar os dados**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. Para **apagar de vez** (destrutivo, dados perdidos): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. Nenhum script purga sozinho |
+| Reinstalação sobre uma instalação anterior: o deploy falha porque já existe um SQL Warehouse com o mesmo nome (no modo `dev` o nome é `[dev <user>] ai-prism`) | a instalação anterior deixou o warehouse, e o estado do novo bundle não o reconhece como dele | **manter:** `databricks warehouses list -p <PROFILE>` para obter o id, depois `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` e faça o deploy de novo. **Ou apagar** (o que usa o warehouse para de funcionar): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>` e faça o deploy de novo. Para um projeto Lakebase soft-deleted da mesma reinstalação, use a linha acima (purge) |
 | Deploy para em "npm run bundle failed" (ou "npm not found") | build quebrado, `npm ci` não feito, ou máquina sem Node | rode `npm ci --include=dev` e `npm run bundle` para ver o erro; para deployar os artefatos que já estão no disco, use `--skip-build` (`-SkipBuild`) |
 | Deploy termina com "smoke FAILED" | a versão nova subiu, mas um caminho de usuário quebrou (identidade, modelos, chat, Lakebase ou artefato) | leia a tabela do smoke (a linha **FAIL** diz o passo e o erro) e veja os logs do app; "could not get an OAuth token" pede `databricks auth login -p <PROFILE>`. `--skip-smoke` deploya sem essa checagem |
+| Deploy para em `bundle summary` com "workspace_id … does not match the connected workspace" (Databricks CLI 1.28) | o perfil em `~/.databrickscfg` tem um `workspace_id` desatualizado (por exemplo, o perfil foi copiado de outro workspace) | o script mostra a correção (e o ID do workspace conectado, quando o erro o informa): edite `~/.databrickscfg`, corrija ou remova a linha `workspace_id` desse perfil e rode `./deploy.sh` de novo. O `databricks auth login` **não** reescreve um `workspace_id` desatualizado |
+| Deploy para com "The app's deployment is still in progress after …s" | o `apps start` dispara um deployment e o `apps deploy` é rejeitado enquanto ele roda; o script espera até 600 s (`AI_PRISM_DEPLOY_WAIT_SECS`, consulta a cada `AI_PRISM_DEPLOY_POLL_SECS`, padrão 5) | confira `databricks apps get ai-prism -p <PERFIL>`, espere o deployment terminar e rode `./deploy.sh` de novo |
 | Custo sem a tag que você passou | a tag não chegou ao runtime do app, ou ela foi recusada | veja o log do auto-config (`AVISO`) e [docs/tags.md](../tags.md); confira `AI_PRISM_RESOURCE_TAGS` no `app.yaml` e rode `apps deploy` de novo |
 | `migrations: 0002 schema_ai_prism deferred … ownership not normalized` no log do app | o hand-off de dono não rodou antes de publicar o código novo (deploy manual, ou um `deploy.sh` antigo) | rode o job de auto-config (ou `node scripts/migrate.mjs prepare --role <SP>` como dono do banco); o app tenta de novo em até um minuto; depois `node scripts/migrate.mjs grants --role <SP>`. Ver [Sobre os roles e grants do Lakebase](#sobre-os-roles-e-grants-do-lakebase) |
 | Chat falha com **"External authorization failed"** / 0 tabelas no Lakebase | login do SP no Lakebase rejeitado (SQLSTATE 28000): role do SP não criado, ou `PGHOST` apontando pro Lakebase errado (nunca hardcode host no `app.yaml`!) | rode `databricks bundle run ai_prism_auto_config` (cria o role do SP); confirme que o recurso `lakebase` está anexado à App |

@@ -31,7 +31,7 @@ test('a stored message with attachments as objects does not blank the app', asyn
   expect(errors).toEqual([])
   // the rest of the shell keeps working
   await expect(page.locator('textarea').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.locator('#app-sidebar [data-user-menu-trigger]')).toBeVisible()
   await expect(page.locator('main').getByText(body.messages[1].content.slice(0, 20), { exact: false }).first()).toBeVisible()
   await ctx.close()
 })
@@ -86,23 +86,42 @@ test('a failed send keeps the prompt, and Retry answers it in place', async ({ b
   await ctx.close()
 })
 
-test('error toasts are announced, use the danger colour and wait while hovered', async ({ browser, baseURL }) => {
+// the computed colours of a probe painted with the given tokens (what a control must resolve to)
+async function tokenColours(page, bg, fg) {
+  return page.evaluate(([b, f]) => {
+    const probe = document.createElement('span')
+    probe.style.backgroundColor = `var(${b})`
+    probe.style.color = `var(${f})`
+    document.body.append(probe)
+    const c = getComputedStyle(probe)
+    const out = { bg: c.backgroundColor, fg: c.color }
+    probe.remove()
+    return out
+  }, [bg, fg])
+}
+
+test('error toasts are announced, are an ink pill at the bottom and wait while hovered', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await page.clock.install()
   await page.route('**/api/sessions', (r) => r.fulfill({ status: 503, json: { error: 'AI Gateway returned 503: upstream model temporarily unavailable' } }))
   await page.goto(`${baseURL}/#/chat`)
   const toast = page.getByRole('alert').filter({ hasText: 'The service is temporarily unavailable.' })
   await expect(toast).toBeVisible()
-  const iconColour = await toast.locator('svg').first().evaluate((el) => getComputedStyle(el).color)
-  const danger = await page.evaluate(() => {
-    const probe = document.createElement('span')
-    probe.style.color = 'var(--danger)'
-    document.body.append(probe)
-    const c = getComputedStyle(probe).color
-    probe.remove()
-    return c
+  // ink: the action role, not a tinted card; the icon and text read on it
+  const ink = await tokenColours(page, '--action', '--on-action')
+  const painted = await toast.locator('> div').first().evaluate((el) => {
+    const c = getComputedStyle(el)
+    const icon = getComputedStyle(el.querySelector('svg'))
+    return { bg: c.backgroundColor, fg: c.color, icon: icon.color }
   })
-  expect(iconColour).toBe(danger)
+  expect(painted.bg).toBe(ink.bg)
+  expect(painted.fg).toBe(ink.fg)
+  expect(painted.icon).toBe(ink.fg)
+  // bottom centre, as the mockup's toast
+  const box = await toast.boundingBox()
+  const vp = page.viewportSize()
+  expect(box.y + box.height).toBeGreaterThan(vp.height * 0.8)
+  expect(Math.abs(box.x + box.width / 2 - vp.width / 2)).toBeLessThan(4)
   await toast.hover()
   await page.clock.fastForward(20_000)
   await expect(toast).toBeVisible()
@@ -123,26 +142,16 @@ for (const variant of VARIANTS.filter((v) => v.mobile)) {
         return {
           vw: window.innerWidth,
           overflow: [...header.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5).length,
-          settings: box(header.querySelector('button[aria-label="Settings"]')),
-          tools: box(header.querySelector('button[aria-haspopup="dialog"][title="Tools"]')),
-          toolsIcon: box(header.querySelector('button[title="Tools"] img')),
-          model: box(header.querySelector('button[aria-label^="Model:"]')),
-          meter: box(header.querySelector('button[title^="Cost meter"]')),
           menu: box(header.querySelector('button[aria-label="Open menu"]')),
         }
       })
       expect(probe.overflow, `${screen}: header buttons past the viewport`).toBe(0)
-      expect(probe.settings.right).toBeLessThanOrEqual(probe.vw)
-      expect(probe.settings.width).toBeGreaterThanOrEqual(44)
-      expect(probe.settings.height).toBeGreaterThanOrEqual(44)
+      expect(probe.menu.right).toBeLessThanOrEqual(probe.vw)
       // every header control is a 44 px touch target on a phone (coarse pointer)
-      for (const [name, b] of Object.entries({ settings: probe.settings, tools: probe.tools, model: probe.model, meter: probe.meter, menu: probe.menu })) {
+      for (const [name, b] of Object.entries({ menu: probe.menu })) {
         expect(b.width, `${screen}: ${name} width`).toBeGreaterThanOrEqual(44)
         expect(b.height, `${screen}: ${name} height`).toBeGreaterThanOrEqual(44)
       }
-      expect(probe.toolsIcon.width).toBeGreaterThanOrEqual(16)
-      expect(probe.meter.width, 'cost meter collapses to its icon').toBeLessThanOrEqual(48)
-      expect(probe.model.right).toBeLessThanOrEqual(probe.tools.left)
     }
     await ctx.close()
   })
@@ -160,55 +169,35 @@ for (const variant of VARIANTS) {
   })
 }
 
-test('header popovers: dialog role, Escape closes and focus returns to the trigger', async ({ browser, baseURL }) => {
+test('topbar: the pickers are not in the header and no MONTH cost chip (the sidebar shows the month; its chat chip is in session-cost-chip.spec)', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
-  // the Tools popover lists the user's MCP connections (none recorded)
-  await page.route('**/api/mcp/connections', (r) => r.fulfill({ json: { connections: [] } }))
   await SCREENS['chat-rich'](page, baseURL, ids)
   const header = page.locator('main header')
-  for (const sel of ['button[aria-label^="Model:"]', 'button[title="Tools"]', 'button[title^="Cost meter"]']) {
-    const trigger = header.locator(sel).first()
-    await trigger.click()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    const dialog = page.locator(`[id="${await trigger.getAttribute('aria-controls')}"]`)
-    await expect(dialog).toHaveAttribute('role', 'dialog')
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
-    await expect(trigger).toBeFocused()
-  }
+  // the model and Tools pickers live in the composer (W1-3), never in the topbar
+  await expect(header.locator('button[aria-label^="Model:"]')).toHaveCount(0)
+  await expect(header.locator('button[title="Tools"]')).toHaveCount(0)
+  await expect(header.getByText('Month', { exact: true })).toHaveCount(0)
+  expect((await header.boundingBox()).height).toBe(54)
   await ctx.close()
 })
 
-test('the cost popover closes when the conversation changes', async ({ browser, baseURL }) => {
-  const { ctx, page } = await open(browser)
+test('voice mode shows the active chat model (mark and name) from the shell', async ({ browser, baseURL }) => {
+  const { ctx, page, errors } = await open(browser)
+  const models = JSON.parse(fx.routes['GET /api/models'].body).models
+  // a chat on a model that is NOT the catalog default, so "any catalog model" cannot pass
+  const active = models.find((m) => m.id === 'databricks-claude-opus-5-5')
+  expect(active.label).not.toBe(models[0].label)
+  const list = JSON.parse(fx.routes['GET /api/sessions'].body)
+  list.sessions = list.sessions.map((x) => (String(x.id) === String(ids.s1) ? { ...x, model: active.id } : x))
+  await page.route('**/api/sessions', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: list }) : r.fallback()))
   await SCREENS['chat-rich'](page, baseURL, ids)
-  const meter = page.locator('main header button[title^="Cost meter"]')
-  await meter.click()
-  await expect(page.getByRole('dialog', { name: 'Spent this month' })).toBeVisible()
-  // browser back/forward (no click outside the popover to close it)
-  await page.evaluate((id) => {
-    history.pushState(null, '', `#/chat/${id}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, ids.s3)
-  await expect(page.getByText('Fix flaky pytest in ingestion job').last()).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'Spent this month' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Voice mode — talk with the AI', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Voice mode' })
+  await expect(dialog).toBeVisible()
+  const hint = dialog.getByText(/^Model: /)
+  await expect(hint).toHaveText(`Model: ${active.label}`)
+  // the provider mark sits in the same line
+  await expect(hint.locator('xpath=..').locator('svg, img').first()).toBeVisible()
   await ctx.close()
-})
-
-test('model picker: three recommended, the rest grouped and searchable, no Portuguese in English', async ({ browser, baseURL }) => {
-  const { ctx, page } = await open(browser)
-  await SCREENS.welcome(page, baseURL, ids)
-  await page.locator('main header').getByRole('button', { name: /^Model:/ }).click()
-  const dialog = page.getByRole('dialog', { name: 'Models via AI Gateway' })
-  await expect(dialog.getByText('Recommended')).toBeVisible()
-  await expect(dialog.locator('[data-model-item]')).toHaveCount(3)
-  await expect(dialog).not.toContainText(/Modelos via|visão/)
-  const total = JSON.parse(fx.routes['GET /api/models'].body).models.length
-  await dialog.getByRole('button', { name: `More models (${total - 3})` }).click()
-  await expect(dialog.getByRole('group', { name: 'Zhipu AI' })).toBeVisible()
-  await dialog.getByRole('searchbox', { name: 'Search models' }).fill('glm')
-  await expect(dialog.locator('[data-model-item]')).toHaveCount(2)
-  // most models take images: only the text-only ones carry a badge
-  await expect(dialog.getByText('Text only')).toHaveCount(1)
-  await ctx.close()
+  expect(errors).toEqual([])
 })

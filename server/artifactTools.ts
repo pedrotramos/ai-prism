@@ -11,10 +11,13 @@
 // (server/db/turnCommit.js) persists it in the answer's one transaction. A
 // cancelled turn persists no artifact from a tool call.
 //
-// update_* never mutates the source row: it reads the caller's own artifact
-// (owner-scoped getters: another user's id reads as "not found") and stages a
-// NEW artifact with the change applied. History stays immutable (the earlier
-// answer keeps what it showed) and a regenerated update cannot apply twice.
+// update_* keeps the artifact's identity (versioning-v2): it takes the artifact's
+// lease for the turn FIRST (a busy artifact is a tool error before any spend), reads
+// the caller's own artifact (owner-scoped getters: another user's id reads as "not
+// found") and stages the revision with `of` = the id it revises. The tool still
+// writes nothing: the answer commit (server/db/turnCommit.ts) makes it vN+1 of that
+// same row, in one transaction with the answer, and the previous content stays in
+// artifact_versions (history is immutable; the earlier answer's card opens its version).
 //
 // Errors: invalid arguments and not-found are thrown as plain errors, which the
 // turn loop records as tool_result status 'error' without failing the turn; a
@@ -23,9 +26,21 @@ import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDoc
 import { materializeWorkbook } from '../shared/sheetModel.js'
 import { renderDocx } from './docx-export.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
+import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from './deckReview.ts'
+import type { DeckReviewSummary } from './deckReview.ts'
+import { setArtifactPhase } from './artifactLease.ts'
+import type { ArtifactLease } from './artifactLease.ts'
+import { deckDocVersion } from '../shared/slideDocument.ts'
 import { MAX_STAGED_ARTIFACTS } from './artifactPersist.ts'
 import type { createArtifactStage } from './artifactPersist.ts'
 import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from './db.ts'
+import { canonicalRowId } from './lib/rowId.ts'
+import type { TurnLeases } from './turnLeases.ts'
+import { refusalToolText } from './artifactRefusal.ts'
+import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, isSheetChartId, parseDeckChartId, parseSheetChartId, applyDeckChartEdit, applySheetChartEdit, ChartNotFound } from './chartTools.ts'
+import type { KnownChart } from './chartTools.ts'
+import { CHART_TYPES } from '../shared/chartSpec.ts'
+import type { RefusedEdit } from './artifactRefusal.ts'
 
 export const ARTIFACT_TOOL_KIND = 'artifact'
 // the usage_ledger kind of the model calls an artifact tool makes
@@ -58,6 +73,12 @@ interface ToolCtx {
   send?: (event: unknown) => void
   artifacts?: ReturnType<typeof createArtifactStage>
   toolCallId?: unknown
+  /** the turn's lease registry (server/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
+  leases?: TurnLeases
+  /** the chat this turn belongs to: an artifact of another chat is refused (other_chat) */
+  sessionId?: string
+  /** the turn's language (`pt` | `en` | `es`, the same `lang` the 3 turn routes resolve): the visual review draws charts in it. Absent = the review's pt fallback */
+  lang?: string
 }
 interface Made {
   block: Record<string, unknown>
@@ -70,7 +91,7 @@ interface Resolver {
   artifact?: string
 }
 
-const defaultDeps = { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate, generateDeckFromOutline }
+const defaultDeps = { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate, generateDeckFromOutline, readChart: readChatChart, createDeckReviewer, setArtifactPhase }
 
 // ---------------------------------------------------------------- definitions
 
@@ -191,6 +212,28 @@ const DEFS = {
       required: ['title', 'markdown'],
     },
   },
+  update_chart: {
+    artifact: 'chart',
+    action: 'update',
+    label: 'Update chart',
+    description:
+      'Restyles a chart you already made in this chat WITHOUT sending its data again: only the type and the format change, the data stays exactly as it was. ' +
+      '`format` is a JSON merge patch over the chart\'s format: a key you send is set, null removes it, an array replaces the whole array, a key you omit is kept ' +
+      '(axes, labels, legend, sort, highlight, annotations, numbers, color, title...). `type` changes the chart type when the data fits the new one. ' +
+      'A `data` key is refused. A chat chart (id c:…) gives a NEW chart block shown after the original, which stays in the conversation; a chart on a deck slide ' +
+      '(id d:…) is changed in place and the deck becomes its next version; so is a chart on a spreadsheet sheet (id s:…), which keeps its table. ' +
+      'Do NOT write a ```prism-block``` for it. ' +
+      'Afterwards tell the user in one sentence what changed.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chart_id: { type: 'string', description: 'The id of the chart to restyle, from the list below.' },
+        type: { type: 'string', enum: [...CHART_TYPES], description: 'A new chart type (optional); refused with the types that fit when the data does not.' },
+        format: { type: 'object', description: 'A merge patch over the chart format (optional).' },
+      },
+      required: ['chart_id'],
+    },
+  },
   update_document: {
     artifact: 'document',
     action: 'update',
@@ -221,8 +264,8 @@ export const MAX_KNOWN_ARTIFACTS = 8
  * strips block ids, so the update tools list them in their description). The
  * list is a hint only: update_* re-reads the row through the owner-scoped getter.
  */
-export function knownArtifacts(history: { blocks?: unknown }[] = []): Record<ArtifactKind, KnownArtifact[]> {
-  const out: Record<ArtifactKind, KnownArtifact[]> = { deck: [], spreadsheet: [], document: [] }
+export function knownArtifacts(history: { blocks?: unknown }[] = []): Record<ArtifactKind, KnownArtifact[]> & { chart: KnownChart[] } {
+  const out: Record<ArtifactKind, KnownArtifact[]> & { chart: KnownChart[] } = { deck: [], spreadsheet: [], document: [], chart: knownCharts(history) }
   const seen = new Set()
   for (let i = (history || []).length - 1; i >= 0; i--) {
     const blocks = history[i]?.blocks
@@ -240,8 +283,8 @@ export function knownArtifacts(history: { blocks?: unknown }[] = []): Record<Art
   return out
 }
 
-function withKnown(description: string, list: KnownArtifact[], artifact: string): string {
-  const lines = list.map((a) => `- ${artifact} id ${a.id}: ${JSON.stringify(a.title)}`).join('\n')
+function withKnown(description: string, list: Array<KnownArtifact & { type?: string }>, artifact: string): string {
+  const lines = list.map((a) => `- ${artifact} id ${a.id}: ${JSON.stringify(a.title)}${a.type ? ` (${a.type})` : ''}`).join('\n')
   return `${description}\nThe ${artifact}s of this chat, newest first:\n${lines}`
 }
 
@@ -251,10 +294,11 @@ function withKnown(description: string, list: KnownArtifact[], artifact: string)
  * only when the chat already has an X (caps.known, see knownArtifacts), whose
  * ids its description lists. Returns [{ def, resolver }] in a stable order.
  */
-export function artifactToolDefs(caps: { known?: Record<string, KnownArtifact[] | undefined>; [cap: string]: unknown } = {}) {
+export function artifactToolDefs(caps: { known?: Record<string, Array<KnownArtifact & { type?: string }> | undefined>; [cap: string]: unknown } = {}) {
   const out = []
   for (const [name, d] of Object.entries(DEFS)) {
-    if (!caps?.[d.artifact]) continue
+    // update_chart has no capability of its own: a chat that has a chart (caps.known.chart) can restyle it, on any turn
+    if (d.artifact !== 'chart' && !caps?.[d.artifact]) continue
     const known = caps.known?.[d.artifact] || []
     if (d.action === 'update' && !known.length) continue
     const description = d.action === 'update' ? withKnown(d.description, known, d.artifact) : d.description
@@ -275,24 +319,46 @@ class NotFound extends Error {
     this.status = 404
   }
 }
+// the row was there when the lease was taken and is gone when it is read: the same refusal as any other `gone`
+const gone = (ctx: ToolCtx, kind: ArtifactKind, id: string) => refuseEdit(ctx, { kind, id, reason: 'gone' })
 
-const BIGINT_MAX = 9223372036854775807n
-
-// ids are BIGSERIAL. The canonical decimal form (no sign, no leading zeros) is
-// THE id at this boundary: "7", "007", " 7 " and 7 are the same row, so the
-// owner-scoped getter and the stage key both see "7" (QA r1 #2). Anything that
-// is not a BIGINT is not one of the caller's rows and never reaches the database.
-export function canonicalRowId(raw?: unknown): string | null {
-  const text = typeof raw === 'number' ? (Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : '') : typeof raw === 'string' ? raw.trim() : ''
-  if (!/^\d{1,40}$/.test(text)) return null
-  const n = BigInt(text)
-  return n <= BIGINT_MAX ? n.toString() : null
-}
+// (canonicalRowId lives in lib/rowId.ts: blocks.ts reads the same canonical form for the `of` of a text fence)
+export { canonicalRowId }
 
 function rowId(raw: unknown, what: string): string {
   const id = canonicalRowId(raw)
   if (id == null) throw new NotFound(what, JSON.stringify(String(raw ?? '')).slice(0, 40))
   return id
+}
+
+/**
+ * An update_* that cannot land is REFUSED, before the model is called and before anything is staged (ruling on PR #248, R1): the refusal is recorded in the
+ * turn's registry (it emits `artifact_edit_refused` and later gets its notice) and the tool answers the model with what happened and what not to do. A tool
+ * never stages a block for an artifact it could not hold: there is no copy to fall back to.
+ */
+function refuseEdit(ctx: ToolCtx, r: RefusedEdit): Error {
+  ctx.leases?.refuse(r)
+  return Object.assign(new Error(refusalToolText(r)), { status: r.reason === 'gone' ? 404 : 409 })
+}
+
+/**
+ * The lease of the artifact a tool revises, taken for the turn BEFORE the source is read or anything is spent. Refused when another edit holds it (the studio's
+ * AI edit, another turn, the visual review: busy, with the phase and the time left), and when the caller cannot write it or it is not there (the claim is null:
+ * read_only, gone, other_chat, told apart by reading the row under her RLS).
+ */
+async function holdForRevision(ctx: ToolCtx, kind: ArtifactKind, id: string): Promise<void> {
+  if (!ctx.leases) return
+  const got = await ctx.leases.acquire(kind, id)
+  // busy: the phase and the time left are the lease's; the title (for the notice) is read under the caller's RLS, she may read what she may write
+  if (got && 'busy' in got) throw refuseEdit(ctx, { kind, id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases.classify(kind, id)).title })
+  if (!got) throw refuseEdit(ctx, await ctx.leases.classify(kind, id))
+}
+
+/** The source this tool revises must be a row of THIS chat. A lease taken on one that is not is given back at once: the turn has no business holding it. */
+async function requireSameChat(ctx: ToolCtx, kind: ArtifactKind, id: string, source: { sessionId?: unknown; title?: unknown }): Promise<void> {
+  if (ctx.sessionId == null || String(source.sessionId ?? '') === String(ctx.sessionId)) return
+  await ctx.leases?.release(kind, id)
+  throw refuseEdit(ctx, { kind, id, reason: 'other_chat', title: typeof source.title === 'string' ? source.title : undefined })
 }
 
 function abortError(signal?: AbortSignal): unknown {
@@ -312,41 +378,104 @@ function addUsage(acc: Usage | null | undefined, u?: Usage | null): Usage | null
 
 // Materializes `outline` through the Prism deck engine; slide j streams as index
 // targets[j] (identity for a new deck). Rejects with the abort reason on cancel.
+// With the visual review on, the deck's own lease (`lease`, an update_deck) moves to `reviewing` when the last slide is generated and reviews are still running, and
+// the outcome is marked on it before the caller stages the write; a deck being created has no row yet, so its phase rides the stream with a null id.
 async function buildSlides(
   token: string | null | undefined,
   ctx: ToolCtx,
   deps: ArtifactDeps,
   outline: unknown,
-  { targets, onTitle }: { targets?: number[]; onTitle: (title: string, total: number) => void }
+  { targets, onTitle, deckId, docVersion }: { targets?: number[]; onTitle: (title: string, total: number) => void; deckId?: string; docVersion?: 1 | 2 }
 ) {
   const template = await deps.getSelectedDeckTemplate(ctx.email, token).catch(() => null)
+  const review = await (deps.createDeckReviewer ?? createDeckReviewer)({ token, model: ctx.model, template, docVersion: docVersion ?? 2, locale: ctx.lang, signal: ctx.signal })
+  const lease: ArtifactLease | null = review && deckId ? (ctx.leases?.get('deck', deckId) ?? null) : null
+  let leaseLost = false
+  const at = (j: number) => (targets ? targets[j] : j)
   const built = await deps.generateDeckFromOutline(token, ctx.model, outline, {
     template,
     signal: ctx.signal,
     usageKind: ARTIFACT_USAGE_KIND,
     onTitle,
-    onSlide: (html: string, j: number) => ctx.send?.({ type: 'deck_slide', html, index: targets ? targets[j] : j }),
+    onSlide: (html: string, j: number) => ctx.send?.({ type: 'deck_slide', html, index: at(j) }),
+    onSlideDelta: (j: number, chunk: string, reset?: boolean) => ctx.send?.({ type: 'deck_slide_delta', index: at(j), attempt: 0, chunk, ...(reset ? { reset: true } : {}) }),
+    ...(review
+      ? {
+          review,
+          onSlideReview: (j: number, state: string, extra?: Record<string, unknown>) =>
+            ctx.send?.(reviewEventOf(at(j) as number, state, extra)),
+          onReviewing: async () => {
+            if (lease && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing').catch(() => false))) leaseLost = true
+            ctx.leases?.announce('deck', deckId ?? null, 'reviewing')
+          },
+        }
+      : {}),
   })
   if (built?.cancelled || ctx.signal?.aborted) throw abortError(ctx.signal)
+  if (built?.review) {
+    ctx.send?.({ type: 'deck_review_summary', summary: built.review })
+    // the outcome is marked on the lease before the write (an amend of the open version, never a version of its own)
+    const outcome = leaseOutcomeOf(built.review)
+    if (lease && !leaseLost && !(await (deps.setArtifactPhase ?? setArtifactPhase)(lease, 'reviewing', outcome).catch(() => false))) leaseLost = true
+    // the final write of the answer records it on the version it makes (the phase call alone has no open version to mark when the version is made by that write)
+    if (lease && !leaseLost) lease.review = outcome
+    if (leaseLost) throw new Error('the deck lease was lost during the visual review; the edit was not staged')
+  }
   return built
+}
+
+/** The review of the deck this tool staged goes to the turn's ledger (never into the block: the commit attaches it to the slides it reviewed). */
+const recordReview = (ctx: ToolCtx, slides: unknown[], summary: DeckReviewSummary | null | undefined) => {
+  if (summary && ctx.artifacts) reviewLedgerOf(ctx.artifacts).record(slides, summary)
 }
 
 async function createDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const outline = sanitizeDeckOutline(args)
   if (!outline) throw new Error('create_deck needs a title and at least one slide with a headline or content in slides')
-  const built = await buildSlides(token, ctx, deps, outline, { onTitle: (title, total) => ctx.send?.({ type: 'deck_stream_start', title, total }) })
+  // the deck has no row yet: the stream says it is being generated with no id (the client derives the lock from the event alone), and idle once built
+  ctx.leases?.announce('deck', null, 'generating')
+  let built
+  try {
+    built = await buildSlides(token, ctx, deps, outline, { onTitle: (title, total) => ctx.send?.({ type: 'deck_stream_start', title, total }) })
+  } finally {
+    ctx.leases?.announce('deck', null, 'idle')
+  }
   const deck = sanitizeHtmlDeck({ title: outline.title, audience: outline.audience, author: outline.author, slides: built.slides || [] })
   if (!deck) throw new Error('the deck generation produced no slide')
+  recordReview(ctx, deck.slides, built.review)
   return { block: { type: 'deck-html', ...deck }, usage: addUsage(null, built.usage), summary: `Deck "${deck.title}" (${deck.slides.length} slides)` }
+}
+
+/**
+ * The deck this ANSWER has already staged for artifact `id` (an earlier update_deck or update_chart of the same turn), or null. A later edit of the same deck
+ * must build on it: the stage keeps ONE version per deck (they share a key), so an edit that started from the persisted slides would replace the staged deck
+ * and drop the earlier edit. update_deck and update_chart (deck figure) both read their base through here, in either order.
+ */
+function stagedDeckOf(ctx: ToolCtx, id: string): { title?: string; slides: string[] } | null {
+  const hit = ctx.artifacts?.entries().reverse().find((e) => e.block.type === 'deck-html' && String(e.block.of ?? '') === id)
+  if (!hit || !Array.isArray(hit.block.slides)) return null
+  const slides = (hit.block.slides as unknown[]).map(slideHtml)
+  return slides.length && slides.every(Boolean) ? { title: typeof hit.block.title === 'string' ? hit.block.title : undefined, slides } : null
+}
+
+/** The workbook this ANSWER has already staged for spreadsheet `id` (an earlier update_spreadsheet or update_chart of the same turn), or null: the next edit builds on it. */
+function stagedSheetOf(ctx: ToolCtx, id: string): { title?: string; sheets: unknown[]; instructions?: unknown } | null {
+  const hit = ctx.artifacts?.entries().reverse().find((e) => e.block.type === 'spreadsheet' && String(e.block.of ?? '') === id)
+  if (!hit || !Array.isArray(hit.block.sheets)) return null
+  return { title: typeof hit.block.title === 'string' ? hit.block.title : undefined, sheets: hit.block.sheets as unknown[], instructions: hit.block.instructions }
 }
 
 async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.deck_id, 'deck')
+  await holdForRevision(ctx, 'deck', id)
   const source = await deps.getDeck(ctx.email, token, id)
-  if (!source) throw new NotFound('deck', id)
-  const base: string[] = (source.slides || []).map(slideHtml)
+  if (!source) throw gone(ctx, 'deck', id)
+  await requireSameChat(ctx, 'deck', id, source)
+  const staged = stagedDeckOf(ctx, id) // an earlier edit of this deck in this answer: build on it, never on the persisted slides
+  const base: string[] = staged ? staged.slides : (source.slides || []).map(slideHtml)
   if (!base.length || base.some((h) => !h)) throw new Error(`deck ${id} is in an old format that cannot be revised; create a new deck`)
-  const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : source.title
+  const keptTitle = staged?.title ?? source.title
+  const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : keptTitle
   const briefs: unknown[] = []
   const targets: number[] = []
   let appendAt = base.length
@@ -363,24 +492,63 @@ async function updateDeck(token: string | null | undefined, args: ToolArgs, ctx:
     briefs.push(one.slides[0])
     targets.push(idx)
   }
-  if (!briefs.length && title === source.title) throw new Error('update_deck needs slides to rewrite or a new title')
+  if (!briefs.length && title === keptTitle) throw new Error('update_deck needs slides to rewrite or a new title')
   const slides = [...base]
   let usage: ReturnType<typeof addUsage> = null
+  let review: DeckReviewSummary | null = null
   // the live build shows the whole revised deck: the kept slides first, then each rewritten one
   ctx.send?.({ type: 'deck_stream_start', title, total: appendAt })
   base.forEach((html, i) => {
     if (!targets.includes(i)) ctx.send?.({ type: 'deck_slide', html, index: i })
   })
   if (briefs.length) {
-    const built = await buildSlides(token, ctx, deps, { title, audience: source.audience, author: source.author, slides: briefs }, { targets, onTitle: () => {} })
+    const built = await buildSlides(token, ctx, deps, { title, audience: source.audience, author: source.author, slides: briefs }, { targets, onTitle: () => {}, deckId: id, docVersion: deckDocVersion(source) })
     targets.forEach((t, j) => {
       if (built.slides?.[j]) slides[t] = built.slides[j]
     })
     usage = addUsage(null, built.usage)
+    review = built.review ?? null
   }
   const deck = sanitizeHtmlDeck({ title, audience: source.audience, author: source.author, slides: slides.filter(Boolean) })
   if (!deck) throw new Error('the revised deck has no slide')
-  return { block: { type: 'deck-html', ...deck }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
+  recordReview(ctx, deck.slides, review)
+  return { block: { type: 'deck-html', ...deck, of: id }, usage, summary: `Deck "${deck.title}" revised (${deck.slides.length} slides, ${briefs.length} rewritten)` }
+}
+
+/**
+ * update_chart on a deck figure (`d:<deckId>:<slide>:<n>`, design-charts CH5): the figure's attribute is rewritten and the deck is staged as vN+1 through the
+ * same machinery as update_deck (the turn's lease first: a deck being generated or reviewed is a 409 before anything is read). Everything that is not "this
+ * deck, this chat, this figure" (another chat's, another user's, gone, not a chart) is the one not-found of every chart id: the lease is given back and
+ * nothing is staged. Two restyles in one answer read the earlier staged version, so both land.
+ */
+async function updateDeckChart(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
+  const at = parseDeckChartId(args.chart_id)
+  if (!at || !ctx.email || ctx.sessionId == null) throw new ChartNotFound()
+  const id = at.deckId
+  const got = ctx.leases ? await ctx.leases.acquire('deck', id) : undefined
+  if (got && 'busy' in got) throw refuseEdit(ctx, { kind: 'deck', id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases!.classify('deck', id)).title })
+  const stagedDeck = stagedDeckOf(ctx, id)
+  const giveBack = async (): Promise<never> => {
+    if (!stagedDeck) await ctx.leases?.release('deck', id)
+    throw new ChartNotFound()
+  }
+  if (ctx.leases && !got) throw new ChartNotFound()
+  const source = await deps.getDeck(ctx.email, token, id)
+  if (!source || String(source.sessionId ?? '') !== String(ctx.sessionId)) return giveBack()
+  const base: string[] = stagedDeck ? stagedDeck.slides : (source.slides || []).map(slideHtml)
+  if (!base.length || base.some((h) => !h)) return giveBack()
+  const { chart_id: _id, ...edit } = args
+  const r = applyDeckChartEdit(base, String(args.chart_id), edit)
+  if (!r.ok) {
+    if (r.notFound) return giveBack()
+    throw new Error(JSON.stringify({ ok: false, issues: r.issues, ...(r.compatible_types ? { compatible_types: r.compatible_types } : {}) }))
+  }
+  const deck = sanitizeHtmlDeck({ title: stagedDeck?.title ?? source.title, audience: source.audience, author: source.author, slides: r.slides })
+  if (!deck) return giveBack()
+  return {
+    block: { type: 'deck-html', ...deck, of: id },
+    summary: JSON.stringify({ ok: true, chart_id: args.chart_id, ...(r.issues.length ? { issues: r.issues } : {}) }) + ` Deck "${deck.title}"`,
+  }
 }
 
 function checkWorkbook(spec: Parameters<typeof materializeWorkbook>[0]): void {
@@ -400,25 +568,64 @@ function createSpreadsheet(args: ToolArgs): Made {
 
 async function updateSpreadsheet(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.spreadsheet_id, 'spreadsheet')
+  await holdForRevision(ctx, 'spreadsheet', id)
   const source = await deps.getSpreadsheet(ctx.email, token, id)
-  if (!source) throw new NotFound('spreadsheet', id)
+  if (!source) throw gone(ctx, 'spreadsheet', id)
+  await requireSameChat(ctx, 'spreadsheet', id, source)
+  const staged = stagedSheetOf(ctx, id) // an earlier edit of this workbook in this answer (an update_chart): build on it, never on the persisted sheets
+  const base = staged ? { ...source, title: staged.title ?? source.title, sheets: staged.sheets, instructions: staged.instructions } : source
   const incoming = Array.isArray(args.sheets) ? args.sheets.filter((s) => s && typeof s === 'object') : []
-  const title = typeof args.title === 'string' && args.title.trim() ? args.title : source.title
-  if (!incoming.length && title === source.title && !Array.isArray(args.instructions)) {
+  const title = typeof args.title === 'string' && args.title.trim() ? args.title : base.title
+  if (!incoming.length && title === base.title && !Array.isArray(args.instructions)) {
     throw new Error('update_spreadsheet needs sheets, a new title or new instructions')
   }
   const key = (s: unknown) => String((s as { name?: unknown } | null | undefined)?.name || '').trim().toLowerCase()
   const byName = new Map(incoming.map((s) => [key(s), s]))
-  const merged = (source.sheets || []).map((s: unknown) => {
+  const merged = (base.sheets || []).map((s: unknown) => {
     const repl = byName.get(key(s))
     if (repl) byName.delete(key(s))
     return repl || s
   })
   merged.push(...byName.values())
-  const spec = sanitizeSpreadsheet({ title, sheets: merged, instructions: Array.isArray(args.instructions) ? args.instructions : source.instructions })
+  const spec = sanitizeSpreadsheet({ title, sheets: merged, instructions: Array.isArray(args.instructions) ? args.instructions : base.instructions })
   if (!spec) throw new Error('the revised workbook has no valid sheet')
   checkWorkbook(spec)
-  return { block: { type: 'spreadsheet', ...spec }, summary: `Spreadsheet "${spec.title}" revised (${spec.sheets.length} sheets)` }
+  return { block: { type: 'spreadsheet', ...spec, of: id }, summary: `Spreadsheet "${spec.title}" revised (${spec.sheets.length} sheets)` }
+}
+
+/**
+ * update_chart on a sheet chart (`s:<spreadsheetId>:<sheet>:<n>`, design-charts CH7): the chart's type and format are rewritten and the workbook is staged as
+ * vN+1 through the same machinery as update_spreadsheet (the lease first: a workbook being edited is a 409 before anything is read). The table is not touched.
+ * Everything that is not "this workbook, this chat, this chart" is the one not-found of every chart id: the lease is given back and nothing is staged.
+ */
+async function updateSheetChart(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
+  const at = parseSheetChartId(args.chart_id)
+  if (!at || !ctx.email || ctx.sessionId == null) throw new ChartNotFound()
+  const id = at.spreadsheetId
+  const got = ctx.leases ? await ctx.leases.acquire('spreadsheet', id) : undefined
+  if (got && 'busy' in got) throw refuseEdit(ctx, { kind: 'spreadsheet', id, reason: 'busy', phase: got.phase, retryAfterMs: got.retryAfterMs, title: (await ctx.leases!.classify('spreadsheet', id)).title })
+  const staged = stagedSheetOf(ctx, id)
+  const giveBack = async (): Promise<never> => {
+    if (!staged) await ctx.leases?.release('spreadsheet', id)
+    throw new ChartNotFound()
+  }
+  if (ctx.leases && !got) throw new ChartNotFound()
+  const source = await deps.getSpreadsheet(ctx.email, token, id)
+  if (!source || String(source.sessionId ?? '') !== String(ctx.sessionId)) return giveBack()
+  const base: unknown[] = staged ? staged.sheets : source.sheets || []
+  const { chart_id: _id, ...edit } = args
+  const r = applySheetChartEdit(base, String(args.chart_id), edit)
+  if (!r.ok) {
+    if (r.notFound) return giveBack()
+    throw new Error(JSON.stringify({ ok: false, issues: r.issues, ...(r.compatible_types ? { compatible_types: r.compatible_types } : {}) }))
+  }
+  const spec = sanitizeSpreadsheet({ title: staged?.title ?? source.title, sheets: r.sheets, instructions: staged ? staged.instructions : source.instructions })
+  if (!spec) return giveBack()
+  checkWorkbook(spec)
+  return {
+    block: { type: 'spreadsheet', ...spec, of: id },
+    summary: JSON.stringify({ ok: true, chart_id: args.chart_id, ...(r.issues.length ? { issues: r.issues } : {}) }) + ` Spreadsheet "${spec.title}"`,
+  }
 }
 
 async function checkDocument(doc: unknown): Promise<void> {
@@ -438,19 +645,27 @@ async function createDocument(args: ToolArgs): Promise<Made> {
 
 async function updateDocument(token: string | null | undefined, args: ToolArgs, ctx: ToolCtx, deps: ArtifactDeps): Promise<Made> {
   const id = rowId(args.document_id, 'document')
+  await holdForRevision(ctx, 'document', id)
   const source = await deps.getDocument(ctx.email, token, id)
-  if (!source) throw new NotFound('document', id)
+  if (!source) throw gone(ctx, 'document', id)
+  await requireSameChat(ctx, 'document', id, source)
   const title = typeof args.title === 'string' && args.title.trim() ? args.title : source.title
   const doc = sanitizeDocument({ title, markdown: args.markdown })
   if (!doc) throw new Error('update_document needs the full revised markdown')
   await checkDocument(doc)
-  return { block: { type: 'document', ...doc }, summary: `Document "${doc.title}" revised` }
+  return { block: { type: 'document', ...doc, of: id }, summary: `Document "${doc.title}" revised` }
 }
 
 const ID_ARG: Record<string, string> = { deck: 'deck_id', spreadsheet: 'spreadsheet_id', document: 'document_id' }
 
 // What makes two calls "the same artifact" within one answer
 function sameArtifactKey(resolver: Resolver, args: ToolArgs): string | null {
+  if (resolver.artifact === 'chart') {
+    // a deck figure is the next version of its DECK: it shares the key of update_deck, so two edits in one answer are one staged deck
+    const at = parseDeckChartId(args.chart_id)
+    const sh = parseSheetChartId(args.chart_id) // a sheet chart is the next version of its WORKBOOK: it shares the key of update_spreadsheet
+    return at ? `deck:update:${at.deckId}` : sh ? `spreadsheet:update:${sh.spreadsheetId}` : isChatChartId(args.chart_id) ? `chart:update:${args.chart_id}` : null
+  }
   if (resolver.action === 'update') {
     const id = canonicalRowId(args[ID_ARG[resolver.artifact as string] as string]) // an unknown artifact reads args['undefined'], as before
     return id != null ? `${resolver.artifact}:update:${id}` : null
@@ -466,6 +681,8 @@ const RUN: Record<string, (token: string | null | undefined, args: ToolArgs, ctx
   'spreadsheet:update': updateSpreadsheet,
   'document:create': (token, args) => createDocument(args),
   'document:update': updateDocument,
+  'chart:update': (token, args, ctx, deps) =>
+    isDeckChartId(args.chart_id) ? updateDeckChart(token, args, ctx, deps) : isSheetChartId(args.chart_id) ? updateSheetChart(token, args, ctx, deps) : updateChart(args, { email: ctx.email, token, sessionId: ctx.sessionId, readChart: deps.readChart }),
 }
 
 /**
@@ -508,7 +725,7 @@ export async function invokeArtifactTool(
   // a cancel that landed while the engine finished: nothing is staged
   ctx.signal?.throwIfAborted()
   const { ref, replaced } = stage.stage(ctx.toolCallId, made.block, key, { sameAs })
-  const verb = replaced ? 'replaces the earlier version in this answer' : 'created'
+  const verb = res.artifact === 'chart' && (isDeckChartId(a.chart_id) || isSheetChartId(a.chart_id)) ? (replaced ? `replaces the earlier version of this ${isSheetChartId(a.chart_id) ? 'workbook' : 'deck'} in this answer` : 'staged as the next version of the same artifact') : res.artifact === 'chart' ? (replaced ? 'replaces the earlier restyle in this answer' : 'staged as a new chart derived from the original') : replaced ? 'replaces the earlier version in this answer' : res.action === 'update' ? 'staged as the next version of the same artifact' : 'created'
   const out: { resultText: string; chartCandidates: never[]; usage?: Usage } = { resultText: `${made.summary} ${verb} (${ref}). ${ATTACHED}`, chartCandidates: [] }
   if (made.usage) out.usage = made.usage
   return out

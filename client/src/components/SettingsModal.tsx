@@ -1,8 +1,11 @@
-import { useState, useEffect, useId, useRef } from 'react'
+import { useState, useEffect, useId, useRef, useCallback } from 'react'
 import type { ComponentProps } from 'react'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
 import { useModalDialog } from '../lib/useModalDialog.ts'
+import { SettingsUnsavedContext, aggregateUnsaved } from '../lib/settingsUnsaved.tsx'
+import type { UnsavedHandle, UnsavedReport } from '../lib/settingsUnsaved.tsx'
+import UnsavedPrompt from './UnsavedPrompt.tsx'
 import { settingsGroups, resolveSettingsTab, mobileArea, MOBILE_AREAS } from '../lib/settingsNav.ts'
 import DeckTemplatesSettings from './DeckTemplatesSettings.tsx'
 import AdminSettings from './AdminSettings.tsx'
@@ -12,17 +15,24 @@ import McpConnectionsTab from './McpConnectionsTab.tsx'
 import McpCatalogAdminTab from './McpCatalogAdminTab.tsx'
 import SkillsTab from './SkillsTab.tsx'
 import PersonalTab from './PersonalTab.tsx'
+import PreferencesDefaults from './PreferencesDefaults.tsx'
+import type { PreferencesDefaultsProps } from './PreferencesDefaults.tsx'
 import AdminAgentsTab from './agents/AdminAgentsTab.tsx'
+import AdminSchedulesPanel from './schedules/AdminSchedulesPanel.tsx'
+import AdminAgentSharesPanel from './agents/AdminAgentSharesPanel.tsx'
+import AdminAgentCatalogPanel from './agents/AdminAgentCatalogPanel.tsx'
+import BrandingAdminTab from './BrandingAdminTab.tsx'
 
 const TAB_ICONS: Partial<Record<string, typeof Icon.User>> = {
   personal: Icon.User,
   mcp: Icon.Plug,
   skills: Icon.SkillGlyph,
   templates: Icon.Presentation,
+  branding: Icon.Palette,
   models: Icon.Wrench,
   tools: Icon.Toolbox,
   admins: Icon.Users,
-  agents: Icon.Play,
+  agents: Icon.Bot,
 }
 
 // Tone & prompt: part of Preferences (it used to be its own tab).
@@ -105,6 +115,8 @@ interface SettingsModalProps {
   onModelsChanged?: ComponentProps<typeof ModelsAdminTab>['onModelsChanged']
   onCreateWithClaude?: ComponentProps<typeof SkillsTab>['onCreateWithClaude']
   personal: Omit<ComponentProps<typeof PersonalTab>, 'children'>
+  /** Preferences → defaults for new chats and read-aloud (the model and tool policy come from the shell) */
+  defaults?: PreferencesDefaultsProps
 }
 
 export default function SettingsModal(props: SettingsModalProps) {
@@ -126,6 +138,7 @@ function SettingsDialog({
   onModelsChanged,
   onCreateWithClaude,
   personal,
+  defaults,
 }: SettingsModalProps) {
   const t = useT()
   const titleId = useId()
@@ -142,26 +155,65 @@ function SettingsDialog({
     setArea(mobileArea(next))
   }, [initialTab, isAdmin, agentsEnabled])
 
+  // unsaved edits reported by the open tab (settingsUnsaved.tsx); anything that
+  // would drop them goes through `guarded`, which asks save / discard / keep editing
+  const [sources, setSources] = useState<Record<string, UnsavedHandle>>({})
+  const report = useCallback<UnsavedReport>((key, handle) => {
+    setSources((m) => {
+      if (!handle) {
+        if (!(key in m)) return m
+        const { [key]: _gone, ...rest } = m
+        return rest
+      }
+      return { ...m, [key]: handle }
+    })
+  }, [])
+  const unsaved = aggregateUnsaved(Object.values(sources))
+  const [pending, setPending] = useState<{ then: () => void } | null>(null)
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const guarded = (then: () => void) => {
+    if (!unsaved) return then()
+    setSaveFailed(false)
+    setPending({ then })
+  }
+  const requestClose = () => guarded(onClose)
+  const saveFromBar = async (): Promise<boolean> => {
+    if (!unsaved || saveBusy) return false
+    setSaveBusy(true)
+    setSaveFailed(false)
+    try {
+      const ok = await unsaved.save()
+      if (!ok) setSaveFailed(true)
+      return ok
+    } catch {
+      setSaveFailed(true)
+      return false
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
   useModalDialog(dialogRef, {
-    onClose,
+    onClose: requestClose,
     initialFocus: (el) => [...el.querySelectorAll<HTMLElement>('[aria-current="page"]')].find((n) => n.getClientRects().length > 0),
   })
 
   const groups = settingsGroups({ isAdmin, agents: agentsEnabled })
   const select = (id: string) => {
-    setTab(id)
-    setArea(mobileArea(id))
+    if (id === tab) return
+    guarded(() => {
+      setTab(id)
+      setArea(mobileArea(id))
+    })
   }
   const pickArea = (id: string) => {
-    setArea(id)
-    const a = MOBILE_AREAS.find((x) => x.id === id)
-    const first = groups.find((g) => a!.groups.includes(g.id))?.tabs[0]
-    if (first && mobileArea(tab) !== id) setTab(first.id)
+    const first = groups.flatMap((g) => g.tabs).find((x) => mobileArea(x.id) === id)
+    guarded(() => {
+      setArea(id)
+      if (first && mobileArea(tab) !== id) setTab(first.id)
+    })
   }
-  // the admin turned agents off while this tab was open: its tab is gone, so land on the first one
-  useEffect(() => {
-    if (tab === 'agents' && !agentsEnabled) select(resolveSettingsTab('', isAdmin, false))
-  }, [agentsEnabled])
   const currentLabel = groups.flatMap((g) => g.tabs).find((x) => x.id === tab)?.labelKey
   const visibleAreas = MOBILE_AREAS.filter((a) => groups.some((g) => a.groups.includes(g.id)))
 
@@ -172,15 +224,16 @@ function SettingsDialog({
   }
 
   return (
+    <SettingsUnsavedContext.Provider value={report}>
     <div className="fixed inset-0 z-modal grid place-items-center p-2 md:p-4">
-      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={onClose} />
+      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={requestClose} />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative w-full max-w-4xl h-[90vh] md:h-[80vh] rounded-card border border-[var(--border)] bg-[var(--surface)] shadow-modal animate-fade-in flex flex-col overflow-hidden"
+        className="relative w-full max-w-[1080px] h-[90vh] md:h-[min(740px,85vh)] rounded-panel border border-[var(--border)] bg-raised shadow-modal animate-fade-in flex flex-col overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 md:px-5 h-14 border-b border-[var(--border)] shrink-0">
           <h2 id={titleId} className="text-title font-bold flex items-center gap-2">
@@ -188,7 +241,7 @@ function SettingsDialog({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={t('settings.close')}
             title={t('settings.close')}
             className="grid place-items-center w-11 h-11 -mr-2 rounded-control hover:bg-[var(--surface-3)] text-[var(--muted)]"
@@ -198,7 +251,7 @@ function SettingsDialog({
         </div>
 
         <div className="flex flex-col md:flex-row flex-1 min-h-0">
-          <div className="shrink-0 md:w-56 border-b md:border-b-0 md:border-r border-[var(--border)] bg-[var(--surface-2)] md:overflow-y-auto">
+          <div className="shrink-0 md:w-60 border-b md:border-b-0 md:border-r border-[var(--border)] bg-sunk md:overflow-y-auto">
             {/* mobile level 1: which area */}
             <div role="group" aria-label={t('settings.areaLabel')} className="md:hidden flex gap-1 px-3 pt-2">
               {visibleAreas.map((a) => (
@@ -224,13 +277,12 @@ function SettingsDialog({
               className="flex md:block gap-1 px-3 md:px-2 py-2 overflow-x-auto md:overflow-visible [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)] md:[mask-image:none]"
             >
               {groups.map((g) => {
-                const inArea = MOBILE_AREAS.find((a) => a.id === area)?.groups.includes(g.id)
                 return (
                   <div
                     key={g.id}
                     role="group"
                     aria-labelledby={`${titleId}-g-${g.id}`}
-                    className={`${inArea ? 'flex' : 'hidden'} md:block gap-1 shrink-0 md:mb-3`}
+                    className="flex md:block gap-1 shrink-0 md:mb-3"
                   >
                     <div
                       id={`${titleId}-g-${g.id}`}
@@ -242,13 +294,14 @@ function SettingsDialog({
                     {g.tabs.map((tabItem) => {
                       const TabIcon = TAB_ICONS[tabItem.id]
                       const active = tab === tabItem.id
+                      const inArea = mobileArea(tabItem.id) === area
                       return (
                         <button
                           type="button"
                           key={tabItem.id}
                           aria-current={active ? 'page' : undefined}
                           onClick={() => select(tabItem.id)}
-                          className={`shrink-0 md:w-full flex items-center gap-2.5 px-3 min-h-11 md:min-h-9 rounded-control text-body text-left transition duration-fast md:mb-0.5 whitespace-nowrap ${
+                          className={`${inArea ? '' : 'max-md:hidden'} shrink-0 md:w-full flex items-center gap-2.5 px-3 min-h-11 md:min-h-9 rounded-control text-body text-left transition duration-fast md:mb-0.5 whitespace-nowrap ${
                             active
                               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold'
                               : 'text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]'
@@ -274,7 +327,14 @@ function SettingsDialog({
           >
             {tab === 'personal' && (
               <PersonalTab {...personal}>
-                <ToneSection systemPrompt={systemPrompt} setSystemPrompt={setSystemPrompt} />
+                <div className="space-y-6">
+                  <ToneSection systemPrompt={systemPrompt} setSystemPrompt={setSystemPrompt} />
+                  {defaults && (
+                    <div className="border-t border-[var(--border)] pt-6">
+                      <PreferencesDefaults {...defaults} />
+                    </div>
+                  )}
+                </div>
               </PersonalTab>
             )}
             {tab === 'skills' && (
@@ -282,6 +342,7 @@ function SettingsDialog({
             )}
             {tab === 'templates' && <DeckTemplatesSettings open={open} isAdmin={isAdmin} />}
             {tab === 'mcp' && <McpConnectionsTab open={open} />}
+            {tab === 'branding' && isAdmin && <BrandingAdminTab open={open} />}
             {tab === 'models' && isAdmin && <ModelsAdminTab open={open} onModelsChanged={onModelsChanged} />}
             {tab === 'tools' && isAdmin && (
               <div className="space-y-8">
@@ -289,23 +350,92 @@ function SettingsDialog({
                 <div id="settings-mcp-catalog" className="border-t border-[var(--border)] pt-6 scroll-mt-4">
                   <McpCatalogAdminTab open={open} />
                 </div>
+                {/* A2A agents (agents-t10): independent of the scheduled-agents flag, so it lives with the other tool catalogs */}
+                <div id="settings-a2a-agents" className="border-t border-[var(--border)] pt-6 scroll-mt-4">
+                  <AdminAgentCatalogPanel open={open} />
+                </div>
               </div>
             )}
             {tab === 'admins' && isAdmin && <AdminSettings open={open} />}
-            {tab === 'agents' && isAdmin && agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
+            {tab === 'agents' && isAdmin && (
+              <div className="space-y-8">
+                {/* the Studio share queue (agents-t8) is always here, so the tab is never blank; the scheduled-agents panel below stays behind its flag */}
+                <AdminAgentSharesPanel open={open} />
+                {agentsEnabled && <AdminAgentsTab open={open} onSettingsChanged={onAgentsChanged} />}
+                {/* scheduled tasks (sched-t7): the envelope and the metadata list; always here, so the admin reads how to switch the feature on */}
+                <div className="border-t border-[var(--border)] pt-6">
+                  <AdminSchedulesPanel open={open} />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="px-4 md:px-5 py-3 border-t border-[var(--border)] flex justify-end shrink-0">
+        <div className="px-4 md:px-5 py-3 border-t border-[var(--border)] flex flex-wrap items-center justify-end gap-2 shrink-0">
+          {unsaved && (
+            <div
+              role="group"
+              aria-label={t('settings.unsaved.label')}
+              data-testid="settings-unsaved-bar"
+              className="mr-auto flex flex-wrap items-center gap-2"
+            >
+              <span className="inline-flex items-center gap-2 text-label font-medium text-[var(--text)]" aria-live="polite">
+                <span aria-hidden className="w-2 h-2 rounded-pill bg-[var(--accent)]" />
+                {t('settings.unsaved.message')}
+              </span>
+              {saveFailed && !pending && (
+                <span role="alert" className="text-label text-[var(--danger)]">
+                  {t('settings.unsaved.saveFailed')}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => unsaved.discard()}
+                disabled={saveBusy}
+                className="rounded-control min-h-10 max-md:min-h-11 px-3.5 border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-label font-medium text-[var(--text)] disabled:opacity-50"
+              >
+                {t('settings.unsaved.discard')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveFromBar()}
+                disabled={saveBusy}
+                className="rounded-control min-h-10 max-md:min-h-11 px-4 bg-[var(--accent-strong)] text-[var(--on-accent)] hover:brightness-110 disabled:opacity-50 font-semibold text-body"
+              >
+                {saveBusy ? t('common.saving') : t('settings.unsaved.save')}
+              </button>
+            </div>
+          )}
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-card bg-[var(--accent-strong)] hover:brightness-110 text-[var(--on-accent)] font-semibold text-body px-5 min-h-10"
+            onClick={requestClose}
+            className="rounded-card bg-action text-on-action hover:opacity-90 font-semibold text-body px-5 min-h-10 max-md:min-h-11"
           >
             {t('common.done')}
           </button>
         </div>
+        {pending && (
+          <UnsavedPrompt
+            busy={saveBusy}
+            failed={saveFailed}
+            onKeep={() => setPending(null)}
+            onDiscard={() => {
+              const next = pending.then
+              unsaved?.discard()
+              setPending(null)
+              next()
+            }}
+            onSave={async () => {
+              if (await saveFromBar()) {
+                const next = pending.then
+                setPending(null)
+                next()
+              }
+            }}
+          />
+        )}
       </div>
     </div>
+    </SettingsUnsavedContext.Provider>
   )
 }

@@ -5,6 +5,7 @@ export default {
   'mcpApps.open': 'Abrir app · {service}',
   'mcpApps.close': 'Fechar app',
   'mcpApps.label': 'App interativo de {service}',
+  'mcpApps.otherParticipant': 'App de outro participante: só quem executou vê os dados.',
   'mcpApps.frameTitle': 'App interativo de {service}',
   'mcpApps.domains': 'Pode contatar: {domains}',
   'mcpApps.noDomains': 'Não pode contatar nenhum site externo.',

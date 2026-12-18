@@ -79,7 +79,7 @@ export async function backfillUsageLedger(
     if (!alreadyDone) {
       const r = await c.query(
         `SELECT m.id, m.session_id, s.user_email, m.model, m.prompt_tokens, m.completion_tokens,
-                m.intent_classify, m.media_processing, m.created_at
+                m.intent_classify, m.media_processing, m.model_route, m.created_at
            FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
           WHERE m.role = 'assistant'
             AND m.created_at < COALESCE((SELECT MIN(created_at) FROM usage_ledger WHERE source = 'live'), NOW())`
@@ -94,6 +94,7 @@ export async function backfillUsageLedger(
         push('chat', m.model, { prompt_tokens: m.prompt_tokens, completion_tokens: m.completion_tokens })
         if (m.intent_classify?.usage) push('intent', m.intent_classify.model, m.intent_classify.usage)
         if (m.media_processing?.usage) push('media', m.media_processing.model, m.media_processing.usage)
+        if (m.model_route?.usage) push('model_route', m.model_route.router?.endpoint, m.model_route.usage)
       }
       for (let i = 0; i < rows.length; i += 500) {
         const batch = rows.slice(i, i + 500)

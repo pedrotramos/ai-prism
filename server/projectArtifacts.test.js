@@ -31,7 +31,8 @@ const MIGRATIONS = path.join(HERE, 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -527,7 +528,9 @@ test('AC4: the policy is the set form: aip_project_rank is never called per row,
     }
     const by = Object.fromEntries(calls.map((x) => [x.funcname, x.calls]))
     assert.ok(by.aip_my_project_ids >= 1, 'the set function ran')
-    assert.ok(by.aip_my_project_ids <= 3, `the set function ran ${by.aip_my_project_ids} times for one statement over 40 rows`)
+    // a CONSTANT per statement, never per row (40 rows here): each uncorrelated subquery over chat_sessions (the policy of 0012, and the chat owner's
+    // policies of 0027) evaluates the InitPlans of chat_sessions' own policies once. 0012 alone gave 1-3; with 0027 it is at most 8
+    assert.ok(by.aip_my_project_ids <= 8, `the set function ran ${by.aip_my_project_ids} times for one statement over 40 rows`)
     assert.ok(!by.aip_project_rank, `aip_project_rank ran ${by.aip_project_rank} times`)
   } finally {
     await me.end().catch(() => {})

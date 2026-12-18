@@ -90,6 +90,8 @@ const globalVectors = new Map<string, number[]>() // `${id}\n${text}` -> vector
 const embedText = (s: EmbeddableSkill): string => `${s.title} — ${s.description}`
 const memoKey = (s: EmbeddableSkill): string => `${s.id}\n${embedText(s)}`
 
+const memoOnly = (s: EmbeddableSkill): boolean => s.scope === 'global' || s.scope === 'uc'
+
 export function resetGlobalSkillVectors(): void {
   globalVectors.clear()
 }
@@ -97,7 +99,7 @@ export function resetGlobalSkillVectors(): void {
 export async function ensureEmbeddings(req: SkillReq, skills: EmbeddableSkill[], deps: EnsureDeps = {}): Promise<void> {
   const { embed: embedFn = embed, setSkillEmbedding: persist = setSkillEmbedding, isAdmin: adminCheck = isAdmin } = deps
   for (const s of skills) {
-    if (s.scope === 'global' && !(Array.isArray(s.embedding) && s.embedding.length) && globalVectors.has(memoKey(s))) {
+    if (memoOnly(s) && !(Array.isArray(s.embedding) && s.embedding.length) && globalVectors.has(memoKey(s))) {
       s.embedding = globalVectors.get(memoKey(s)) as number[]
     }
   }
@@ -114,6 +116,11 @@ export async function ensureEmbeddings(req: SkillReq, skills: EmbeddableSkill[],
       missing.map((s, i) => {
         if (!vecs[i]) return null
         s.embedding = vecs[i]
+        // a released UC skill has no row of its own to write a vector to: process memo only
+        if (s.scope === 'uc') {
+          globalVectors.set(memoKey(s), vecs[i])
+          return null
+        }
         if (s.scope === 'global') {
           globalVectors.set(memoKey(s), vecs[i])
           if (!admin) return null
@@ -134,12 +141,14 @@ const MAX_SKILLS_PER_TURN = 3 // guard prompt size + caching churn
 // selected skill objects (with body), most-relevant first, capped.
 // `semantic`: false, or an async () => boolean, turns the embedding pass off (a temporary chat
 // (W3-6) never sends its prompt to the embedding service: lexical hits and pins still apply).
+// `extra`: skills that already passed their own gates (the released UC skills the caller may use, SK2: mode and access are decided
+// before routing, so nothing here sees a skill the caller cannot read). They compete with the authored ones by name and description.
 export async function routeSkills(
   req: SkillReq,
   userText: unknown,
-  { forced = [], semantic = true }: { forced?: (string | number)[] | null; semantic?: boolean | (() => boolean | Promise<boolean>) } = {}
+  { forced = [], semantic = true, extra = [] }: { forced?: (string | number)[] | null; semantic?: boolean | (() => boolean | Promise<boolean>); extra?: Skill[] } = {}
 ): Promise<Skill[]> {
-  const all = await loadSkills(req)
+  const all = [...(await loadSkills(req)), ...extra]
   if (!all.length) return []
   const forcedSet = new Set((forced || []).map(String))
   const selected = new Map<string, Skill>() // id -> skill

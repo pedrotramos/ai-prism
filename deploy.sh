@@ -29,6 +29,26 @@
 #   --skip-build                 do not run `npm run bundle` first; deploy client/dist and
 #                                server-dist exactly as they are on disk (for example a release
 #                                zip, or a machine without Node). Same as AI_PRISM_SKIP_BUILD=1.
+#   --account-profile P          profile of an ACCOUNT ADMIN (databricks auth login --host <accounts host>
+#                                --account-id <id> --profile P). Turns on scheduled runs as the user while they
+#                                are offline: after the auto-config (it needs the schema) it runs scripts/schedules-oauth.sh, which
+#                                finds or creates the PUBLIC OAuth app integration (no client secret, nothing to
+#                                rotate), gives the app's service principal the one-time UC grants to own its key
+#                                ring in Unity Catalog secrets, and sets the client id in app.yaml. Idempotent.
+#                                Same as AI_PRISM_ACCOUNT_PROFILE=P. If the grant cannot be made (no UC secrets)
+#                                the deploy still succeeds and the schedules stay disabled, with the reason.
+#                                Without it the deploy completes, schedules stay `not_configured`, and it prints
+#                                the command an account admin runs later.
+#   --schedules-oauth-only       run only that account step plus the publish (no build, auto-config, database or
+#                                smoke). Needs --account-profile. Add --recreate-integration only for an incident
+#                                (the integration was deleted): every user then authorizes again.
+#   --key-store uc|secret_scope  where the app keeps its token keys (needs --account-profile). Normally you pass nothing: the
+#                                deploy tries Unity Catalog secrets on the app schema and, only when the metastore is on
+#                                privilege model 1.0 (CREATE SECRET does not exist), falls back to a workspace secret scope
+#                                the app creates itself; any other grant failure leaves schedules disabled, with the reason.
+#                                The flag skips that detection (operator override, shown on the admin card). An owned-schema
+#                                rung (<catalog>.ai_prism_keys) exists behind SCHEDULES_OWNED_SCHEMA_RUNG=1, off for now.
+#                                The script never moves uc to secret_scope by itself: that move is this flag, an incident tool.
 #   --skip-smoke                 do not run `npm run smoke` against the deployed app at the end.
 #                                Same as AI_PRISM_SKIP_SMOKE=1.
 #
@@ -72,6 +92,10 @@ TAG_ARGS=()
 POSITIONAL=()
 SKIP_BUILD="${AI_PRISM_SKIP_BUILD:-0}"
 SKIP_SMOKE="${AI_PRISM_SKIP_SMOKE:-0}"
+ACCOUNT_PROFILE="${AI_PRISM_ACCOUNT_PROFILE:-}"
+OAUTH_ONLY=0
+RECREATE=0
+KEY_STORE=
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag)                    TAG_ARGS+=("${2:?--tag needs a key=value}"); shift 2 ;;
@@ -82,6 +106,12 @@ while [ $# -gt 0 ]; do
     --usage-policy-id=*)      SERVERLESS_USAGE_POLICY_ID="${1#*=}"; shift ;;
     --classic-cluster-id)     CLASSIC_CLUSTER_ID="${2:?--classic-cluster-id needs an id}"; shift 2 ;;
     --classic-cluster-id=*)   CLASSIC_CLUSTER_ID="${1#*=}"; shift ;;
+    --account-profile)        ACCOUNT_PROFILE="${2:?--account-profile needs a profile name}"; shift 2 ;;
+    --account-profile=*)      ACCOUNT_PROFILE="${1#*=}"; shift ;;
+    --schedules-oauth-only)   OAUTH_ONLY=1; shift ;;
+    --recreate-integration)   RECREATE=1; shift ;;
+    --key-store)              KEY_STORE="${2:?--key-store needs uc or secret_scope}"; shift 2 ;;
+    --key-store=*)            KEY_STORE="${1#*=}"; shift ;;
     --skip-build)             SKIP_BUILD=1; shift ;;
     --skip-smoke)             SKIP_SMOKE=1; shift ;;
     -h|--help)                usage; exit 0 ;;
@@ -95,6 +125,22 @@ set -- "${POSITIONAL[@]+"${POSITIONAL[@]}"}"
 PROFILE="${1:?usage: ./deploy.sh [options] <PROFILE> [CATALOG]  (see ./deploy.sh --help)}"
 CATALOG="${2:-ai_prism}"
 cd "$(dirname "$0")"
+if [ "$OAUTH_ONLY" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--schedules-oauth-only needs --account-profile <account admin profile> (see ./deploy.sh --help)" >&2
+  exit 2
+fi
+if [ "$RECREATE" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--recreate-integration needs --account-profile <account admin profile>" >&2
+  exit 2
+fi
+case "$KEY_STORE" in
+  ''|uc|secret_scope) ;;
+  *) echo "--key-store must be uc or secret_scope (got: $KEY_STORE)" >&2; exit 2 ;;
+esac
+if [ -n "$KEY_STORE" ] && [ -z "$ACCOUNT_PROFILE" ]; then
+  echo "--key-store needs --account-profile <account admin profile>" >&2
+  exit 2
+fi
 
 # --- cheap checks, before touching any resource ---
 if [ -n "${LAKEBASE_SUSPEND_MINUTES:-}" ]; then
@@ -103,8 +149,20 @@ if [ -n "${LAKEBASE_SUSPEND_MINUTES:-}" ]; then
 fi
 [ "$SKIP_BUILD" = 1 ] || [ "$SKIP_BUILD" = true ] && SKIP_BUILD=1 || SKIP_BUILD=0
 [ "$SKIP_SMOKE" = 1 ] || [ "$SKIP_SMOKE" = true ] && SKIP_SMOKE=1 || SKIP_SMOKE=0
+# Databricks CLI >= 1.20: from there the only bundle engine is the direct one (no Terraform), and
+# this bundle's configuration is planned for it. Older CLIs fail later with obscure errors.
+CLI_VERSION="$(databricks --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
+if [ -z "$CLI_VERSION" ]; then
+  echo "databricks CLI not found (or its version could not be read): install Databricks CLI >= 1.20." >&2
+  exit 1
+fi
+CLI_MAJOR="${CLI_VERSION%%.*}"; CLI_REST="${CLI_VERSION#*.}"; CLI_MINOR="${CLI_REST%%.*}"
+if [ "$CLI_MAJOR" -lt 1 ] || { [ "$CLI_MAJOR" -eq 1 ] && [ "$CLI_MINOR" -lt 20 ]; }; then
+  echo "Databricks CLI $CLI_VERSION is too old: this release needs >= 1.20. Upgrade it (https://docs.databricks.com/dev-tools/cli/install) and run again; nothing was deployed." >&2
+  exit 1
+fi
 # The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
-if { [ "$SKIP_BUILD" = 0 ] || [ "$SKIP_SMOKE" = 0 ]; } && ! command -v npm >/dev/null 2>&1; then
+if [ "$OAUTH_ONLY" = 0 ] && { [ "$SKIP_BUILD" = 0 ] || [ "$SKIP_SMOKE" = 0 ]; } && ! command -v npm >/dev/null 2>&1; then
   echo "npm not found: install Node 22 and run \`npm ci\` so the deploy can build the app and smoke it," >&2
   echo "or pass --skip-build --skip-smoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy" >&2
   echo "client/dist + server-dist exactly as they are on disk, without the post-deploy smoke." >&2
@@ -160,14 +218,18 @@ sys.exit(
 )
 PY
 }
-echo "==> Lakebase: checking that project $APP is not soft-deleted by an earlier destroy"
-check_lakebase_project "$APP"
+if [ "$OAUTH_ONLY" = 0 ]; then
+  echo "==> Lakebase: checking that project $APP is not soft-deleted by an earlier destroy"
+  check_lakebase_project "$APP"
+fi
 
 # --- build: client/dist + server-dist are what the App runs ---
 # Feature branches do not commit these artifacts (their file names carry a content
 # hash), so the copy on disk can be older than the code. Build them here, before
 # anything is deployed; a failed build stops the run.
-if [ "$SKIP_BUILD" = 1 ]; then
+if [ "$OAUTH_ONLY" = 1 ]; then
+  :
+elif [ "$SKIP_BUILD" = 1 ]; then
   echo "==> build skipped (--skip-build): deploying client/dist + server-dist as they are on disk"
 else
   echo "==> npm run bundle (client/dist + server-dist)"
@@ -293,8 +355,125 @@ PY
 RESOURCE_TAGS_JSON="$(apply_resource_tags "$TARGET")"
 export BUNDLE_VAR_resource_tags_json="$RESOURCE_TAGS_JSON"
 
+# `databricks bundle summary` as JSON. CLI 1.28 refuses it when the profile's workspace_id
+# differs from the workspace it connects to; say how to fix that instead of the raw error.
+bundle_summary() { # <extra bundle args...>
+  local err out rc=0 right
+  err=$(mktemp)
+  out=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "$@" -o json 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    cat "$err" >&2
+    if grep -q "workspace_id" "$err"; then
+      right=$(sed -n 's/.*connected workspace (ID: \([0-9][0-9]*\)).*/\1/p' "$err" | head -n 1)
+      echo "" >&2
+      echo "The workspace_id saved for profile '$PROFILE' does not match the workspace it connects to." >&2
+      echo "Fix: in ~/.databrickscfg, correct or remove the workspace_id line of the [$PROFILE] profile${right:+ (the connected workspace is $right)}, then rerun ./deploy.sh." >&2
+    fi
+    rm -f "$err"
+    return "$rc"
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
+# Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
+# and `apps deploy` fails with "active deployment in progress" while it runs.
+# Fails closed: if the state cannot be read, it stops instead of deploying blind.
+wait_for_idle_deployment() {
+  local limit="${AI_PRISM_DEPLOY_WAIT_SECS:-600}" step="${AI_PRISM_DEPLOY_POLL_SECS:-5}" waited=0 busy announced=0 raw
+  # integers only (optional leading minus); anything else falls back to the default
+  [[ "$limit" =~ ^-?[0-9]+$ ]] || limit=600
+  [[ "$step" =~ ^-?[0-9]+$ ]] || step=5
+  # base 10 (a leading zero is not octal); keep the sign out of the 10# prefix
+  case "$limit" in -*) limit=$((-(10#${limit#-}))) ;; *) limit=$((10#$limit)) ;; esac
+  case "$step" in -*) step=$((-(10#${step#-}))) ;; *) step=$((10#$step)) ;; esac
+  [ "$limit" -ge 0 ] || limit=0 # a negative limit means no waiting
+  [ "$step" -ge 1 ] || step=1 # a number below 1 never advances the wait: clamp to 1
+  while :; do
+    raw=$(databricks apps get "$APP" -p "$PROFILE" -o json 2>/dev/null) || raw=""
+    busy=$(printf '%s' "$raw" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    assert isinstance(d, dict)
+except Exception:
+    print('unknown'); sys.exit()
+def st(k):
+    return ((d.get(k) or {}).get('status') or {}).get('state')
+print(1 if 'IN_PROGRESS' in (st('pending_deployment'), st('active_deployment')) else 0)" 2>/dev/null) || busy=unknown
+    if [ "$busy" != 0 ] && [ "$busy" != 1 ]; then
+      echo "Could not read the app's deployment status (databricks apps get $APP -p $PROFILE); not running apps deploy blind." >&2
+      echo "Check your connection and the profile, then rerun ./deploy.sh." >&2
+      return 1
+    fi
+    [ "$busy" = 1 ] || return 0
+    if [ "$waited" -ge "$limit" ]; then
+      echo "The app's deployment is still in progress after ${limit}s, so \`apps deploy\` would be rejected." >&2
+      echo "Check it with \`databricks apps get $APP -p $PROFILE\`, wait for it to finish and rerun ./deploy.sh" >&2
+      echo "(or raise AI_PRISM_DEPLOY_WAIT_SECS)." >&2
+      return 1
+    fi
+    if [ "$announced" = 0 ]; then echo "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; announced=1; fi
+    sleep "$step"; waited=$((waited + step))
+  done
+}
+
+# A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
+# server/keyStores.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA. The
+# schedules-oauth block is SKIPPED: its values are the OUTPUT of an earlier run of scripts/schedules-oauth.sh (the key ladder), and an output must never
+# steer the next run's input (a leftover SCHEDULES_KEY_SCHEMA=ai_prism_keys would otherwise move rung 1 off the app schema).
+app_yaml_value() { # <NAME>
+  python3 - "$1" <<'PY'
+import re, sys
+text = re.sub(r'(?s)# BEGIN schedules-oauth.*?# END schedules-oauth', '', open('app.yaml', encoding='utf-8').read())
+m = re.search(r"^[ \t]*- name: " + re.escape(sys.argv[1]) + r"\r?\n[ \t]*value: '([^']*)'", text, re.M)
+print(m.group(1).strip() if m else '')
+PY
+}
+
+# Scheduled runs as the user (design §15.7, §15.20.6): the one-time account step. It needs the app (it exists after `bundle deploy`) AND the schema
+# the key ring lives in (the auto-config creates it), so a full deploy runs it right after the auto-config, still BEFORE the database hand-off and
+# `apps deploy`, and a first deploy is ONE pass. There are no secrets and no bundle resources to add, so no second `bundle deploy`. Without an account
+# profile it only prints the one line for the account admin and succeeds.
+# The step edits the LOCAL app.yaml (the client id and the key-store values, plain), but `apps deploy` publishes the WORKSPACE source that `bundle deploy`
+# synced BEFORE the edit (K1a QA r1, B1). So when the step changed app.yaml, ONE `bundle sync` (no resources, no second deploy) puts it there; a failing
+# sync stops the deploy, because publishing without it would silently leave the schedules off.
+schedules_oauth_setup() {
+  local args=() key_catalog key_schema before after
+  before="$(cat app.yaml)"
+  if [ -n "$ACCOUNT_PROFILE" ]; then
+    # only an account run uses the location (no account profile: the script just prints the one line), so the no-account path pays nothing for it
+    key_catalog="$(app_yaml_value SCHEDULES_KEY_CATALOG)"; [ -n "$key_catalog" ] || key_catalog="$(app_yaml_value TOOLS_CATALOG)"; [ -n "$key_catalog" ] || key_catalog="$CATALOG"
+    key_schema="$(app_yaml_value SCHEDULES_KEY_SCHEMA)"; [ -n "$key_schema" ] || key_schema="$(app_yaml_value TOOLS_SCHEMA)"; [ -n "$key_schema" ] || key_schema=default
+    args+=(--account-profile "$ACCOUNT_PROFILE" --catalog "$key_catalog" --schema "$key_schema")
+  fi
+  [ "$RECREATE" != 1 ] || args+=(--recreate-integration)
+  [ -z "$KEY_STORE" ] || args+=(--key-store "$KEY_STORE")
+  scripts/schedules-oauth.sh "${args[@]+"${args[@]}"}" --app "$APP" "$PROFILE" || return 1
+  after="$(cat app.yaml)"
+  if [ "$before" != "$after" ]; then
+    echo "==> bundle sync (the schedules settings changed app.yaml: the published source must carry them)"
+    databricks bundle sync -p "$PROFILE" -t "$TARGET" "${VARS[@]}" || {
+      echo "bundle sync failed: the app was NOT published, because it would run without the schedules settings. Fix the error above and rerun ./deploy.sh." >&2
+      return 1
+    }
+  fi
+}
+
 echo "==> bundle deploy"
 databricks bundle deploy -p "$PROFILE" -t "$TARGET" "${VARS[@]}"
+
+if [ "$OAUTH_ONLY" = 1 ]; then
+  echo "==> schedules: one-time account setup"
+  schedules_oauth_setup || exit 1
+  SRC=$(bundle_summary | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])") || exit 1
+  wait_for_idle_deployment || exit 1
+  echo "==> apps deploy ($SRC)"
+  databricks apps deploy "$APP" --source-code-path "$SRC" -p "$PROFILE" >/dev/null
+  scripts/schedules-oauth.sh --verify-only --app "$APP" "$PROFILE" || true
+  echo
+  echo "Done: schedules account setup applied."
+  exit 0
+fi
 
 echo "==> start the app (ignored if it is already running)"
 databricks apps start "$APP" -p "$PROFILE" >/dev/null 2>&1 || true
@@ -305,7 +484,7 @@ if [ -z "$CLASSIC" ]; then
 else
   # same task as the job (parameters already resolved by the bundle), as a one-off
   # run on the classic cluster: the bundle job would use serverless compute
-  JOB_ID=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" "${VARS[@]}" -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['resources']['jobs']['$JOB']['id'])")
+  JOB_ID=$(bundle_summary "${VARS[@]}" | python3 -c "import sys,json; print(json.load(sys.stdin)['resources']['jobs']['$JOB']['id'])")
   SUBMIT=$(mktemp)
   databricks jobs get "$JOB_ID" -p "$PROFILE" -o json | python3 -c "
 import sys, json
@@ -332,6 +511,10 @@ PY
   rm -f "$RUN_OUT"
   echo "    auto-config done"
 fi
+
+# the auto-config created the catalog and schema: now the account step can grant the app SP on them (K1a, design §15.20.6)
+echo "==> schedules: one-time account setup"
+schedules_oauth_setup || exit 1
 
 # --- database: the owner hand-off (server/db/grants.js), opened and closed here ---
 # The auto-config handed your app tables to the owner role. Right before the code
@@ -442,12 +625,15 @@ else
   echo "schema and this run will fail at the end (install Node 22 and rerun ./deploy.sh)." >&2
 fi
 
-SRC=$(databricks bundle summary -p "$PROFILE" -t "$TARGET" -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])")
+SUMMARY_JSON=$(bundle_summary) || exit 1
+SRC=$(printf '%s' "$SUMMARY_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin)['workspace']['file_path'])")
+wait_for_idle_deployment || exit 1
 echo "==> apps deploy ($SRC)"
 databricks apps deploy "$APP" --source-code-path "$SRC" -p "$PROFILE" >/dev/null
 PUBLISHED=1
 
 URL=$(databricks apps get "$APP" -p "$PROFILE" -o json | python3 -c "import sys,json; print(json.load(sys.stdin).get('url',''))")
+if [ -n "$ACCOUNT_PROFILE" ]; then scripts/schedules-oauth.sh --verify-only --app "$APP" "$PROFILE" || true; fi
 
 # --- post-deploy smoke: the real user path against the deployed app ---
 # scripts/smoke.mjs signs in with your OAuth token (the Apps proxy forwards your

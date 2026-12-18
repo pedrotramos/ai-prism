@@ -1,0 +1,332 @@
+{
+  "probe": "unity-agents-t0",
+  "at": "2026-12-08T18:13:49.278Z",
+  "hostHash": "5bbc851a",
+  "profile": "fe-vm-lojinha-do-tio-pedro",
+  "who": {
+    "userHash": "19d5b92a",
+    "status": 200,
+    "groups": [
+      "admins",
+      "users"
+    ],
+    "hasUsersGroup": true,
+    "isAdmin": true
+  },
+  "q": {
+    "q6_scim_me": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [
+        "emails",
+        "displayName",
+        "schemas",
+        "name",
+        "externalId",
+        "active",
+        "groups",
+        "id",
+        "userName"
+      ],
+      "groups": [
+        "admins",
+        "users"
+      ],
+      "hasUsersGroup": true
+    },
+    "q1_list": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [
+        "endpoints"
+      ],
+      "count": 58,
+      "taskHistogram": {
+        "llm/v1/chat": 53,
+        "null": 1,
+        "llm/v1/embeddings": 3,
+        "llm/v1/systemone": 1
+      },
+      "agentTaskEndpoints": [],
+      "fixtures": {
+        "aiprism-t0-open": true,
+        "aiprism-t0-closed": true
+      }
+    },
+    "q1_get_fixture": {
+      "aiprism-t0-open": {
+        "status": 200,
+        "contentType": "application/json",
+        "keys": [
+          "name",
+          "creator",
+          "creation_timestamp",
+          "last_updated_timestamp",
+          "state",
+          "config",
+          "id",
+          "permission_level",
+          "task",
+          "route_optimized",
+          "endpoint_type",
+          "creator_display_name"
+        ]
+      },
+      "aiprism-t0-closed": {
+        "status": 200,
+        "contentType": "application/json",
+        "keys": [
+          "name",
+          "creator",
+          "creation_timestamp",
+          "last_updated_timestamp",
+          "state",
+          "config",
+          "id",
+          "permission_level",
+          "task",
+          "route_optimized",
+          "endpoint_type",
+          "creator_display_name"
+        ]
+      }
+    },
+    "q2_invoke": {
+      "aiprism-t0-open": {
+        "invocations": {
+          "status": 401,
+          "contentType": "application/json",
+          "error_code": "CUSTOMER_UNAUTHORIZED",
+          "message": "{\"external_model_provider\":\"openai\",\"external_model_error\":{\"error\":{\"message\":\"Incorrect API key provided: sk-…. You can find your API key ",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        },
+        "responses": {
+          "status": 401,
+          "contentType": "application/json",
+          "error_code": "CUSTOMER_UNAUTHORIZED",
+          "message": "{\"external_model_provider\":\"openai\",\"external_model_error\":{\"error\":{\"message\":\"Incorrect API key provided: sk-…. You can find your API key ",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        }
+      },
+      "aiprism-t0-closed": {
+        "invocations": {
+          "status": 401,
+          "contentType": "application/json",
+          "error_code": "CUSTOMER_UNAUTHORIZED",
+          "message": "{\"external_model_provider\":\"openai\",\"external_model_error\":{\"error\":{\"message\":\"Incorrect API key provided: sk-…. You can find your API key ",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        },
+        "responses": {
+          "status": 401,
+          "contentType": "application/json",
+          "error_code": "CUSTOMER_UNAUTHORIZED",
+          "message": "{\"external_model_provider\":\"openai\",\"external_model_error\":{\"error\":{\"message\":\"Incorrect API key provided: sk-…. You can find your API key ",
+          "keys": [
+            "error_code",
+            "message"
+          ]
+        }
+      },
+      "nonexistent_control": {
+        "status": 404,
+        "contentType": "application/json",
+        "error_code": "ENDPOINT_NOT_FOUND",
+        "message": "The given endpoint does not exist, please retry after checking the specified model and version deployment exists.",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      }
+    },
+    "q3_agent_services_list": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [],
+      "count": 0
+    },
+    "q3_agent_services_by_schema": {
+      "18ca9fdb": {
+        "status": 200,
+        "count": 0
+      },
+      "9e6077a0": {
+        "status": 200,
+        "count": 0
+      },
+      "ad69e6af": {
+        "status": 200,
+        "count": 0
+      },
+      "57b5c51b": {
+        "status": 200,
+        "count": 0
+      },
+      "ddc78aa5": {
+        "status": 200,
+        "count": 0
+      },
+      "1767217b": {
+        "status": 200,
+        "count": 0
+      },
+      "88c343dd": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    "q3_effective_permissions_agent_service": {
+      "status": 400,
+      "contentType": "application/json",
+      "error_code": "BAD_REQUEST",
+      "message": "Path resolution failed for the following paths:\n - Segment 'AGENT_SERVICE/aiprism_t0_none' not found in path index 0",
+      "keys": [
+        "error_code",
+        "message",
+        "details"
+      ]
+    },
+    "q3_permissions_agent_service": {
+      "status": 400,
+      "contentType": "application/json",
+      "error_code": "BAD_REQUEST",
+      "message": "Path resolution failed for the following paths:\n - Segment 'AGENT_SERVICE/aiprism_t0_none' not found in path index 0",
+      "keys": [
+        "error_code",
+        "message",
+        "details"
+      ]
+    },
+    "q3_effective_permissions_control_catalog": {
+      "status": 200,
+      "contentType": "application/json",
+      "keys": [
+        "privilege_assignments"
+      ],
+      "principals": 1
+    },
+    "q4_gateway_paths": {
+      "ai_gateway_root": {
+        "method": "GET",
+        "path": "/ai-gateway",
+        "status": 400,
+        "contentType": "application/json",
+        "error_code": "BAD_REQUEST",
+        "message": "Request path '/ai-gateway' doesn't match any known API type and is classified as an unmanaged api request. Set the Databricks-Model-Provider",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "ai_gateway_agent_services": {
+        "method": "GET",
+        "path": "/ai-gateway/agent-services",
+        "status": 400,
+        "contentType": "application/json",
+        "error_code": "BAD_REQUEST",
+        "message": "Request path '/ai-gateway/agent-services' doesn't match any known API type and is classified as an unmanaged api request. Set the Databricks",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "ai_gateway_invoke_agent": {
+        "method": "POST",
+        "path": "/ai-gateway/agent-services/aiprism_t0.none.none/invocations",
+        "status": 400,
+        "contentType": "application/json",
+        "error_code": "BAD_REQUEST",
+        "message": "Request path '/ai-gateway/agent-services/aiprism_t0.none.none/invocations' doesn't match any known API type and is classified as an unmanage",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "ai_gateway_responses": {
+        "method": "POST",
+        "path": "/ai-gateway/openai/v1/responses",
+        "status": 404,
+        "contentType": "application/json",
+        "error_code": "NOT_FOUND",
+        "message": "'aiprism_t0.none.none' does not exist.",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "api_agent_services_invoke": {
+        "method": "POST",
+        "path": "/api/2.1/unity-catalog/agent-services/aiprism_t0.none.none:invoke",
+        "status": 404,
+        "contentType": "application/json",
+        "error_code": "ENDPOINT_NOT_FOUND",
+        "message": "No API found for 'POST /2.1/unity-catalog/agent-services/aiprism_t0.none.none:invoke'",
+        "keys": [
+          "error_code",
+          "message"
+        ]
+      },
+      "api_2_0_ai_gateway_agents": {
+        "method": "GET",
+        "path": "/api/2.0/ai-gateway/agents",
+        "status": 404,
+        "contentType": ""
+      }
+    },
+    "q5_app": {
+      "lookup": {
+        "status": 200,
+        "contentType": "application/json",
+        "keys": [
+          "name",
+          "description",
+          "compute_status",
+          "app_status",
+          "url",
+          "active_deployment",
+          "create_time",
+          "creator",
+          "update_time",
+          "updater",
+          "resources",
+          "service_principal_id"
+        ]
+      },
+      "appHash": "811d937e",
+      "root_bearer": {
+        "status": 200,
+        "contentType": "text/html"
+      },
+      "root_no_auth": {
+        "status": 401
+      },
+      "agent_card_bearer": {
+        "status": 200,
+        "contentType": "text/html"
+      },
+      "agent_card_legacy_bearer": {
+        "status": 200,
+        "contentType": "text/html"
+      },
+      "api_health_bearer": {
+        "status": 200,
+        "contentType": "application/json",
+        "keys": [
+          "status",
+          "db",
+          "version",
+          "commit",
+          "uptime_s"
+        ]
+      }
+    }
+  }
+}

@@ -90,3 +90,22 @@ test('N7-8: scatter takes formula x and y too', () => {
   const b = sheetChartToBlock(FSHEET, { kind: 'scatter', tableBlock: 1, categoryColumn: 1, valueColumns: [2] }, chartValueResolver(wb, 'Dados'))
   assert.deepEqual(b!.series[0]!.data, [{ x: 10, y: 20 }, { x: 20, y: 40 }, { x: 30, y: 60 }])
 })
+
+test('choropleth: the preview is a v2 map block over the first value column (rows without a value are left out)', () => {
+  const geoSheet = {
+    blocks: [
+      { kind: 'table', columns: [{ header: 'UF' }, { header: 'Vendas' }], rows: [['SP', 10], ['RJ', 5], ['MG', null], ['', 3]] },
+    ],
+  }
+  const b = sheetChartToBlock(geoSheet, { kind: 'choropleth', title: 'Mapa', tableBlock: 0, categoryColumn: 0, valueColumns: [1] }) as any
+  assert.equal(b.type, 'chart')
+  assert.equal(b.v, 2)
+  assert.equal(b.spec.type, 'choropleth')
+  assert.deepEqual(b.spec.data.geo, [['SP', 10], ['RJ', 5]])
+  assert.equal(b.spec.format.title, 'Mapa')
+})
+
+test('choropleth with no usable row is no chart', () => {
+  const geoSheet = { blocks: [{ kind: 'table', columns: [{ header: 'UF' }, { header: 'V' }], rows: [['', 1], ['SP', null]] }] }
+  assert.equal(sheetChartToBlock(geoSheet, { kind: 'choropleth', tableBlock: 0, categoryColumn: 0, valueColumns: [1] }), null)
+})

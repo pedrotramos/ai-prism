@@ -1,13 +1,16 @@
 import { authed } from './authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
 import type { AuthedRequest } from './authed.ts'
-import JSZip from 'jszip'
+import { ARCHIVE_LIMITS } from '../archive/limits.ts'
+import { ArchiveError, readZipEntryText } from '../archive/zipGuard.ts'
 import { listSkills, getSkill, upsertSkill, deleteSkill, setSkillEmbedding } from '../db.ts'
 import { isAdmin } from '../authz.ts'
 import { embed } from '../llm.ts'
 import { rebindUsageScope } from '../usage.ts'
 import { SYSTEM_SKILLS } from '../blocks.ts'
 import { invalidateSkills } from '../skills.ts'
+import { listUcSkillsForUser } from '../ucSkills/user.ts'
+import { logger } from '../log.ts'
 import { auth } from '../middleware/auth.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { skillUpload, fixFilename } from '../middleware/index.ts'
@@ -141,7 +144,14 @@ export default function registerSkillRoutes(app: Express) {
         enabled: true,
         readOnly: true,
       }))
-      res.json({ skills: [...system, ...authored], isAdmin: await isAdmin(authed(req).email, authed(req).token) })
+      // the released Unity Catalog skills this user may see, with the access state of each (the Files API with THEIR token) and
+      // the modes; `?sessionId=` adds that chat's override. A failure here never hides the rest of the list.
+      const sessionId = typeof req.query.sessionId === 'string' && /^\d{1,18}$/.test(req.query.sessionId) ? req.query.sessionId : null
+      const uc = await listUcSkillsForUser({ email: authed(req).email, token: authed(req).token }, { sessionId }).catch((e) => {
+        logger.warn('uc skills list failed', { err: e })
+        return []
+      })
+      res.json({ skills: [...system, ...authored], uc, isAdmin: await isAdmin(authed(req).email, authed(req).token) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
@@ -178,11 +188,17 @@ export default function registerSkillRoutes(app: Express) {
       const fname = fixFilename(file.originalname || '')
       let mdText = ''
       if (/\.(zip|skill)$/i.test(fname)) {
-        const zip = await JSZip.loadAsync(file.buffer)
-        // find a SKILL.md anywhere in the bundle (case-insensitive)
-        const entry = Object.keys(zip.files).find((p: string) => /(^|\/)SKILL\.md$/i.test(p))
-        if (!entry) return res.status(400).json({ error: 'o .zip/.skill precisa conter um arquivo SKILL.md' })
-        mdText = await zip.files[entry]!.async('string')
+        // E2: the bundle goes through the archive guard (real inflated bytes, ratio, entry cap,
+        // unsafe names) before anything is read; SKILL.md may sit anywhere (case-insensitive).
+        let found: string | null
+        try {
+          found = await readZipEntryText(file.buffer, (p) => /(^|\/)SKILL\.md$/i.test(p), ARCHIVE_LIMITS)
+        } catch (err) {
+          if (err instanceof ArchiveError) return res.status(400).json({ error: `arquivo zip recusado (${err.code})`, code: err.code })
+          throw err
+        }
+        if (found === null) return res.status(400).json({ error: 'o .zip/.skill precisa conter um arquivo SKILL.md' })
+        mdText = found
       } else if (/\.(md|markdown|txt)$/i.test(fname)) {
         mdText = file.buffer.toString('utf8')
       } else {

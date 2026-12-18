@@ -11,6 +11,13 @@
 //                                            role (the deploy's cleanup before publishing)
 //   node scripts/migrate.mjs grants [--role R]   least-privilege grants of the app role on
 //                                            the ai_prism schema; idempotent (step 3)
+//   node scripts/migrate.mjs dedupe-genie-conversations  owner command before rolling 0020 back: keeps one Genie
+//                                            conversation per (chat, space); counts only; idempotent
+//   node scripts/migrate.mjs backfill-artifact-versions [--apply | --undo]
+//                                            owner command: links the duplicate chains an older chat
+//                                            edit left behind and gives every legacy artifact its first
+//                                            version (v2 versioning). A dry run unless --apply; --undo
+//                                            restores; idempotent; counts only; see docs/artifact-versions-backfill.md
 //   node scripts/migrate.mjs backfill-usage      one-time copy of pre-ledger history into
 //                                            usage_ledger (W2-1 data migration, as the
 //                                            owner: it reads every user's rows); idempotent
@@ -40,8 +47,8 @@ import { migrateDown, migrateUp, migrationStatus } from '../server/db/migrate.ts
 import { pgSslOptions } from '../server/db/pool.ts'
 
 const USAGE =
-  'usage: node scripts/migrate.mjs status | up [--role R] | down --to N --yes | prepare [--role R] | grants [--role R] | close [--role R] | backfill-usage'
-const COMMANDS = ['status', 'up', 'down', 'prepare', 'grants', 'close', 'backfill-usage']
+  'usage: node scripts/migrate.mjs status | up [--role R] | down --to N --yes | prepare [--role R] | grants [--role R] | close [--role R] | backfill-usage | backfill-artifact-versions [--apply | --undo] | dedupe-genie-conversations'
+const COMMANDS = ['status', 'up', 'down', 'prepare', 'grants', 'close', 'backfill-usage', 'backfill-artifact-versions', 'dedupe-genie-conversations']
 
 function parse(argv) {
   const [cmd, ...rest] = argv
@@ -52,12 +59,16 @@ function parse(argv) {
     else if (a.startsWith('--to=')) args.to = a.slice(5)
     else if (a === '--dir') args.dir = rest[++i]
     else if (a === '--yes') args.yes = true
+    else if (a === '--apply') args.apply = true
+    else if (a === '--undo') args.undo = true
     else if (a === '--role') args.role = rest[++i]
     else if (a.startsWith('--role=')) args.role = a.slice(7)
     else return { error: `unknown argument ${a}` }
   }
   if (!COMMANDS.includes(cmd)) return { error: cmd ? `unknown command ${cmd}` : 'no command' }
   if (cmd !== 'down' && (args.to !== undefined || args.yes)) return { error: `--to and --yes only apply to down` }
+  if ((args.apply || args.undo) && cmd !== 'backfill-artifact-versions') return { error: `--apply and --undo only apply to backfill-artifact-versions` }
+  if (args.apply && args.undo) return { error: `--apply and --undo cannot be combined` }
   if (args.role !== undefined && !['up', 'prepare', 'grants', 'close'].includes(cmd)) return { error: `--role only applies to up, prepare, grants and close` }
   if (args.role === undefined && ['prepare', 'grants', 'close'].includes(cmd)) args.role = process.env.DATABRICKS_CLIENT_ID
   if (['prepare', 'grants', 'close'].includes(cmd) && !args.role) {
@@ -128,6 +139,25 @@ async function main() {
           ? 'backfill-usage: already done (0 rows; the ledger holds backfilled rows)'
           : `backfill-usage: ${r.inserted} rows reconstructed from the pre-ledger history`
       )
+      return 0
+    }
+    if (args.cmd === 'backfill-artifact-versions') {
+      const { backfillArtifactVersions } = await import('../server/db/backfillArtifactVersions.ts')
+      const mode = args.undo ? 'undo' : args.apply ? 'apply' : 'dry-run'
+      console.warn(
+        'backfill-artifact-versions: locks decks, spreadsheets, documents, their versions, chat_messages and chat_tool_calls (ACCESS EXCLUSIVE) until it ends ' +
+          (mode === 'dry-run' ? '(a dry run rolls back)' : '(it commits)') +
+          '; app requests on chats wait meanwhile. Run it off-hours.'
+      )
+      const r = await backfillArtifactVersions(client, { mode, owner, log: { log() {} } })
+      console.log(`backfill-artifact-versions ${r.mode}: ` + Object.entries(r).filter(([k]) => k !== 'mode').map(([k, v]) => `${k}=${v}`).join(' '))
+      if (mode === 'dry-run') console.log('backfill-artifact-versions: nothing was written; rerun with --apply to write (or --undo to restore)')
+      return 0
+    }
+    if (args.cmd === 'dedupe-genie-conversations') {
+      const { dedupeGenieConversations } = await import('../server/db/dedupeGenie.ts')
+      console.warn('dedupe-genie-conversations: locks chat_genie_conversations and chat_sessions (ACCESS EXCLUSIVE) until it commits. Run it off-hours, right before the rollback.')
+      await dedupeGenieConversations(client, { owner, log: console })
       return 0
     }
     if (args.cmd === 'close') {

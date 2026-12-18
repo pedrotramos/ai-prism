@@ -4,6 +4,7 @@
 //   node --test server/turnHeadless.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
+import { sseData } from '../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -14,7 +15,8 @@ type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -170,7 +172,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
     form.append('payload', JSON.stringify({ prompt: DOC_PROMPT, model: MODEL, enabledTools: [] }))
     const res = await fetch(`${base}/api/chat`, as(OWNER, { method: 'POST', body: form }))
     assert.equal(res.status, 200)
-    const meta = (await res.text()).split('\n\n').map((f) => f.trim()).filter((f) => f.startsWith('data:')).map((f) => JSON.parse(f.slice(5))).find((e) => e.type === 'meta')
+    const meta = (await res.text()).split('\n\n').map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d as string)).find((e) => e.type === 'meta')
     const viaChat = shape(await messagesVia(String(meta.sessionId)))
     const viaHeadless = shape(await messagesVia(sessionId))
     assert.deepEqual(viaHeadless, viaChat)
@@ -192,6 +194,21 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
       assert.equal(c.body.usage_context.ai_prism_agent_id, '123')
       assert.equal(c.body.usage_context.ai_prism_agent_run_id, '456')
       assert.ok(!JSON.stringify(c.body.usage_context).includes(OWNER), 'never the e-mail')
+    }
+  })
+
+  test('md-exfil T6: the headless turn carries the URL egress rule, with and without tools', async () => {
+    for (const [label, toolRefs] of [['no tools', []], ['with tools', ['artifact:document']]] as [string, string[]][]) {
+      const before = gw.requests.length
+      const prompt = label === 'no tools' ? `Responda OK (${RUN}-egress-plain)` : `${DOC_PROMPT} (${RUN}-egress-tools)`
+      const { result } = await headless(prompt, { toolRefs })
+      assert.equal(result.status, 'ok', JSON.stringify(result))
+      const calls = gw.requests.slice(before).filter((r: Loose) => r.path === '/serving-endpoints/chat/completions' && r.body?.stream)
+      assert.ok(calls.length >= 1)
+      for (const c of calls) {
+        const sys = c.body.messages.filter((m: Loose) => m.role === 'system').map((m: Loose) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p: Loose) => p?.text || '').join(''))).join('\n')
+        assert.match(sys, /nunca coloque dados da conversa/i, `${label}: the egress rule is in the prompt`)
+      }
     }
   })
 
@@ -286,6 +303,71 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
       )
     } finally {
       release?.()
+    }
+  })
+
+  test('P5 AC3: an approved agent whose saved model was removed uses the app default', async () => {
+    const models = await import('./models.ts')
+    const previous = (await query(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL]))[0]
+    const auditFloor = String((await query(`SELECT COALESCE(MAX(id), 0)::text AS n FROM admin_audit`))[0]!.n) // undo the audit row the removal writes
+    await db.removeModelOverride(OWNER, SP, MODEL, { hide: true }, { admin: true })
+    models.invalidateUserModels()
+    try {
+      const fallback = (await models.getUserModels({ email: OWNER, token: SP }))[0]!.id
+      assert.notEqual(fallback, MODEL)
+      const definition = {
+        instructions: 'Follow the owner-approved instructions.',
+        prompt: `Responda OK (${RUN}-removed-agent-model)`,
+        model: MODEL,
+        reasoningEffort: null,
+        tools: [],
+        schedule: null,
+        lang: 'en' as const,
+      }
+      const claimed = {
+        runId: `removed-${RUN}`,
+        agentId: `removed-agent-${RUN}`,
+        agentName: 'Removed model test',
+        ownerEmail: OWNER,
+        trigger: 'manual' as const,
+        slotAt: new Date().toISOString(),
+        approvalHash: approvalHash(definition),
+        definition,
+        instanceId: 'test-instance',
+      }
+      let sessionModel = ''
+      let turnModel = ''
+      const outcome = await executeAgentRun(claimed, {
+        signal: new AbortController().signal,
+        maxRunCostUsd: 10,
+        timeoutMs: 5_000,
+        deps: {
+          spToken: async () => SP,
+          readAgent: async () => ({
+            status: 'approved',
+            approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+            definition,
+          }),
+          admissionContext: async () => ({ toolPolicy: {}, catalog: new Map() }),
+          createSession: async (_email, _token, o) => { sessionModel = o.model; return 'removed-model-session' },
+          addUserMessage: async () => {},
+          runTurn: async (input) => {
+            turnModel = input.opts.model
+            return { status: 'ok', messageId: 'message', finishReason: 'stop', stoppedEarly: null, toolNames: [], errorCode: null }
+          },
+        },
+      })
+      assert.equal(outcome.status, 'succeeded', JSON.stringify(outcome))
+      assert.equal(sessionModel, fallback)
+      assert.equal(turnModel, fallback)
+    } finally {
+      if (previous) {
+        await query(`UPDATE model_catalog_overrides SET enabled = $2, removed = $3 WHERE endpoint_id = $1`, [MODEL, previous.enabled, previous.removed])
+      } else {
+        await query(`DELETE FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL])
+      }
+      await query(`DELETE FROM admin_audit WHERE id > $1::bigint AND action = 'model_endpoints.remove' AND target = $2`, [auditFloor, MODEL])
+      models.invalidateUserModels()
     }
   })
 })

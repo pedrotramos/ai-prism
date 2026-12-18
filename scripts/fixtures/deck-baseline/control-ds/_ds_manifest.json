@@ -1,0 +1,38 @@
+{
+  "namespace": "fjord_design_system",
+  "tokens": [
+    { "name": "--fjord-indigo", "kind": "color", "value": "#2B2D6E" },
+    { "name": "--fjord-indigo-deep", "kind": "color", "value": "#15173F" },
+    { "name": "--fjord-teal", "kind": "color", "value": "#0E9F8E" },
+    { "name": "--fjord-periwinkle", "kind": "color", "value": "#7C83FD" },
+    { "name": "--fjord-mist-light", "kind": "color", "value": "#F3F6FB" },
+    { "name": "--fjord-mist-medium", "kind": "color", "value": "#E3E9F3" },
+    { "name": "--fjord-ink", "kind": "color", "value": "#1A1D2B" },
+    { "name": "--fjord-gray-text", "kind": "color", "value": "#5F6678" },
+    { "name": "--fjord-green", "kind": "color", "value": "#3FA34D" },
+    { "name": "--fjord-yellow", "kind": "color", "value": "#E0A100" }
+  ],
+  "brandFonts": [{ "family": "Georgia" }],
+  "fonts": [
+    {
+      "family": "Georgia",
+      "weight": "400",
+      "style": "normal",
+      "files": ["fonts/COLOQUE-AQUI-Regular.ttf"]
+    },
+    {
+      "family": "Georgia",
+      "weight": "700",
+      "style": "normal",
+      "files": ["fonts/COLOQUE-AQUI-Bold.ttf"]
+    }
+  ],
+  "globalCssPaths": ["colors_and_type.css"],
+  "cards": [
+    { "path": "preview/cores.html", "group": "Colors", "title": "Paleta de cores", "description": "Tokens e usos permitidos" },
+    { "path": "slides/exemplo-slide.html", "group": "Slides", "title": "Slide de conteúdo", "description": "Exemplo de slide autorado em 1280×720" }
+  ],
+  "templates": [
+    { "name": "Capa", "entryPath": "templates/capa/index.html", "description": "Template de capa com ilustração de marca" }
+  ]
+}

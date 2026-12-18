@@ -4,7 +4,7 @@
 // Every database test runs in its own scratch database (CREATE DATABASE
 // w02_mig_<stamp>_<n>), dropped at the end, so it never touches the shared
 // `ai_prism` database the isolation suite uses. Same server and defaults as
-// server/isolation.test.js (127.0.0.1:55432, user ai_prism, pgvector); no
+// server/isolation.test.js (the local dev database, user ai_prism, pgvector); no
 // server or no pgvector → the database tests are skipped, the pure ones still
 // run. Point elsewhere with ISOLATION_TEST_ANY_HOST=1 (never production: the
 // tests create and drop databases and a role).
@@ -52,7 +52,8 @@ for (const f of ['0001_baseline.up.sql', '0001_baseline.down.sql']) {
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'

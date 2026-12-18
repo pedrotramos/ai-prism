@@ -38,20 +38,14 @@ export async function isEphemeralSession(userEmail: Ident, userToken: Ident, ses
 
 /**
  * How many temporary chats were started: { total, last24h, last7d }. Counts only
- * (admin_audit rows of one action); needs the admin flag, else all zero.
+ * (admin_audit rows of one action) through aip_admin_audit_count (0046); needs the admin flag, else all zero.
  */
 export async function countEphemeralChats(userEmail: Ident, userToken: Ident, { admin = false }: { admin?: boolean } = {}): Promise<{ total: number; last24h: number; last7d: number }> {
   return withTx(
     userEmail,
     userToken,
     async (c) => {
-      const r = await c.query(
-        `SELECT count(*)::int AS total,
-                (count(*) FILTER (WHERE at >= now() - interval '24 hours'))::int AS last24h,
-                (count(*) FILTER (WHERE at >= now() - interval '7 days'))::int AS last7d
-           FROM admin_audit WHERE action = $1`,
-        [EPHEMERAL_STARTED_ACTION]
-      )
+      const r = await c.query(`SELECT total, last24h, last7d FROM aip_admin_audit_count($1)`, [EPHEMERAL_STARTED_ACTION])
       const x = r.rows[0] as { total: number; last24h: number; last7d: number }
       return { total: x.total, last24h: x.last24h, last7d: x.last7d }
     },

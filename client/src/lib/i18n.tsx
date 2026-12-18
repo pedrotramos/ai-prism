@@ -12,6 +12,14 @@ import { pt, en, es } from './locales/index.ts'
 // Interpolation: t('x.y', { name: 'Ana' }) replaces {name} in the template.
 const CATALOGS: Record<string, Record<string, string>> = { pt, en, es }
 
+/** Adds the strings of a lazy chunk (locales/lazy.ts) to the live catalogs. Runs when that chunk is evaluated, before any of its components renders. */
+export function registerCatalogs(parts: Record<string, Record<string, Record<string, string>>>): void {
+  for (const [lang, domains] of Object.entries(parts)) {
+    const target = CATALOGS[lang]
+    if (target) for (const d of Object.values(domains)) Object.assign(target, d)
+  }
+}
+
 // the translator the context hands out: `vars` fills {name} placeholders
 type Translator = (key: string, vars?: Record<string, unknown>) => string
 

@@ -74,8 +74,8 @@ in the dashboard.
 
 ### Costs page in the app (admins)
 
-Admins also get the billed numbers inside AI Prism: **Costs** in the sidebar
-(`#/costs`). The page runs the same queries as the AI Costs dashboard, on the
+Admins also get the billed numbers inside AI Prism: **Costs** in the account menu
+(click your name or avatar; the menu shows a chevron) (`#/costs`). The page runs the same queries as the AI Costs dashboard, on the
 app's SQL Warehouse, **with the admin's own token**. It shows what that admin is
 allowed to `SELECT`, and nobody else can open it (non-admins get "Admins only").
 
@@ -87,8 +87,8 @@ allowed to `SELECT`, and nobody else can open it (non-admins get "Admins only").
 - **Period:** last 7, 30 or 90 days, or any range of up to 366 days.
 - **CSV export** of the table on screen.
 - **Same numbers as the dashboard** for the same period (± rounding): Model Serving
-  is each endpoint's daily billed cost, allocated to users by their share of the
-  endpoint's tokens; scope is `usage_context['application'] = 'ai-prism'` in
+  is an estimate: each endpoint's daily billed cost (which covers every caller in the
+  workspace) times AI Prism's share of ALL the endpoint's tokens that day; scope is `usage_context['application'] = 'ai-prism'` in
   `system.serving.endpoint_usage`.
 
 **Requirements.** The admin needs `SELECT` on `system.billing.usage`,

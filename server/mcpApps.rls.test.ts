@@ -21,10 +21,12 @@ import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const MIGRATIONS = path.join(HERE, 'migrations')
+const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n).sort((a, b) => a - b)
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
@@ -202,7 +204,8 @@ test('AC8 0016 round trip on a fresh database: up, down, up (the other tool-call
   const regrant = () => as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await reopen()
   const down = await as(d.db, d.sp, (c) => migrateDown(c, { to: 15, log: quiet, ownerRole: d.owner }))
-  assert.deepEqual(down.reverted, [16])
+  // every migration from 0016 up (0017 ds_logo_marks, 0018 message_sources, 0021, 0024, ...) reverts, newest first
+  assert.deepEqual(down.reverted, MIGRATIONS_ABOVE(15).reverse())
   await as(d.db, SUPERUSER, async (c) => {
     assert.equal(await colExists(c), false)
     assert.equal(await checkExists(c), false)
@@ -235,7 +238,7 @@ test('AC8 0015 -> 0016 on a seeded database keeps every row; old rows read ui_re
   })
   await as(d.db, d.dep, (c) => prepareOwnerHandoff(c, { role: d.sp, owner: d.owner }))
   const up = await as(d.db, d.sp, (c) => migrateUp(c, { log: quiet, ownerRole: d.owner }))
-  assert.deepEqual(up.applied, [16])
+  assert.deepEqual(up.applied, MIGRATIONS_ABOVE(15)) // 0016 and every migration after it
   await as(d.db, d.dep, (c) => applyAppGrants(c, { role: d.sp, owner: d.owner } as any))
   await as(d.db, SUPERUSER, async (c) => {
     const r = await c.query(`SELECT tc.ui_resource FROM chat_tool_calls tc JOIN chat_messages m ON m.id = tc.message_id WHERE m.session_id = $1`, [sessionId])
@@ -270,4 +273,41 @@ test('AC8 RLS: the read the routes run returns the owner and a project member th
     assert.equal((await c.query(`SELECT 1 FROM chat_tool_calls WHERE id = $1`, [personal])).rowCount, 0)
     assert.equal((await c.query(`UPDATE chat_tool_calls SET ui_resource = NULL WHERE id = $1`, [personal])).rowCount, 0)
   })
+})
+
+test('D84 author-only also hides MCP App arguments and results from a project viewer', { skip: SKIP }, async () => {
+  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const d = await shared()
+  const id = await seedCall(d, A, { project: true })
+  const args = { ownerOnly: 'MCP-ARGS-CANARY' }
+  const result = 'MCP-RESULT-CANARY'
+  await as(d.db, SUPERUSER, (c) =>
+    c.query(`UPDATE chat_tool_calls SET arguments = $2::jsonb, result = $3 WHERE id = $1`, [id, JSON.stringify(args), result])
+  )
+  const read = (who: Who) => asApp(d, who, async (c) => (await c.query(GET_UI_TOOL_CALL_SQL, [id, who.email ?? ''])).rows[0])
+
+  assert.deepEqual((await read({ email: A })).arguments, args, 'the author keeps the payload')
+  assert.equal(await read({ email: B }), undefined, 'an outsider does not get the row')
+  const member = await read({ email: MEMBER })
+  assert.equal(member.arguments ?? null, null, 'a project member must not get the raw arguments')
+  assert.equal(member.result ?? null, null, 'a project member must not get the raw result')
+})
+
+test('D84 author-only (MCP Apps): payload_hidden is set for a non-author, and sharedToolPayloads = all lifts it', { skip: SKIP }, async () => {
+  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const d = await shared()
+  const id = await seedCall(d, A, { project: true })
+  await as(d.db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET arguments = '{"k":"v"}'::jsonb, result = 'R' WHERE id = $1`, [id]))
+  const read = (who: Who) => asApp(d, who, async (c) => (await c.query(GET_UI_TOOL_CALL_SQL, [id, who.email ?? ''])).rows[0])
+  assert.equal((await read({ email: A })).payload_hidden, false)
+  assert.equal((await read({ email: MEMBER })).payload_hidden, true)
+  await as(d.db, SUPERUSER, (c) => c.query(`INSERT INTO app_settings (key, value) VALUES ('sharing', '{"sharedToolPayloads":"all"}'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`))
+  try {
+    const member = await read({ email: MEMBER })
+    assert.equal(member.payload_hidden, false)
+    assert.deepEqual(member.arguments, { k: 'v' })
+    assert.equal(member.result, 'R')
+  } finally {
+    await as(d.db, SUPERUSER, (c) => c.query(`DELETE FROM app_settings WHERE key = 'sharing'`))
+  }
 })

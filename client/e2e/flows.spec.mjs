@@ -1,7 +1,7 @@
 // User flows on the built client with /api/* from fixtures and the three turn
 // routes fed by the fetch shim (real SSE event shapes). Each test also fails
 // on an uncaught page error, so a white screen cannot pass silently.
-import { test, expect } from '@playwright/test'
+import { test, expect } from './isolated.mjs'
 import { loadFixtures, newVariantContext, SCREENS } from './lib.mjs'
 
 const { ids } = loadFixtures()

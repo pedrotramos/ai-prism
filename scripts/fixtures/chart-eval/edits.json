@@ -1,0 +1,217 @@
+[
+ {
+  "id": "edit-horizontal-sort",
+  "lang": "pt",
+  "tags": [
+   "edit"
+  ],
+  "prompt": "Coloque as barras na horizontal e ordene do maior para o menor.",
+  "edit": {
+   "title": "Receita por região",
+   "type": "bar",
+   "stored": {
+    "type": "bar",
+    "data": {
+     "series": [
+      {
+       "name": "Receita (R$ mil)",
+       "data": [
+        {
+         "label": "Sudeste",
+         "value": 420
+        },
+        {
+         "label": "Sul",
+         "value": 310
+        },
+        {
+         "label": "Nordeste",
+         "value": 260
+        },
+        {
+         "label": "Norte",
+         "value": 90
+        },
+        {
+         "label": "Centro-Oeste",
+         "value": 150
+        }
+       ]
+      }
+     ]
+    },
+    "format": {
+     "title": "Receita por região"
+    }
+   },
+   "expect": [
+    {
+     "path": "format.orientation",
+     "equals": "horizontal"
+    },
+    {
+     "path": "format.sort.order",
+     "equals": "desc"
+    }
+   ]
+  }
+ },
+ {
+  "id": "edit-highlight",
+  "lang": "pt",
+  "tags": [
+   "edit"
+  ],
+  "prompt": "Destaque só o Norte e deixe as outras barras apagadas.",
+  "edit": {
+   "title": "Receita por região",
+   "type": "bar",
+   "stored": {
+    "type": "bar",
+    "data": {
+     "series": [
+      {
+       "name": "Receita (R$ mil)",
+       "data": [
+        {
+         "label": "Sudeste",
+         "value": 420
+        },
+        {
+         "label": "Sul",
+         "value": 310
+        },
+        {
+         "label": "Nordeste",
+         "value": 260
+        },
+        {
+         "label": "Norte",
+         "value": 90
+        },
+        {
+         "label": "Centro-Oeste",
+         "value": 150
+        }
+       ]
+      }
+     ]
+    },
+    "format": {
+     "title": "Receita por região"
+    }
+   },
+   "expect": [
+    {
+     "path": "format.highlight",
+     "exists": true
+    }
+   ]
+  }
+ },
+ {
+  "id": "edit-to-pie",
+  "lang": "en",
+  "tags": [
+   "edit"
+  ],
+  "prompt": "Change this into a pie chart.",
+  "edit": {
+   "title": "Revenue by channel",
+   "type": "bar",
+   "stored": {
+    "type": "bar",
+    "data": {
+     "series": [
+      {
+       "name": "Revenue",
+       "data": [
+        {
+         "label": "Store",
+         "value": 540
+        },
+        {
+         "label": "E-commerce",
+         "value": 380
+        },
+        {
+         "label": "Marketplace",
+         "value": 260
+        },
+        {
+         "label": "Phone",
+         "value": 90
+        }
+       ]
+      }
+     ]
+    },
+    "format": {
+     "title": "Revenue by channel"
+    }
+   },
+   "expect": [
+    {
+     "path": "type",
+     "oneOf": [
+      "pie",
+      "donut"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "edit-currency-legend",
+  "lang": "es",
+  "tags": [
+   "edit"
+  ],
+  "prompt": "Muestra los valores en reales (R$) con etiquetas de datos y quita la leyenda.",
+  "edit": {
+   "title": "Ventas por tienda",
+   "type": "bar",
+   "stored": {
+    "type": "bar",
+    "data": {
+     "series": [
+      {
+       "name": "Ventas",
+       "data": [
+        {
+         "label": "Madrid",
+         "value": 320
+        },
+        {
+         "label": "Barcelona",
+         "value": 280
+        },
+        {
+         "label": "Valencia",
+         "value": 150
+        },
+        {
+         "label": "Sevilla",
+         "value": 140
+        }
+       ]
+      }
+     ]
+    },
+    "format": {
+     "title": "Ventas por tienda"
+    }
+   },
+   "expect": [
+    {
+     "path": "format.legend.position",
+     "equals": "none"
+    },
+    {
+     "path": "format",
+     "contains": "BRL"
+    }
+   ]
+  }
+ }
+]

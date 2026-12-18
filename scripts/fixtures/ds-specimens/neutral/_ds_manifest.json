@@ -1,0 +1,67 @@
+{
+ "namespace": "neutral_specimens",
+ "tokens": [
+  {
+   "name": "--ember",
+   "kind": "color",
+   "value": "#d1491c"
+  },
+  {
+   "name": "--ink",
+   "kind": "color",
+   "value": "#1d1d2b"
+  },
+  {
+   "name": "--paper",
+   "kind": "color",
+   "value": "#f6f2ea"
+  },
+  {
+   "name": "--night",
+   "kind": "color",
+   "value": "#14141f"
+  }
+ ],
+ "brandFonts": [
+  {
+   "family": "Georgia"
+  }
+ ],
+ "fonts": [],
+ "globalCssPaths": [
+  "colors_and_type.css"
+ ],
+ "cards": [
+  {
+   "path": "slides/slide-cover.html",
+   "group": "Slides",
+   "title": "cover"
+  },
+  {
+   "path": "slides/slide-content.html",
+   "group": "Slides",
+   "title": "content"
+  },
+  {
+   "path": "slides/slide-cards.html",
+   "group": "Slides",
+   "title": "cards"
+  },
+  {
+   "path": "slides/slide-kpi.html",
+   "group": "Slides",
+   "title": "kpi"
+  },
+  {
+   "path": "slides/slide-timeline.html",
+   "group": "Slides",
+   "title": "timeline"
+  },
+  {
+   "path": "slides/slide-closing.html",
+   "group": "Slides",
+   "title": "closing"
+  }
+ ],
+ "templates": []
+}

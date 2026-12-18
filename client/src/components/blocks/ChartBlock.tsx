@@ -1,214 +1,53 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode, RefObject } from 'react'
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
-  AreaChart,
-  Area,
-  PieChart,
-  Pie,
-  Cell,
-  ScatterChart,
-  Scatter,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-} from 'recharts'
+// The chart block shell (design-charts.md §R.5): the frame, the title, the Chart/Table switch and the toolbar (PNG, CSV, reset zoom). The drawing is
+// lazy: ChartView (ECharts) loads with the first chart, LegacyChart (Recharts) only under CHART_ENGINE=legacy. The shell reads the spec through
+// readChartSpec (v2 as stored, v1 upgraded, both validated) and never changes its type; what cannot be drawn is shown as the data in a table with
+// a quiet footnote.
+import { Component, Suspense, lazy, useCallback, useId, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import * as Icon from '../Icons.tsx'
-import { downloadChartAsPng } from '../../chartExport.ts'
+import { downloadChartAsPng, downloadChartCsv } from '../../chartExport.ts'
 import { useT, useI18n } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import TableBlock from './TableBlock.tsx'
 import PivotBlock from './PivotBlock.tsx'
-import { chartToTable, seriesPalette, heatmapPalette, heatCell } from './blockData.ts'
-import type { ChartBlockData, ChartSeries } from './blockData.ts'
-import { CHART_KINDS, pivotMatrix, formatChartValue } from '../../../../shared/chartValue.js'
-import type { Series } from '../../../../shared/chartValue.js'
+import BlockFrame from './BlockFrame.tsx'
+import BlockSwitch, { tabId } from './BlockSwitch.tsx'
+import { chartToTable, chartViewOptions, rawSpecTable, rawSpecTitle, readChartSpec, resolveChartEngine } from './blockData.ts'
+import type { ChartBlockData, ChartEngine, ChartViewId, TableBlockData } from './blockData.ts'
+import { useChartStrings } from './chartStrings.ts'
+import type { ChartViewHandle } from './ChartView.tsx'
+import ChartSkeleton from './ChartSkeleton.tsx'
+import { describeChart, chartRows } from '../../../../shared/chart/describe.ts'
+import { isDrawableType, isMapType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
+import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
+import type { ChartSpec } from '../../../../shared/chartSpec.js'
 
-type TokenReader = (name: string) => string
+const loadChartView = () => lazy(() => import('./ChartRoute.tsx'))
+const LegacyChart = lazy(() => import('./LegacyChart.tsx'))
 
-// The sanitizer guarantees value points for matrix kinds (pivot / heatmap).
-const asValueSeries = (series: ChartSeries[]): Series[] => series as Series[]
-
-// Bumps when the theme changes (data-theme / class on <html>), so the palette
-// is re-read from the tokens of the new theme.
-function useThemeVersion(): number {
-  const [v, setV] = useState(0)
-  useEffect(() => {
-    const mo = new MutationObserver(() => setV((x) => x + 1))
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] })
-    return () => mo.disconnect()
-  }, [])
-  return v
+// CHART_ENGINE: a build-time default (VITE_CHART_ENGINE) that a browser can override per profile (localStorage `prism.chartEngine`).
+function readEngine(): ChartEngine {
+  let stored: unknown
+  try {
+    stored = typeof localStorage === 'object' ? localStorage.getItem('prism.chartEngine') : null
+  } catch {
+    stored = null
+  }
+  return resolveChartEngine(stored ?? (import.meta as { env?: Record<string, unknown> }).env?.VITE_CHART_ENGINE)
 }
 
-// Token reader bound to the chart card, refreshed when the theme changes, so
-// series colours (seriesPalette) and heatmap fills (heatmapPalette) are
-// resolved to concrete values before paint and the PNG export paints the same
-// colours. Until resolved it reads nothing and the fallbacks below apply.
-function useTokenReader(ref: RefObject<HTMLElement | null>): TokenReader | null {
-  const theme = useThemeVersion()
-  const [reader, setReader] = useState<TokenReader | null>(null)
-  useLayoutEffect(() => {
-    if (!ref.current) return
-    const cs = getComputedStyle(ref.current)
-    setReader(() => (n: string) => cs.getPropertyValue(n))
-  }, [ref, theme])
-  return reader
-}
-
-function useSeriesColors(read: TokenReader | null, chartType: string, count: number): (i: number) => string {
-  const colors = useMemo(() => (read ? seriesPalette({ chartType, count, read }) : []), [read, chartType, count])
-  return (i: number) => colors[i] || 'var(--info)'
-}
-
-// Tooltip/cursor themed to match the app instead of Recharts' default
-// white-on-white box and the oversized light-grey hover bar behind bars.
-interface TooltipEntry {
-  color?: string
-  name?: string
-  value?: unknown
-}
-
-// Recharts clones the element it is given and injects active/payload/label.
-function ChartTooltip({ active, payload, label, locale }: { active?: boolean; payload?: TooltipEntry[]; label?: ReactNode; locale?: string }) {
-  if (!active || !payload?.length) return null
-  return (
-    <div className="rounded-control border border-border bg-surface px-3 py-2 shadow-overlay text-label max-w-56">
-      {label != null && <div className="font-semibold text-fg mb-1 truncate">{label}</div>}
-      {payload.map((p, i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <svg width="8" height="8" className="shrink-0" aria-hidden>
-            <circle cx="4" cy="4" r="4" fill={p.color} />
-          </svg>
-          <span className="text-muted truncate">{p.name}:</span>
-          <span className="font-semibold text-fg ml-auto tabular-nums">
-            {typeof p.value === 'number' ? p.value.toLocaleString(locale) : (p.value as ReactNode)}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-const CURSOR_FILL = { fill: 'var(--border)', opacity: 0.4 }
-const CURSOR_LINE = { stroke: 'var(--faint)', strokeDasharray: '4 4' }
-
-function toRows(series: ChartSeries[]): Record<string, string | number | null | undefined>[] {
-  // Recharts wants one row per label with a key per series: [{label, s0, s1, ...}]
-  const labels = series[0]?.data.map((d) => d.label) || []
-  return labels.map((label, i) => {
-    const row: Record<string, string | number | null | undefined> = { label }
-    series.forEach((s, si) => {
-      row[`s${si}`] = s.data[i]?.value ?? null
-    })
-    return row
-  })
-}
-
-// Scatter groups differ by shape as well as colour, so they stay apart for
-// colour-blind readers and in greyscale print.
-const SCATTER_SHAPES = ['circle', 'square', 'triangle', 'diamond', 'cross', 'star'] as const
-
-// Recharts spreads the datum's own fields (our `label`) onto the label props
-// at runtime, but its PieLabelRenderProps type does not declare them.
-const pieLabel = (props: unknown): string | undefined => (props as { label?: string }).label
-
-const LEGEND_TEXT = { fontSize: 12 }
-
-const HEAT_ROW_H = 28
-const HEAT_LABEL_W = 120
-const HEAT_HEAD_H = 24
-const HEAT_LEGEND_H = 30
-const HEAT_W = 640
-// the lowest value still reads as a shade, never as the empty card
-const HEAT_FLOOR = 0.15
-
-// Heatmap: an SVG grid (one rect per row x column) shaded along a two-token
-// ramp, the value printed in each cell, an empty combination left unpainted
-// with a dashed outline, and a low→high legend. data-chart-surface marks it
-// for the PNG export.
-function Heatmap({ block, read, locale, t }: { block: ChartBlockData; read: TokenReader | null; locale: string; t: TFn }) {
-  const m = pivotMatrix(asValueSeries(block.series || []))
-  const palette = read ? heatmapPalette({ read }) : null
-  const cols = m.colLabels.length || 1
-  const cellW = (HEAT_W - HEAT_LABEL_W) / cols
-  const height = HEAT_HEAD_H + m.rowLabels.length * HEAT_ROW_H + HEAT_LEGEND_H
-  const span = m.max != null && m.min != null && m.max > m.min ? m.max - m.min : 1
-  const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
-  const gradId = useId().replace(/:/g, '')
-  return (
-    <svg data-chart-surface viewBox={`0 0 ${HEAT_W} ${height}`} width="100%" role="presentation" className="block">
-      {m.colLabels.map((c, ci) => (
-        <text key={ci} x={HEAT_LABEL_W + ci * cellW + cellW / 2} y={HEAT_HEAD_H - 8} textAnchor="middle" fontSize="11" fill="var(--muted)">
-          {clip(c, Math.max(4, Math.floor(cellW / 7)))}
-        </text>
-      ))}
-      {m.rowLabels.map((label, r) => {
-        const y = HEAT_HEAD_H + r * HEAT_ROW_H
-        return (
-          <g key={r}>
-            <text x={HEAT_LABEL_W - 8} y={y + HEAT_ROW_H / 2 + 4} textAnchor="end" fontSize="11" fill="var(--muted)">
-              {clip(label, 18)}
-            </text>
-            {m.cells[r]!.map((v, ci) => {
-              const x = HEAT_LABEL_W + ci * cellW
-              if (v == null) {
-                return (
-                  <g key={ci}>
-                    <rect data-heat-cell data-empty="true" x={x + 1} y={y + 1} width={cellW - 2} height={HEAT_ROW_H - 2} rx="3" fill="none" stroke="var(--border)" strokeDasharray="3 3" />
-                    <text x={x + cellW / 2} y={y + HEAT_ROW_H / 2 + 4} textAnchor="middle" fontSize="11" fill="var(--faint)">
-                      —
-                    </text>
-                  </g>
-                )
-              }
-              const cell = palette ? heatCell(palette, HEAT_FLOOR + (1 - HEAT_FLOOR) * ((v - (m.min ?? 0)) / span)) : { fill: 'var(--info)', text: 'var(--text)', chip: null }
-              const label = formatChartValue(v, locale)
-              const chipW = Math.min(cellW - 6, label.length * 6.5 + 8)
-              return (
-                <g key={ci}>
-                  <rect data-heat-cell data-empty="false" x={x + 1} y={y + 1} width={cellW - 2} height={HEAT_ROW_H - 2} rx="3" fill={cell.fill}>
-                    <title>{`${m.rowLabels[r]} × ${m.colLabels[ci]}: ${label}`}</title>
-                  </rect>
-                  {cellW >= 36 && (
-                    <>
-                      {cell.chip && <rect x={x + (cellW - chipW) / 2} y={y + 6} width={chipW} height={HEAT_ROW_H - 12} rx="3" fill={cell.chip} />}
-                      <text x={x + cellW / 2} y={y + HEAT_ROW_H / 2 + 4} textAnchor="middle" fontSize="11" fill={cell.text} className="tabular-nums">
-                        {label}
-                      </text>
-                    </>
-                  )}
-                </g>
-              )
-            })}
-          </g>
-        )
-      })}
-      {palette && (
-        <g transform={`translate(${HEAT_LABEL_W}, ${height - HEAT_LEGEND_H + 10})`}>
-          <defs>
-            <linearGradient id={gradId}>
-              <stop offset="0" stopColor={heatCell(palette, HEAT_FLOOR).fill} />
-              <stop offset="1" stopColor={palette.high} />
-            </linearGradient>
-          </defs>
-          <text x="0" y="9" fontSize="11" fill="var(--muted)">
-            {`${t('chart.legendLow')} ${formatChartValue(m.min, locale)}`}
-          </text>
-          <rect x="110" y="0" width="160" height="10" rx="2" fill={`url(#${gradId})`} />
-          <text x="280" y="9" fontSize="11" fill="var(--muted)">
-            {`${t('chart.legendHigh')} ${formatChartValue(m.max, locale)}`}
-          </text>
-        </g>
-      )}
-    </svg>
-  )
+// A chunk that fails to load is a chart that cannot be drawn: the table takes its place.
+class Boundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  override componentDidCatch() {
+    this.props.onError()
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children
+  }
 }
 
 const TABLE_ICON = (
@@ -218,152 +57,139 @@ const TABLE_ICON = (
   </svg>
 )
 
+const BTN =
+  'tap-target inline-flex items-center gap-1.5 rounded-control px-2 text-label text-muted hover:bg-surface-3 hover:text-fg transition-colors duration-fast'
+
+function tableOf(spec: ChartSpec | null, block: ChartBlockData, header: string): TableBlockData {
+  if (spec) {
+    const { columns, rows } = chartRows(spec, header)
+    return { type: 'table', title: null, columns, rows: rows.map((r) => r.map((c) => (c === null ? null : String(c)))) }
+  }
+  const raw = rawSpecTable(block, header)
+  if (raw) return raw
+  return Array.isArray(block.series) ? chartToTable({ ...block, series: block.series.map((s) => ({ ...s, data: Array.isArray(s?.data) ? s.data : [] })) }, header) : { type: 'table', title: null, columns: [], rows: [] }
+}
+
 export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const t: TFn = useT()
   const { locale } = useI18n()
-  const { chartType = 'bar', title, series = [], caption } = block
-  const rows = toRows(series)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const dataId = useId()
-  const [showData, setShowData] = useState(false)
-  const read = useTokenReader(containerRef)
-  const isMatrix = chartType === 'pivot' || chartType === 'heatmap'
-  const count = chartType === 'pie' ? rows.length : series.length
-  const color = useSeriesColors(read, chartType, count)
-  // the text alternative: kind, title, series and how many categories/points
-  const typeLabel = t(`chart.type.${(CHART_KINDS as readonly string[]).includes(chartType) ? chartType : 'bar'}`)
-  const matrix = isMatrix ? pivotMatrix(asValueSeries(series)) : null
-  const ariaLabel = isMatrix
-    ? t('chart.ariaLabelMatrix', {
-        type: typeLabel,
-        title: title || t('chart.untitled'),
-        rows: matrix!.rowLabels.length,
-        cols: matrix!.colLabels.length,
-        min: formatChartValue(matrix!.min, locale),
-        max: formatChartValue(matrix!.max, locale),
-      })
-    : chartType === 'scatter'
-      ? t('chart.ariaLabelPoints', {
-          type: typeLabel,
-          title: title || t('chart.untitled'),
-          series: series.map((s, i) => s.name || `${i + 1}`).join(', '),
-          count: series.reduce((a, s) => a + (s.data?.length || 0), 0),
-        })
-      : t('chart.ariaLabel', {
-          type: typeLabel,
-          title: title || t('chart.untitled'),
-          series: series.map((s, i) => s.name || `${i + 1}`).join(', '),
-          count: rows.length,
-        })
-  const tick = { fontSize: 11, fill: 'var(--faint)' }
-  const tooltip = <Tooltip content={<ChartTooltip locale={locale} />} />
+  const strings = useChartStrings()
+  const uid = useId()
+  const panelId = `${uid}-panel`
+  const frameRef = useRef<HTMLDivElement>(null)
+  const handle = useRef<ChartViewHandle | null>(null)
+  // 'draw': the chart cannot be drawn; 'load': a chunk did not load (a lazy import is cached as failed, so Try again makes a new one)
+  const [failure, setFailure] = useState<null | 'draw' | 'load'>(null)
+  const [attempt, setAttempt] = useState(0)
+  const ChartView = useMemo(loadChartView, [attempt])
+  const loadFailed = failure === 'load'
+  const onViewError = useCallback((k: 'draw' | 'load') => setFailure(k), [])
+  const engine = useMemo(readEngine, [])
+  const spec = useMemo(() => readChartSpec(block, locale), [block, locale])
+  const isV1 = !block.spec && block.v !== 2
+
+  // what the chosen engine can draw: ECharts any non-map type; the legacy engine the 8 v1 kinds; a map is always MapBlock (maps never used Recharts)
+  const legacy: ChartBlockData | null = useMemo(() => {
+    if (engine !== 'legacy') return null
+    if (isV1) return spec ? block : null
+    const v1 = spec ? downgradeChartBlock(spec) : null
+    return v1 as ChartBlockData | null
+  }, [engine, isV1, spec, block])
+  const drawable = failure === null && !!spec && (engine === 'legacy' && !isMapType(spec.type) ? !!legacy : isDrawableType(spec.type))
+  const matrix = !!spec && spec.type === 'heatmap'
+  const options = chartViewOptions(matrix)
+  const firstView: ChartViewId = drawable ? (spec?.format?.view === 'pivot' ? 'pivot' : 'chart') : 'table'
+  const [picked, setPicked] = useState<ChartViewId | null>(null)
+  const view: ChartViewId = !drawable ? 'table' : picked && options.includes(picked) ? picked : firstView
+
+  const f = spec?.format
+  const title = f?.title ?? block.title ?? (spec ? undefined : rawSpecTitle(block))
+  const subtitle = [f?.subtitle, f?.caption ?? block.caption, f?.source ? t('chart.source', { source: f.source }) : null].filter(Boolean).join(' · ')
+  const ariaLabel = spec ? describeChart(spec, locale, strings) : `${title || t('chart.untitled')}`
+  const typeAttr = spec ? (spec.format?.view === 'pivot' ? 'pivot' : spec.type) : String(block.chartType ?? 'bar')
+  const height = spec ? suggestHeight(spec, 640) : 288
+  const canZoom = drawable && view === 'chart' && engine === 'echarts' && !!spec && zoomable(spec)
+
+  const switchOptions = options.map((id) => ({
+    id,
+    label: t(`chart.view.${id}`),
+    icon: id === 'chart' ? undefined : TABLE_ICON,
+  }))
+  const fallback = <ChartSkeleton height={height} />
+  const csvName = (title as string | undefined) || 'chart'
 
   return (
-    <div ref={containerRef} data-block="chart" data-chart-type={chartType} className="rounded-card border border-border bg-surface-2 p-4 my-3">
-      <div className="flex items-start justify-between gap-2 mb-2">
-        {title && <div className="text-body font-semibold min-w-0">{title}</div>}
-        {chartType !== 'pivot' && <div className="ml-auto shrink-0 flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowData((v) => !v)}
-            aria-expanded={showData}
-            aria-controls={dataId}
-            className="tap-target inline-flex items-center gap-1.5 rounded-control px-2 text-label text-muted hover:bg-surface-3 hover:text-fg transition-colors duration-fast"
-          >
-            {TABLE_ICON}
-            <span>{t('chart.viewData')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadChartAsPng(containerRef.current, title)}
-            aria-label={t('chart.exportPng')}
-            title={t('chart.exportPng')}
-            className="tap-target inline-flex items-center justify-center rounded-control text-faint hover:bg-surface-3 hover:text-fg transition-colors duration-fast"
-          >
-            <Icon.Download size={15} />
-          </button>
-        </div>}
+    <BlockFrame
+      block="chart"
+      attrs={{ 'data-chart-type': typeAttr }}
+      frameRef={frameRef}
+      title={title}
+      subtitle={subtitle || undefined}
+      actions={
+        drawable ? (
+          <div className="ml-auto max-w-full">
+            <BlockSwitch label={t('chart.switchLabel')} options={switchOptions} value={view} onChange={(v) => setPicked(v as ChartViewId)} panelId={panelId} idPrefix={uid} />
+          </div>
+        ) : undefined
+      }
+      footer={
+        spec || legacy ? (
+          <>
+            {spec && Number.isInteger(block.truncated) && (block.truncated as number) > 0 && (
+              <span data-chart-truncated className="mr-auto">
+                {t('chart.truncated', { dropped: block.truncated as number })}
+              </span>
+            )}
+            {!drawable && <span data-chart-note className="mr-auto">{t(loadFailed ? 'chart.renderError' : 'chart.fallbackNote')}</span>}
+            {!drawable && loadFailed && (
+              <button type="button" data-chart-retry onClick={() => (setFailure(null), setAttempt((a) => a + 1))} className={BTN}>
+                <Icon.Regenerate size={14} />
+                <span>{t('chart.retry')}</span>
+              </button>
+            )}
+            {view === 'chart' && drawable && (
+              <button type="button" onClick={() => downloadChartAsPng(frameRef.current, title as string | undefined)} className={`${BTN} ml-auto`}>
+                <Icon.Download size={14} />
+                <span>{t('chart.exportPng')}</span>
+              </button>
+            )}
+            {spec && (
+              <button type="button" onClick={() => downloadChartCsv(spec, csvName)} className={`${BTN} ${view === 'chart' && drawable ? '' : 'ml-auto'}`}>
+                <Icon.Download size={14} />
+                <span>{t('chart.exportCsv')}</span>
+              </button>
+            )}
+            {canZoom && (
+              <button type="button" onClick={() => handle.current?.resetZoom()} className={BTN}>
+                <Icon.Undo size={14} />
+                <span>{t('chart.resetZoom')}</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <span data-chart-note>{t('chart.fallbackNote')}</span>
+        )
+      }
+    >
+      <div id={panelId} role="tabpanel" aria-labelledby={tabId(uid, view)} className="px-2 pt-1 pb-2">
+        {view === 'chart' && drawable ? (
+          <div role="img" aria-label={ariaLabel} className="w-full">
+            <Boundary onError={() => setFailure('load')}>
+              <Suspense fallback={fallback}>
+                {engine === 'legacy' && legacy ? <LegacyChart block={legacy} ariaLabel={ariaLabel} /> : <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={onViewError} />}
+              </Suspense>
+            </Boundary>
+          </div>
+        ) : view === 'pivot' && spec ? (
+          <div className="px-2 pb-1">
+            <PivotBlock block={{ ...((downgradeChartBlock(spec) ?? block) as ChartBlockData), chartType: 'pivot' }} />
+          </div>
+        ) : (
+          <div className="px-2 pb-1">
+            <TableBlock embedded block={tableOf(spec, block, t('chart.category'))} />
+          </div>
+        )}
       </div>
-      {chartType === 'pivot' ? (
-        <PivotBlock block={block} />
-      ) : chartType === 'heatmap' ? (
-        <div role="img" aria-label={ariaLabel} className="w-full">
-          <Heatmap block={block} read={read} locale={locale} t={t} />
-        </div>
-      ) : (
-      <div role="img" aria-label={ariaLabel} className="w-full h-64">
-        <ResponsiveContainer>
-          {chartType === 'scatter' ? (
-            <ScatterChart accessibilityLayer={false} margin={{ top: 8, right: 16, bottom: 16, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis type="number" dataKey="x" name={block.xLabel || 'x'} tick={tick} label={block.xLabel ? { value: block.xLabel, position: 'insideBottom', offset: -8, fontSize: 11, fill: 'var(--muted)' } : undefined} />
-              <YAxis type="number" dataKey="y" name={block.yLabel || 'y'} tick={tick} label={block.yLabel ? { value: block.yLabel, angle: -90, position: 'insideLeft', fontSize: 11, fill: 'var(--muted)' } : undefined} />
-              <Tooltip content={<ChartTooltip locale={locale} />} cursor={CURSOR_LINE} />
-              {series.length > 1 && <Legend verticalAlign="top" height={24} iconSize={9} itemSorter={null} wrapperStyle={LEGEND_TEXT} />}
-              {series.map((s, i) => (
-                <Scatter key={i} name={s.name} data={s.data} fill={color(i)} shape={SCATTER_SHAPES[i % SCATTER_SHAPES.length]} legendType={SCATTER_SHAPES[i % SCATTER_SHAPES.length]} isAnimationActive={false} />
-              ))}
-            </ScatterChart>
-          ) : chartType === 'histogram' ? (
-            <BarChart data={rows} accessibilityLayer={false} barCategoryGap={1}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="label" tick={tick} interval={0} angle={rows.length > 6 ? -30 : 0} textAnchor={rows.length > 6 ? 'end' : 'middle'} height={rows.length > 6 ? 50 : 30} />
-              <YAxis tick={tick} allowDecimals={false} />
-              <Tooltip content={<ChartTooltip locale={locale} />} cursor={CURSOR_FILL} />
-              <Bar dataKey="s0" name={series[0]?.name} fill={color(0)} radius={[2, 2, 0, 0]} />
-            </BarChart>
-          ) : chartType === 'pie' ? (
-            <PieChart accessibilityLayer={false}>
-              <Pie data={rows} dataKey="s0" nameKey="label" cx="50%" cy="50%" outerRadius={90} label={pieLabel}>
-                {rows.map((_, i) => (
-                  <Cell key={i} fill={color(i)} />
-                ))}
-              </Pie>
-              {tooltip}
-            </PieChart>
-          ) : chartType === 'line' ? (
-            <LineChart data={rows} accessibilityLayer={false}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="label" tick={tick} />
-              <YAxis tick={tick} />
-              <Tooltip content={<ChartTooltip locale={locale} />} cursor={CURSOR_LINE} />
-              {series.length > 1 && <Legend />}
-              {series.map((s, i) => (
-                <Line key={i} type="monotone" dataKey={`s${i}`} name={s.name} stroke={color(i)} strokeWidth={2} dot={false} />
-              ))}
-            </LineChart>
-          ) : chartType === 'area' ? (
-            <AreaChart data={rows} accessibilityLayer={false}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="label" tick={tick} />
-              <YAxis tick={tick} />
-              <Tooltip content={<ChartTooltip locale={locale} />} cursor={CURSOR_LINE} />
-              {series.length > 1 && <Legend />}
-              {series.map((s, i) => (
-                <Area key={i} type="monotone" dataKey={`s${i}`} name={s.name} stroke={color(i)} fill={color(i)} fillOpacity={0.25} />
-              ))}
-            </AreaChart>
-          ) : (
-            <BarChart data={rows} accessibilityLayer={false}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="label" tick={tick} interval={0} angle={rows.length > 6 ? -30 : 0} textAnchor={rows.length > 6 ? 'end' : 'middle'} height={rows.length > 6 ? 50 : 30} />
-              <YAxis tick={tick} />
-              <Tooltip content={<ChartTooltip locale={locale} />} cursor={CURSOR_FILL} />
-              {series.length > 1 && <Legend />}
-              {series.map((s, i) => (
-                <Bar key={i} dataKey={`s${i}`} name={s.name} fill={color(i)} radius={[6, 6, 0, 0]} />
-              ))}
-            </BarChart>
-          )}
-        </ResponsiveContainer>
-      </div>
-      )}
-      {showData && chartType !== 'pivot' && (
-        <div id={dataId} className="mt-3">
-          <TableBlock embedded block={chartToTable(block, t('chart.category'))} />
-        </div>
-      )}
-      {caption && <div className="text-label text-muted mt-2">{caption}</div>}
-    </div>
+    </BlockFrame>
   )
 }

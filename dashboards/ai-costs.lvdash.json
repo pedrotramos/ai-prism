@@ -19,6 +19,7 @@
         "        ON eu.served_entity_id = se.served_entity_id\n",
         "  WHERE\n",
         "    eu.usage_context['application'] = 'ai-prism'\n",
+        "    AND coalesce(eu.usage_context['ai_prism_app'], :app_tag) = :app_tag\n",
         "    AND se.endpoint_name IS NOT NULL\n",
         "    AND date(eu.request_time) >= date_add(current_date(), -90)\n",
         "  GROUP BY\n",
@@ -28,11 +29,16 @@
         "),\n",
         "endpoint_tokens AS (\n",
         "  SELECT\n",
-        "    endpoint_name,\n",
-        "    day,\n",
-        "    SUM(total_tokens) AS endpoint_total_tokens\n",
+        "    se.endpoint_name,\n",
+        "    date(eu.request_time) AS day,\n",
+        "    SUM(eu.input_token_count + eu.output_token_count) AS endpoint_total_tokens\n",
         "  FROM\n",
-        "    token_base\n",
+        "    system.serving.endpoint_usage eu\n",
+        "      JOIN system.serving.served_entities se\n",
+        "        ON eu.served_entity_id = se.served_entity_id\n",
+        "  WHERE\n",
+        "    se.endpoint_name IS NOT NULL\n",
+        "    AND date(eu.request_time) >= date_add(current_date(), -90)\n",
         "  GROUP BY\n",
         "    1,\n",
         "    2\n",
@@ -80,6 +86,23 @@
         "ORDER BY\n",
         "  t.day DESC,\n",
         "  t.total_tokens DESC"
+      ],
+      "parameters": [
+        {
+          "displayName": "app_tag",
+          "keyword": "app_tag",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "ai-prism"
+                }
+              ]
+            }
+          }
+        }
       ]
     }
   ],

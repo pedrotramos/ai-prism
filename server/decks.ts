@@ -1,5 +1,6 @@
 import PptxGenJS from 'pptxgenjs'
 import JSZip from 'jszip'
+import { rasterizeSvg } from './chartRaster.ts'
 
 // A paint op the client extracted off the DOM (client/lib/domToSlideOps.js). Loose on
 // purpose: it arrives as request JSON, so every field but `type` may be absent.
@@ -11,6 +12,16 @@ interface PaintRun {
   bold?: boolean
   italic?: boolean
   tracking?: number
+}
+// A list item's marker, as the client extracted it (domToSlideOps `Bullet`): `indent` is stage px, `start` the item's own counter value.
+interface PaintBullet {
+  kind?: string
+  char?: string
+  style?: string
+  start?: number
+  color?: string
+  indent?: number
+  level?: number
 }
 interface PaintOp {
   type?: string
@@ -25,6 +36,7 @@ interface PaintOp {
   transparency?: number
   fit?: string
   runs?: PaintRun[]
+  bullet?: PaintBullet
   lineHeight?: number
   align?: PptxGenJS.HAlign
   valign?: PptxGenJS.VAlign
@@ -63,8 +75,13 @@ export async function renderPptxFromOps(
   pptx.author = 'AI Prism'
   pptx.title = deck?.title || 'Apresentação'
 
+  // marker colours that differ from the item's text colour, per slide in text-op order: pptxgenjs has no bullet colour, so a:buClr is injected after
+  const bulletColors: Array<Array<string | null>> = []
+  let hasSvg = false
   for (const slide of slides || []) {
     const s = pptx.addSlide()
+    const slideBulletColors: Array<string | null> = []
+    bulletColors.push(slideBulletColors)
     const stageW = slide.w || 1280
     const stageH = slide.h || 720
     const kx = SLIDE_W / stageW // px → inches
@@ -86,6 +103,7 @@ export async function renderPptxFromOps(
           if (shape === 'roundRect') opts.rectRadius = Math.min(IN(op.radius!, kx), Math.min(w, h) / 2)
           s.addShape(shape, opts)
         } else if (op.type === 'image' && op.dataUrl) {
+          if (/^data:image\/svg/i.test(op.dataUrl)) hasSvg = true
           // opacity from the DOM extractor → pptxgenjs `transparency` (0..100 %).
           // object-fit contain/cover → pptxgenjs `sizing` so the exported image
           // keeps its aspect ratio (matches the preview) instead of stretching to
@@ -114,6 +132,8 @@ export async function renderPptxFromOps(
           // multiple, matching the browser's line box exactly.
           const maxSize = Math.max(...op.runs.map((r: PaintRun) => r.size || 12))
           const lineSpacing = Math.round(maxSize * (op.lineHeight || 1.15) * 10) / 10
+          const bullet = nativeBullet(op.bullet, kx)
+          if (bullet) slideBulletColors.push(markerColor(op.bullet, runs[0]?.options.color))
           s.addText(runs, {
             x, y, w, h,
             align: op.align || 'left',
@@ -121,6 +141,7 @@ export async function renderPptxFromOps(
             margin: 0,
             lineSpacing,
             wrap: true,
+            ...(bullet ? { bullet } : {}),
           })
         }
       } catch {
@@ -129,7 +150,9 @@ export async function renderPptxFromOps(
     }
   }
   // pptxgenjs still accepts the legacy bare string at runtime; its types only know the props object
-  const buf = (await pptx.write('nodebuffer' as unknown as PptxGenJS.WriteProps)) as Buffer
+  let buf = (await pptx.write('nodebuffer' as unknown as PptxGenJS.WriteProps)) as Buffer
+  if (bulletColors.some((c) => c.some(Boolean))) buf = await injectBulletColors(buf, bulletColors)
+  if (hasSvg) buf = await fixSvgFallbackPngs(buf)
   if (embedFonts && fontAssets.length) {
     try {
       return await embedFontsInPptx(buf, fontAssets)
@@ -139,6 +162,75 @@ export async function renderPptxFromOps(
     }
   }
   return buf
+}
+
+// A 1x1 transparent PNG: the last-resort bytes for a fallback picture that cannot be drawn (a valid PNG, so the part's type is honest).
+const BLANK_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==', 'base64')
+
+// pptxgenjs stores an SVG picture as TWO parts: the .svg, and a `.png` fallback for readers that cannot draw SVG, but it writes the SVG text itself into
+// that `.png` (so a reader that trusts the extension sees a corrupt image). Draw each such fallback for real; the vector .svg part stays as it is.
+async function fixSvgFallbackPngs(buf: Buffer): Promise<Buffer> {
+  try {
+    const zip = await JSZip.loadAsync(buf)
+    let changed = false
+    for (const name of Object.keys(zip.files)) {
+      if (!/^ppt\/media\/[^/]+\.png$/i.test(name)) continue
+      const bytes = await zip.file(name)!.async('nodebuffer')
+      if (bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) continue // already a PNG
+      const text = bytes.toString('utf8')
+      if (!/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)?<svg\b/i.test(text)) continue
+      let png: Buffer = BLANK_PNG
+      try {
+        png = (await rasterizeSvg(text, { scale: 2 })).png
+      } catch {
+        // no rasterizer here: the part still has to be what its name says
+      }
+      zip.file(name, png)
+      changed = true
+    }
+    return changed ? await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }) : buf
+  } catch {
+    return buf // the export never fails over a fallback picture
+  }
+}
+
+// pptxgenjs bullet options for a list-item op: a character bullet (4-hex code, default dot when the marker is not a BMP character) or an auto-number
+// scheme with the item's own start, hanging by the marker gutter (points). Undefined = a plain paragraph (a:buNone), today's output.
+function nativeBullet(b: PaintBullet | undefined, kx: number): Record<string, unknown> | undefined {
+  if (!b || (b.kind !== 'char' && b.kind !== 'num')) return undefined
+  const indent = Math.max(Math.round(((Number(b.indent) || 0) * kx * 72) * 10) / 10, 4) // px → in → pt
+  if (b.kind === 'num') return { type: 'number', style: b.style || 'arabicPeriod', numberStartAt: Math.max(Math.round(Number(b.start) || 1), 1), indent }
+  const cp = b.char ? b.char.codePointAt(0) : undefined
+  const code = cp !== undefined && cp > 0x20 && cp <= 0xffff ? cp.toString(16).toUpperCase().padStart(4, '0') : '2022'
+  return { characterCode: code, indent }
+}
+
+// The marker colour when it differs from the paragraph's text colour (otherwise PowerPoint follows the text, which already matches).
+function markerColor(b: PaintBullet | undefined, textColor: unknown): string | null {
+  const c = typeof b?.color === 'string' && /^[0-9A-Fa-f]{6}$/.test(b.color) ? b.color.toUpperCase() : null
+  return c && c !== String(textColor || '').toUpperCase() ? c : null
+}
+
+// Insert <a:buClr> before each bullet's <a:buSzPct> (schema order: buClr, buSzPct, buFont, buChar|buAutoNum). Bullet paragraphs appear in the slide
+// XML in op order, and every bullet op is one paragraph, so the nth buSzPct belongs to the nth bullet op of that slide.
+async function injectBulletColors(buf: Buffer, perSlide: Array<Array<string | null>>): Promise<Buffer> {
+  try {
+    const zip = await JSZip.loadAsync(buf)
+    for (const [i, colors] of perSlide.entries()) {
+      if (!colors.some(Boolean)) continue
+      const f = zip.file(`ppt/slides/slide${i + 1}.xml`)
+      if (!f) continue
+      let n = 0
+      const xml = (await f.async('string')).replace(/<a:buSzPct val="100000"\/>/g, (m) => {
+        const c = colors[n++]
+        return c ? `<a:buClr><a:srgbClr val="${c}"/></a:buClr>${m}` : m
+      })
+      zip.file(`ppt/slides/slide${i + 1}.xml`, xml)
+    }
+    return await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+  } catch {
+    return buf // colour is cosmetic: never lose the export over it
+  }
 }
 
 // Embed the design system's TrueType fonts into a .pptx so the deck renders in

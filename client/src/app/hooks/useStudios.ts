@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReviewSummaryLike, SlideReviews } from '../../components/deck/deckReview.ts'
 
 // Which artifact Studio is open (deck, spreadsheet, document). A Studio is
 // scoped to the conversation it was opened from: all three close when the
@@ -12,6 +13,12 @@ interface StreamingDeck {
   title?: string
   total?: number | null
   slides: (string | undefined)[]
+  /** live build: partial HTML of the slides still being written, by index (cleared per slide when its deck_slide lands) */
+  live?: Record<number, string>
+  /** the visual review: each slide's chip, the phase of the lock (a deck being created has no row to carry it) and the summary once it ends */
+  reviews?: SlideReviews
+  phase?: 'generating' | 'reviewing' | null
+  review?: ReviewSummaryLike
   meta: { format: string }
   streaming: boolean
 }
@@ -32,7 +39,9 @@ export function useStudios({ currentId, navKey }: { currentId: string | number |
     setDocumentStudioId(null)
   }
 
-  // a Studio from the previous conversation must not carry over (skip mount)
+  // a Studio from the previous conversation must not carry over (skip mount). This is the backstop, not the guard: a studio
+  // with unsaved work was already closed through its own prompt by useSessions' leave guard (Shell registers it) before
+  // navKey moved, so only clean studios (or ones the user discarded) reach here.
   const firstNav = useRef(navKey)
   useEffect(() => {
     if (navKey !== firstNav.current) closeAll()

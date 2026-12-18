@@ -12,7 +12,9 @@ import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { BREAKDOWNS, MAX_PERIOD_DAYS, costScope, parsePeriod, queryCosts, classifyCostsError } from '../costs.ts'
+import { withLakebaseProject } from '../lakebaseProject.ts'
+import type { LakebaseIds } from '../lakebaseProject.ts'
+import { BREAKDOWNS, MAX_PERIOD_DAYS, buildInfo, costScope, parsePeriod, queryCosts, classifyCostsError } from '../costs.ts'
 import { execStatement } from '../warehouse.ts'
 import { logger } from '../log.ts'
 
@@ -22,6 +24,7 @@ interface CostRouteDeps {
   exec?: typeof execStatement
   env?: Record<string, string | undefined>
   now?: () => Date
+  resolveLakebase?: (env: Record<string, string | undefined>) => Promise<LakebaseIds>
 }
 
 // an upstream error may echo request details; the caller's token never reaches a log line
@@ -36,17 +39,29 @@ export default function registerCostRoutes(app: Express, deps: CostRouteDeps = {
   const exec = deps.exec || execStatement
   const env = deps.env || process.env
   const now = deps.now || (() => new Date())
+  const resolveLakebase = deps.resolveLakebase
 
-  app.get('/api/costs/meta', auth, requireAdmin, function costsMetaHandler(req, res) {
-    const scope = costScope(env)
+  app.get('/api/costs/meta', auth, requireAdmin, async function costsMetaHandler(req, res) {
+    const scope = costScope(await withLakebaseProject(env, resolveLakebase))
     res.set('Cache-Control', 'no-store')
-    res.json({ breakdowns: BREAKDOWNS, tagKeys: scope.tagKeys, defaultPeriod: parsePeriod({}, now()), maxDays: MAX_PERIOD_DAYS })
+    res.json({
+      breakdowns: BREAKDOWNS,
+      tagKeys: scope.tagKeys,
+      defaultPeriod: parsePeriod({}, now()),
+      maxDays: MAX_PERIOD_DAYS,
+      build: buildInfo(env),
+      costTag: scope.appTag,
+      // how Lakebase compute is identified: 'project' (Autoscaling UID), 'instance' (Provisioned id) or 'tag' (tagged rows only)
+      lakebase: scope.lakebase,
+      // false: no valid DATABRICKS_WORKSPACE_ID, so infrastructure is not read (fail closed)
+      infraAvailable: scope.infraAvailable,
+    })
   })
 
   app.get('/api/costs', auth, requireAdmin, async function costsHandler(req, res) {
     res.set('Cache-Control', 'no-store')
     try {
-      const out = await queryCosts({ token: authed(req).token, by: req.query.by, query: req.query, env, exec, now: now() })
+      const out = await queryCosts({ token: authed(req).token, by: req.query.by, query: req.query, env, exec, now: now(), resolveLakebase })
       res.json(out)
     } catch (e) {
       const { status, code } = classifyCostsError(e)

@@ -6,7 +6,7 @@
 // a reload reflects what was saved.
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { AXE_TAGS, newVariantContext, SCREENS } from './lib.mjs'
+import { AXE_TAGS, clickSettings, newVariantContext, SCREENS } from './lib.mjs'
 
 const CATEGORIES = ['preference', 'profile', 'work', 'project', 'other', 'health', 'politics', 'religion', 'personal_finance']
 const SENSITIVE = ['health', 'politics', 'religion', 'personal_finance']
@@ -99,7 +99,7 @@ async function open(browser, baseURL, opts = {}, variant = { theme: 'dark', mobi
   page.on('pageerror', (e) => errors.push(String(e)))
   const state = await mockApi(page, opts)
   await SCREENS.welcome(page, baseURL)
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   if (tab !== 'Preferences' && variant.mobile) await dialog.getByRole('group', { name: 'Settings area' }).getByRole('button', { name: 'Organization' }).click()
   if (tab !== 'Preferences') await dialog.getByRole('button', { name: tab, exact: true }).click()
@@ -249,7 +249,7 @@ test('AC6: the admin card toggles app_tool_policy.memory, survives a reload, and
   await expect.poll(() => state.policy.memory).toBe(false)
   expect(state.calls.find((c) => c.method === 'PUT')).toMatchObject({ path: '/api/admin/tool-policy/memory', body: { enabled: false } })
   await page.reload()
-  await page.locator('button[title="Settings"]').first().click()
+  await clickSettings(page)
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Tools', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Memory' }).getByRole('switch', { name: 'Memory' })).not.toBeChecked()
   await ctx.close()

@@ -170,3 +170,23 @@ test('workflow: no secret at workflow/job level or on a `uses:` step; every acti
   }
   assert.ok(uses.length >= 4, `expected the uses: steps, found ${uses.length}`)
 })
+
+// GitHub rejects the WHOLE file ("workflow file issue", 0 s, on every push of every branch, whatever `on:` says)
+// when a job-level `env:` uses a context that is not available there. `runner` is one: jobs.<id>.env may read
+// github, needs, strategy, matrix, vars, secrets and inputs only (the `runner` context starts at steps).
+test('workflow: job-level and workflow-level env use only contexts available there (no `runner.*`)', () => {
+  const lines = readFileSync(path.join(REPO, '.github', 'workflows', 'lakebase-branch.yml'), 'utf8').split('\n')
+  let envIndent = null
+  let seen = 0
+  lines.forEach((l, i) => {
+    if (!l.trim() || l.trimStart().startsWith('#')) return
+    const ind = l.length - l.trimStart().length
+    if (/^(env:|    env:)\s*$/.test(l)) envIndent = ind
+    else if (envIndent !== null && ind <= envIndent) envIndent = null
+    else if (envIndent !== null) {
+      seen++
+      assert.doesNotMatch(l.replace(/\s+#.*$/, ''), /\$\{\{[^}]*\brunner\./, `the runner context is not available in a job-level env (line ${i + 1}): ${l.trim()}`)
+    }
+  })
+  assert.ok(seen >= 2, `expected to find the job env entries, got ${seen}`)
+})

@@ -4,13 +4,14 @@
 // multer, the SSE writer and the DB layer all run exactly as in production —
 // only the AI Gateway is fake.
 //
-// Requirements: the same local database as server/isolation.test.js (default
-// 127.0.0.1:55432/ai_prism, see `npm run local:up`; CI uses a pgvector
+// Requirements: the same local database as server/isolation.test.js (named by PGPORT,
+// see `npm run local:up`; CI uses a pgvector
 // service). Without it the suite is SKIPPED with the reason; CI runs with
 // `--fail-on-skip`, so a skip there is a failure. Rows are written under
 // *.test.invalid users and deleted at the end.
 //
 //   node --test tests/routes.test.mjs
+import { sseData } from '../shared/sse.ts'
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -19,7 +20,8 @@ import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-env.PGPORT ||= '55432'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
+requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
@@ -114,9 +116,8 @@ async function chat(email, payload) {
   const text = await res.text()
   return text
     .split('\n\n')
-    .map((f) => f.trim())
-    .filter((f) => f.startsWith('data:'))
-    .map((f) => JSON.parse(f.slice(5).trim()))
+    .map((b) => sseData(b)).filter((d) => d !== null).map((d) => JSON.parse(d))
+    .filter((e) => e.type !== 'run') // the detached turn's first frame (runner-t2)
 }
 
 const MODEL = 'databricks-claude-sonnet-5-5'

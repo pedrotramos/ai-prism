@@ -1,0 +1,65 @@
+# PLANNED FOR A FUTURE VERSION: AI Prism 2.0.0 hides the OAuth connection UI and does not use this file.
+# OPTIONAL: the OAuth app connection (offline schedules, budget usage) — docs/oauth-connection.md.
+#
+# The app runs fully without it. To offer it, an account admin first creates a confidential custom OAuth app integration
+# (redirect https://<app-url>/api/oauth-connection/callback, scopes listed by the admin card). Then, as the deployer:
+#
+#   1. databricks secrets create-scope ai-prism-oauth -p <PROFILE>
+#      printf 'Client id: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-id -p <PROFILE>; unset K
+#      printf 'Client secret: ' >&2; stty -echo; IFS= read -r K; stty echo; printf '\n' >&2; [ -n "$K" ] && printf %s "$K" | databricks secrets put-secret ai-prism-oauth client-secret -p <PROFILE>; unset K
+#      (values are typed without echo and read from stdin, never in the process list, so no --string-value; never commit either)
+#      The schedule token key is NOT a secret you provide: the app creates and rotates it itself (docs/schedules.md).
+#   2. cp bundle/optional/oauth-connection.yml.example bundle/optional/oauth-connection.yml
+#      (databricks.yml includes bundle/optional/*.yml; this .example is not matched)
+#   3. deploy with the variables. ./deploy.sh has no flag for them, but it runs `bundle deploy` and the Databricks CLI reads
+#      BUNDLE_VAR_<variable> from the environment, so export them before it:
+#        export BUNDLE_VAR_oauth_connection_secret_scope=ai-prism-oauth BUNDLE_VAR_oauth_connection_client_id_key=client-id \
+#          BUNDLE_VAR_oauth_connection_client_secret_key=client-secret
+#        ./deploy.sh <PROFILE> [CATALOG]
+#      or, with the manual commands (docs/onboarding-deployment.md, Option B):
+#        databricks bundle deploy -p <PROFILE> -t dev --var oauth_connection_secret_scope=ai-prism-oauth \
+#          --var oauth_connection_client_id_key=client-id --var oauth_connection_client_secret_key=client-secret
+#   4. uncomment OAUTH_CONNECTION_CLIENT_ID and OAUTH_CONNECTION_CLIENT_SECRET (each with its `valueFrom`) in app.yaml and redeploy, then enable the connection in Settings -> Administrators.
+#
+# The app's service principal gets READ on those two secrets; the values reach the app only as environment variables, are
+# never logged and are never shown (the admin card reports presence only). Rotating the client secret means creating a new
+# integration and updating both variables; every user then authorizes again.
+variables:
+  oauth_connection_secret_scope:
+    description: Secret scope holding the OAuth connection's two secrets.
+  oauth_connection_client_id_key:
+    description: Key, inside the scope, of the integration's client ID.
+  oauth_connection_client_secret_key:
+    description: Key, inside the scope, of the integration's client secret.
+
+targets:
+  dev:
+    resources:
+      apps:
+        ai_prism:
+          resources:
+            - name: oauth-connection-client-id
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_id_key}
+                permission: READ
+            - name: oauth-connection-client-secret
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_secret_key}
+                permission: READ
+  prod:
+    resources:
+      apps:
+        ai_prism:
+          resources:
+            - name: oauth-connection-client-id
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_id_key}
+                permission: READ
+            - name: oauth-connection-client-secret
+              secret:
+                scope: ${var.oauth_connection_secret_scope}
+                key: ${var.oauth_connection_client_secret_key}
+                permission: READ
