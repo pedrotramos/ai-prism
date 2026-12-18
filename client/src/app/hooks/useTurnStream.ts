@@ -494,6 +494,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   const detachChatRef = useRef(new WeakMap<AbortController, Id | null>())
   const releasedRef = useRef(new WeakSet<AbortController>()) // the run was told it was left behind (once)
   const endedRef = useRef(new WeakSet<AbortController>()) // the end of the left turn was reported (once)
+  // A Stop is an order to end the run, never to keep it going in the background. `stopsRef`: the runs a Stop was sent for (false = sent, true = the
+  // server confirmed it). `stopOnRunRef`: turns left while their Stop was still waiting for the run id (the cancel goes out the moment it arrives).
+  const stopsRef = useRef(new Map<string, boolean>())
+  const stopOnRunRef = useRef(new WeakSet<AbortController>())
   // the run of the turn on screen (set by its `run` frame): what Stop cancels and what a tab coming back re-attaches to
   const runIdRef = useRef<string | null>(null)
   // Stop before the run id is known (the `run` frame has not arrived): the request is remembered and sent the moment the id is. `sawFrameRef`
@@ -584,7 +588,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       if (!tracker.onFrame(ev, id)) return // a replayed seq
       if (abandonedRef.current.has(handler)) {
         // the Stop gave up on this turn and the screen moved on: a run announced this late is still cancelled, nothing else is applied
-        if (tracker.runId && (ev as { type?: string }).type === 'run') void cancelRun(tracker.runId)
+        if (tracker.runId && (ev as { type?: string }).type === 'run') void cancelDetachedRun(tracker.runId) // never cancelRun: its 404 path would abort the turn on screen now
         return
       }
       // The user left this chat: nothing of this turn may touch the screen or the refs of the turn on screen now. If the run had not announced itself
@@ -973,6 +977,14 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   function releaseToBackground(ctrl: AbortController, runId: string) {
     if (releasedRef.current.has(ctrl)) return
     releasedRef.current.add(ctrl)
+    // a Stop was sent (or was waiting for this id): the run ends, it is not left behind: no mark, no dot, no alert, and the end is not news
+    const stop = stopsRef.current.get(runId)
+    if (stop !== undefined || stopOnRunRef.current.has(ctrl)) {
+      endedRef.current.add(ctrl)
+      if (stop === true) ctrl.abort()
+      else void cancelDetachedRun(runId).finally(() => ctrl.abort())
+      return
+    }
     const chat = detachChatRef.current.get(ctrl) ?? null
     void backgroundTurn(runId).catch(() => undefined) // a failed mark only loses the dot: the answer is stored either way
     onBackground?.(chat)
@@ -990,6 +1002,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     detachedRef.current.add(ctrl)
     detachChatRef.current.set(ctrl, currentIdRef.current)
     const runId = runIdRef.current
+    if (stopPendingRef.current && !runId) stopOnRunRef.current.add(ctrl) // the Stop is not lost by leaving: it goes out when the run id arrives
     abortRef.current = null
     runIdRef.current = null
     stopPendingRef.current = false
@@ -1009,13 +1022,32 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     abortRef.current?.abort()
     setStreaming(false)
   }
+  // The Stop of a run that is NOT the turn on screen: the user left its chat, or the Stop gave up and the screen moved on. It goes straight to the
+  // server with the same retries and never touches the turn on screen (no hardStop, no abort of abortRef, no stopBusyRef): a 404 (not ours, swept) is
+  // simply "nothing left to cancel". Only a cancel that fails every attempt is told to the user.
+  async function cancelDetachedRun(runId: string) {
+    if (!stopsRef.current.has(runId)) stopsRef.current.set(runId, false)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await cancelTurn(runId)
+        stopsRef.current.set(runId, true)
+        return
+      } catch (e) {
+        if ((e as { status?: number }).status === 404) return void stopsRef.current.set(runId, true)
+        if (attempt >= STOP_RETRY_MS.length) return notifyError(e)
+        await new Promise<void>((r) => setTimeout(r, STOP_RETRY_MS[attempt]))
+      }
+    }
+  }
   async function cancelRun(runId: string) {
     if (stopBusyRef.current) return
     stopBusyRef.current = true
+    if (!stopsRef.current.has(runId)) stopsRef.current.set(runId, false)
     try {
       for (let attempt = 0; ; attempt++) {
         try {
           await cancelTurn(runId)
+          stopsRef.current.set(runId, true)
           return // 202: the run ends by itself, the stream carries its end
         } catch (e) {
           if ((e as { status?: number }).status === 404) return hardStop() // not ours or swept: nothing left to cancel
