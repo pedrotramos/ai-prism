@@ -3,7 +3,11 @@
 import { test, expect } from '@playwright/test'
 import { loadFixtures, newVariantContext, sendPrompt } from './lib.mjs'
 
-const { ids } = loadFixtures()
+const fx = loadFixtures()
+const { ids } = fx
+const sessionBody = (id) => JSON.parse(fx.routes[`GET /api/sessions/${id}/messages`].body)
+// what the server persisted for the cancelled run: the partial answer and the stop notice
+const FINAL = 'Resposta parcial guardada pelo servidor.\n\nℹ️ You stopped this reply; the text above is partial.'
 const RUN_ID = '00000000-0000-4000-8000-0000000000aa'
 
 const STOP_RACE = String.raw`(() => {
@@ -29,6 +33,7 @@ const STOP_RACE = String.raw`(() => {
     const m = /\/api\/turns\/([^/]+)\/cancel$/.exec(url)
     if (m) {
       window.__stopRace.cancels.push(m[1])
+      orig('/__stopmark')
       // the server ends the run: the notice it persists, then the end of the stream
       window.__held.send({ type: 'notice', message: 'ℹ️ You stopped this reply; the text above is partial.' })
       window.__held.send({ type: 'done' })
@@ -43,6 +48,13 @@ test('Stop before the run id: after 15 "no run" lookups the connection is kept, 
   const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
   await ctx.addInitScript(STOP_RACE)
   const page = await ctx.newPage()
+  let cancelled = false
+  await page.route(`**/api/sessions/${ids.s2}/messages`, (route) => {
+    const body = JSON.parse(JSON.stringify(sessionBody(ids.s2)))
+    if (cancelled) body.messages = [body.messages[0], { ...body.messages[1], id: '9500', role: 'assistant', content: FINAL, blocks: null, tool_calls: null, reasoning: null, error: null }]
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  })
+  await page.route('**/__stopmark', (route) => { cancelled = true; return route.fulfill({ status: 204 }) }) // the shim tells the test the server cancelled
   await page.goto(`/#/chat/${ids.s2}`)
   await page.locator('textarea').first().waitFor()
   await page.evaluate(() => {
@@ -62,5 +74,9 @@ test('Stop before the run id: after 15 "no run" lookups the connection is kept, 
   await page.evaluate((runId) => window.__held.send({ type: 'run', runId, seq: 1 }), RUN_ID)
   await expect.poll(() => page.evaluate(() => window.__stopRace.cancels)).toEqual([RUN_ID])
   await expect(stop).toBeHidden()
+  // the thread ends on what the server persisted (the reload after the turn), not on the half-typed buffer
+  const row = page.locator('[data-msg-role="assistant"]').last()
+  await expect(row).toContainText('Resposta parcial guardada pelo servidor.')
+  await expect(row).toContainText('You stopped this reply')
   await ctx.close()
 })

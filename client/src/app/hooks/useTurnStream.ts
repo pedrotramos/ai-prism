@@ -471,8 +471,8 @@ const STOP_RETRY_MS = [1000, 2000]
 /** a Stop clicked before the run id exists looks for the run this often (ms), this many times */
 const STOP_CHASE_MS = 1000
 const STOP_CHASE_TRIES = 15
-/** after those tries with no frame at all, the lookup goes on at this pace (ms) while the request is still being admitted */
-const STOP_SLOW_MS = 5000
+/** a Stop with no run frame and no run on the chat for this long (ms of chase) ends in an honest "could not be confirmed" state; counted from the waits, not the wall clock */
+export const STOP_CONFIRM_MS = 30_000
 
 const browserTimeZone = (): string | undefined => {
   try {
@@ -498,6 +498,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   const handlerRef = useRef<ReturnType<typeof makeSSEHandler> | null>(null)
   // the chat whose last run ended `interrupted` (the server stopped before it finished): ChatView offers Continue
   const [interruptedId, setInterruptedId] = useState<Id | null>(null)
+  // the chat whose Stop could not be confirmed (no run ever announced): the screen says so, the answer may still land on the server
+  const [unconfirmedId, setUnconfirmedId] = useState<Id | null>(null)
+  // the turns whose Stop gave up: their late frames touch nothing (a `run` one still sends the cancel), and their end reloads nothing
+  const abandonedRef = useRef(new WeakSet<object>())
   // live copies for the callbacks that outlive a render (the probe, the visibility listener, the end of a turn)
   const currentIdRef = useRef<Id | null>(null)
   const streamingRef = useRef(false)
@@ -560,8 +564,14 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     stopPendingRef.current = false
     sawFrameRef.current = false
     setInterruptedId(null)
+    setUnconfirmedId(null)
     const onFrame: OnFrame = (ev, id) => {
       if (!tracker.onFrame(ev, id)) return // a replayed seq
+      if (abandonedRef.current.has(handler)) {
+        // the Stop gave up on this turn and the screen moved on: a run announced this late is still cancelled, nothing else is applied
+        if (tracker.runId && (ev as { type?: string }).type === 'run') void cancelRun(tracker.runId)
+        return
+      }
       sawFrameRef.current = true
       if (tracker.runId) runIdRef.current = tracker.runId
       if (stopPendingRef.current && tracker.runId) {
@@ -613,6 +623,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       beforeReload?: () => Promise<void>
     }
   ) => {
+    if (abandonedRef.current.has(handler)) return // the Stop gave up on it: the screen is past this turn; the persisted thread is read when the chat is opened
     const knownIds = failure.knownIds
     handler.finalize()
     setStreaming(false)
@@ -967,7 +978,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     const live = () => stopPendingRef.current && abortRef.current === turnCtrl // false once the frame came, the turn ended or another turn began
     void (async () => {
       let confirmedNone = 0
-      let slow = false
+      let waited = 0
       while (live()) {
         // A NEW chat has no id yet. The server announces the run (`run` frame, which sends the cancel from onFrame) BEFORE `meta` (the chat id), so
         // nothing here may let go of the stream: wait for either frame, and read the id fresh every round (`meta` sets it). The stream ending with
@@ -1000,21 +1011,40 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
             // 204: the chat has no run. Give it a few more looks (the run may still be starting). After them: frames came and none was a run =
             // the legacy runner, where dropping the connection IS the stop. NO frame at all = the request is still being admitted, a run may yet be
             // announced: dropping now would abandon it running unwatched and unstoppable, so the Stop stays pending (the `run` frame sends the cancel
-            // the moment it arrives) and the lookup goes on, slowly, until it finds the run, the stream ends, or another turn begins.
+            // the moment it arrives) and the lookup goes on, once a second, until it finds the run, the stream ends, another turn begins, or STOP_CONFIRM_MS pass.
             if (++confirmedNone >= STOP_CHASE_TRIES) {
               if (sawFrameRef.current) {
                 stopPendingRef.current = false
                 return hardStop()
               }
-              slow = true
+              if (waited >= STOP_CONFIRM_MS) return giveUpStop(turnCtrl)
             }
           } catch {
             confirmedNone = 0 // an unavailable lookup proves nothing: keep listening
           }
         }
-        await new Promise<void>((r) => setTimeout(r, slow ? STOP_SLOW_MS : STOP_CHASE_MS))
+        waited += STOP_CHASE_MS
+        await new Promise<void>((r) => setTimeout(r, STOP_CHASE_MS))
       }
     })()
+  }
+  // The Stop found no run in STOP_CONFIRM_MS and no frame ever came: end in a terminal, honest state instead of waiting for ever. The Stop button
+  // goes, the thinking row goes, and a notice says the stop could not be confirmed (the answer may still land: it shows when the chat is opened).
+  // The connection is left to end by itself (a run announced late is still cancelled, see driveTurn); nothing it carries touches the screen.
+  function giveUpStop(turnCtrl: AbortController | null) {
+    if (!turnCtrl || abortRef.current !== turnCtrl) return
+    const handler = handlerRef.current
+    if (handler) {
+      abandonedRef.current.add(handler)
+      handler.freeze()
+    }
+    stopPendingRef.current = false
+    abortRef.current = null
+    runIdRef.current = null
+    streamingRef.current = false
+    setStreaming(false)
+    setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)))
+    setUnconfirmedId(currentIdRef.current)
   }
 
   // Opening a chat (or reloading the page on it): is a run of this chat still going? Then the answer comes back (replayed from the start, so the
@@ -1075,7 +1105,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  return { sendMessage, regenerateMessage, continueMessage, switchVariant, editUserMessage, submitQuestionAnswers, retryTurn, stop, compactCurrentConversation, interrupted: interruptedId != null && String(interruptedId) === String(currentId) }
+  return { sendMessage, regenerateMessage, continueMessage, switchVariant, editUserMessage, submitQuestionAnswers, retryTurn, stop, compactCurrentConversation, interrupted: interruptedId != null && String(interruptedId) === String(currentId), stopUnconfirmed: unconfirmedId != null && String(unconfirmedId) === String(currentId) }
 }
 
 export type TurnActions = ReturnType<typeof useTurnStream>

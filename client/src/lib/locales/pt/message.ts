@@ -53,6 +53,7 @@ const catalog: Record<keyof typeof en, string> = {
   'turn.interrupted': 'Esta resposta foi interrompida: o servidor parou antes de terminar. O que já foi escrito foi mantido.',
   'turn.unreachable': 'A conexão com esta resposta foi perdida. Ela continua rodando no servidor: recarregue a página para vê-la.',
   'turn.stopNoAccess': 'Você não tem mais acesso a este chat, então o Parar não consegue confirmar a execução. Ela ainda pode estar rodando no servidor.',
+  'turn.stopUnconfirmed': 'O Parar não consegue confirmar que o servidor recebeu este pedido. A resposta ainda pode aparecer ao recarregar ou reabrir este chat.',
   'message.retry': 'Tentar de novo',
   'message.tool.failed': 'Falhou',
   'message.tool.done': 'Concluída',
