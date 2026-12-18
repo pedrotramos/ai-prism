@@ -301,6 +301,60 @@ export function activeTurnForSession(ownerEmail: Ident, token: Ident, sessionId:
   return withTx(ownerEmail, token, (c) => activeTurnForSessionTx(c, String(ownerEmail), sessionId, o)) as Promise<ActiveTurn | null>
 }
 
+// ---- background / unread (bg-turns) ---------------------------------------------------------------------------------
+
+/**
+ * The user left the chat of this run (it keeps running): mark it. A second leave of the same run clears an earlier open, so the dot comes back for
+ * what is still unseen. Returns false for a run that is not the caller's (the route answers 404, same as a missing id).
+ */
+export async function markBackgroundedTx(c: DbClient, ownerEmail: string, runId: string): Promise<boolean> {
+  if (!isUuid(runId)) return false
+  const r = await c.query(`UPDATE turn_runs SET backgrounded_at = now(), opened_at = NULL WHERE id = $1::uuid AND owner_email = $2 RETURNING id`, [runId, ownerEmail])
+  return r.rows.length > 0
+}
+export function markBackgrounded(ownerEmail: Ident, token: Ident, runId: string) {
+  return withTx(ownerEmail, token, (c) => markBackgroundedTx(c, String(ownerEmail), runId)) as Promise<boolean>
+}
+
+/** The owner opened the chat: every backgrounded run of it that is not opened yet is, so the dot clears (and a run still going will not raise one). */
+export async function markOpenedTx(c: DbClient, ownerEmail: string, sessionId: SessionId): Promise<number> {
+  const r = await c.query(
+    `UPDATE turn_runs SET opened_at = now() WHERE owner_email = $1 AND session_id = $2::bigint AND backgrounded_at IS NOT NULL AND opened_at IS NULL`,
+    [ownerEmail, sessionId]
+  )
+  return r.rowCount ?? 0
+}
+export function markOpened(ownerEmail: Ident, token: Ident, sessionId: SessionId) {
+  return withTx(ownerEmail, token, (c) => markOpenedTx(c, String(ownerEmail), sessionId)) as Promise<number>
+}
+
+export interface UnreadTurns {
+  /** chats whose backgrounded turn ended and is not opened: `failed` for a failed or interrupted run, `succeeded` otherwise (a stop by the user is not news) */
+  unread: { sessionId: string; status: 'succeeded' | 'failed' }[]
+  /** chats with a backgrounded run still going */
+  running: string[]
+}
+export async function unreadTurnsTx(c: DbClient, ownerEmail: string): Promise<UnreadTurns> {
+  const r = await c.query(
+    `SELECT DISTINCT ON (session_id) session_id::text AS session_id, status
+       FROM turn_runs
+      WHERE owner_email = $1 AND backgrounded_at IS NOT NULL AND opened_at IS NULL
+        AND (status = 'running' OR (status <> 'cancelled' AND finished_at IS NOT NULL))
+      ORDER BY session_id, started_at DESC
+      LIMIT 200`,
+    [ownerEmail]
+  )
+  const out: UnreadTurns = { unread: [], running: [] }
+  for (const x of r.rows) {
+    if (x.status === 'running') out.running.push(x.session_id)
+    else out.unread.push({ sessionId: x.session_id, status: x.status === 'succeeded' ? 'succeeded' : 'failed' })
+  }
+  return out
+}
+export function unreadTurns(ownerEmail: Ident, token: Ident) {
+  return withTx(ownerEmail, token, (c) => unreadTurnsTx(c, String(ownerEmail))) as Promise<UnreadTurns>
+}
+
 // ---- readTurnEvents --------------------------------------------------------------------------------------------------
 
 export const READ_EVENTS_DEFAULT_LIMIT = 500

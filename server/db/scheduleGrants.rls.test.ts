@@ -322,7 +322,7 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   assert.deepEqual([await exists(), await seqExists()], [1, 1])
   assert.equal(await policies(), 2)
   const down = await migrateDown(raw, { log: quiet, to: 54 })
-  assert.deepEqual(down.reverted, [59, 58, 57, 56, 55], '0059, 0058, 0057 and 0056 sit above 0055 and go first')
+  assert.deepEqual(down.reverted, [60, 59, 58, 57, 56, 55], '0060, 0059, 0058, 0057 and 0056 sit above 0055 and go first')
   assert.deepEqual([await exists(), await seqExists()], [0, 0], 'the down file drops the sequence with the table: nothing is left behind')
   assert.equal((await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedules'`)).length, 1, '0054’s tables are untouched')
   await migrateUp(raw, { log: quiet })

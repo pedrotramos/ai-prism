@@ -225,6 +225,8 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/sessions/:id', 'default'),
   route('POST', '/api/sessions/:id/continue', 'default'),
   route('POST', '/api/turns/:runId/cancel', 'default'),
+  route('POST', '/api/turns/:runId/background', 'default'),
+  route('POST', '/api/sessions/:id/turn/opened', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/regenerate', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/edit', 'default'),
   route('POST', '/api/sessions/:id/messages/:messageId/question-answers', 'default'),
