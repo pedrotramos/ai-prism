@@ -206,7 +206,7 @@ export function fmtSessionTotal(session: { usd: number; byKind?: Record<string, 
  * The footers of ONE chat as one table at 2 decimals (the chip's unit; `decimals` is accepted for callers but ignored): the visible
  * footers are apportioned by largest remainder, a sub-cent footer reads "<$0.01", with what no footer carries (`outsideUsd`: studio edits, removed
  * answers) as a hidden line. Footers + that line = the chat total, so the displayed footers never add up to more than the chip and
- * each is within one unit of its exact amount. 
+ * each is within one unit of its exact amount.
  */
 export function reconcileFooters<Id extends string | number>(
   items: readonly { id: Id; usd: number }[],
