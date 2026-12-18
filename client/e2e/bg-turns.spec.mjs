@@ -154,6 +154,81 @@ test('QA regression: failed background turn keeps failure state beside scheduled
   await ctx.close()
 })
 
+// The notification of a turn that ended in the background. In production the stream is dropped when the user leaves (an aborted fetch delivers no
+// more frames), so the end is learned from the unread list (the poll); the shim of these tests keeps the stream open, so it can deliver `done` too.
+// Either way: one desktop alert per turn, only for an opted-in user with the tab hidden, never for a chat the user is watching again.
+const alertInit = () => {
+  localStorage.setItem('prism-notify', '1')
+  window.__visibilityState = 'visible'
+  window.__desktopAlerts = []
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__visibilityState })
+  class TestNotification {
+    static permission = 'granted'
+    constructor(title, options) { window.__desktopAlerts.push({ title, options }) }
+  }
+  Object.defineProperty(window, 'Notification', { configurable: true, value: TestNotification })
+}
+const alerts = (page) => page.evaluate(() => window.__desktopAlerts.length)
+
+async function leaveStreamingA(page) {
+  await sendPrompt(page, 'Question for A')
+  await page.waitForFunction(() => !!window.__sse)
+  await page.evaluate((run) => {
+    window.__sse.push({ type: 'run', runId: run, seq: 1 })
+    window.__sse.push({ type: 'token', value: 'Partial answer of A' })
+  }, RUN_A)
+  await expect(page.getByText('Partial answer of A')).toBeVisible()
+  await page.locator('#app-sidebar').getByText('Fix flaky pytest in ingestion job').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+}
+
+test('desktop alert, poll path: the unread list reporting the end of the left turn sends one alert, and the stream delivering done as well does not send a second', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { initScript: alertInit })
+  await leaveStreamingA(page)
+  await page.evaluate(() => { window.__visibilityState = 'hidden' })
+  s.committedA = true
+  s.unread = [{ sessionId: A, status: 'succeeded' }]
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => alerts(page)).toBe(1)
+  await page.evaluate(() => { window.__sse.push({ type: 'done' }); window.__sse.end() })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator('#app-sidebar').getByTestId('chat-unread-dot')).toHaveCount(1)
+  expect(await alerts(page)).toBe(1)
+  await ctx.close()
+})
+
+test('desktop alert: a visible tab gets the dot only, and a failed turn alerts like a finished one', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { initScript: alertInit })
+  await leaveStreamingA(page)
+  s.unread = [{ sessionId: A, status: 'failed' }]
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator('#app-sidebar').getByTestId('chat-unread-dot')).toHaveCount(1)
+  expect(await alerts(page)).toBe(0) // the tab is visible: the user sees the dot
+  await ctx.close()
+  const second = await open(browser, { initScript: alertInit })
+  await leaveStreamingA(second.page)
+  await second.page.evaluate(() => { window.__visibilityState = 'hidden' })
+  second.s.unread = [{ sessionId: A, status: 'failed' }]
+  await second.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => alerts(second.page)).toBe(1)
+  await second.ctx.close()
+})
+
+test('desktop alert: no alert from the background path for a chat the user opened again before the turn ended', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { initScript: alertInit })
+  await leaveStreamingA(page)
+  await page.route('**/api/turns/*/events*', () => {}) // the run of A is still going when it is opened again: its re-attach stays open and the watching path owns its end
+  await page.evaluate(() => { window.__visibilityState = 'hidden' })
+  await page.locator('#app-sidebar').getByText('Q3 revenue by region — analysis').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${A}$`))
+  await expect.poll(() => s.calls.includes(`opened ${A}`)).toBe(true)
+  s.unread = [{ sessionId: A, status: 'succeeded' }]
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.waitForTimeout(500)
+  expect(await alerts(page)).toBe(0)
+  await ctx.close()
+})
+
 for (const theme of ['light', 'dark']) {
   test(`evidence (${theme}, pt-BR): the dot on the chat row, axe clean`, async ({ browser }) => {
     const { ctx, page, s } = await open(browser, { theme, uiLang: 'pt-BR' })
