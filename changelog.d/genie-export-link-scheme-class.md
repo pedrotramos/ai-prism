@@ -1,3 +1,0 @@
-### Fixed
-
-- **Full Genie export: `link_invalid` now names what the workspace sent.** When the file download answers 502 because the chunk link is not an `https` link, the log line is `genie_export_file_failed (link_invalid: scheme_<class>, upstream_status=200)`, where `<class>` is one of `https`, `http`, `dbfs`, `s3`, `relative` or `other` (a fixed list; the link itself, its query string and any signature are never logged). `https` presigned links remain the only form the app fetches. `docs/operations.md` §6.20 (en, pt-BR, es) now describes the 202, `ready`, then 502 outcome and states that only Genie One answers are exportable, not Genie space turns.

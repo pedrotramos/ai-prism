@@ -1,3 +1,0 @@
-### Fixed
-
-- **Full Genie export: a failed download now says why.** `GET /api/full-exports/:id/file` answered `502 {"error":"failed"}` and logged nothing. Every failure on the download path (chunk link, presigned link, storage network, broken stream) now writes one `genie_export_file_failed (<stage>[: <code>])` line with the status we answer (and `upstream_status` when it differs) and a code from a fixed list or `other`, never a link, signature, token, SQL or the workspace's message. A network failure reaching storage answers 502 instead of 500; a network failure reaching the workspace keeps its 500. `docs/operations.md` §6.20 lists the stages and what to check.

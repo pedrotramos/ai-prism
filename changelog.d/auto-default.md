@@ -1,3 +1,0 @@
-### Changed
-
-- **Auto is the default model while Smart Routing is on**: the "Default" badge in the model picker moves from the first catalog model to the Auto entry, a new chat starts on Auto, and resetting to the default resolves to Auto. A request that names no model is also routed on the server while routing is available. With routing off nothing changes: the admin's first model keeps the badge and stays the default. A model the user saved as their preference (Settings → Preferences, which now also offers Auto) or picked for a chat is always kept. One shared rule (`shared/defaultModel.ts`) feeds the client and the server.
