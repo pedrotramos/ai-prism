@@ -106,9 +106,9 @@ for (const theme of ['light', 'dark']) {
       await expect(page.getByTestId('meter-bucket-deploy')).toContainText('Deploy checks')
       await expect(page.getByTestId('meter-bucket-otherChats')).toHaveCount(0)
 
-      // one chat total (the chat does not span months), the same as the header chip
+      // one chat total (the chat does not span months); the chip is its 2-dp rounding (the dialog keeps 3-4 dp)
       const chatTotal = mills(await page.getByTestId('meter-session-total').innerText())
-      expect(chatTotal).toBe(mills(await chip.innerText()))
+      expect(mills(await chip.innerText())).toBe(Math.round(chatTotal / 10) * 10)
       await expect(page.getByTestId('meter-session-month')).toHaveCount(0)
       const answers = mills(await page.getByTestId('meter-session-answers').locator('[data-amount]').innerText())
       const overhead = mills(await page.getByTestId('meter-session-overhead').locator('[data-amount]').first().innerText())
