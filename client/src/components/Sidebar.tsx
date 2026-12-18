@@ -16,6 +16,7 @@ import { useThemeTransition } from './welcome/themeTransition.ts'
 import { groupSessionsByProject } from './projects/projectsLogic.ts'
 import MoveToProjectDialog from './projects/MoveToProjectDialog.tsx'
 import UserMenu from './UserMenu.tsx'
+import DatabricksMark, { POWERED_BY_URL } from './DatabricksMark.tsx'
 
 // Left navigation, in the order people expect from other chat assistants
 // (Jakob's law) and with the two most-used ends of the list where attention is
@@ -683,16 +684,20 @@ export default function Sidebar({
               {showPendingDot && <PendingDot />}
             </span>
           </button>
-          {/* the credit as an icon: same words as tooltip and accessible name (brand not translated) */}
-          <div
-            role="img"
-            data-testid="sidebar-powered-by"
-            aria-label={t('sidebar.poweredBy')}
-            title={t('sidebar.poweredBy')}
-            className="w-11 h-11 grid place-items-center text-[var(--faint)]"
-          >
-            <Icon.Layers size={16} />
-          </div>
+          {/* the credit as the Databricks symbol: same link, words and visibility as the expanded credit */}
+          {!(branding.enabled && branding.hidePoweredBy) && (
+            <a
+              href={POWERED_BY_URL}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="sidebar-powered-by"
+              aria-label={creditText}
+              title={creditText}
+              className="w-11 h-11 grid place-items-center rounded-md text-[var(--faint)] hover:opacity-80 transition-opacity duration-fast"
+            >
+              <DatabricksMark theme={resolvedTheme} />
+            </a>
+          )}
         </aside>
       )}
 
@@ -980,7 +985,7 @@ export default function Sidebar({
           </UserMenu>
           {!(branding.enabled && branding.hidePoweredBy) && (
             <a
-              href="https://www.databricks.com/product/machine-learning/foundation-models"
+              href={POWERED_BY_URL}
               target="_blank"
               rel="noreferrer"
               title={creditText}
