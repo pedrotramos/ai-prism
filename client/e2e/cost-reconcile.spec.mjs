@@ -87,7 +87,8 @@ for (const theme of ['light', 'dark']) {
       const chip = page.getByTestId('session-cost-chip')
       // the sidebar is always 2 decimals; the dialog may show 3
       await expect(sidebar).toContainText(/\$0\.11(?!\d)/)
-      await expect(chip).toContainText('$0.049')
+      await expect(chip).toContainText('$0.05') // the chip is cents; the dialog's chat total keeps 3 decimals
+      await expect(chip).not.toContainText('$0.049')
       const box = page.getByRole('textbox', { name: 'Message' })
       await box.fill('/cost')
       await box.press('Enter')

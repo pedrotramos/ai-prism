@@ -192,17 +192,21 @@ export function chatDecimals(byKind: Record<string, { usd: number; unpricedCalls
   return pickDecimals([...sessionParts(byKind, COST_KINDS), ...footer])
 }
 
-/** A chat's figure as the header chip prints it: the same string as the dialog's "Chat total". */
+/**
+ * A chat's figure as the header chip prints it: never more than 2 decimals, a nonzero sub-cent chat reads "<$0.01" (same as fmtCost).
+ * The month dialog keeps its own finer precision (chatDecimals); the chip and the footers are always cents.
+ */
 export function fmtSessionTotal(session: { usd: number; byKind?: Record<string, { usd: number; unpricedCalls?: number }> | null; minFooterUsd?: number | null }): string {
-  if (!session.byKind) return reconcileCosts([{ key: 'chat', usd: session.usd }]).total.text
-  return reconcileCosts(sessionParts(session.byKind, COST_KINDS), { decimals: chatDecimals(session.byKind, session.minFooterUsd) }).total.text
+  const parts = session.byKind ? sessionParts(session.byKind, COST_KINDS) : [{ key: 'chat', usd: session.usd }]
+  const r = reconcileCosts(parts, { decimals: 2 })
+  return r.totalUnits === 0 && r.total.usd > 0 ? '<$0.01' : r.total.text
 }
 
 /**
- * The footers of ONE chat as one table: the visible footers are apportioned by largest remainder to the chat's precision (`decimals`:
- * the dialog's chat table, so footers and chip are the same unit), with what no footer carries (`outsideUsd`: studio edits, removed
+ * The footers of ONE chat as one table at 2 decimals (the chip's unit; `decimals` is accepted for callers but ignored): the visible
+ * footers are apportioned by largest remainder, a sub-cent footer reads "<$0.01", with what no footer carries (`outsideUsd`: studio edits, removed
  * answers) as a hidden line. Footers + that line = the chat total, so the displayed footers never add up to more than the chip and
- * each is within one unit of its exact amount. Without `decimals` the precision is the one the footers themselves need.
+ * each is within one unit of its exact amount. 
  */
 export function reconcileFooters<Id extends string | number>(
   items: readonly { id: Id; usd: number }[],
@@ -210,6 +214,6 @@ export function reconcileFooters<Id extends string | number>(
 ): Map<Id, string> {
   const outside = opts.outsideUsd && opts.outsideUsd > 0 ? [{ key: '\u0000outside', usd: opts.outsideUsd }] : []
   const parts = [...items.map((i) => ({ key: String(i.id), usd: i.usd })), ...outside]
-  const recon = reconcileCosts(parts, { decimals: opts.decimals ?? pickDecimals(parts) })
+  const recon = reconcileCosts(parts, { decimals: 2 })
   return new Map(items.map((i, k) => [i.id, recon.rows[k]!.text]))
 }
