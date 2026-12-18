@@ -107,7 +107,7 @@ function fakeService() {
   return { svc, rows, calls, add }
 }
 
-type GrantViewT = { state: 'none' | 'active' | 'expiring' | 'invalid'; code?: string; capability: 'ok' }
+import type { GrantView as GrantViewT } from '../../shared/schedulesOauth.ts'
 async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; identity?: string } = {}) {
   const f = fakeService()
   const runNowCalls: string[] = []
