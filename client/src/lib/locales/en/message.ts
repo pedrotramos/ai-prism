@@ -50,6 +50,7 @@ export default {
   'turn.interrupted': 'This answer was interrupted: the server stopped before it finished. What was written is kept.',
   'turn.unreachable': 'Lost the connection to this answer. It keeps running on the server: reload the page to see it.',
   'turn.stopNoAccess': "You no longer have access to this chat, so Stop can't confirm the run. It may still be running on the server.",
+  'turn.stopUnconfirmed': "Stop can't confirm that the server received this request. The answer may still appear when you reload or reopen this chat.",
   'message.retry': 'Retry',
   'message.tool.failed': 'Failed',
   'message.tool.done': 'Done',

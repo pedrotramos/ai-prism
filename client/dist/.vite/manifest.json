@@ -1,0 +1,470 @@
+{
+  "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff": {
+    "file": "assets/ibm-plex-mono-latin-400-normal-CvHOgSBP.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2": {
+    "file": "assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff": {
+    "file": "assets/ibm-plex-mono-latin-500-normal-CB9ihrfo.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2": {
+    "file": "assets/ibm-plex-mono-latin-500-normal-DSY6xOcd.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-italic.woff": {
+    "file": "assets/ibm-plex-sans-latin-400-italic-CsGl1sm0.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-italic.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-italic.woff2": {
+    "file": "assets/ibm-plex-sans-latin-400-italic-CZTNEAuW.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-italic.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff": {
+    "file": "assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2": {
+    "file": "assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff": {
+    "file": "assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2": {
+    "file": "assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff": {
+    "file": "assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2": {
+    "file": "assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff": {
+    "file": "assets/ibm-plex-sans-latin-700-normal-Bth3BMcD.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff2": {
+    "file": "assets/ibm-plex-sans-latin-700-normal-Bxkt5Cjx.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-italic.woff": {
+    "file": "assets/ibm-plex-serif-latin-400-italic-Dd68USph.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-italic.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-italic.woff2": {
+    "file": "assets/ibm-plex-serif-latin-400-italic-BCf4TsCA.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-italic.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-normal.woff": {
+    "file": "assets/ibm-plex-serif-latin-400-normal-BB-zNvJB.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-normal.woff2": {
+    "file": "assets/ibm-plex-serif-latin-400-normal-BIGslYFI.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-normal.woff2"
+  },
+  "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-600-normal.woff": {
+    "file": "assets/ibm-plex-serif-latin-600-normal-D3rpGdkS.woff",
+    "src": "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-600-normal.woff"
+  },
+  "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-600-normal.woff2": {
+    "file": "assets/ibm-plex-serif-latin-600-normal-DAxitmSu.woff2",
+    "src": "../node_modules/@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-600-normal.woff2"
+  },
+  "../node_modules/@modelcontextprotocol/ext-apps/dist/src/app-bridge.js": {
+    "file": "assets/app-bridge-CK4vdWxh.js",
+    "name": "app-bridge",
+    "src": "../node_modules/@modelcontextprotocol/ext-apps/dist/src/app-bridge.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-ERxYhdTm.js"
+    ]
+  },
+  "../shared/chart/family/boxplot.ts": {
+    "file": "assets/boxplot-Bdg14cAz.js",
+    "name": "boxplot",
+    "src": "../shared/chart/family/boxplot.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_compileECharts-aYLg6PDC.js",
+      "index.html"
+    ]
+  },
+  "../shared/chart/family/custom.ts": {
+    "file": "assets/custom-CZmZTq3k.js",
+    "name": "custom",
+    "src": "../shared/chart/family/custom.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_compileECharts-aYLg6PDC.js",
+      "_View-BxX24W8N.js",
+      "index.html"
+    ]
+  },
+  "../shared/chart/family/funnel.ts": {
+    "file": "assets/funnel-mXqZhGqP.js",
+    "name": "funnel",
+    "src": "../shared/chart/family/funnel.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_compileECharts-aYLg6PDC.js",
+      "index.html"
+    ]
+  },
+  "../shared/chart/family/heatmap.ts": {
+    "file": "assets/heatmap-CggIX28O.js",
+    "name": "heatmap",
+    "src": "../shared/chart/family/heatmap.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_compileECharts-aYLg6PDC.js",
+      "_VisualMapping-CGL7WlF9.js",
+      "index.html"
+    ]
+  },
+  "../shared/chart/family/sankey.ts": {
+    "file": "assets/sankey-DNh6ZLTC.js",
+    "name": "sankey",
+    "src": "../shared/chart/family/sankey.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_compileECharts-aYLg6PDC.js",
+      "_linkSeriesData-D9WiBo1-.js",
+      "_View-BxX24W8N.js",
+      "_VisualMapping-CGL7WlF9.js",
+      "index.html"
+    ]
+  },
+  "../shared/chart/family/treemap.ts": {
+    "file": "assets/treemap-YWoULDAs.js",
+    "name": "treemap",
+    "src": "../shared/chart/family/treemap.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "_compileECharts-aYLg6PDC.js",
+      "_linkSeriesData-D9WiBo1-.js",
+      "_View-BxX24W8N.js",
+      "_VisualMapping-CGL7WlF9.js",
+      "index.html"
+    ]
+  },
+  "_View-BxX24W8N.js": {
+    "file": "assets/View-BxX24W8N.js",
+    "name": "View",
+    "imports": [
+      "_compileECharts-aYLg6PDC.js"
+    ]
+  },
+  "_VisualMapping-CGL7WlF9.js": {
+    "file": "assets/VisualMapping-CGL7WlF9.js",
+    "name": "VisualMapping",
+    "imports": [
+      "_compileECharts-aYLg6PDC.js"
+    ]
+  },
+  "__commonjs-dynamic-modules-TDtrdbi3.js": {
+    "file": "assets/_commonjs-dynamic-modules-TDtrdbi3.js",
+    "name": "_commonjs-dynamic-modules"
+  },
+  "_chartHooks-DSKtAv5W.js": {
+    "file": "assets/chartHooks-DSKtAv5W.js",
+    "name": "chartHooks",
+    "imports": [
+      "index.html",
+      "_theme-QmEZkqaS.js"
+    ]
+  },
+  "_compileECharts-aYLg6PDC.js": {
+    "file": "assets/compileECharts-aYLg6PDC.js",
+    "name": "compileECharts",
+    "imports": [
+      "index.html"
+    ]
+  },
+  "_exceljs.min-DaDAR7R0.js": {
+    "file": "assets/exceljs.min-DaDAR7R0.js",
+    "name": "exceljs.min",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "__commonjs-dynamic-modules-TDtrdbi3.js"
+    ]
+  },
+  "_geoClient-DknVeBmI.js": {
+    "file": "assets/geoClient-DknVeBmI.js",
+    "name": "geoClient",
+    "imports": [
+      "index.html"
+    ]
+  },
+  "_index-ERxYhdTm.js": {
+    "file": "assets/index-ERxYhdTm.js",
+    "name": "index",
+    "isDynamicEntry": true
+  },
+  "_jszip.min-DzrGOcAR.js": {
+    "file": "assets/jszip.min-DzrGOcAR.js",
+    "name": "jszip.min",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "__commonjs-dynamic-modules-TDtrdbi3.js"
+    ]
+  },
+  "_linkSeriesData-D9WiBo1-.js": {
+    "file": "assets/linkSeriesData-D9WiBo1-.js",
+    "name": "linkSeriesData",
+    "imports": [
+      "_compileECharts-aYLg6PDC.js"
+    ]
+  },
+  "_studioApi-CGcnR1yI.js": {
+    "file": "assets/studioApi-CGcnR1yI.js",
+    "name": "studioApi",
+    "imports": [
+      "index.html"
+    ]
+  },
+  "_studioLogic-BSfZVlkD.js": {
+    "file": "assets/studioLogic-BSfZVlkD.js",
+    "name": "studioLogic"
+  },
+  "_theme-QmEZkqaS.js": {
+    "file": "assets/theme-QmEZkqaS.js",
+    "name": "theme",
+    "imports": [
+      "index.html"
+    ]
+  },
+  "_value-ChqBNHNF.js": {
+    "file": "assets/value-ChqBNHNF.js",
+    "name": "value",
+    "imports": [
+      "index.html"
+    ]
+  },
+  "index.html": {
+    "file": "assets/index-aHMDGHsw.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "dynamicImports": [
+      "_exceljs.min-DaDAR7R0.js",
+      "src/components/blocks/ChartRoute.tsx",
+      "src/components/blocks/LegacyChart.tsx",
+      "_jszip.min-DzrGOcAR.js",
+      "src/lib/dsImport.ts",
+      "src/lib/starterKit.ts",
+      "_jszip.min-DzrGOcAR.js",
+      "src/lib/deckChartsRuntime.ts",
+      "src/components/deck/HtmlSlideEditor.tsx",
+      "src/lib/domToSlideOps.ts",
+      "src/components/agentStudio/PublishedVersionView.tsx",
+      "_jszip.min-DzrGOcAR.js",
+      "src/lib/domToSlideOps.ts",
+      "_index-ERxYhdTm.js",
+      "../node_modules/@modelcontextprotocol/ext-apps/dist/src/app-bridge.js",
+      "../node_modules/@modelcontextprotocol/ext-apps/dist/src/app-bridge.js",
+      "src/components/agentStudio/AgentStudio.tsx",
+      "src/components/agentsHub/AgentStudioEntry.tsx"
+    ],
+    "css": [
+      "assets/index-BzbTV5KX.css"
+    ],
+    "assets": [
+      "assets/genie-one-B4dUL28H.png",
+      "assets/genie-spaces-BeU395vN.png",
+      "assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2",
+      "assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff",
+      "assets/ibm-plex-sans-latin-400-italic-CZTNEAuW.woff2",
+      "assets/ibm-plex-sans-latin-400-italic-CsGl1sm0.woff",
+      "assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2",
+      "assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff",
+      "assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2",
+      "assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff",
+      "assets/ibm-plex-sans-latin-700-normal-Bxkt5Cjx.woff2",
+      "assets/ibm-plex-sans-latin-700-normal-Bth3BMcD.woff",
+      "assets/ibm-plex-serif-latin-400-normal-BIGslYFI.woff2",
+      "assets/ibm-plex-serif-latin-400-normal-BB-zNvJB.woff",
+      "assets/ibm-plex-serif-latin-400-italic-BCf4TsCA.woff2",
+      "assets/ibm-plex-serif-latin-400-italic-Dd68USph.woff",
+      "assets/ibm-plex-serif-latin-600-normal-DAxitmSu.woff2",
+      "assets/ibm-plex-serif-latin-600-normal-D3rpGdkS.woff",
+      "assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2",
+      "assets/ibm-plex-mono-latin-400-normal-CvHOgSBP.woff",
+      "assets/ibm-plex-mono-latin-500-normal-DSY6xOcd.woff2",
+      "assets/ibm-plex-mono-latin-500-normal-CB9ihrfo.woff"
+    ]
+  },
+  "src/assets/tool-icons/genie-one.png": {
+    "file": "assets/genie-one-B4dUL28H.png",
+    "src": "src/assets/tool-icons/genie-one.png"
+  },
+  "src/assets/tool-icons/genie-spaces.png": {
+    "file": "assets/genie-spaces-BeU395vN.png",
+    "src": "src/assets/tool-icons/genie-spaces.png"
+  },
+  "src/components/agentStudio/AgentStudio.tsx": {
+    "file": "assets/AgentStudio-C-oeXAaH.js",
+    "name": "AgentStudio",
+    "src": "src/components/agentStudio/AgentStudio.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_studioApi-CGcnR1yI.js",
+      "_value-ChqBNHNF.js",
+      "_studioLogic-BSfZVlkD.js"
+    ],
+    "css": [
+      "assets/AgentStudio-DeEY75lW.css"
+    ]
+  },
+  "src/components/agentStudio/PublishedVersionView.tsx": {
+    "file": "assets/PublishedVersionView-CeP0xh3I.js",
+    "name": "PublishedVersionView",
+    "src": "src/components/agentStudio/PublishedVersionView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_studioApi-CGcnR1yI.js"
+    ]
+  },
+  "src/components/agentsHub/AgentStudioEntry.tsx": {
+    "file": "assets/AgentStudioEntry-BGxc1uOW.js",
+    "name": "AgentStudioEntry",
+    "src": "src/components/agentsHub/AgentStudioEntry.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_studioApi-CGcnR1yI.js",
+      "_studioLogic-BSfZVlkD.js"
+    ]
+  },
+  "src/components/blocks/ChartRoute.tsx": {
+    "file": "assets/ChartRoute-D15sR9wa.js",
+    "name": "ChartRoute",
+    "src": "src/components/blocks/ChartRoute.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "dynamicImports": [
+      "src/components/blocks/ChartView.tsx",
+      "src/components/blocks/MapBlock.tsx"
+    ]
+  },
+  "src/components/blocks/ChartView.tsx": {
+    "file": "assets/ChartView-Bwg4DtPD.js",
+    "name": "ChartView",
+    "src": "src/components/blocks/ChartView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_compileECharts-aYLg6PDC.js",
+      "_chartHooks-DSKtAv5W.js",
+      "_theme-QmEZkqaS.js"
+    ],
+    "dynamicImports": [
+      "../shared/chart/family/boxplot.ts",
+      "../shared/chart/family/heatmap.ts",
+      "../shared/chart/family/treemap.ts",
+      "../shared/chart/family/sankey.ts",
+      "../shared/chart/family/funnel.ts",
+      "../shared/chart/family/custom.ts"
+    ]
+  },
+  "src/components/blocks/LegacyChart.tsx": {
+    "file": "assets/LegacyChart-BRtH7yXg.js",
+    "name": "LegacyChart",
+    "src": "src/components/blocks/LegacyChart.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_value-ChqBNHNF.js"
+    ]
+  },
+  "src/components/blocks/MapBlock.tsx": {
+    "file": "assets/MapBlock-DCqbxtD7.js",
+    "name": "MapBlock",
+    "src": "src/components/blocks/MapBlock.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_geoClient-DknVeBmI.js",
+      "_chartHooks-DSKtAv5W.js",
+      "_theme-QmEZkqaS.js"
+    ]
+  },
+  "src/components/deck/HtmlSlideEditor.tsx": {
+    "file": "assets/HtmlSlideEditor-Dw8mR8ma.js",
+    "name": "HtmlSlideEditor",
+    "src": "src/components/deck/HtmlSlideEditor.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "src/lib/deckChartsRuntime.ts": {
+    "file": "assets/deckChartsRuntime-EvacNjSL.js",
+    "name": "deckChartsRuntime",
+    "src": "src/lib/deckChartsRuntime.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_theme-QmEZkqaS.js",
+      "_compileECharts-aYLg6PDC.js",
+      "../shared/chart/family/boxplot.ts",
+      "../shared/chart/family/heatmap.ts",
+      "../shared/chart/family/treemap.ts",
+      "../shared/chart/family/sankey.ts",
+      "../shared/chart/family/funnel.ts",
+      "../shared/chart/family/custom.ts",
+      "src/lib/domToSlideOps.ts",
+      "_geoClient-DknVeBmI.js",
+      "_VisualMapping-CGL7WlF9.js",
+      "_linkSeriesData-D9WiBo1-.js",
+      "_View-BxX24W8N.js"
+    ]
+  },
+  "src/lib/domToSlideOps.ts": {
+    "file": "assets/domToSlideOps-CR_EGwv1.js",
+    "name": "domToSlideOps",
+    "src": "src/lib/domToSlideOps.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "src/lib/dsImport.ts": {
+    "file": "assets/dsImport-BEf8kT0I.js",
+    "name": "dsImport",
+    "src": "src/lib/dsImport.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "dynamicImports": [
+      "_jszip.min-DzrGOcAR.js"
+    ]
+  },
+  "src/lib/starterKit.ts": {
+    "file": "assets/starterKit-D55zBQ_U.js",
+    "name": "starterKit",
+    "src": "src/lib/starterKit.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "dynamicImports": [
+      "_jszip.min-DzrGOcAR.js"
+    ]
+  }
+}

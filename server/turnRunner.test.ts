@@ -340,6 +340,20 @@ test('attach after a reload: replays seq > after from the run in memory, then th
   assert.equal(ended, 'succeeded')
 })
 
+test('attach tells the subscriber where the replay ends: after the stored events, before the first live one', async () => {
+  const store = memStore()
+  const runner = createTurnRunner({ store, instanceId: 'i1', log: quiet })
+  const { res, run } = await begin(runner, new FakeRes())
+  for (const v of ['a', 'b']) res.write(tokenFrame(v))
+  const order: string[] = []
+  await runner.attach(OWNER, 'tok', run.runId, 0, { send: (e: Loose) => order.push(e.event.type === 'token' ? e.event.value : e.event.type), end: () => order.push('end'), replayEnd: () => order.push('|') })
+  res.write(tokenFrame('c'))
+  await run.finish({ status: 'succeeded', errorCode: null, messageId: null })
+  const at = (x: string) => order.indexOf(x)
+  assert.ok(at('a') >= 0 && at('a') < at('b') && at('b') < at('|') && at('|') < at('c'), order.join(','))
+  assert.equal(order.filter((x) => x === '|').length, 1)
+})
+
 test('cross-process attach: a run held by ANOTHER runner is replayed from the store and followed by polling until it ends', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
   try {

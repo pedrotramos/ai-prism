@@ -398,6 +398,8 @@ test('GET /api/turns/:id/events replays from Last-Event-ID with no gap and no re
   const numbered = frames.filter((f) => f.id !== null)
   assert.deepEqual(numbered.map((f) => f.id), numbered.map((_, i) => k + 1 + i), 'contiguous, no gap, no duplicate')
   assert.equal(frames[frames.length - 1]!.event.type, 'run_end')
+  const cut = frames.findIndex((f) => f.event.type === 'replay_end')
+  assert.ok(cut > 0 && frames.slice(0, cut).every((f) => f.id !== null), 'the replay_end frame (no id) follows the replayed events')
   assert.equal(frames[frames.length - 1]!.event.status, 'succeeded')
   assert.ok(numbered.some((f) => f.event.type === 'done'))
   // the replayed prefix equals what the first connection saw
