@@ -12,7 +12,7 @@
 //   - no token, refresh token or secret in any log line (log capture)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGrantDispatcher, createScheduleDispatchRouter, grantClaimGate, grantDisposition, schedulesIdentity } from './grantDispatch.ts'
+import { createGrantDispatcher, grantDisposition } from './grantDispatch.ts'
 import type { GrantDispatchDeps } from './grantDispatch.ts'
 import { runFiredRuns } from './fireRuns.ts'
 import type { ScheduleRunOutcome, StartedTurn, TurnStarter } from './fireRuns.ts'
@@ -29,8 +29,6 @@ const dispatch = (runs: string[] = ['r1']): ClaimedDispatch => ({
   dispatchId: D1,
   ownerEmail: OWNER,
   slotAt: '2026-12-16T15:00:00.000Z',
-  bridgeJobId: null,
-  bridgeState: null,
   runs: runs.map((r) => ({ runId: r, scheduleId: `s${r}`, slotAt: '2026-12-16T15:00:00.000Z' })),
 })
 const okTurn = (): StartedTurn => ({ runId: 'tr', done: Promise.resolve({ status: 'succeeded', errorCode: null, sessionId: '9', turnRunId: 'tr', costUsd: 0.01, unpriced: false }) })
@@ -185,24 +183,6 @@ test('no app-access check configured (T0 Q-h unknown): the slot is not blocked',
   const h = harness()
   await h.d.onDispatch(dispatch())
   assert.equal(h.started.length, 1)
-})
-
-test('SCHEDULES_IDENTITY: grant by default, bridge only when it says so', () => {
-  assert.equal(schedulesIdentity({}), 'grant')
-  assert.equal(schedulesIdentity({ SCHEDULES_IDENTITY: 'grant' }), 'grant')
-  assert.equal(schedulesIdentity({ SCHEDULES_IDENTITY: 'bridge' }), 'bridge')
-  assert.equal(schedulesIdentity({ SCHEDULES_IDENTITY: ' Bridge ' }), 'bridge')
-  assert.equal(schedulesIdentity({ SCHEDULES_IDENTITY: 'sp' }), 'grant', 'an unknown value never selects another identity')
-})
-
-test('the router sends a dispatch to the path the flag names, read at dispatch time', async () => {
-  const seen: string[] = []
-  let mode: 'grant' | 'bridge' = 'grant'
-  const r = createScheduleDispatchRouter({ identity: () => mode, bridge: { onDispatch: async () => void seen.push('bridge') }, grant: { onDispatch: async () => void seen.push('grant') } })
-  await r.onDispatch(dispatch())
-  mode = 'bridge'
-  await r.onDispatch(dispatch())
-  assert.deepEqual(seen, ['grant', 'bridge'])
 })
 
 test('database calls of one slot, through the engine: the claim + ONE grant read + the fire claim + the finish (counts, not timings)', async () => {
@@ -369,11 +349,6 @@ test('lease_lost then a good mint: the slot runs, nothing fails', async () => {
   assert.deepEqual(h.failed, [])
 })
 
-test('claim gate: the grant path claims only when the integration is configured; the bridge path is never gated by it', () => {
-  assert.equal(grantClaimGate({ identity: () => 'grant', configured: () => false })(), false)
-  assert.equal(grantClaimGate({ identity: () => 'grant', configured: () => true })(), true)
-  assert.equal(grantClaimGate({ identity: () => 'bridge', configured: () => false })(), true)
-})
 
 test('key_unavailable is transient: retried, then the runs fail WITHOUT pausing the owner', async () => {
   const k = { ok: false as const, code: 'key_unavailable' as const, transient: true }

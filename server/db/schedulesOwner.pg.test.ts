@@ -91,7 +91,6 @@ const q = async (sql: string, params: unknown[] = []) => (await raw.query(sql, p
 const clean = async () => {
   await q(`DELETE FROM schedule_runs`)
   await q(`DELETE FROM schedule_dispatches`)
-  await q(`DELETE FROM schedule_bridges`)
   await q(`DELETE FROM schedules`)
 }
 // ---- the app role with an identity set the way withTx / agentScheduler.ts set it, on its own connection ----
@@ -124,7 +123,6 @@ async function make(email: string, over: { name?: string; cadence?: unknown } = 
   return S.createSchedule(email, { name: over.name ?? 'Resumo diário', prompt: 'Resuma as vendas de ontem', cadence: (over.cadence ?? DAILY) as never, language: 'pt' })
 }
 const envelopeOn = () => q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', 'true'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
-const bridge = (email: string) => q(`INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, verified_at) VALUES ($1, 42, 1, 'active', now()) ON CONFLICT (owner_email) DO UPDATE SET state = 'active'`, [email])
 const addRun = async (id: string, email: string, o: { status?: string; session?: boolean; opened?: boolean } = {}) => {
   let sid: string | null = null
   if (o.session) sid = (await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'Execução', 'm') RETURNING id::text`, [email]))[0].id
@@ -268,7 +266,6 @@ test('run-now does not dispatch while the global schedules envelope is off', { s
   await clean()
   const a = owner('a')
   const s = await make(a)
-  await bridge(a)
   await q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', 'false'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
   try {
     assert.equal((await sched.loadScheduleState()).enabled, false)
@@ -284,13 +281,12 @@ test('deleting a schedule invalidates its lone claimed dispatch before Jobs can 
   await clean()
   const a = owner('a')
   const s = await make(a)
-  await bridge(a)
   await envelopeOn()
   const queued = await sched.queueManualRun(a, s.id)
   assert.equal(queued.kind, 'queued')
   if (queued.kind !== 'queued') return
   assert.equal(await S.deleteSchedule(a, s.id), true)
-  assert.equal(await sched.markDispatching(queued.dispatch.dispatchId, a), false, 'deleted schedule must not dispatch an empty job run')
+  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [queued.dispatch.dispatchId]))[0].status, 'expired', 'deleted schedule leaves no live dispatch to fire')
 })
 
 test('resuming an already-active schedule is a no-op: it does not recompute next_run_at (a duplicate Resume cannot move the slot)', { skip }, async () => {
@@ -345,19 +341,15 @@ test('history and the unread flag: runs newest first with their chat; opening th
   assert.equal((await S.listScheduleViews(a))[0]!.unread, 0)
 })
 
-test('"Executar agora": queues one manual run + dispatch for the owner; a second one while it is pending is run_pending; not activated and admin_paused are told apart', { skip }, async () => {
+test('"Executar agora": queues one manual run + dispatch for the owner; a second one while it is pending is run_pending; admin_paused is told apart', { skip }, async () => {
   await clean()
   const a = owner('a')
   const s = await make(a)
-  const none = await sched.queueManualRun(a, s.id)
-  assert.equal(none.kind, 'not_activated')
-  await bridge(a)
   await envelopeOn()
   const first = await sched.queueManualRun(a, s.id)
   assert.equal(first.kind, 'queued')
   if (first.kind !== 'queued') return
   assert.equal(first.dispatch.ownerEmail, a)
-  assert.equal(first.dispatch.bridgeJobId, 42)
   assert.equal(first.dispatch.runs.length, 1)
   const row = (await q(`SELECT trigger, status FROM schedule_runs WHERE id = $1`, [first.dispatch.runs[0]!.runId]))[0]
   assert.deepEqual([row.trigger, row.status], ['manual', 'claimed'])

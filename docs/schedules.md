@@ -241,7 +241,7 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
    - *Remove `SCHEDULES_ENABLED` and redeploy*: the routes answer 404 and the engine stops. Tables stay.
    - *Delete the integration* (an account admin, `databricks account custom-app-integration delete <id>`): every refresh
      token is refused: the token endpoint answers `401 invalid_client` (observed live; how long a live grant takes to stop was not measured). This is the kill switch for everyone. See the [runbook](#incident-runbook).
-   - Until the old per-user bridge is removed, `SCHEDULES_IDENTITY=bridge` restores it. The default is `grant`.
+   - The grant is the only identity: `SCHEDULES_IDENTITY` no longer exists. A leftover value in an old deploy's environment is ignored and the server logs that once at boot.
 
 ## Offboarding
 

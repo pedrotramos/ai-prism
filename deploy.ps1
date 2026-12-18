@@ -339,18 +339,6 @@ $Overrides | Add-Member -NotePropertyName 'resource_tags_list' -NotePropertyValu
 Write-Text $OverridesPath ($Overrides | ConvertTo-Json -Depth 10)
 $env:BUNDLE_VAR_resource_tags_json = $ResourceTagsJson
 
-# The activation page of scheduled tasks (bundle/schedules/) writes the app name into the user's bridge script: a constant the
-# deploy writes here, never a parameter at run time. Gitignored (databricks.yml sync.include ships it).
-New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'bundle\schedules') | Out-Null
-# SCHEDULES_ACTIVATE_PATH goes in the same file: the bundle's config.env does not reach the running app, the synced source does
-# (read at boot by server/routes/schedules.ts). Left out when the summary cannot be read: the activation link then fails closed.
-$AppJson = [ordered]@{ APP_NAME = $App }
-try {
-  $FilesRoot = [string](Get-BundleSummary @()).workspace.file_path
-  if ($FilesRoot) { $AppJson['SCHEDULES_ACTIVATE_PATH'] = $FilesRoot.TrimEnd('/') + '/bundle/schedules/activate' }
-} catch { Write-Host 'WARNING: could not resolve the bundle files path: the scheduled-tasks activation link will be missing.' }
-Write-Text (Join-Path $PSScriptRoot 'bundle\schedules\_app.json') ($AppJson | ConvertTo-Json -Compress)
-
 # A value of app.yaml (uncommented `- name: X` + `value: 'v'`), trimmed; empty when absent. The key ring's location is read the way
 # server/keyStores.ts keyStoreLocation() reads it: SCHEDULES_KEY_CATALOG / SCHEDULES_KEY_SCHEMA win over TOOLS_CATALOG / TOOLS_SCHEMA. The schedules-oauth
 # block is SKIPPED: its values are the OUTPUT of an earlier run of scripts/schedules-oauth.ps1 (the key ladder), and an output must never steer the next

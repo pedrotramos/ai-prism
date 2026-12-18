@@ -10,8 +10,6 @@
 // This module knows nothing of the app service principal or the headless turn (server/scheduler/schedule.lint.test.ts): the turn is started through the
 // starter that server/turn.ts registers, which runs it with the caller's own token.
 import type { FiredRun } from '../db/scheduleFire.ts'
-import type { FireClaim } from '../db/scheduleFire.ts'
-import type { DegradedTracker } from './degraded.ts'
 import { logger } from '../log.ts'
 
 /** What a run is finished with (the shape of server/db/agentScheduler.ts ScheduleRunOutcome, which this path does not import). */
@@ -141,17 +139,12 @@ export type RunNowResult =
   | { kind: 'not_found' }
   | { kind: 'admin_paused' }
   | { kind: 'not_runnable' }
-  | { kind: 'not_activated' }
   | { kind: 'run_pending' }
   | { kind: 'schedules_off' }
 
-/** What POST /api/schedules/fire needs, filled once by server/scheduler/fireWiring.ts (the route imports no database module of the scheduler). */
+/** What the schedule routes need, filled once by server/scheduler/fireWiring.ts (the routes import no database module of the scheduler). */
 import type { ScheduleService } from './scheduleService.ts'
 export interface FireDeps {
-  claim: (ownerEmail: string, token: string, dispatchId: string) => Promise<FireClaim>
-  start: (a: { ownerEmail: string; token: string; runs: FiredRun[] }) => void
-  watchdog: { fired(dispatchId: string): void }
-  degraded: Pick<DegradedTracker, 'recordSuccess'>
   /** "Executar agora" (sched-t5): queues one manual run for the owner and hands its dispatch to the dispatcher */
   /** the owner's CRUD of "Meus agendamentos" (server/db/schedules.ts) */
   svc?: ScheduleService

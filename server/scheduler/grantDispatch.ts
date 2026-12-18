@@ -51,26 +51,24 @@ export const grantDisposition: Record<GrantCode, 'pause' | 'retry' | 'skip'> = {
   lease_lost: 'retry',
 }
 
-/** `SCHEDULES_IDENTITY`: `grant` (the default) or `bridge` (the shipped path, kept until T8). Any other value is the default, never a third identity. */
-export function schedulesIdentity(env: Record<string, string | undefined> = process.env): 'grant' | 'bridge' {
-  return String(env.SCHEDULES_IDENTITY ?? '').trim().toLowerCase() === 'bridge' ? 'bridge' : 'grant'
-}
-
+let legacyIdentityNoted = false
 /**
- * The engine's claim gate (design §15.8): under the grant the engine claims NOTHING while the integration is not configured (no claim, no mint, no pause: the
- * schedules wait, and the tab is disabled by the capability). The bridge path is never gated by it.
+ * `SCHEDULES_IDENTITY` is gone: the offline grant is the only identity. A deploy that still carries the variable with the old rollback value (the jobs-based path,
+ * retired in sched-g-t8) boots normally and the value is ignored. Any value other than empty or `grant` is said to be ignored ONCE per process; this never throws
+ * (a stale env must not fail boot). Returns whether a leftover value was seen.
  */
-export function grantClaimGate(o: { identity: () => 'grant' | 'bridge'; configured: () => boolean }): () => boolean {
-  return () => o.identity() === 'bridge' || o.configured()
-}
-
-/** The engine's `onDispatch`: the path the flag names, read at dispatch time (so a rollback needs a restart only to change the env). */
-export function createScheduleDispatchRouter(o: {
-  identity: () => 'grant' | 'bridge'
-  bridge: { onDispatch(d: DispatchInput): Promise<void> }
-  grant: { onDispatch(d: DispatchInput): Promise<void> }
-}): { onDispatch(d: DispatchInput): Promise<void> } {
-  return { onDispatch: (d) => (o.identity() === 'bridge' ? o.bridge : o.grant).onDispatch(d) }
+export function noteLegacySchedulesIdentity(env: Record<string, string | undefined> = process.env, log: { warn(msg: string, f?: Record<string, unknown>): unknown } = logger): boolean {
+  const v = String(env.SCHEDULES_IDENTITY ?? '').trim().toLowerCase()
+  if (v === '' || v === 'grant') return false
+  if (!legacyIdentityNoted) {
+    legacyIdentityNoted = true
+    try {
+      log.warn('SCHEDULES_IDENTITY is ignored: the jobs-based path was retired and scheduled runs use the owner\'s offline grant. Remove the variable.')
+    } catch {
+      // a logger that throws never fails boot
+    }
+  }
+  return true
 }
 
 type Logger = { info(msg: string, f?: Record<string, unknown>): unknown; warn(msg: string, f?: Record<string, unknown>): unknown }

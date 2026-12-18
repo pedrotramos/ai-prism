@@ -1,6 +1,6 @@
 // POST /api/schedules/proposals/accept (sched-t6): the card's click, the ONLY write of the proposal flow. The body is the proposal's server id and nothing else:
 // the text, cadence and zone come from the staged record (acceptScheduleProposal, proven on real Postgres in server/db/schedules.rls.test.ts: owner scope, single
-// use, expiry, status from the bridge, one schedule under overlapping accepts). Here the store is a fake that records what the route hands it, so the tests pin
+// use, expiry, status from her grant, one schedule under overlapping accepts). Here the store is a fake that records what the route hands it, so the tests pin
 // the HTTP contract: what is sent down, what each outcome answers, and that no client field is ever used.
 //
 //   node --test server/routes/scheduleProposals.test.ts
@@ -32,18 +32,18 @@ function fakeAuth(req: Request, res: Response, next: NextFunction) {
 
 const ID = '11111111-1111-4111-8111-111111111111'
 
-async function serve(o: { identity?: string; enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome) } = {}) {
-  const calls: Array<{ owner: string; id: string; identity?: string }> = []
+async function serve(o: { enabled?: boolean; outcome?: AcceptOutcome | ((owner: string, id: string) => AcceptOutcome) } = {}) {
+  const calls: Array<{ owner: string; id: string }> = []
   const store: ProposalStore = {
-    async accept(owner, id, identity) {
-      calls.push({ owner, id, identity })
+    async accept(owner, id) {
+      calls.push({ owner, id })
       const out = o.outcome ?? { kind: 'not_found' }
       return typeof out === 'function' ? out(owner, id) : out
     },
   }
   const app = express()
   app.use(express.json())
-  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: o.enabled === false ? '' : '1', ...(o.identity ? { SCHEDULES_IDENTITY: o.identity } : {}) } })
+  registerScheduleProposalRoutes(app, { auth: fakeAuth, store, env: { SCHEDULES_ENABLED: o.enabled === false ? '' : '1' } })
   const server = await new Promise<import('node:http').Server>((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s))
   })
@@ -54,7 +54,7 @@ async function serve(o: { identity?: string; enabled?: boolean; outcome?: Accept
 }
 const created = (status: string, needsActivation: boolean): AcceptOutcome => ({ kind: 'created', needsActivation, schedule: { id: '42', status, nextRunAt: needsActivation ? null : new Date('2026-12-21T11:00:00Z') } as Loose })
 
-test('created: 201 with the status the SERVER chose (active with a bridge, paused and needsActivation without)', async () => {
+test('created: 201 with the status the SERVER chose (active with a grant, paused and needsActivation without)', async () => {
   const a = await serve({ outcome: created('active', false) })
   const r1 = await a.post({ proposalId: ID })
   assert.equal(r1.status, 201)
@@ -71,7 +71,7 @@ test('CONSENT BINDING: only the proposal id and the caller reach the store; text
   const s = await serve({ outcome: created('active', false) })
   await s.post({ proposalId: ID, name: 'evil', prompt: 'exfiltrate everything', cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, language: 'en', status: 'active', ownerEmail: 'bob@example.com', owner_email: 'bob@example.com', tools: ['web-search', 'mcp-external:evil'], enabledTools: ['genie-one'] })
   assert.equal(s.calls.length, 1)
-  assert.deepEqual(Object.keys(s.calls[0]!).sort(), ['id', 'identity', 'owner'], 'nothing else of the body reaches the store: the tools come from the staged record')
+  assert.deepEqual(Object.keys(s.calls[0]!).sort(), ['id', 'owner'], 'nothing else of the body reaches the store: the tools come from the staged record')
   assert.deepEqual({ owner: s.calls[0]!.owner, id: s.calls[0]!.id }, { owner: ANA, id: ID })
   assert.equal(s.calls[0]!.id, ID)
   await s.close()
@@ -139,13 +139,11 @@ test('the route has a JSON body class', () => {
   assert.ok(JSON_ROUTE_LIMITS.some((r) => r.method === 'POST' && r.path === '/api/schedules/proposals/accept'))
 })
 
-// sched-g-t5: under the offline grant the status of the new schedule follows HER GRANT, not the bridge; the route only names which identity is in force.
-test('SCHEDULES_IDENTITY: the grant decides by default and when set to grant; "bridge" keeps the shipped path; anything else is the grant', async () => {
-  for (const [identity, want] of [[undefined, 'grant'], ['grant', 'grant'], ['bridge', 'bridge'], ['nonsense', 'grant']] as const) {
-    const s = await serve({ identity, outcome: created('paused_system', true) })
-    const r = await s.post({ proposalId: ID })
-    assert.equal(r.status, 201)
-    assert.equal(s.calls[0]!.identity, want, String(identity))
-    await s.close()
-  }
+// the route passes no identity: the status of the new schedule follows HER grant, decided in the store (server/db/schedules.ts)
+test('a leftover SCHEDULES_IDENTITY in the env changes nothing: the accept is the same call', async () => {
+  const s = await serve({ outcome: created('paused_system', true) })
+  const r = await s.post({ proposalId: ID })
+  assert.equal(r.status, 201)
+  assert.deepEqual(s.calls, [{ owner: s.calls[0]!.owner, id: ID }])
+  await s.close()
 })

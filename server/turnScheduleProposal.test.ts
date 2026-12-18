@@ -174,7 +174,7 @@ describe('schedule proposal card, per turn route', { skip: SKIP }, () => {
     // the owner, with a forged prompt and cadence in the body: the staged ones are used
     const ok = await accept({ proposalId: card.proposalId, prompt: 'forged prompt', cadence: { freq: 'hourly', minute: 0, tz: 'UTC' }, status: 'active' })
     assert.equal(ok.status, 201, JSON.stringify(ok.body))
-    assert.equal(ok.body.status, 'paused_system') // no bridge in this database
+    assert.equal(ok.body.status, 'paused_system') // no grant in this database
     assert.equal(ok.body.needsActivation, true)
     const row = (await query(`SELECT k.prompt, k.name, s.cadence FROM schedules s JOIN schedule_contents k ON k.schedule_id = s.id WHERE s.owner_email = $1`, [USER]))[0]
     assert.equal(row.prompt, 'Summarise last week sales by region')

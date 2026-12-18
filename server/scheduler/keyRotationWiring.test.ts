@@ -82,13 +82,6 @@ test('sched-k: a key-store config the app cannot read fails CLOSED: no rotation 
   assert.equal(c.created, 0)
 })
 
-test('the bridge identity needs no key ring: not started', () => {
-  resetScheduleKeyRotation()
-  const { c, deps } = fake()
-  assert.equal(scheduleKeyRotation({ env: { SCHEDULES_ENABLED: '1', SCHEDULES_IDENTITY: 'bridge' }, ...deps } as never), null)
-  assert.equal(c.created, 0)
-})
-
 // ---- sched-k4 D1: the rotation runs only on a schema that is current -----------------------------------------------------------------------------------------------
 // The live first deploy: the engine's boot tick ran BEFORE migration 0057 (applied on the first request), failed with rotation_failed and never came back: no k1 existed.
 import { tickKeyRotation } from './keyRotationWiring.ts'

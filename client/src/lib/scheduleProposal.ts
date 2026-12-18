@@ -1,5 +1,5 @@
 // The proposal card's click (sched-t6, design-runner.md 4.2): the only request the card ever makes. Pure: fetch is injected.
-// The body is the proposal's id: the server decides the text, the status (active only with an active bridge) and re-checks the envelope.
+// The body is the proposal's id: the server decides the text, the status (active only with an active grant) and re-checks the envelope.
 
 export interface ProposalCadence {
   freq: 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly'

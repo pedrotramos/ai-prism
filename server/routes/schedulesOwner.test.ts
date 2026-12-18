@@ -21,7 +21,6 @@ import registerScheduleRoutes from './schedules.ts'
 import type { ScheduleService } from './schedules.ts'
 import { ScheduleError } from '../db/schedules.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
-import { schedulesDegraded } from '../scheduler/degraded.ts'
 
 const ANA = 'ana@example.com'
 const BOB = 'bob@example.com'
@@ -108,7 +107,7 @@ function fakeService() {
 }
 
 import type { GrantView as GrantViewT } from '../../shared/schedulesOauth.ts'
-async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; identity?: string; grantThrows?: boolean } = {}) {
+async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; grantThrows?: boolean } = {}) {
   const f = fakeService()
   const runNowCalls: string[] = []
   const grantLookups: string[] = []
@@ -116,7 +115,7 @@ async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string
   app.use(express.json())
   registerScheduleRoutes(app, {
     auth: fakeAuth,
-    env: { SCHEDULES_ENABLED: o.enabled === false ? '0' : '1', ...(o.identity ? { SCHEDULES_IDENTITY: o.identity } : {}) },
+    env: { SCHEDULES_ENABLED: o.enabled === false ? '0' : '1' },
     svc: f.svc,
     // the caller's own grant, by e-mail (an owner not listed has an active one: the older tests never meet the rule)
     grantState: async (owner: string) => {
@@ -318,30 +317,6 @@ test('every write route has a body-limit class', () => {
   }
 })
 
-test('GET /api/schedules/bridge reports degraded from isSchedulesDegraded() (the shared 3-in-24h tracker), not a constant', async () => {
-  const f = fakeService()
-  const app = express()
-  app.use(express.json())
-  registerScheduleRoutes(app, { auth: fakeAuth, env: { SCHEDULES_ENABLED: '1' }, svc: f.svc, store: { read: async () => null, upsert: async () => {}, touch: async () => {}, remove: async () => {} } as never })
-  const server = await new Promise<import('node:http').Server>((r) => {
-    const s = app.listen(0, '127.0.0.1', () => r(s))
-  })
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/schedules/bridge`
-  const get = async () => ((await (await fetch(url, { headers: { 'x-test-email': ANA } })).json()) as { degraded: boolean }).degraded
-  try {
-    schedulesDegraded.recordSuccess()
-    assert.equal(await get(), false)
-    for (let i = 0; i < 3; i++) schedulesDegraded.recordFailure()
-    assert.equal(await get(), true)
-    schedulesDegraded.recordSuccess()
-    assert.equal(await get(), false)
-  } finally {
-    schedulesDegraded.recordSuccess()
-    server.closeAllConnections()
-    server.close()
-  }
-})
-
 // sched-resume-grant: resuming needs a usable grant (the user: "resume nao pediu para eu reautenticar"). The server refuses with 409 grant_required and the schedule stays paused.
 test('resume with no usable grant is 409 grant_required and the schedule stays paused (none, revoked, expired, invalid, mismatch, scope)', async () => {
   const unusable: GrantViewT[] = [
@@ -380,7 +355,7 @@ test('resume with an active or expiring grant is 200 and resumes (no popup case)
   }
 })
 
-test('pause never needs a grant; under the bridge identity resume does not look at the grant at all', async () => {
+test('pause never needs a grant', async () => {
   const none: Record<string, GrantViewT> = { [ANA]: { state: 'none', capability: 'ok' } }
   const a = await serve({ grant: none })
   try {
@@ -389,14 +364,6 @@ test('pause never needs a grant; under the bridge identity resume does not look 
     assert.equal(a.grantLookups.length, 0)
   } finally {
     await a.close()
-  }
-  const b = await serve({ grant: none, identity: 'bridge' })
-  try {
-    b.add(ANA, '1', { status: 'paused_user' })
-    assert.equal((await b.call('POST', '/api/schedules/1/resume', ANA)).status, 200)
-    assert.equal(b.grantLookups.length, 0)
-  } finally {
-    await b.close()
   }
 })
 

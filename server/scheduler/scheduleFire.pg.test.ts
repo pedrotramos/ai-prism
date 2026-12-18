@@ -3,7 +3,6 @@
 //   AC3  claimFire: started, already (replay), not_found (unknown AND another user's), not_dispatched, gone (expired / failed / late)
 //   AC7  failScheduleDispatch with pauseOwner pauses EVERY active schedule of the owner in ONE transaction; another owner is untouched
 //   AC8  every new query runs as the app role (the scheduler identity or the owner) under FORCE RLS
-//   + the watchdog write is guarded (a fired dispatch is never failed), markDispatching never downgrades a fired one
 //
 //   node --test server/scheduler/scheduleFire.pg.test.ts
 import test, { after } from 'node:test'
@@ -181,40 +180,6 @@ const setEnvelope = (on: boolean | null) =>
     ? q(`DELETE FROM app_settings WHERE key = 'schedules_enabled'`)
     : q(`INSERT INTO app_settings (key, value) VALUES ('schedules_enabled', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(on)])
 
-test('markDispatching: claimed -> dispatched once, and it never downgrades a fired dispatch; recordJobRun stores the run id', { skip }, async () => {
-  await setEnvelope(true)
-  const ana = owner('ana')
-  const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
-  assert.equal(await sched.markDispatching(d.id, ana), true)
-  assert.equal(await sched.markDispatching(d.id, ana), false)
-  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedule_runs WHERE dispatch_id = $1`, [d.id])).map((x) => x.status), ['dispatched'])
-  await sched.recordJobRun(d.id, ana, 468738846816894)
-  assert.equal((await q(`SELECT job_run_id::text AS j FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].j, '468738846816894')
-  await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW })
-  assert.equal(await sched.markDispatching(d.id, ana), false)
-  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'fired')
-})
-
-test('sched-t7: markDispatching is conditional on the PERSISTED envelope switch: off (or no setting) marks nothing, skips the runs as envelope_off and expires the dispatch, counting no failure', { skip }, async () => {
-  const ana = owner('ana')
-  for (const off of [false, null] as const) {
-    await setEnvelope(off)
-    const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
-    assert.equal(await sched.markDispatching(d.id, ana), false, `envelope ${off === null ? 'absent' : 'off'}: the caller never calls Jobs`)
-    assert.deepEqual((await q(`SELECT DISTINCT status, error_code FROM schedule_runs WHERE dispatch_id = $1`, [d.id])), [{ status: 'skipped', error_code: 'envelope_off' }])
-    assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'expired')
-    assert.equal((await q(`SELECT max(consecutive_failures)::int AS n FROM schedules WHERE owner_email = $1`, [ana]))[0].n, 0, 'a skip is not a failure')
-  }
-  await setEnvelope(true)
-  const ok = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 1 })
-  assert.equal(await sched.markDispatching(ok.id, ana), true, 'on: unchanged')
-  // an already-dispatched dispatch is not skipped by an off that comes later: it is the accepted "already dispatched" case
-  await setEnvelope(false)
-  assert.equal(await sched.markDispatching(ok.id, ana), false)
-  assert.deepEqual((await q(`SELECT DISTINCT status FROM schedule_runs WHERE dispatch_id = $1`, [ok.id])).map((x) => x.status), ['dispatched'])
-  await setEnvelope(true)
-})
-
 test('owner_inactive: every active schedule of the owner is paused_system in ONE transaction; another owner is untouched', { skip }, async () => {
   const ana = owner('ana')
   const bob = owner('bob')
@@ -246,26 +211,6 @@ test('a transient failure fails the runs and counts them, but pauses nothing', {
   assert.equal(s.consecutive_failures, 1)
 })
 
-test('the watchdog write is guarded: a dispatch that fired is never failed; one that did not fire fails once', { skip }, async () => {
-  const ana = owner('ana')
-  const fired = await seedDispatch({ owner: ana })
-  await fire.claimFire(ana, 'tok', fired.id, { windowMs: WINDOW })
-  assert.equal(await sched.failScheduleDispatch(fired.id, ana, 'bridge_run_failed', { onlyUnfired: true }), false)
-  assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [fired.id]))[0].status, 'fired')
-  assert.equal((await q(`SELECT status FROM schedule_runs WHERE dispatch_id = $1`, [fired.id]))[0].status, 'running')
-  const lost = await seedDispatch({ owner: ana })
-  assert.equal(await sched.failScheduleDispatch(lost.id, ana, 'bridge_run_failed', { onlyUnfired: true }), true)
-  assert.equal(await sched.failScheduleDispatch(lost.id, ana, 'bridge_run_failed', { onlyUnfired: true }), false)
-  assert.deepEqual((await q(`SELECT status, error_code FROM schedule_runs WHERE dispatch_id = $1`, [lost.id])).map((x) => `${x.status}:${x.error_code}`), ['failed:bridge_run_failed'])
-})
-
-test('a late fire after the watchdog failed the dispatch is gone (410), not started', { skip }, async () => {
-  const ana = owner('ana')
-  const d = await seedDispatch({ owner: ana })
-  await sched.failScheduleDispatch(d.id, ana, 'bridge_run_failed', { onlyUnfired: true })
-  assert.deepEqual(await fire.claimFire(ana, 'tok', d.id, { windowMs: WINDOW }), { kind: 'gone' })
-})
-
 // ---- sched-g-t4: the in-process fire of the offline grant (fromClaimed) -----------------------------------------------------------------------------------
 test('claimFire fromClaimed: a CLAIMED dispatch fires in one transaction (claimed -> fired, runs claimed -> running) and returns each run with its text', { skip }, async () => {
   const ana = owner('ana')
@@ -290,7 +235,7 @@ test('claimFire fromClaimed: another owner and an unknown id get not_found; a fa
   assert.equal((await q(`SELECT status FROM schedule_dispatches WHERE id = $1`, [d.id]))[0].status, 'claimed', 'nothing of ana\'s was touched by bob')
 })
 
-test('claimFire fromClaimed: a run whose schedule was paused since the claim is skipped, never run; the bridge path still refuses a claimed dispatch', { skip }, async () => {
+test('claimFire fromClaimed: a run whose schedule was paused since the claim is skipped, never run; without fromClaimed a claimed dispatch is refused', { skip }, async () => {
   const ana = owner('ana')
   const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })
   await q(`UPDATE schedules SET status = 'paused_user', paused_at = now(), next_run_at = NULL WHERE id = $1`, [d.runs[0]!.scheduleId])
@@ -303,7 +248,7 @@ test('claimFire fromClaimed: a run whose schedule was paused since the claim is 
   assert.deepEqual(await fire.claimFire(ana, 'tok', c.id, { windowMs: WINDOW }), { kind: 'not_dispatched' })
 })
 
-test('queueManualRun { requireBridge: false } (the offline grant): "Executar agora" needs no bridge; the default still refuses with not_activated', { skip }, async () => {
+test('queueManualRun (the offline grant): "Executar agora" queues a claimed dispatch with one run, which the grant\'s fire claim takes', { skip }, async () => {
   const ana = owner('ana')
   await setEnvelope(true)
   const s = await q(
@@ -311,11 +256,9 @@ test('queueManualRun { requireBridge: false } (the offline grant): "Executar ago
     [ana]
   )
   await q(`INSERT INTO schedule_contents (schedule_id, owner_email, name, prompt, language) VALUES ($1, $2, 'n', 'p', 'pt')`, [s[0].id, ana])
-  assert.deepEqual(await sched.queueManualRun(ana, s[0].id), { kind: 'not_activated' })
-  const r = await sched.queueManualRun(ana, s[0].id, { requireBridge: false })
+  const r = await sched.queueManualRun(ana, s[0].id)
   assert.equal(r.kind, 'queued')
   if (r.kind !== 'queued') return
-  assert.equal(r.dispatch.bridgeJobId, null)
   assert.equal(r.dispatch.runs.length, 1)
   // and the grant's fire claim takes it from claimed
   assert.equal((await fire.claimFire(ana, 'tok', r.dispatch.dispatchId, { windowMs: WINDOW, fromClaimed: true })).kind, 'started')
