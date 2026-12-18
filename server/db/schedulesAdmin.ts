@@ -238,6 +238,12 @@ export async function pauseScheduleAsAdmin(adminEmail: string, token: string | n
   )
 }
 
+/** The owner of one schedule, as the admin (RLS admin view; the id only): null when none. Used by the resume rule, which is about the OWNER's grant. */
+export async function scheduleOwnerAsAdmin(adminEmail: string, token: string | null, id: string): Promise<string | null> {
+  if (!isId(id)) return null
+  return withTx(adminEmail, token, async (c: DbClient) => (await c.query(`SELECT owner_email FROM schedules WHERE id = $1::bigint`, [id])).rows[0]?.owner_email ?? null, { admin: true })
+}
+
 /** Resumes an admin pause: the schedule is active again with its slot recomputed from now (a missed occurrence is not back-filled). One audit row ('schedule.resume'). */
 export async function resumeScheduleAsAdmin(adminEmail: string, token: string | null, id: string): Promise<'resumed' | 'not_found' | 'not_paused'> {
   if (!isId(id)) return 'not_found'
