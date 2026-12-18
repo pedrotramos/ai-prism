@@ -126,3 +126,50 @@ test('sched-obs: a gateway that rejects the tag (400) is retried ONCE without it
   assert.equal((seen[0]!.usage_context as Record<string, string>).application, 'ai-prism')
   assert.ok(!('usage_context' in seen[1]!))
 })
+
+// ---- sched-obs QA r2: every way to reach fetch, and the exact control-plane GET --------------------------------------------------------------------------------
+const MODEL_PATH = "const url = '/ai-gateway/typesafe/v1/systemone'"
+const flags = (name: string, ...lines: string[]) => untaggedGatewayFetches([{ name, text: [MODEL_PATH, ...lines].join('\n') }]).length
+
+test('sched-obs QA r2: an alias of fetch is a raw call, whatever form it takes (globalThis, window, self, a copy, a destructure, a bind, a string key)', () => {
+  for (const alias of [
+    'const request = globalThis.fetch',
+    'const request = window.fetch',
+    'const request = self.fetch',
+    'const f = fetch',
+    'const { fetch: f } = globalThis',
+    'const { fetch } = globalThis',
+    "const f = globalThis['fetch']",
+    'const f = fetch.bind(globalThis)',
+    'const f = Reflect.get(globalThis, "fetch")',
+    'const doIt = deps.fetchImpl ?? fetch',
+    'const f = await import("node-fetch")',
+  ]) assert.equal(flags('a.ts', alias, 'await f(url, { method: "POST" })'), 1, alias)
+})
+
+test('sched-obs QA r2: other HTTP clients are raw calls too, and fetchTagged (even handed an injected fetch) is not', () => {
+  for (const other of ['import axios from "axios"', 'const { request } = require("node:https")', 'const x = new XMLHttpRequest()', 'import { fetch as f } from "undici"']) assert.equal(flags('b.ts', other), 1, other)
+  assert.equal(flags('c.ts', 'await fetchTagged(url, init, body)'), 0)
+  assert.equal(flags('c.ts', 'await fetchTagged(url, init, body, fetchImpl)'), 0, 'handing the injected fetch to the tagged helper is the point of it')
+  assert.equal(flags('c.ts', 'await fetchTagged(url, init, body, fetchImpl, extra)'), 1, 'only as the 4th argument')
+  assert.equal(flags('c.ts', 'await fetchTagged(url, init, body, fetch(other))'), 1, 'a raw fetch hidden in an argument')
+})
+
+test('sched-obs QA r2: the unity allowlist is ONE GET of the control-plane path, matched by method and path, not by count', () => {
+  const PATH = "const CONTROL_PLANE_PATH = '/api/2.0/serving-endpoints'"
+  const GET = "const get = (c, origin, suffix, signal) => fetchImpl(`${origin}${CONTROL_PLANE_PATH}${suffix}`, { method: 'GET', redirect: 'manual', signal, headers: controlHeaders(c) })"
+  const BIND = 'const fetchImpl = deps.fetchImpl ?? fetch'
+  const POST_TAGGED = 'const post = (c, origin, path, signal, body) => fetchTagged(`${origin}${path}`, init, body, fetchImpl)'
+  const ok = [BIND, PATH, GET, POST_TAGGED, "await post(c, origin, '/serving-endpoints/responses', signal, body)"]
+  assert.equal(untaggedGatewayFetches([{ name: 'agents/unitySource.ts', text: ok.join('\n') }]).length, 0, 'the allowed shape passes')
+  const mutate = (from: string, to: string) => ok.join('\n').replace(from, to)
+  for (const [label, text] of [
+    ['a POST through the raw call', mutate("method: 'GET'", "method: 'POST'")],
+    ['a model path in the control-plane constant', mutate('/api/2.0/serving-endpoints', '/serving-endpoints/chat/completions')],
+    ['a second raw call', `${ok.join('\n')}\nawait fetchImpl(url, { method: 'GET' })`],
+    ['the same shape in another file', ok.join('\n')],
+  ] as const) {
+    const name = label === 'the same shape in another file' ? 'agents/other.ts' : 'agents/unitySource.ts'
+    assert.equal(untaggedGatewayFetches([{ name, text }]).length, 1, label)
+  }
+})
