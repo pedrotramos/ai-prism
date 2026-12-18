@@ -17,12 +17,12 @@ const EVIDENCE = new URL('../../.kilobrain/v2-scope/evidence/bg-turns/', import.
 
 const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-async function open(browser, { theme = 'dark', uiLang = 'en', initScript } = {}) {
+async function open(browser, { theme = 'dark', uiLang = 'en', initScript, noRun = false } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
   if (initScript) await ctx.addInitScript(initScript)
   const page = await ctx.newPage()
-  const s = { calls: [], unread: [], running: [], committedA: false }
+  const s = { calls: [], unread: [], running: [], committedA: false, cancelStatus: {} }
   await page.route('**/api/turns/unread', (r) => json(r, { unread: s.unread, running: s.running }))
   await page.route(/\/api\/turns\/[^/]+\/background$/, (r) => (s.calls.push(`background ${r.request().url().split('/').slice(-2)[0]}`), r.fulfill({ status: 204 })))
   await page.route(/\/api\/sessions\/\d+\/turn\/opened$/, (r) => {
@@ -31,11 +31,18 @@ async function open(browser, { theme = 'dark', uiLang = 'en', initScript } = {})
     s.unread = s.unread.filter((u) => u.sessionId !== id)
     return r.fulfill({ status: 204 })
   })
+  // a Stop reaches the server: recorded by run id; `s.cancelStatus[runId]` makes it answer something else than 202 (404 = the run is not ours or was swept)
+  await page.route(/\/api\/turns\/[^/]+\/cancel$/, (r) => {
+    const id = r.request().url().split('/').slice(-2)[0]
+    s.calls.push(`cancel ${id}`)
+    const status = s.cancelStatus[id] ?? 202
+    return status === 202 ? json(r, { state: 'cancelling' }, 202) : json(r, { error: 'run_not_found' }, status)
+  })
   // chat A finishes in the background: its stored thread holds the full answer once committed
   await page.route(`**/api/sessions/${A}/messages`, (r) =>
     json(r, { messages: [{ id: '501', role: 'user', content: 'Question for A' }, ...(s.committedA ? [{ id: '502', role: 'assistant', content: 'Full answer of A', model: 'databricks-claude-sonnet-5-5' }] : [])] })
   )
-  await page.route(`**/api/sessions/${A}/turn`, (r) => (s.committedA ? r.fulfill({ status: 204 }) : json(r, { runId: RUN_A, status: 'running', lastSeq: 2, route: 'send', startedAt: new Date().toISOString() })))
+  await page.route(`**/api/sessions/${A}/turn`, (r) => (noRun || s.committedA ? r.fulfill({ status: 204 }) : json(r, { runId: RUN_A, status: 'running', lastSeq: 2, route: 'send', startedAt: new Date().toISOString() })))
   await page.goto(`/#/chat/${A}`)
   return { ctx, page, s }
 }
@@ -228,6 +235,91 @@ test('desktop alert: no alert from the background path for a chat the user opene
   expect(await alerts(page)).toBe(0)
   await ctx.close()
 })
+
+// A Stop is never turned into "keep it in the background", and a late Stop never reaches the turn that is on screen now.
+const RUN_B = '00000000-0000-4000-8000-0000000000b1'
+const RUN_OLD = '00000000-0000-4000-8000-0000000000c1'
+const fastChase = () => {
+  // the Stop chase waits 1 s between looks (and 5 s elsewhere): make it quick, as smooth-stream-stop-bounded.qa.spec.mjs does
+  const nativeSetTimeout = window.setTimeout.bind(window)
+  window.setTimeout = (callback, delay, ...args) => nativeSetTimeout(callback, delay === 1000 || delay === 5000 ? 0 : delay, ...args)
+}
+const hiddenAlerts = async (page) => page.evaluate(() => { window.__visibilityState = 'hidden' })
+
+test('Stop before the run frame, then leave the chat: the run is cancelled when its id arrives, not kept in the background, and nothing is announced', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { initScript: alertInit, noRun: true })
+  await sendPrompt(page, 'Question for A')
+  await page.waitForFunction(() => !!window.__sse)
+  await page.locator('button[title="Stop"]').click() // no `run` frame yet: the Stop is pending
+  await page.locator('#app-sidebar').getByText('Fix flaky pytest in ingestion job').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+  await hiddenAlerts(page)
+  await page.evaluate((run) => window.__sse.push({ type: 'run', runId: run, seq: 1 }), RUN_A)
+  await expect.poll(() => s.calls.includes(`cancel ${RUN_A}`)).toBe(true)
+  await page.evaluate(() => { window.__sse.push({ type: 'done' }); window.__sse.end() })
+  await page.waitForTimeout(400)
+  expect(s.calls.filter((c) => c.startsWith('background'))).toEqual([]) // a stopped turn is not left running in the background
+  expect(s.calls.filter((c) => c === `cancel ${RUN_A}`)).toHaveLength(1)
+  expect(await alerts(page)).toBe(0) // and it is not news: no alert, no dot
+  await expect(page.locator('#app-sidebar').getByTestId('chat-unread-dot')).toHaveCount(0)
+  await ctx.close()
+})
+
+test('Stop sent (the run id is known), then leave the chat: the stopped run is not marked as left behind', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser, { initScript: alertInit, noRun: true })
+  await sendPrompt(page, 'Question for A')
+  await page.waitForFunction(() => !!window.__sse)
+  await page.evaluate((run) => {
+    window.__sse.push({ type: 'run', runId: run, seq: 1 })
+    window.__sse.push({ type: 'token', value: 'Partial answer of A' })
+  }, RUN_A)
+  await expect(page.getByText('Partial answer of A')).toBeVisible()
+  await page.locator('button[title="Stop"]').click()
+  await expect.poll(() => s.calls.includes(`cancel ${RUN_A}`)).toBe(true)
+  await page.locator('#app-sidebar').getByText('Fix flaky pytest in ingestion job').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+  await hiddenAlerts(page)
+  await page.evaluate(() => { window.__sse.push({ type: 'done' }); window.__sse.end() })
+  await page.waitForTimeout(400)
+  expect(s.calls.filter((c) => c.startsWith('background'))).toEqual([])
+  expect(await alerts(page)).toBe(0)
+  await ctx.close()
+})
+
+for (const where of ['in the same chat', 'in another chat']) {
+  test(`a late cancel after the Stop gave up never aborts the turn on screen (a new turn ${where})`, async ({ browser }) => {
+    const { ctx, page, s } = await open(browser, { noRun: true, initScript: fastChase })
+    const sidebar = page.locator('#app-sidebar')
+    await sendPrompt(page, 'Stop with no admitted run')
+    await page.waitForFunction(() => !!window.__sse)
+    await page.evaluate(() => { window.__oldSse = window.__sse })
+    await page.locator('button[title="Stop"]').click()
+    await expect(page.getByRole('alert').filter({ hasText: /(?:cannot|can't|unable to) confirm/i })).toBeVisible({ timeout: 15_000 })
+    // the screen moved on: a new turn starts (the old connection is still open and its run has not been announced)
+    if (where === 'in another chat') {
+      await sidebar.getByText('Fix flaky pytest in ingestion job').first().click()
+      await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+    }
+    await sendPrompt(page, 'The new turn')
+    await page.waitForFunction(() => window.__sse && window.__sse !== window.__oldSse)
+    await page.evaluate((run) => {
+      window.__sse.push({ type: 'run', runId: run, seq: 1 })
+      window.__sse.push({ type: 'token', value: 'New turn streaming' })
+    }, RUN_B)
+    await expect(page.getByText('New turn streaming')).toBeVisible()
+    // the late run frame of the abandoned turn: it is cancelled, and the answer is "that run is gone" (404)
+    s.cancelStatus[RUN_OLD] = 404
+    await page.evaluate((run) => window.__oldSse.push({ type: 'run', runId: run, seq: 1 }), RUN_OLD)
+    await expect.poll(() => s.calls.includes(`cancel ${RUN_OLD}`)).toBe(true)
+    await page.waitForTimeout(500)
+    // the turn on screen is untouched: still streaming, still stoppable, its own cancel never sent
+    await expect(page.locator('button[title="Stop"]')).toBeVisible()
+    await page.evaluate(() => window.__sse.push({ type: 'token', value: ' and goes on' }))
+    await expect(page.getByText('New turn streaming and goes on')).toBeVisible()
+    expect(s.calls).not.toContain(`cancel ${RUN_B}`)
+    await ctx.close()
+  })
+}
 
 for (const theme of ['light', 'dark']) {
   test(`evidence (${theme}, pt-BR): the dot on the chat row, axe clean`, async ({ browser }) => {
