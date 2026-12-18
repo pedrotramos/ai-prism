@@ -22,7 +22,7 @@
 - [ ] I followed the [commit conventions](../CONTRIBUTING.md#commit-conventions) (Conventional Commits).
 - [ ] I ran `npm run bundle` if I touched code that ships in the deploy.
 - [ ] I updated the affected documentation (README/docs).
-- [ ] I added an entry under `## [Unreleased]` in `CHANGELOG.md` if the change matters to people who use or deploy the app.
+- [ ] I added a changelog fragment in `docs/release/upcoming_changes/<task>.md` if the change matters to people who use or deploy the app.
 - [ ] I did not commit secrets (tokens, credentials, hardcoded hosts).
 
 ## Notes for reviewers

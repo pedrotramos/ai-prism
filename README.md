@@ -489,7 +489,7 @@ npm run qa   # deck-elements + deck-composition + mine-pptx + spreadsheet QA
 Contributions are welcome! See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the development flow, commit
 conventions, and QA. By taking part, you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Report
 vulnerabilities privately. See the [security policy](SECURITY.md). The change history is in
-[CHANGELOG.md](CHANGELOG.md).
+[docs/release/](docs/release/index.md).
 
 ## Credits
 

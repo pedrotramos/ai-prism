@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=b8b41dddc3a6f9240ed98160b70af704e62ff2fa status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=9f2040edde5547c6ab9ee6d27df0f47e019422d2 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -227,14 +227,13 @@ fix(blocks): documento com bloco de código vazava JSON cru no chat
 perf: fluidez de streaming + TTFT
 ```
 
-Mudanças relevantes para quem usa/deploya o app ganham uma entrada no
-[CHANGELOG.md](../../CHANGELOG.md), em `## [Unreleased]`, na seção correspondente:
-`### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security` ou `### Deploy notes`.
-Um marcador por mudança: um título curto em negrito, depois o que mudou para o usuário ou
-operador e por que importa, citando o arquivo ou a configuração quando ajudar
-(`server/foo.js`, `FOO_ENABLED`). Escreva no idioma que o arquivo usa hoje. Se outro PR for
-mesclado antes e as linhas conflitarem, mantenha os dois conjuntos de marcadores no rebase.
-No release, `## [Unreleased]` vira a seção datada da versão.
+Mudanças relevantes para quem usa/deploya o app ganham um **fragmento de changelog**:
+um arquivo `docs/release/upcoming_changes/<tarefa-ou-branch>.md` com as mesmas seções do
+[notas de versão](../release/index.md) (`### Added`, `### Fixed`…). Não edite os arquivos
+de notas direto: com vários PRs abertos, todos mexendo nas mesmas linhas, cada rebase
+virava conflito. Os fragmentos são consolidados num novo `docs/release/<versão>-notes.md`
+no release; veja
+[`docs/release/upcoming_changes/README.md`](../release/upcoming_changes/README.md).
 
 ## Testes e QA
 
@@ -364,7 +363,7 @@ mudanças de UI, rode `npm run test:e2e`. Valide contra um workspace real via
   pulado com um aviso, e continua verde, quando os secrets `LAKEBASE_CI_*` não existem (forks,
   repositórios sem service principal de CI). Veja
   [operations.md](operations.md#ci-branch-lakebase-efêmera).
-- O CI também exige uma edição do `CHANGELOG.md` (job `Changelog (G-cl)`).
+- O CI também exige um fragmento em `docs/release/upcoming_changes/` (ou uma edição de um `docs/release/<versão>-notes.md`).
   Se a mudança não for relevante para quem usa/deploya (docs, chore, ajustes de CI),
   aplique a label `skip-changelog` no PR para dispensar essa checagem.
 

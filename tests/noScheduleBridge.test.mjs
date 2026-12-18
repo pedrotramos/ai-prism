@@ -17,7 +17,6 @@ const JUSTIFIED = {
   // the design system's "token bridges" (a CSS technique)
   'client/src/index.css': 'CSS token bridges',
   'client/src/styles/tokens.test.js': 'CSS token bridges',
-  'CHANGELOG.md': 'history: a 1.x entry about CSS token bridges',
   // the CI TLS bridge between the Postgres suites and a Lakebase endpoint
   'scripts/ci/lakebase-branch.sh': 'CI TLS bridge to Lakebase',
   'scripts/ci/pg-tls-proxy.mjs': 'CI TLS bridge to Lakebase',

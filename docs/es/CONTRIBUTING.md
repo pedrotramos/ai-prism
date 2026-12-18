@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=b8b41dddc3a6f9240ed98160b70af704e62ff2fa status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=9f2040edde5547c6ab9ee6d27df0f47e019422d2 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -234,14 +234,12 @@ fix(blocks): documento com bloco de código vazava JSON cru no chat
 perf: fluidez de streaming + TTFT
 ```
 
-Los cambios relevantes para quien usa o despliega la app llevan una entrada en
-[CHANGELOG.md](../../CHANGELOG.md), bajo `## [Unreleased]`, en la sección correspondiente:
-`### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security` o `### Deploy notes`.
-Una viñeta por cambio: un título corto en negrita, luego qué cambió para el usuario u
-operador y por qué importa, citando el archivo o la configuración cuando ayude
-(`server/foo.js`, `FOO_ENABLED`). Escríbela en el idioma que el archivo usa hoy. Si otro PR
-se fusiona antes y las líneas entran en conflicto, conserva ambos conjuntos de viñetas al
-hacer rebase. En el release, `## [Unreleased]` pasa a ser la sección fechada de la versión.
+Los cambios relevantes para quien usa o despliega la app llevan un **fragmento de
+changelog**: un archivo `docs/release/upcoming_changes/<tarea-o-rama>.md` con las mismas secciones que
+[notas de versión](../release/index.md) (`### Added`, `### Fixed`…). No edites los archivos
+de notas directamente. Con varios PR abiertos, todos editando las mismas líneas, cada
+rebase terminaba en un conflicto. Los fragmentos se consolidan en un nuevo
+`docs/release/<versión>-notes.md` en el release; consulta [`docs/release/upcoming_changes/README.md`](../release/upcoming_changes/README.md).
 
 ## Pruebas y QA
 
@@ -382,7 +380,7 @@ real con `bundle deploy` cuando tenga sentido.
   omite con un aviso, y sigue en verde, cuando los secrets `LAKEBASE_CI_*` no existen (forks,
   repositorios sin service principal de CI). Consulta
   [operations.md](operations.md#ci-rama-efímera-de-lakebase).
-- La CI también exige una edición de `CHANGELOG.md` (job `Changelog (G-cl)`).
+- La CI también exige un fragmento en `docs/release/upcoming_changes/` (o una edición de un `docs/release/<versión>-notes.md`).
   Si el cambio no es relevante para quien usa o despliega la app (docs, chore, ajustes de
   CI), aplica la etiqueta `skip-changelog` al PR para omitir esta verificación.
 

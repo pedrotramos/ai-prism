@@ -230,14 +230,13 @@ fix(blocks): documento com bloco de código vazava JSON cru no chat
 perf: fluidez de streaming + TTFT
 ```
 
-Changes that matter to people who use or deploy the app get an entry in
-[CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]`, in the matching `### Added`,
-`### Changed`, `### Fixed`, `### Removed`, `### Security` or `### Deploy notes`
-section. One bullet per change: a short bold title, then what changed for the user or
-operator and why it matters, naming the file or setting when that helps
-(`server/foo.js`, `FOO_ENABLED`). Write it in the language the file uses today. If
-another PR merges first and the lines conflict, keep both sets of bullets when you
-rebase. At release time `## [Unreleased]` becomes the dated version section.
+Changes that matter to people who use or deploy the app get a **changelog fragment**:
+a file `docs/release/upcoming_changes/<task-or-branch>.md` with the same sections as
+[the release notes](docs/release/index.md) (`### Added`, `### Fixed`…). Do not edit
+the notes files directly. With several PRs open, all editing the same lines, every
+rebase turned into a conflict. Fragments are folded into a new
+`docs/release/<version>-notes.md` at release time; see
+[`docs/release/upcoming_changes/README.md`](docs/release/upcoming_changes/README.md).
 
 ## Tests and QA
 
@@ -378,7 +377,7 @@ UI changes, run `npm run test:e2e`. Validate against a real workspace with
   skips with a notice, and stays green, when the `LAKEBASE_CI_*` secrets are not set (forks,
   repos without a CI service principal). See
   [operations.md](docs/operations.md#ci-ephemeral-lakebase-branch).
-- CI also requires a `CHANGELOG.md` edit (the `Changelog (G-cl)` job). If the change
+- CI also requires a fragment in `docs/release/upcoming_changes/` (or an edit of a `docs/release/<version>-notes.md`). If the change
   does not matter to people who use or deploy the app (docs, chore, CI tweaks), apply the
   `skip-changelog` label to the PR to waive this check.
 

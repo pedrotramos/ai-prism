@@ -6,7 +6,7 @@
 //
 //   node scripts/check-docs-paths.mjs
 //
-// Exempt on purpose: CHANGELOG.md (history describes the files
+// Exempt on purpose: CHANGELOG.md, docs/release/*-notes.md and docs/release/upcoming_changes/ (history describes the files
 // as they were), `server/foo.*` (the placeholder in CONTRIBUTING's migration
 // recipe), and package paths such as `@modelcontextprotocol/sdk/server/mcp.js`
 // (the path must start the token, not follow another path segment). `./` and `../`
@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const EXEMPT_FILES = (f) => f === 'CHANGELOG.md'
+const EXEMPT_FILES = (f) => f === 'CHANGELOG.md' || /^docs\/release\/[^/]+-notes\.md$/.test(f) || f.startsWith('docs/release/upcoming_changes/')
 const PLACEHOLDER = /^server\/foo(\.test)?\.[cm]?js$/
 // `server/` must begin the token: not preceded by a path character, `@` or `.`.
 const PATH_RE = /(?<![A-Za-z0-9_./@-])(?:\.{1,2}\/)*server\/[A-Za-z0-9_./-]*?[A-Za-z0-9_-]\.(?:js|mjs|cjs)(?![A-Za-z0-9_])/g
