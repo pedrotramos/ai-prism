@@ -72,7 +72,7 @@ short version: what is new, what to do when you upgrade, what is not there yet, 
   or red dot) and the **next run**. **Turn off** removes the stored authorization, and **Resume** asks for it again.
   See [docs/schedules.md](docs/schedules.md) and [docs/oauth-connection.md](docs/oauth-connection.md).
 - **Answers keep running when you leave the chat.** Open another chat or start a new one and the answer carries on; an unread dot
-  marks the chat when it ends (red if it failed).
+  marks the chat when it ends (red if it failed); opening the chat clears it. A turn that ends while you watch it leaves no dot.
 - **The streamed text is paced**, so it flows smoothly instead of arriving in bursts.
 - **An unconfirmed Stop is said honestly:** if the server has not confirmed the stop after 30 s, the chat shows a notice.
 - **The "Spent this month" dialog adds up:** its lines sum to the total, the deploy check's spend is labelled, the figures are
@@ -127,10 +127,10 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 
 ### Database
 
-- **Migrations run at boot and up to `0059`.** A fresh database has 54 migrations; the numbers `0004`, `0013`, `0022`, `0023`
-  and `0041` do not exist. The migrations since 1.4.0 are `0031` to `0059` (shares that never expire, message cost, user
+- **Migrations run at boot and up to `0060`.** A fresh database has 55 migrations; the numbers `0004`, `0013`, `0022`, `0023`
+  and `0041` do not exist. The migrations since 1.4.0 are `0031` to `0060` (shares that never expire, message cost, user
   preferences, tour, artifact versions, model routing, turn runs, OAuth connection, studio agents and agent sharing, the agent
-  catalog, admin read hardening, observability, the A2A OAuth `state` ledger, the deck review outcome, scheduled tasks and their token keys, and the cost reconciliation, among others).
+  catalog, admin read hardening, observability, the A2A OAuth `state` ledger, the deck review outcome, scheduled tasks and their token keys, the cost reconciliation and answers that keep running in the background, among others).
 - Every migration has a `down`. After the deploy, as the table owner, run `node scripts/migrate.mjs grants` (or the full
   `prepare`/`up --role` sequence): see [docs/operations.md §6.4](docs/operations.md#64-database-migrations).
 - `0047` builds five indexes that block writes for a few seconds: apply it in a quiet window.
@@ -139,6 +139,9 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 - `0054` to `0057` create the tables of scheduled tasks, the offline grants (the refresh token as an AES-256-GCM envelope) and the
   metadata of the token key ring (where each key is stored). `0058` and `0059` add `usage_ledger.turn_id`, `context` and
   `session_ref` (and a trigger that fills `session_ref`) so every cost figure adds up. They are additive; each has a `down`.
+- `0060` adds two nullable timestamps to `turn_runs`, `backgrounded_at` and `opened_at`, and a partial index (`turn_runs_unread`). They
+  record that you left a chat while its answer ran and when you opened it again, which is what the unread dot reads. No content is
+  stored. Idempotent DDL; its `down` drops them.
 - `0048` lets `project_files.name` carry a `/` (up to 512 characters). Its `down` fails if ZIP members with a `/` exist.
 - The tables `app_budget_settings`, `app_budget_rules` and `user_budget_snapshot` are no longer used and are **not** dropped at
   boot. To clean up, as the schema owner: `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`.
@@ -197,7 +200,7 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
   admin agents routes ([operations.md §6.22](docs/operations.md#622-observability-center-200-what-admins-see-and-do) and §6.15).
 - **Concurrent first deploys** of the same app can create two OAuth integrations. Running the deploy again is safe. This is a
   known race that was already there, and it is waived for 2.0.0.
-- **Background answers:** one chat at a time streams live in a tab; the others finish on the server and show the unread dot. An
+- **Background answers:** one chat at a time streams live in a tab; the others finish on the server and show the unread dot, which the app looks for every few seconds while a left answer runs. An
   unconfirmed Stop after 30 s may still let the answer appear when you reload.
 - **Scheduled-run results are not live.** The unread dot, the card's last run and the history refresh when you open the app,
   change page or come back to the tab, not while the tab sits open. A push channel comes in 2.0.1. Background chat answers do

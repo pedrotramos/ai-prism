@@ -1,4 +1,4 @@
-<!-- i18n: source=RELEASE.md source-hash=17a61e8e600a61a7e35e32992501153272235eb5 status=current -->
+<!-- i18n: source=RELEASE.md source-hash=dbe334384f7ccc37f6d99034fc05e4c9c2920d15 status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · [Português (Brasil)](../pt-BR/RELEASE.md) · **Español**
@@ -82,7 +82,7 @@ esta página es la versión corta: qué hay de nuevo, qué hacer al actualizar, 
   elimina la autorización guardada, y **Reanudar** la pide de nuevo. Vea [schedules.md](schedules.md) y
   [oauth-connection.md](oauth-connection.md).
 - **Las respuestas siguen ejecutándose cuando sale del chat.** Abra otro chat o empiece uno nuevo y la respuesta continúa; un punto
-  de no leído marca el chat cuando termina (rojo si falló).
+  de no leído marca el chat cuando termina (rojo si falló); abrir el chat lo borra. Un turno que termina mientras usted lo mira no deja punto.
 - **El texto en streaming tiene ritmo**, así que fluye con suavidad en lugar de llegar a ráfagas.
 - **Un Detener sin confirmar se informa con honestidad:** si el servidor no confirmó la detención en 30 s, el chat muestra un aviso.
 - **El diálogo "Gasto del mes" cuadra:** las líneas suman el total, el gasto de la verificación del deploy está rotulado, los
@@ -144,11 +144,11 @@ el dashboard de costos siguen.
 
 ### Base de datos
 
-- **Las migraciones se ejecutan al arrancar, hasta la `0059`.** Una base nueva tiene 54 migraciones; los números `0004`,
-  `0013`, `0022`, `0023` y `0041` no existen. Las migraciones desde la 1.4.0 van de `0031` a `0059` (usos compartidos que
+- **Las migraciones se ejecutan al arrancar, hasta la `0060`.** Una base nueva tiene 55 migraciones; los números `0004`,
+  `0013`, `0022`, `0023` y `0041` no existen. Las migraciones desde la 1.4.0 van de `0031` a `0060` (usos compartidos que
   nunca vencen, costo por mensaje, preferencias del usuario, tour, versiones de artefactos, enrutamiento de modelo,
   ejecuciones de turno, conexión OAuth, agentes de Studio y su uso compartido, el catálogo de agentes, endurecimiento de la
-  lectura de admin, observabilidad, el registro del `state` del OAuth A2A, el resultado de la revisión de decks, las programaciones y las claves de sus tokens, y la conciliación de costos, entre otras).
+  lectura de admin, observabilidad, el registro del `state` del OAuth A2A, el resultado de la revisión de decks, las programaciones y las claves de sus tokens, la conciliación de costos y las respuestas que siguen ejecutándose en segundo plano, entre otras).
 - Toda migración tiene un `down`. Después del deploy, como dueño de las tablas, ejecute `node scripts/migrate.mjs grants` (o
   la secuencia completa `prepare`/`up --role`): vea [operations.md](operations.md), sección 6.4.
 - La `0047` crea cinco índices que bloquean escrituras unos segundos: aplíquela en una ventana tranquila.
@@ -158,6 +158,9 @@ el dashboard de costos siguen.
   AES-256-GCM) y los metadatos del anillo de claves de los tokens (dónde se guarda cada clave). Las `0058` y `0059` agregan
   `usage_ledger.turn_id`, `context` y `session_ref` (y un disparador que completa `session_ref`) para que cada cifra de costo
   cuadre. Son aditivas; cada una tiene un `down`.
+- La `0060` agrega dos timestamps anulables a `turn_runs`, `backgrounded_at` y `opened_at`, y un índice parcial
+  (`turn_runs_unread`). Registran que usted salió de un chat mientras la respuesta corría y cuándo lo abrió de nuevo, que es lo que
+  lee el punto de no leído. No se guarda contenido. DDL idempotente; su `down` los elimina.
 - La `0048` permite una `/` en `project_files.name` (hasta 512 caracteres). Su `down` falla si existen miembros de ZIP con `/`.
 - Las tablas `app_budget_settings`, `app_budget_rules` y `user_budget_snapshot` dejan de usarse y **no** se borran al
   arrancar. Para limpiar, como dueño del schema: `DROP TABLE IF EXISTS user_budget_snapshot, app_budget_rules, app_budget_settings;`.
@@ -218,7 +221,7 @@ el dashboard de costos siguen.
 - **Primeros deploys simultáneos** de la misma app pueden crear dos integraciones OAuth. Volver a ejecutar el deploy es seguro.
   Es una condición de carrera conocida que ya existía, y está dispensada en la 2.0.0.
 - **Respuestas en segundo plano:** un chat a la vez hace streaming en vivo en una pestaña; los demás terminan en el servidor y
-  muestran el punto de no leído. Un Detener sin confirmar tras 30 s aún puede dejar que la respuesta aparezca al recargar.
+  muestran el punto de no leído, que la app busca cada pocos segundos mientras corre una respuesta que dejó atrás. Un Detener sin confirmar tras 30 s aún puede dejar que la respuesta aparezca al recargar.
 - **Los resultados de las programaciones no son en vivo.** El punto de no leído, la última ejecución de la tarjeta y el historial
   se actualizan cuando abre la app, cambia de página o vuelve a la pestaña, no mientras la pestaña queda abierta. Un canal de push
   llega en la 2.0.1. Las respuestas de chat en segundo plano se actualizan en vivo mientras un turno que dejó atrás sigue en ejecución.
