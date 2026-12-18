@@ -112,6 +112,7 @@ const ERRORS: Record<string, string> = {
   not_runnable: 'schedules.error.notRunnable',
   schedules_off: 'schedules.error.schedulesOff',
   not_found: 'schedules.error.notFound',
+  grant_required: 'schedules.resume.stillPaused',
 }
 export const errorKeyOf = (code: string | undefined): string => (code && ERRORS[code]) || 'schedules.error.generic'
 

@@ -3,6 +3,7 @@ import { offCardKeys } from '../../lib/scheduleOffCard.ts'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
+import { clearResumeIntent, setResumeIntent, takeResumeIntent } from '../../lib/resumeIntent.ts'
 import { fetchGrant, revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
 import type { AuthorizeState } from '../../lib/useScheduleGrant.ts'
 import { useAssistantName } from '../../lib/branding.tsx'
@@ -92,6 +93,27 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
   useEffect(() => {
     if (listable || countOwn) void load()
   }, [listable, countOwn, load])
+  // One resume at a time per schedule, latched until the request settles (a double click, or a click while the post-authorization resume is in flight, is one request).
+  const resuming = useRef(new Set<string>())
+  const resumeNow = useCallback(
+    async (id: string) => {
+      if (resuming.current.has(id)) return
+      resuming.current.add(id)
+      setBusyId(id)
+      try {
+        await schedulesApi.resume(id)
+        setPendingResume(null)
+        setNotice(null)
+      } catch (e) {
+        setNotice({ tone: 'error', text: t(errorKeyOf(e instanceof ScheduleApiError ? e.code : undefined)) })
+      } finally {
+        resuming.current.delete(id)
+        setBusyId(null)
+      }
+      await load()
+    },
+    [load, t]
+  )
   // a finished authorization resumes her schedules on the server: read both again
   const [renewed, setRenewed] = useState<string | null>(null)
   const wasOverRef = useRef(false)
@@ -110,25 +132,32 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     })()
     const id = resumeAfterAuth.current
     resumeAfterAuth.current = null
-    if (id) {
-      // the authorization worked: now (and only now) the schedule resumes
-      void (async () => {
-        try {
-          await schedulesApi.resume(id)
-          setPendingResume(null)
-          setNotice(null)
-        } catch (e) {
-          setNotice({ tone: 'error', text: t(errorKeyOf(e instanceof ScheduleApiError ? e.code : undefined)) })
-        }
-        await load()
-      })()
-      return
-    }
-    void load()
-  }, [reload, load, setView, locale, t])
+    clearResumeIntent()
+    // the authorization worked: now (and only now) the schedule resumes
+    if (id) void resumeNow(id)
+    else void load()
+  }, [reload, load, setView, locale, resumeNow])
   const { state: auth, authorize } = useGrantAuthorize(authorized)
+  // an authorization that ended without success: the intent dies (the message stays on the row)
+  useEffect(() => {
+    if (auth.kind === 'closed' || auth.kind === 'failed') {
+      resumeAfterAuth.current = null
+      clearResumeIntent()
+    }
+  }, [auth.kind])
+  // back from the same-tab redirect with an authorization: the schedule she asked to resume resumes now (the server re-checks the owner and the grant)
+  const intentChecked = useRef(false)
+  useEffect(() => {
+    // once per page load, when the list and her authorization are both known (an intent set LATER, by a click on this page, is the popup path's and is never taken here)
+    if (intentChecked.current || !items || !ui || ui.kind === 'unavailable') return
+    intentChecked.current = true
+    if (ui.kind !== 'active' && ui.kind !== 'expiring') return clearResumeIntent()
+    const id = takeResumeIntent()
+    if (id && items.some((i) => i.id === id && i.status === 'paused_user')) void resumeNow(id)
+  }, [items, ui?.kind, resumeNow])
   const authorizeFor = (id: string) => {
     resumeAfterAuth.current = id
+    setResumeIntent(id) // survives the same-tab redirect of a blocked window
     setPendingResume(id)
     setNotice(null)
     authorize()
@@ -136,13 +165,16 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
   // the banner's own button authorizes without a resume intent
   const authorizeOnly = () => {
     resumeAfterAuth.current = null
+    clearResumeIntent()
     setPendingResume(null)
     authorize()
   }
   const onResume = (item: ScheduleItem) => {
     // no usable grant as far as this view knows: ask for it first (inside the click, so the window is not blocked); the server enforces it too (409 grant_required)
+    if (resuming.current.has(item.id)) return
     if (grantKind !== 'active') return authorizeFor(item.id)
-    void act(item, () => schedulesApi.resume(item.id), undefined, true)
+    resuming.current.add(item.id)
+    void act(item, () => schedulesApi.resume(item.id), undefined, true).finally(() => resuming.current.delete(item.id))
   }
 
   const loadRuns = useCallback(async (id: string) => {

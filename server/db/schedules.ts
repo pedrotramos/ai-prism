@@ -274,7 +274,7 @@ export async function getScheduleContent(ownerEmail: string, id: string): Promis
 
 /**
  * Pauses (`paused_user`) or resumes the owner's schedule. A resume recomputes the slot from now: an occurrence that passed while paused is not
- * back-filled. False when it is not hers; throws ScheduleError('admin_paused') for an admin pause (the guard trigger enforces it as well).
+ * back-filled. Resuming an already-active schedule changes nothing. False when it is not hers; throws ScheduleError('admin_paused') for an admin pause (the guard trigger enforces it as well).
  */
 export async function setSchedulePaused(ownerEmail: string, id: string, paused: boolean): Promise<boolean> {
   if (!isId(id)) return false
@@ -287,6 +287,8 @@ export async function setSchedulePaused(ownerEmail: string, id: string, paused: 
       await c.query(`UPDATE schedules SET status = 'paused_user', paused_at = coalesce(paused_at, now()), next_run_at = NULL, updated_at = now() WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])
       return true
     }
+    // already active: a duplicate Resume (a double click, a retry) is a no-op. It must not recompute the slot, which could move it past an occurrence.
+    if (cur.status === 'active') return true
     const cad = parseCadence(cur.cadence)
     // an admin floor raised since the schedule was saved applies to a resume as to a create and an edit
     await assertFrequencyAllowed(c, cur.cadence, cad.freq)
