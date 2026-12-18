@@ -51,13 +51,15 @@ interface Props {
   onOpenMenu: () => void
   /** the administrator sees one note when the schedules setup is missing (never a user banner) */
   isAdmin?: boolean
+  /** the live refresh (useScheduleUnread): each look at a due run bumps `version` and brings the owner's schedules; the card and the open history follow */
+  live?: { version: number; schedules: ScheduleItem[] | null }
 }
 type Notice = { tone: 'ok' | 'error'; text: string } | null
 
 // #/schedules, "Meus agendamentos" (design-schedules-jobs.md 5.5, 6.2, 15.5): the user's own scheduled tasks. It is the page's <main>. Her authorization (sched-g-t5:
 // useScheduleGrant, GrantBanner) decides what is offered: the banners (renew, expiring, turned off), "Desativar", and the disabled state when the administrator has not
 // configured schedules (D63). The list comes from the owner-scoped routes, so nothing here can see another user's schedule. An administrator's pause is shown and cannot be changed.
-export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin = false }: Props) {
+export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin = false, live }: Props) {
   const { t, locale } = useI18n()
   const titleId = useId()
   const appName = useAssistantName()
@@ -177,14 +179,24 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     void act(item, () => schedulesApi.resume(item.id), undefined, true).finally(() => resuming.current.delete(item.id))
   }
 
-  const loadRuns = useCallback(async (id: string) => {
-    setRuns(null)
+  const loadRuns = useCallback(async (id: string, silent = false) => {
+    if (!silent) setRuns(null)
     try {
       setRuns(await schedulesApi.runs(id))
     } catch {
       setRuns([])
     }
   }, [])
+
+  // a live look (a due run ended): the new list replaces the cards, and an open history is read again without a skeleton
+  const seenVersion = useRef(live?.version ?? 0)
+  useEffect(() => {
+    if (!live || live.version === seenVersion.current) return
+    seenVersion.current = live.version
+    if (!listable && !countOwn) return
+    if (live.schedules) setItems(live.schedules)
+    if (openRuns) void loadRuns(openRuns, true)
+  }, [live, listable, countOwn, openRuns, loadRuns])
 
   const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string, resuming = false) => {
     setBusyId(item.id)

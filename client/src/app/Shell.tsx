@@ -165,7 +165,14 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
   // scheduled agents (W4-4e): everything below is hidden unless the server says the feature is on (fails closed)
   const agents = useAgentsStatus()
   // the chats of scheduled runs the user has not opened (the dot on their row); opening one clears it
-  const scheduleUnread = useScheduleUnread(s.view === 'chat' ? s.currentId : null, s.view)
+  // a scheduled run that ends while its chat is open: the chat reads its messages once more (the live refresh looked after it was due)
+  const openChatRef = useRef<{ id: string | null; reload: () => void }>({ id: null, reload: () => {} })
+  openChatRef.current = { id: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null, reload: () => void s.openSession(s.currentId as string) }
+  const scheduleUnread = useScheduleUnread(s.view === 'chat' ? s.currentId : null, s.view, {
+    onRunEnded: (sch) => {
+      if (sch.lastRunSessionId && sch.lastRunSessionId === openChatRef.current.id) openChatRef.current.reload()
+    },
+  })
   const monthSpend = useMonthSpend(s.streaming, s.view === 'chat' && s.currentId ? String(s.currentId) : null)
   // the sidebar's month line opens the cost dialog (the breakdown lives there, with the open chat's when there is one)
   const [spendSummary, setSpendSummary] = useState<UsageSummary | null>(null)
@@ -407,7 +414,7 @@ export default function Shell({ s, cfg, turn, studios, layout, toasts, voice, pe
           <AgentStudio key={s.agentStudioId} id={s.agentStudioId} onBack={s.openAgents} onOpenMenu={() => layout.setSidebarOpen(true)} leaveRef={s.viewLeaveRef} />
         </Suspense>
       ) : s.view === 'schedules' ? (
-        <SchedulesPage onOpenChat={(id) => void s.openSession(id)} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} isAdmin={Boolean(cfg.isAdmin)} />
+        <SchedulesPage onOpenChat={(id) => void s.openSession(id)} onBack={s.closeHistory} onOpenMenu={() => layout.setSidebarOpen(true)} isAdmin={Boolean(cfg.isAdmin)} live={scheduleUnread.live} />
       ) : s.view === 'agentSchedules' && agents.enabled ? (
         <AgentsPanel
           models={cfg.models}
