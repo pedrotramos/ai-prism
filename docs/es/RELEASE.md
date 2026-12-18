@@ -1,4 +1,4 @@
-<!-- i18n: source=RELEASE.md source-hash=2771df715f9dac857c9d25a2b5ab1fb4182fb5b8 status=current -->
+<!-- i18n: source=RELEASE.md source-hash=973d0cc83eb3b6038643b15fdb958cfa66ecac0f status=current -->
 # AI Prism 2.0.0
 
 [English](../../RELEASE.md) · [Português (Brasil)](../pt-BR/RELEASE.md) · **Español**
@@ -128,8 +128,8 @@ el dashboard de costos siguen.
 - Cada pull request a la rama de integración ejecuta un **CI en shards** (la suite de node y Playwright, cada uno en 4 shards)
   y una verificación obligatoria, `CI gate`. Un workflow `Lakebase branch` prueba las migraciones (subir, bajar hasta 0, subir
   de nuevo) y las suites de aislamiento y de RLS en una rama real de Lakebase.
-- Las notas de versión se arman a partir de **fragmentos de changelog** (`changelog.d/`), verificados por el job
-  `Changelog (G-cl)`.
+- Las notas de versión viven en `CHANGELOG.md`, bajo `## [Unreleased]`; el job `Changelog (G-cl)` exige que todo PR lo
+  edite (o lleve `skip-changelog`).
 
 ## Actualizar desde la 1.4.0
 

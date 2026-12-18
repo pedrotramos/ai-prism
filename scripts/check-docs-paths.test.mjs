@@ -43,10 +43,9 @@ test('existing .js files, nested paths and test files pass', () => {
 test('exemptions: changelog history, the foo placeholder, and package import paths', () => {
   withTree({
     'CHANGELOG.md': '`server/gone.js`\n',
-    'changelog.d/x.md': '`server/gone.js`\n',
     'docs/a.md': '`server/foo.js` `server/foo.test.js` `@modelcontextprotocol/sdk/server/mcp.js`\n',
   }, (root) => {
-    assert.deepEqual(findStalePaths(root, ['CHANGELOG.md', 'changelog.d/x.md', 'docs/a.md']), [])
+    assert.deepEqual(findStalePaths(root, ['CHANGELOG.md', 'docs/a.md']), [])
   })
 })
 

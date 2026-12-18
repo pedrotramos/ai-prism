@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=0b1919654bb65131cbe8052ce5379b0ba8b433f0 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=b8b41dddc3a6f9240ed98160b70af704e62ff2fa status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -234,12 +234,14 @@ fix(blocks): documento com bloco de código vazava JSON cru no chat
 perf: fluidez de streaming + TTFT
 ```
 
-Los cambios relevantes para quien usa o despliega la app llevan un **fragmento de
-changelog**: un archivo `changelog.d/<tarea-o-rama>.md` con las mismas secciones que
-[CHANGELOG.md](../../CHANGELOG.md) (`### Added`, `### Fixed`…). No edites `CHANGELOG.md`
-directamente. Con varios PR abiertos, todos editando las mismas líneas de
-`## [Unreleased]`, cada rebase terminaba en un conflicto. Los fragmentos se consolidan en
-el release; consulta [`changelog.d/README.md`](../../changelog.d/README.md).
+Los cambios relevantes para quien usa o despliega la app llevan una entrada en
+[CHANGELOG.md](../../CHANGELOG.md), bajo `## [Unreleased]`, en la sección correspondiente:
+`### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security` o `### Deploy notes`.
+Una viñeta por cambio: un título corto en negrita, luego qué cambió para el usuario u
+operador y por qué importa, citando el archivo o la configuración cuando ayude
+(`server/foo.js`, `FOO_ENABLED`). Escríbela en el idioma que el archivo usa hoy. Si otro PR
+se fusiona antes y las líneas entran en conflicto, conserva ambos conjuntos de viñetas al
+hacer rebase. En el release, `## [Unreleased]` pasa a ser la sección fechada de la versión.
 
 ## Pruebas y QA
 
@@ -380,7 +382,7 @@ real con `bundle deploy` cuando tenga sentido.
   omite con un aviso, y sigue en verde, cuando los secrets `LAKEBASE_CI_*` no existen (forks,
   repositorios sin service principal de CI). Consulta
   [operations.md](operations.md#ci-rama-efímera-de-lakebase).
-- La CI también exige un fragmento en `changelog.d/` (o una edición de `CHANGELOG.md`).
+- La CI también exige una edición de `CHANGELOG.md` (job `Changelog (G-cl)`).
   Si el cambio no es relevante para quien usa o despliega la app (docs, chore, ajustes de
   CI), aplica la etiqueta `skip-changelog` al PR para omitir esta verificación.
 

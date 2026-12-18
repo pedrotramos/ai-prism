@@ -114,7 +114,7 @@ limits and alerts are the workspace's native budgets; the per-call ledger, the c
 - Every pull request to the integration branch runs **sharded CI** (the node suite and the Playwright run each split in 4
   shards) and one required check, `CI gate`. A `Lakebase branch` workflow proves the migrations (up, down to 0, up again)
   and the isolation and RLS suites on a real Lakebase branch.
-- Release notes are assembled from **changelog fragments** (`changelog.d/`), checked by the `Changelog (G-cl)` job.
+- Release notes live in `CHANGELOG.md` under `## [Unreleased]`; the `Changelog (G-cl)` job requires every PR to edit it (or carry `skip-changelog`).
 
 ## Upgrading from 1.4.0
 
