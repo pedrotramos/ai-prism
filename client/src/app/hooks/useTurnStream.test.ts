@@ -333,3 +333,32 @@ test('a replayed stretch is shown at its next frame; Stop freezes what is shown'
   live.h.finalize()
   assert.equal(live.msg.content.length, 600)
 })
+
+test('replay frames remain instant when replay delivery lasts longer than the replay window', () => {
+  const originalNow = performance.now
+  let now = 0
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => now })
+  try {
+    const x = harness()
+    x.h.markReplay()
+    now = 501
+    x.h({ type: 'token', value: 'replayed answer' })
+    flushFrame()
+    assert.equal(x.msg.content, 'replayed answer')
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, value: originalNow })
+  }
+})
+
+test('after Stop, a sequence-point notice does not reveal buffered text before cancellation ends', () => {
+  const x = harness()
+  x.h({ type: 'token', value: 'buffered answer' })
+  flushFrame()
+  const shownAtStop = x.msg.content
+  assert.ok(shownAtStop.length > 0 && shownAtStop.length < 'buffered answer'.length)
+  x.h.freeze()
+  x.h({ type: 'notice', message: 'late notice' })
+  assert.ok(x.msg.content.startsWith(shownAtStop))
+  assert.ok(x.msg.content.endsWith('late notice'))
+  assert.ok(!x.msg.content.includes('buffered answer'))
+})

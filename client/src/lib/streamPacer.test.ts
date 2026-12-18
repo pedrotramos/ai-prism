@@ -2,6 +2,7 @@
 //   node --test client/src/lib/streamPacer.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createPacer, FRAME_MS, MAX_LAG_MS, INSTANT_BACKLOG } from './streamPacer.ts'
 
 // a fake browser: a clock, a frame queue (one frame every FRAME_MS) and a text the test appends to
@@ -128,6 +129,14 @@ test('graphemes stay whole: no paint lands inside a surrogate pair, a ZWJ emoji,
   for (const s of seg.segment(r.text())) bounds.add(s.index + s.segment.length)
   for (const p of r.paints) assert.ok(bounds.has(p.shown), `paint at ${p.shown} splits a grapheme`)
   assert.equal(r.paints.at(-1)!.shown, r.text().length)
+})
+
+test('grapheme boundaries stay whole when Intl.Segmenter is unavailable', () => {
+  const moduleUrl = new URL('./streamPacer.ts', import.meta.url).href
+  const script = `delete Intl.Segmenter; const { snapToGrapheme } = await import(${JSON.stringify(moduleUrl)}); console.log(JSON.stringify([snapToGrapheme('e\\u0301', 0, 1), snapToGrapheme('👨‍👩‍👧‍👦', 0, 2), snapToGrapheme('😀', 0, 1)]))`
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout), [0, 0, 0])
 })
 
 test('a replay (a finished answer arriving in one go) shows instantly, no re-typing', () => {
