@@ -16,7 +16,7 @@
 // Everything here degrades: classifyIntentOpenJev never throws, a workspace without the endpoint
 // falls back to haiku with one log line, and the turn only ever sees the same shape classifyIntent
 // returns ({ intents, usage }, plus optional source/hints).
-import { classifyIntent, host, reportUsage } from './llm.ts'
+import { classifyIntent, fetchTagged, host, reportUsage } from './llm.ts'
 import { detectCapabilities, hasDataIntent, hasScheduleSignal } from './blocks.ts'
 import { logger } from './log.ts'
 import { startSpan, finishSpan, withSpan } from './telemetry.ts'
@@ -249,12 +249,11 @@ async function openjevRaw(token: string, text: string, model: string, opts: Loos
       state: { message: text, previous_artifact: opts.previousArtifact || 'none' },
       questions: openjevQuestions(tools),
     }
-    const res = await fetch(`${host()}/ai-gateway/typesafe/v1/systemone`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: opts.signal ? AbortSignal.any([ctrl.signal, opts.signal]) : ctrl.signal,
-    })
+    const res = await fetchTagged(
+      `${host()}/ai-gateway/typesafe/v1/systemone`,
+      { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: opts.signal ? AbortSignal.any([ctrl.signal, opts.signal]) : ctrl.signal },
+      body
+    ) // usage_context: the call is AI Prism's spend
     if (res.status === 404) {
       unavailableUntil = Date.now() + UNAVAILABLE_MS
       logOnce('404', 'intent router: OpenJev endpoint not found in this workspace; using the Haiku classifier')

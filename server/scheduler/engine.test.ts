@@ -502,3 +502,112 @@ test('sched-k4 D1: the early retry is BOUNDED: a rotation deferred forever is re
   assert.ok(n >= 12 && n <= 16, `12 early retries, then at most hourly over ~3 h (got ${n})`)
   await eng.stop()
 })
+
+// ---- sched-obs (3): the engine's work runs OUTSIDE the request that happened to start or signal it --------------------------------------------------------------
+// A timer keeps the AsyncLocalStorage context of whoever armed it (Node), so every later tick logged the request_id of the proposals/accept request that armed it, 49 minutes
+// earlier. Every engine entry point (the timer's wake, the boot read, a touch, a signal's re-arm) runs in a context of its own with its own run id.
+import { AsyncResource } from 'node:async_hooks'
+import { runWithRequestContext, currentRequestContext } from '../log.ts'
+
+test('sched-obs: logs of the engine never carry the request_id of the request that started or signalled it; each tick has its own run id', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T22:00:00Z'))
+  const seen: Array<{ msg: string; requestId: string | null | undefined }> = []
+  const spy = {
+    info: (msg: string) => void seen.push({ msg, requestId: currentRequestContext()?.requestId }),
+    warn: (msg: string) => void seen.push({ msg, requestId: currentRequestContext()?.requestId }),
+  }
+  let reads = 0
+  const db: ScheduleDb = {
+    loadState: async () => {
+      reads++
+      if (reads === 1) throw new Error('boot read down') // a warn at BOOT, inside the request that started the engine
+      return { enabled: true, nextDueAt: new Date(clock.now() + 60_000) }
+    },
+    claim: async () => {
+      throw new Error('claim down') // a warn from the tick the timer fires
+    },
+    finishRun: async () => true,
+    skipDispatches: async (ids: string[]) => ids.length,
+  }
+  let eng: ReturnType<typeof startScheduleEngine> = null
+  // the timer remembers the context it was armed in, as Node's does
+  const setTimer = (fn: () => unknown, ms: number) => clock.setTimer(AsyncResource.bind(fn), ms)
+  runWithRequestContext({ requestId: 'REQ-PROPOSALS-ACCEPT' }, () => {
+    eng = startScheduleEngine({ env: ON, now: clock.now, setTimer, clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: spy as never })
+  })
+  await clock.settle()
+  await clock.advanceTo(clock.now() + 3 * 60 * 60_000)
+  assert.ok(seen.length >= 2, `the engine logged: ${JSON.stringify(seen)}`)
+  for (const l of seen) {
+    assert.notEqual(l.requestId, 'REQ-PROPOSALS-ACCEPT', `"${l.msg}" carried the request's id`)
+    assert.match(String(l.requestId), /^sched-engine-/, `"${l.msg}" has a run id of its own`)
+  }
+  assert.ok(new Set(seen.map((l) => l.requestId)).size >= 2, 'every tick has its own run id, not one shared forever')
+  await eng!.stop()
+})
+
+test('sched-obs: a touch() from a request and a signal from a request do not leak their id into the engine\'s lines either', async () => {
+  const clock = fakeClock(Date.parse('2026-12-16T22:00:00Z'))
+  const seen: Array<string | null | undefined> = []
+  const spy = { info: () => void seen.push(currentRequestContext()?.requestId), warn: () => void seen.push(currentRequestContext()?.requestId) }
+  let reads = 0
+  const db: ScheduleDb = {
+    loadState: async () => {
+      reads++
+      if (reads > 1) throw new Error('read down') // every read after boot fails: a warn per touch
+      return { enabled: true, nextDueAt: null }
+    },
+    claim: async () => ({ dispatches: [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+  }
+  const eng = startScheduleEngine({ env: ON, now: clock.now, setTimer: clock.setTimer.bind(clock), clearTimer: clock.clearTimer, db, onDispatch: () => {}, log: spy as never })!
+  await clock.settle()
+  await clock.advanceTo(clock.now() + 10 * 60_000)
+  await runWithRequestContext({ requestId: 'REQ-USER-TOUCH' }, () => eng.touch())
+  await clock.settle()
+  assert.ok(seen.length >= 1, 'the failed read logged')
+  for (const id of seen) assert.notEqual(id, 'REQ-USER-TOUCH')
+  await eng.stop()
+})
+
+// sched-obs QA r1 (non-blocking): the entry paths that had no direct assertion: a signal's re-arm, the maintenance callbacks and the dispatch handler
+test('sched-obs: a signal from a request, the maintenance it triggers and a dispatch handler log under their own run ids, never the request\'s', async () => {
+  const { notifySchedulesChanged } = await import('./scheduleEvents.ts')
+  const clock = fakeClock(Date.parse('2026-12-16T22:00:00Z'))
+  const seen: Array<{ msg: string; id: string | null | undefined }> = []
+  const rec = (msg: string) => void seen.push({ msg, id: currentRequestContext()?.requestId })
+  const spy = { info: rec, warn: rec }
+  const d: ClaimedDispatch = { dispatchId: 'd1', ownerEmail: 'a@x.test', runs: [] } as never
+  let claims = 0
+  const db: ScheduleDb = {
+    loadState: async () => ({ enabled: true, nextDueAt: null }),
+    claim: async () => ({ dispatches: claims++ === 0 ? [d] : [], skipped: 0, locked: false, recovered: 0, nextDueAt: null, enabled: true }),
+    finishRun: async () => true,
+  }
+  const setTimer = (fn: () => unknown, ms: number) => clock.setTimer(AsyncResource.bind(fn), ms)
+  const eng = startScheduleEngine({
+    env: ON,
+    now: clock.now,
+    setTimer,
+    clearTimer: clock.clearTimer,
+    db,
+    log: spy as never,
+    onDispatch: () => {
+      throw new Error('handler down') // logs "a dispatch handler threw" from inside the tick
+    },
+    keepAlive: { owners: async () => Promise.reject(new Error('list down')), run: async () => ({}), pageSize: 10 },
+    rotation: { tick: async () => Promise.reject(new Error('rotation down')) },
+  })!
+  await clock.settle()
+  // a request signals a slot that is due: the engine re-arms from INSIDE that request
+  runWithRequestContext({ requestId: 'REQ-SIGNAL' }, () => notifySchedulesChanged({ nextDueAt: new Date(clock.now() + 60_000) }))
+  await clock.advanceTo(clock.now() + 5 * 60_000)
+  const msgs = seen.map((x) => x.msg).join('\n')
+  assert.match(msgs, /dispatch handler threw/, 'the dispatch handler path ran')
+  assert.match(msgs, /key rotation check failed|keep-alive owners|list the keep-alive/, 'a maintenance path ran')
+  for (const x of seen) {
+    assert.notEqual(x.id, 'REQ-SIGNAL', `"${x.msg}" carried the signalling request's id`)
+    assert.match(String(x.id), /^sched-engine-/, `"${x.msg}" has a run id of its own`)
+  }
+  await eng.stop()
+})

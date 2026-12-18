@@ -8,6 +8,7 @@
 //   logs      no token, secret, code, verifier or state in any console output, injected log event or returned error
 //
 //   PGPORT=<port> node --test server/scheduler/offlineGrant.pg.test.ts       (skipped without a local Postgres with pgvector)
+import { userHash } from '../log.ts'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -763,6 +764,55 @@ test('mint: two concurrent mints in one process make ONE token call and share it
   assert.ok(a.ok && b.ok && a.token === b.token)
 })
 
+// ---- sched-obs (1): the mint's own log event, and the owner's last refresh on the state ------------------------------------------------------------------
+test('sched-obs: a mint emits ONE event with the owner hash (never the email), the version before and after, "refreshed" and the elapsed ms; no token is in it', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  const v0 = await ver(o)
+  events.length = 0
+  const r = await make().mint(o)
+  assert.equal(r.ok, true)
+  const e = events.find((x) => (x as { event?: string }).event === 'mint' && (x as { code?: string }).code === 'ok') as Record<string, unknown>
+  assert.ok(e, JSON.stringify(events))
+  assert.equal(e.mode, 'refreshed')
+  assert.equal(e.versionBefore, v0)
+  assert.equal(e.versionAfter, await ver(o))
+  assert.ok((e.versionAfter as number) > v0)
+  assert.equal(typeof e.elapsedMs, 'number')
+  assert.equal(e.ownerHash, userHash(o))
+  const text = JSON.stringify(events)
+  assert.ok(!text.includes(o), 'the e-mail is never in an event')
+  for (const secret of [...fake.state.accessTokens.keys(), ...fake.state.refreshTokens.keys()]) assert.ok(!text.includes(secret), 'no token in an event')
+})
+
+test('sched-obs: a mint that joins one in flight is "reused" (it presented nothing itself) and reports the same versions', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  fake.state.delayMs = 150
+  events.length = 0
+  const g = make()
+  await Promise.all([g.mint(o), g.mint(o)])
+  const ok = events.filter((x) => (x as { event?: string }).event === 'mint' && (x as { code?: string }).code === 'ok') as Array<Record<string, unknown>>
+  assert.deepEqual(ok.map((x) => x.mode).sort(), ['refreshed', 'reused'])
+  assert.equal(ok[0]!.versionBefore, ok[1]!.versionBefore)
+  assert.equal(ok[0]!.versionAfter, ok[1]!.versionAfter)
+  assert.equal(fake.state.tokenCalls.length, 1)
+})
+
+test('sched-obs: GET state reports lastRefreshedAt (the owner\'s own grant), absent before the first refresh', { skip }, async () => {
+  reset()
+  const o = owner('ana')
+  await seed(o)
+  const g = make()
+  assert.equal((await g.state(o) as { lastRefreshedAt?: string }).lastRefreshedAt, undefined, 'never refreshed yet')
+  assert.equal((await g.mint(o)).ok, true)
+  const at = (await g.state(o) as { lastRefreshedAt?: string }).lastRefreshedAt
+  assert.ok(at && Number.isFinite(Date.parse(at)), String(at))
+  assert.ok(Math.abs(Date.parse(at!) - Date.parse((await row(o)).refreshed_at)) < 1000, 'the row\'s refreshed_at (the raw driver rounds to the second)')
+})
+
 test('mint: two processes (two instances, two sessions) mint at once: the row lock serializes them, no refresh token is ever presented twice, and the rotation is never lost', { skip }, async () => {
   reset()
   const o = owner('ana')
@@ -1344,7 +1394,7 @@ test('no token, secret, code, verifier or state reaches any log, event or error 
   assert.ok(hasAll(secretsAll))
   const everything = [captured.join('\n'), JSON.stringify(events), JSON.stringify(returned)].join('\n')
   for (const s of secretsAll) assert.ok(!everything.includes(s), `a secret leaked: ${s.slice(0, 12)}…`)
-  assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate'].includes(k))), 'events carry fixed fields only')
+  assert.ok(events.every((e) => Object.keys(e).every((k) => ['event', 'code', 'transient', 'sqlstate', 'mode', 'ownerHash', 'versionBefore', 'versionAfter', 'elapsedMs'].includes(k))), 'events carry fixed fields only')
   assert.ok(events.length > 0, 'the sink saw the flow')
 })
 

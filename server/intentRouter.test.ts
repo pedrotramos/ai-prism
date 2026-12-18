@@ -157,7 +157,7 @@ test('classifyIntentOpenJev: one batched System One request, one noul per route 
       assert.ok(q.instructions && q.criteria.true && q.criteria.false)
     }
     assert.match(body.questions.tool_fx_rates.instructions, /Tool: Câmbio: converts currencies at today rate/)
-    assert.equal(/usage_context/.test(JSON.stringify(body)), false, 'System One is not sent usage_context (not confirmed to accept it)')
+    assert.equal(body.usage_context?.application, 'ai-prism', 'sched-obs: System One is tagged like every gateway call (an endpoint that rejects the tag is retried without it: fetchTagged)')
     assert.equal(out!.probs.tool_jira, 0.9)
     assert.deepEqual(out!.usage, { input_tokens: 1050, output_tokens: 0 })
     assert.equal(out!.model, 'databricks-openjev-qwen35-4b')

@@ -37,7 +37,10 @@ test('posts one System One request: URL, bearer token, model, state and question
   assert.equal(calls[0]!.url, 'https://gateway.invalid/ai-gateway/typesafe/v1/systemone')
   assert.equal(calls[0]!.init.method, 'POST')
   assert.equal(calls[0]!.init.headers.Authorization, 'Bearer tok')
-  assert.deepEqual(JSON.parse(calls[0]!.init.body), { model: 'ep-1', state: { message: 'hi' }, questions: Q })
+  const sent = JSON.parse(calls[0]!.init.body)
+  assert.equal(sent.usage_context.application, 'ai-prism', 'sched-obs: the call is tagged, like every gateway call')
+  delete sent.usage_context
+  assert.deepEqual(sent, { model: 'ep-1', state: { message: 'hi' }, questions: Q })
   assert.deepEqual(r!.answers, ok.answers)
   assert.deepEqual(r!.usage, { input_tokens: 120, output_tokens: 0 })
   assert.equal(r!.model, 'm-1')

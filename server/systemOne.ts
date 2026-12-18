@@ -10,7 +10,7 @@
 //
 // intentRouter.ts keeps its own client in 2.0.0 (the intent router is untouched, D5). The caller
 // owns the ledger row (usage is returned, not reported) and the user's own token is the credential.
-import { host } from './llm.ts'
+import { fetchTagged, host } from './llm.ts'
 import { logger } from './log.ts'
 import { withSpan } from './telemetry.ts'
 
@@ -77,12 +77,11 @@ async function raw(token: string, model: string, state: Record<string, unknown>,
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? SYSTEM_ONE_DEFAULT_TIMEOUT_MS)
   try {
-    const res = await fetch(`${host()}/ai-gateway/typesafe/v1/systemone`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, state, questions }),
-      signal: opts.signal ? AbortSignal.any([ctrl.signal, opts.signal]) : ctrl.signal,
-    })
+    const res = await fetchTagged(
+      `${host()}/ai-gateway/typesafe/v1/systemone`,
+      { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: opts.signal ? AbortSignal.any([ctrl.signal, opts.signal]) : ctrl.signal },
+      { model, state, questions }
+    ) // usage_context: the call is AI Prism's spend
     if (res.status === 404) {
       parkedUntil.set(model, Date.now() + UNAVAILABLE_MS)
       if (!loggedOnce.has(model)) {
