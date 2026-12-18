@@ -83,6 +83,7 @@ export function wireScheduleFire(): void {
     },
     watchdog: scheduleWatchdog,
     degraded: schedulesDegraded,
+    grantState: (owner) => sharedOfflineGrant().state(owner),
     svc: {
       list: owned.listScheduleViews,
       update: owned.updateSchedule,

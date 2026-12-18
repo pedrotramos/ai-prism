@@ -4,7 +4,7 @@
 //   GET  /api/admin/schedules/settings                    { enabled, maxRunCostUsd, maxPerUser, minFrequency, ranges, frequencies, featureFlag, readiness: { integration, keyStore, ready } }
 //   PUT  /api/admin/schedules/settings                    { enabled?, maxRunCostUsd?, maxPerUser?, minFrequency? } → the stored settings | 400 invalid_setting
 //   POST /api/admin/schedules/:id/pause    { reason }     → { ok } | 400 reason_required | 404 | 409 not_active
-//   POST /api/admin/schedules/:id/resume                  → { ok } | 404 | 409 not_paused
+//   POST /api/admin/schedules/:id/resume                  → { ok } | 404 | 409 not_paused | 409 grant_required (grant identity: the OWNER has no usable grant)
 //   POST /api/admin/schedule-owners/pause  { owner, reason }  → { changed }
 //   POST /api/admin/schedule-owners/resume { owner }          → { changed }
 //
@@ -19,6 +19,10 @@ import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import * as realDb from '../db/schedulesAdmin.ts'
 import { SCHEDULE_FREQUENCIES, SCHEDULE_SETTING_RANGES, ADMIN_PAGE_MAX } from '../db/schedulesAdmin.ts'
 import { ScheduleError } from '../db/schedules.ts'
+import { grantUsable } from '../scheduler/grantUsable.ts'
+import type { GrantStateFn } from '../scheduler/grantUsable.ts'
+import { schedulesIdentity } from '../scheduler/grantDispatch.ts'
+import { sharedOfflineGrant } from '../scheduler/offlineGrant.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import type { ScheduleSignal } from '../scheduler/scheduleEvents.ts'
 import { configFromEnv } from '../scheduler/offlineGrant.ts'
@@ -30,7 +34,7 @@ type Env = Record<string, string | undefined>
 /** The slice of server/db/schedulesAdmin.ts the routes use (injectable for tests). */
 export type AdminSchedulesDb = Pick<
   typeof realDb,
-  'listSchedulesForAdmin' | 'pauseScheduleAsAdmin' | 'resumeScheduleAsAdmin' | 'pauseOwnerAsAdmin' | 'resumeOwnerAsAdmin' | 'readScheduleEnvelope' | 'writeScheduleEnvelope'
+  'listSchedulesForAdmin' | 'pauseScheduleAsAdmin' | 'resumeScheduleAsAdmin' | 'scheduleOwnerAsAdmin' | 'pauseOwnerAsAdmin' | 'resumeOwnerAsAdmin' | 'readScheduleEnvelope' | 'writeScheduleEnvelope'
 >
 
 export interface AdminScheduleRouteDeps {
@@ -42,6 +46,8 @@ export interface AdminScheduleRouteDeps {
   signal?: (s: ScheduleSignal) => void
   /** the key ring the grant start uses (default: the process's shared provider); injectable for tests */
   keyRing?: () => Promise<{ canEncrypt: boolean }>
+  /** an OWNER's grant view (tests); production: the shared offline grant's `state`. Read by the schedule's owner, never the admin. */
+  grantState?: GrantStateFn
 }
 
 const SETTING_KEYS = ['enabled', 'maxRunCostUsd', 'maxPerUser', 'minFrequency'] as const
@@ -94,6 +100,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   const env = deps.env || process.env
   const db: AdminSchedulesDb = deps.db || realDb
   const signal = deps.signal || notifySchedulesChanged
+  const grantState: GrantStateFn = deps.grantState || ((o) => sharedOfflineGrant().state(o))
   const keyRing: KeyRingProbe = deps.keyRing || (async () => (await import('../scheduler/sharedKeyProvider.ts')).sharedTokenKeyProvider().ring())
 
   const guarded =
@@ -176,6 +183,12 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   app.post('/api/admin/schedules/:id/resume', auth, requireAdmin, guarded('admin schedule resume', async (req, res) => {
     const id = req.params.id as string
     if (!/^\d{1,18}$/.test(id)) return code(res, 404, 'not_found')
+    if (schedulesIdentity(env) === 'grant') {
+      // An admin cannot authorize for someone else: the grant that matters is the schedule's OWNER's.
+      const owner = await db.scheduleOwnerAsAdmin(authed(req).email, authed(req).token, id)
+      if (!owner) return code(res, 404, 'not_found')
+      if (!(await grantUsable(grantState, owner))) return code(res, 409, 'grant_required')
+    }
     const r = await db.resumeScheduleAsAdmin(authed(req).email, authed(req).token, id)
     if (r === 'not_found') return code(res, 404, 'not_found')
     if (r === 'not_paused') return code(res, 409, 'not_paused')
@@ -193,6 +206,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   app.post('/api/admin/schedule-owners/resume', auth, requireAdmin, guarded('admin owner resume', async (req, res) => {
     const owner = isObj(req.body) && typeof req.body.owner === 'string' ? req.body.owner.trim() : ''
     if (!EMAIL_RE.test(owner)) return code(res, 400, 'owner_required')
+    if (schedulesIdentity(env) === 'grant' && !(await grantUsable(grantState, owner))) return code(res, 409, 'grant_required')
     res.json({ changed: await db.resumeOwnerAsAdmin(authed(req).email, authed(req).token, owner) })
   }))
 }

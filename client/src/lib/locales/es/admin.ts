@@ -670,6 +670,7 @@ const catalog: Record<keyof typeof en, string> = {
   'schedAdmin.errors.not_found': 'Esa programación ya no existe.',
   'schedAdmin.errors.not_active': 'Esa programación no está activa, así que no se puede pausar.',
   'schedAdmin.errors.not_paused': 'Esa programación no está pausada por un admin.',
+  'schedAdmin.errors.grant_required': 'El dueño debe volver a autorizar AI Prism. Un admin no puede autorizar por él; pídele al dueño que abra Tareas programadas y autorice.',
   'schedAdmin.errors.network': 'Sin conexión. Inténtalo de nuevo.',
   'schedAdmin.errors.internal_error': 'Algo salió mal. Inténtalo de nuevo.',
 }

@@ -3,15 +3,24 @@ import { offCardKeys } from '../../lib/scheduleOffCard.ts'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
+import { clearResumeIntent, setResumeIntent, takeResumeIntent } from '../../lib/resumeIntent.ts'
 import { fetchGrant, revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
+import type { AuthorizeState } from '../../lib/useScheduleGrant.ts'
+import { useAssistantName } from '../../lib/branding.tsx'
 import { ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
 import type { RunItem, ScheduleItem } from '../../lib/schedulesApi.ts'
 import { cadenceLabel, canRunNow, errorKeyOf, runReasonKey, runStatusKey, runTone, scheduleState } from '../../lib/scheduleUi.ts'
 import type { RunTone } from '../../lib/scheduleUi.ts'
 import { formatInstant } from '../agents/agentsLogic.ts'
 import { ConfirmDialog, ghostBtn } from '../projects/ui.tsx'
-import GrantBanner, { formatGrantDate } from './GrantBanner.tsx'
+import GrantBanner, { authorizeMessageKey, formatGrantDate } from './GrantBanner.tsx'
 import ScheduleEditDialog from './ScheduleEditDialog.tsx'
+
+/** Why a Resume that asked for an authorization did not go through (the schedule stays paused). null while it is still going or untouched. */
+function resumeProblemKey(a: AuthorizeState): string | null {
+  if (a.kind === 'closed' || (a.kind === 'failed' && a.code !== 'grant_identity_mismatch')) return 'schedules.resume.stillPaused'
+  return authorizeMessageKey(a)
+}
 
 const Dot = ({ label }: { label: string }) => <span data-testid="unread-dot" role="img" aria-label={label} className="inline-block w-2 h-2 shrink-0 rounded-full bg-[var(--accent)]" />
 
@@ -51,6 +60,7 @@ type Notice = { tone: 'ok' | 'error'; text: string } | null
 export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin = false }: Props) {
   const { t, locale } = useI18n()
   const titleId = useId()
+  const appName = useAssistantName()
   const { ui, reload, setView } = useScheduleGrant()
   const [turnOff, setTurnOff] = useState(false)
   const [turningOff, setTurningOff] = useState(false)
@@ -62,6 +72,9 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
   const [notice, setNotice] = useState<Notice>(null)
   const [openRuns, setOpenRuns] = useState<string | null>(null)
   const [runs, setRuns] = useState<RunItem[] | null>(null)
+  // the schedule whose Resume is waiting for an authorization: shown on its row, and resumed once the authorization succeeds (never when it fails or is cancelled)
+  const [pendingResume, setPendingResume] = useState<string | null>(null)
+  const resumeAfterAuth = useRef<string | null>(null)
 
   const off = ui?.kind === 'feature_off' || ui?.kind === 'admin_off' || ui?.kind === 'not_configured'
   const listable = ui != null && !off && ui.kind !== 'unavailable'
@@ -80,6 +93,27 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
   useEffect(() => {
     if (listable || countOwn) void load()
   }, [listable, countOwn, load])
+  // One resume at a time per schedule, latched until the request settles (a double click, or a click while the post-authorization resume is in flight, is one request).
+  const resuming = useRef(new Set<string>())
+  const resumeNow = useCallback(
+    async (id: string) => {
+      if (resuming.current.has(id)) return
+      resuming.current.add(id)
+      setBusyId(id)
+      try {
+        await schedulesApi.resume(id)
+        setPendingResume(null)
+        setNotice(null)
+      } catch (e) {
+        setNotice({ tone: 'error', text: t(errorKeyOf(e instanceof ScheduleApiError ? e.code : undefined)) })
+      } finally {
+        resuming.current.delete(id)
+        setBusyId(null)
+      }
+      await load()
+    },
+    [load, t]
+  )
   // a finished authorization resumes her schedules on the server: read both again
   const [renewed, setRenewed] = useState<string | null>(null)
   const wasOverRef = useRef(false)
@@ -96,9 +130,52 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
         void reload()
       }
     })()
-    void load()
-  }, [reload, load, setView, locale])
+    const id = resumeAfterAuth.current
+    resumeAfterAuth.current = null
+    clearResumeIntent()
+    // the authorization worked: now (and only now) the schedule resumes
+    if (id) void resumeNow(id)
+    else void load()
+  }, [reload, load, setView, locale, resumeNow])
   const { state: auth, authorize } = useGrantAuthorize(authorized)
+  // an authorization that ended without success: the intent dies (the message stays on the row)
+  useEffect(() => {
+    if (auth.kind === 'closed' || auth.kind === 'failed') {
+      resumeAfterAuth.current = null
+      clearResumeIntent()
+    }
+  }, [auth.kind])
+  // back from the same-tab redirect with an authorization: the schedule she asked to resume resumes now (the server re-checks the owner and the grant)
+  const intentChecked = useRef(false)
+  useEffect(() => {
+    // once per page load, when the list and her authorization are both known (an intent set LATER, by a click on this page, is the popup path's and is never taken here)
+    if (intentChecked.current || !items || !ui || ui.kind === 'unavailable') return
+    intentChecked.current = true
+    if (ui.kind !== 'active' && ui.kind !== 'expiring') return clearResumeIntent()
+    const id = takeResumeIntent()
+    if (id && items.some((i) => i.id === id && i.status === 'paused_user')) void resumeNow(id)
+  }, [items, ui?.kind, resumeNow])
+  const authorizeFor = (id: string) => {
+    resumeAfterAuth.current = id
+    setResumeIntent(id) // survives the same-tab redirect of a blocked window
+    setPendingResume(id)
+    setNotice(null)
+    authorize()
+  }
+  // the banner's own button authorizes without a resume intent
+  const authorizeOnly = () => {
+    resumeAfterAuth.current = null
+    clearResumeIntent()
+    setPendingResume(null)
+    authorize()
+  }
+  const onResume = (item: ScheduleItem) => {
+    // no usable grant as far as this view knows: ask for it first (inside the click, so the window is not blocked); the server enforces it too (409 grant_required)
+    if (resuming.current.has(item.id)) return
+    if (grantKind !== 'active') return authorizeFor(item.id)
+    resuming.current.add(item.id)
+    void act(item, () => schedulesApi.resume(item.id), undefined, true).finally(() => resuming.current.delete(item.id))
+  }
 
   const loadRuns = useCallback(async (id: string) => {
     setRuns(null)
@@ -109,7 +186,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     }
   }, [])
 
-  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string) => {
+  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string, resuming = false) => {
     setBusyId(item.id)
     setNotice(null)
     try {
@@ -118,6 +195,12 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
       await load()
       if (openRuns === item.id) void loadRuns(item.id)
     } catch (e) {
+      if (resuming && e instanceof ScheduleApiError && e.code === 'grant_required') {
+        // a stale view of the grant: the server says there is none. Read it again and start the authorization (this click is no longer the browser's user gesture, so a blocked window is told)
+        void reload()
+        authorizeFor(item.id)
+        return
+      }
       setNotice({ tone: 'error', text: t(errorKeyOf(e instanceof ScheduleApiError ? e.code : undefined)) })
       if (e instanceof ScheduleApiError && (e.code === 'admin_paused' || e.code === 'not_found')) await load()
     } finally {
@@ -165,7 +248,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-3xl w-full mx-auto px-4 md:px-6 py-5 flex flex-col gap-3">
-          <GrantBanner ui={ui} hasPaused={hasPaused} auth={auth} onAuthorize={authorize} />
+          <GrantBanner ui={ui} hasPaused={hasPaused} auth={auth} onAuthorize={authorizeOnly} />
           {canTurnOff && (
             <div className="flex justify-end">
               <button type="button" onClick={() => setTurnOff(true)} className={`${ghostBtn} min-h-9 px-3 text-label`}>
@@ -264,6 +347,16 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                     </dl>
                     {st.readOnly && <p className="text-label text-[var(--muted)]">{t('schedules.adminPaused.note')}</p>}
                     {it.status === 'paused_system' && (it.disabledReason || needsAuth) && <p className="text-label text-[var(--muted)]">{t(needsAuth ? 'schedules.grant.pausedNote' : 'schedules.systemPaused.note')}</p>}
+                    {st.canResume && !needsAuth && grantKind !== 'active' && pendingResume !== it.id && (
+                      <p data-testid="schedule-resume-hint" className="text-label text-[var(--muted)]">
+                        {t('schedules.resume.needsAuthHint')}
+                      </p>
+                    )}
+                    {pendingResume === it.id && (
+                      <p data-testid="schedule-resume-auth" role="status" className="text-label text-[var(--muted)]">
+                        {auth.kind === 'waiting' ? t('schedules.resume.waiting') : resumeProblemKey(auth) ? t(resumeProblemKey(auth)!, { app: appName }) : t('schedules.resume.needsAuthHint')}
+                      </p>
+                    )}
                     <div className="flex flex-wrap gap-2 pt-1">
                       {st.canPause && (
                         <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.pause(it.id))} className={`${ghostBtn} ${small}`}>
@@ -271,7 +364,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                         </button>
                       )}
                       {st.canResume && !needsAuth && (
-                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.resume(it.id))} className={`${ghostBtn} ${small}`}>
+                        <button type="button" data-testid="schedule-resume" disabled={busy || (auth.kind === 'waiting' && pendingResume === it.id)} onClick={() => onResume(it)} className={`${ghostBtn} ${small}`}>
                           {t('schedules.action.resume')}
                         </button>
                       )}

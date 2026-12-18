@@ -156,6 +156,8 @@ export interface FireDeps {
   /** the owner's CRUD of "Meus agendamentos" (server/db/schedules.ts) */
   svc?: ScheduleService
   runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
+  /** the owner's own grant view (OfflineGrant.state), for the resume rule (sched-resume-grant); wired here so the schedule routes never import the grant module (schedule.lint) */
+  grantState?: (ownerEmail: string) => Promise<import('../../shared/schedulesOauth.ts').GrantView>
 }
 let wiring: FireDeps | null = null
 export function setFireDeps(d: FireDeps | null): void {

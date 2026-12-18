@@ -14,7 +14,7 @@ import type { AdminScheduleRow, ScheduleEnvelopeSettings, ScheduleFrequency } fr
 // This is admin-only copy, so the prerequisites line may name the platform pieces.
 
 const errorKey = (code: string | null | undefined) => `schedAdmin.errors.${code && KNOWN.has(code) ? code : 'internal_error'}`
-const KNOWN = new Set(['admin_required', 'invalid_setting', 'reason_required', 'reason_too_long', 'owner_required', 'not_found', 'not_active', 'not_paused', 'network', 'internal_error'])
+const KNOWN = new Set(['admin_required', 'invalid_setting', 'reason_required', 'reason_too_long', 'owner_required', 'not_found', 'not_active', 'not_paused', 'grant_required', 'network', 'internal_error'])
 const codeOf = (e: unknown) => (e instanceof AdminSchedulesApiError ? e.code : 'internal_error')
 
 export default function AdminSchedulesPanel({ open = true }: { open?: boolean }) {

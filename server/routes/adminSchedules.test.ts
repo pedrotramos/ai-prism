@@ -43,6 +43,12 @@ function makeDb() {
       rec('resume', email, id)
       return db.resume
     },
+    /** the schedule's owner, read by the admin (the grant check of a resume is the OWNER's, never the admin's) */
+    owner: USER as string | null,
+    async scheduleOwnerAsAdmin(email: string, _t: unknown, id: string) {
+      rec('ownerOf', email, id)
+      return db.owner
+    },
     async pauseOwnerAsAdmin(email: string, _t: unknown, owner: string, reason: string) {
       rec('pauseOwner', email, owner, reason)
       return 2
@@ -79,12 +85,13 @@ function fakeRequireAdmin(req: Request, res: Response, next: NextFunction) {
   res.status(403).json({ error: 'admin_required', code: 'admin_required' })
 }
 
-async function serve(env: Record<string, string | undefined> = { SCHEDULES_ENABLED: '1' }, keyRing: () => Promise<{ canEncrypt: boolean }> = async () => ({ canEncrypt: true })) {
+async function serve(env: Record<string, string | undefined> = { SCHEDULES_ENABLED: '1' }, keyRing: () => Promise<{ canEncrypt: boolean }> = async () => ({ canEncrypt: true }), grants: Record<string, string> = {}) {
   const db = makeDb()
+  const grantLookups: string[] = []
   const signals: unknown[] = []
   const app = express()
   app.use(express.json())
-  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env, keyRing, signal: (s: unknown) => signals.push(s) } as unknown as Parameters<typeof registerAdminScheduleRoutes>[1])
+  registerAdminScheduleRoutes(app, { auth: fakeAuth, requireAdmin: fakeRequireAdmin, db, env, keyRing, signal: (s: unknown) => signals.push(s), grantState: async (o: string) => (grantLookups.push(o), { state: grants[o] ?? 'active', capability: 'ok' }) } as unknown as Parameters<typeof registerAdminScheduleRoutes>[1])
   const server = app.listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -97,7 +104,7 @@ async function serve(env: Record<string, string | undefined> = { SCHEDULES_ENABL
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
-  return { db, signals, call, close: () => new Promise((r) => server.close(r)) }
+  return { db, signals, grantLookups, call, close: () => new Promise((r) => server.close(r)) }
 }
 
 const ROUTES: Array<[string, string, unknown?]> = [
@@ -341,5 +348,46 @@ test('sched-k4 D2: a misconfigured store is not ready and the ring is not even a
     assert.equal(asked, 0)
   } finally {
     await s.close()
+  }
+})
+
+// sched-resume-grant: under the grant identity an admin resume needs the OWNER's grant (an admin cannot authorize for someone else): 409 grant_required, nothing resumed.
+test('admin resume: the owner has no usable grant -> 409 grant_required and nothing is resumed; with one it resumes (id route and owner route)', async () => {
+  const s = await serve({ SCHEDULES_ENABLED: '1' }, undefined, { [USER]: 'none' })
+  try {
+    for (const [p, b] of [['/api/admin/schedules/7/resume', {}], ['/api/admin/schedule-owners/resume', { owner: USER }]] as const) {
+      const r = await s.call('POST', p, ADMIN, b)
+      assert.equal(r.status, 409, p)
+      assert.equal(r.body.code, 'grant_required', p)
+    }
+    assert.ok(!s.db.calls.some((c) => c.fn === 'resume' || c.fn === 'resumeOwner'), 'the data layer never resumes')
+    assert.deepEqual([...new Set(s.grantLookups)], [USER], 'the lookup is the schedule\'s owner, never the admin')
+  } finally {
+    await s.close()
+  }
+  const ok = await serve({ SCHEDULES_ENABLED: '1' }, undefined, { [USER]: 'active' })
+  try {
+    assert.equal((await ok.call('POST', '/api/admin/schedules/7/resume', ADMIN, {})).status, 200)
+    assert.equal((await ok.call('POST', '/api/admin/schedule-owners/resume', ADMIN, { owner: USER })).status, 200)
+  } finally {
+    await ok.close()
+  }
+})
+
+test('admin resume: an unknown schedule is 404 (not grant_required); the bridge identity skips the rule', async () => {
+  const s = await serve({ SCHEDULES_ENABLED: '1' }, undefined, { [USER]: 'none' })
+  try {
+    s.db.owner = null
+    assert.equal((await s.call('POST', '/api/admin/schedules/7/resume', ADMIN, {})).status, 404)
+  } finally {
+    await s.close()
+  }
+  const b = await serve({ SCHEDULES_ENABLED: '1', SCHEDULES_IDENTITY: 'bridge' }, undefined, { [USER]: 'none' })
+  try {
+    assert.equal((await b.call('POST', '/api/admin/schedules/7/resume', ADMIN, {})).status, 200)
+    assert.equal((await b.call('POST', '/api/admin/schedule-owners/resume', ADMIN, { owner: USER })).status, 200)
+    assert.equal(b.grantLookups.length, 0)
+  } finally {
+    await b.close()
   }
 })
