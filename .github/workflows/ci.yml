@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    # megabrain/ui-revamp is the 2.0.0 integration branch: its PRs are gated by this
+    # dev is the integration branch: its PRs are gated by this
     # workflow too (docs/operations.md "Fast iteration loop").
-    branches: [main, megabrain/ui-revamp]
+    branches: [main, dev]
     # labeled/unlabeled: adding the "release" (dist check) or "skip-changelog"
     # label re-runs the checks that depend on it
     types: [opened, synchronize, reopened, labeled, unlabeled]

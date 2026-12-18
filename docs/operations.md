@@ -333,7 +333,7 @@ models and latency. Those stay with the post-deploy smoke against the App URL
 Workers run **focused tests locally** (the file or folder they touched, plus
 `npm run typecheck`); they do not run the full node suite or the full Playwright
 suite on their machine. **The gate is the CI run on the exact PR head.** CI runs on pull
-requests to `main` and to the `megabrain/ui-revamp` integration branch; a new push
+requests to `main` and to the `dev` integration branch; a new push
 cancels the previous run.
 
 | Job | What it does |

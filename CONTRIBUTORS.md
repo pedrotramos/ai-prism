@@ -53,7 +53,7 @@ jcsn13 has no PR for these: leave them unlinked.
 
 ## Commits since v1.4.0 / Commits desde a v1.4.0 / Commits desde v1.4.0
 
-Counted from `git log v1.4.0..origin/megabrain/ui-revamp` on 2026-12-12 (2,265 commits). / Contagem de `git log v1.4.0..origin/megabrain/ui-revamp` em 2026-12-12 (2.265 commits). / Conteo de `git log v1.4.0..origin/megabrain/ui-revamp` el 2026-12-12 (2.265 commits).
+Counted from `git log v1.4.0..origin/dev` on 2026-12-12 (2,265 commits). / Contagem de `git log v1.4.0..origin/dev` em 2026-12-12 (2.265 commits). / Conteo de `git log v1.4.0..origin/dev` el 2026-12-12 (2.265 commits).
 
 | Author / Autor | Commits |
 |---|---|
