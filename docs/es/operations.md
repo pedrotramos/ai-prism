@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=ccc59c858f8358fc14db0739184c7da6e5e7e796 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=93a04fa5ae76b55d7336ab304c126f2d9c814507 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -340,7 +340,7 @@ App ([§6.1](#61-despliegue)). Para reproducirlo en local, consulta "Smoke local
 Quien implementa ejecuta **pruebas focalizadas localmente** (el archivo o la carpeta que
 tocó, más `npm run typecheck`); no ejecuta la suite node completa ni el Playwright completo
 en su máquina. **El gate es la ejecución de la CI en el head exacto del PR.** La CI corre en
-pull requests hacia `main` y hacia la rama de integración `megabrain/ui-revamp`; un nuevo
+pull requests hacia `main` y hacia la rama de integración `dev`; un nuevo
 push cancela la ejecución anterior.
 
 | Job | Qué hace |

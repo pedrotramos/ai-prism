@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    # megabrain/ui-revamp is the 2.0.0 integration branch: its PRs are gated by this
+    # dev is the integration branch: its PRs are gated by this
     # workflow too (docs/operations.md "Fast iteration loop").
-    branches: [main, megabrain/ui-revamp]
+    branches: [main, dev]
     # labeled/unlabeled: adding the "release" (dist check) or "skip-changelog"
     # label re-runs the checks that depend on it
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -422,9 +422,9 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: A changelog fragment (or a CHANGELOG.md edit) is present
-        # Each PR adds changelog.d/<task-or-branch>.md (see changelog.d/README.md);
-        # fragments are folded into CHANGELOG.md at release time by
+      - name: A changelog fragment (or a docs/release notes edit) is present
+        # Each PR adds docs/release/upcoming_changes/<task-or-branch>.md (see docs/release/upcoming_changes/README.md);
+        # fragments are folded into docs/release/<version>-notes.md at release time by
         # `node scripts/changelog-fragments.mjs release <version>`.
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

@@ -12,9 +12,8 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 
 | English source | English blob | Português (Brasil) | Español | Note |
 |---|---|---|---|---|
-| `CONTRIBUTING.md` | `0b19196` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
-| `README.md` | `b92f547` | [current](../README.pt-BR.md) | [machine](../README.es.md) |  |
-| `RELEASE.md` | `2771df7` | [current](pt-BR/RELEASE.md) | [current](es/RELEASE.md) |  |
+| `CONTRIBUTING.md` | `9f2040e` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
+| `README.md` | `dd6c3e8` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
 | `SECURITY.md` | `18f0f25` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `97c24fd` | [current](pt-BR/README.md) | [current](es/README.md) |  |
@@ -28,8 +27,9 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `b2179a7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `69b16fa` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `ccc59c8` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/operations.md` | `93a04fa` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
+| `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
 | `docs/schedules.md` | `212ff59` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
 | `docs/security-threat-model.md` | `dc9f7f1` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |

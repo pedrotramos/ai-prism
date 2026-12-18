@@ -231,11 +231,12 @@ perf: fluidez de streaming + TTFT
 ```
 
 Changes that matter to people who use or deploy the app get a **changelog fragment**:
-a file `changelog.d/<task-or-branch>.md` with the same sections as
-[CHANGELOG.md](CHANGELOG.md) (`### Added`, `### Fixed`…). Do not edit `CHANGELOG.md`
-directly. With several PRs open, all editing the same `## [Unreleased]` lines, every
-rebase turned into a conflict. Fragments are folded in at release time; see
-[`changelog.d/README.md`](changelog.d/README.md).
+a file `docs/release/upcoming_changes/<task-or-branch>.md` with the same sections as
+[the release notes](docs/release/index.md) (`### Added`, `### Fixed`…). Do not edit
+the notes files directly. With several PRs open, all editing the same lines, every
+rebase turned into a conflict. Fragments are folded into a new
+`docs/release/<version>-notes.md` at release time; see
+[`docs/release/upcoming_changes/README.md`](docs/release/upcoming_changes/README.md).
 
 ## Tests and QA
 
@@ -376,7 +377,7 @@ UI changes, run `npm run test:e2e`. Validate against a real workspace with
   skips with a notice, and stays green, when the `LAKEBASE_CI_*` secrets are not set (forks,
   repos without a CI service principal). See
   [operations.md](docs/operations.md#ci-ephemeral-lakebase-branch).
-- CI also requires a fragment in `changelog.d/` (or a `CHANGELOG.md` edit). If the change
+- CI also requires a fragment in `docs/release/upcoming_changes/` (or an edit of a `docs/release/<version>-notes.md`). If the change
   does not matter to people who use or deploy the app (docs, chore, CI tweaks), apply the
   `skip-changelog` label to the PR to waive this check.
 

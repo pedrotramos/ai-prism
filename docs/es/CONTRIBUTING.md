@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=0b1919654bb65131cbe8052ce5379b0ba8b433f0 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=9f2040edde5547c6ab9ee6d27df0f47e019422d2 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -235,11 +235,11 @@ perf: fluidez de streaming + TTFT
 ```
 
 Los cambios relevantes para quien usa o despliega la app llevan un **fragmento de
-changelog**: un archivo `changelog.d/<tarea-o-rama>.md` con las mismas secciones que
-[CHANGELOG.md](../../CHANGELOG.md) (`### Added`, `### Fixed`…). No edites `CHANGELOG.md`
-directamente. Con varios PR abiertos, todos editando las mismas líneas de
-`## [Unreleased]`, cada rebase terminaba en un conflicto. Los fragmentos se consolidan en
-el release; consulta [`changelog.d/README.md`](../../changelog.d/README.md).
+changelog**: un archivo `docs/release/upcoming_changes/<tarea-o-rama>.md` con las mismas secciones que
+[notas de versión](../release/index.md) (`### Added`, `### Fixed`…). No edites los archivos
+de notas directamente. Con varios PR abiertos, todos editando las mismas líneas, cada
+rebase terminaba en un conflicto. Los fragmentos se consolidan en un nuevo
+`docs/release/<versión>-notes.md` en el release; consulta [`docs/release/upcoming_changes/README.md`](../release/upcoming_changes/README.md).
 
 ## Pruebas y QA
 
@@ -380,7 +380,7 @@ real con `bundle deploy` cuando tenga sentido.
   omite con un aviso, y sigue en verde, cuando los secrets `LAKEBASE_CI_*` no existen (forks,
   repositorios sin service principal de CI). Consulta
   [operations.md](operations.md#ci-rama-efímera-de-lakebase).
-- La CI también exige un fragmento en `changelog.d/` (o una edición de `CHANGELOG.md`).
+- La CI también exige un fragmento en `docs/release/upcoming_changes/` (o una edición de un `docs/release/<versión>-notes.md`).
   Si el cambio no es relevante para quien usa o despliega la app (docs, chore, ajustes de
   CI), aplica la etiqueta `skip-changelog` al PR para omitir esta verificación.
 

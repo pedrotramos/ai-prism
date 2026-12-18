@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=ccc59c858f8358fc14db0739184c7da6e5e7e796 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=93a04fa5ae76b55d7336ab304c126f2d9c814507 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -335,7 +335,7 @@ latência reais. Esses pontos continuam com o smoke pós-deploy contra a URL do 
 Quem implementa roda **testes focados localmente** (o arquivo ou a pasta que mexeu, mais
 `npm run typecheck`); não roda a suíte node inteira nem o Playwright inteiro na própria
 máquina. **O gate é a execução da CI no head exato do PR.** A CI roda em pull requests para
-`main` e para a branch de integração `megabrain/ui-revamp`; um novo push cancela a execução
+`main` e para a branch de integração `dev`; um novo push cancela a execução
 anterior.
 
 | Job | O que faz |

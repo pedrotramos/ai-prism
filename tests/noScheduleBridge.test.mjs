@@ -1,4 +1,4 @@
-// sched-g-t8 grep guard: the jobs-based "bridge" of scheduled tasks is retired. No tracked file outside docs/, changelog.d/ and the migrations may name it.
+// sched-g-t8 grep guard: the jobs-based "bridge" of scheduled tasks is retired. No tracked file outside docs/ and the migrations may name it.
 // The few files below use the word for something else; each has its reason, and a new file needs one too.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,7 +17,6 @@ const JUSTIFIED = {
   // the design system's "token bridges" (a CSS technique)
   'client/src/index.css': 'CSS token bridges',
   'client/src/styles/tokens.test.js': 'CSS token bridges',
-  'CHANGELOG.md': 'history: a 1.x entry about CSS token bridges',
   // the CI TLS bridge between the Postgres suites and a Lakebase endpoint
   'scripts/ci/lakebase-branch.sh': 'CI TLS bridge to Lakebase',
   'scripts/ci/pg-tls-proxy.mjs': 'CI TLS bridge to Lakebase',
@@ -40,10 +39,10 @@ const JUSTIFIED = {
   'tests/noScheduleBridge.test.mjs': 'the guard itself',
 }
 
-test('git grep -i bridge finds only the justified exceptions (outside docs/, changelog.d/ and migrations; build output excluded)', () => {
+test('git grep -i bridge finds only the justified exceptions (outside docs/ and migrations; build output excluded)', () => {
   let out = ''
   try {
-    out = execFileSync('git', ['grep', '-il', 'bridge', '--', '.', ':!docs', ':!changelog.d', ':!server/migrations', ':!client/dist', ':!server-dist'], { cwd: root, encoding: 'utf8' })
+    out = execFileSync('git', ['grep', '-il', 'bridge', '--', '.', ':!docs', ':!server/migrations', ':!client/dist', ':!server-dist'], { cwd: root, encoding: 'utf8' })
   } catch (e) {
     if (e.status !== 1) throw e
   }

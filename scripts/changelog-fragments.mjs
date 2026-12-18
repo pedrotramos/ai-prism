@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Changelog fragments: every PR adds `changelog.d/<id>.md` instead of editing
-// CHANGELOG.md, so parallel PRs never conflict on the same lines. At release
-// time `release` folds every fragment (plus whatever is already under
-// "## [Unreleased]") into one dated version section. See changelog.d/README.md.
+// Changelog fragments: every PR adds `docs/release/upcoming_changes/<id>.md` instead of editing
+// a notes file, so parallel PRs never conflict on the same lines. At release
+// time `release` folds every fragment into `docs/release/<version>-notes.md` and
+// lists it in `docs/release/index.md`. See docs/release/upcoming_changes/README.md.
 //
 //   node scripts/changelog-fragments.mjs check --base <sha> --head <sha>   # CI gate
-//   node scripts/changelog-fragments.mjs check --files a.js,changelog.d/x.md
+//   node scripts/changelog-fragments.mjs check --files a.js,docs/release/upcoming_changes/x.md
 //   node scripts/changelog-fragments.mjs release 1.5.0 [--date YYYY-MM-DD] [--dry-run]
 //   node scripts/changelog-fragments.mjs list
 //
@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const FRAGMENT_DIR = 'changelog.d'
+export const FRAGMENT_DIR = 'docs/release/upcoming_changes'
 // Keep a Changelog sections, in the order a release prints them, plus the two
 // extra headings this repository already uses.
 export const SECTIONS = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security', 'Performance', 'Deploy notes']
@@ -51,20 +51,21 @@ export function validateFragment(text) {
   return errors
 }
 
+const isDirectNotesEdit = (f) => f === 'CHANGELOG.md' || new RegExp(`^${RELEASE_DIR}/[^/]+-notes\\.md$`).test(f)
 const isFragment = (f) => f.startsWith(`${FRAGMENT_DIR}/`) && f.endsWith('.md') && path.basename(f) !== 'README.md'
 
 /**
  * CI gate. `changedFiles` are repo-relative paths added/modified by the PR;
- * `readFile(path)` returns a fragment's text. A CHANGELOG.md edit still passes
- * (release PRs and hotfixes edit it directly).
+ * `readFile(path)` returns a fragment's text. An edit of a
+ * `docs/release/*-notes.md` (or the CHANGELOG.md pointer) still passes (release PRs and hotfixes).
  */
 export function gateDecision(changedFiles, readFile) {
   const fragments = changedFiles.filter(isFragment)
-  if (changedFiles.includes('CHANGELOG.md') && !fragments.length) return { ok: true, errors: [], fragments }
+  if (changedFiles.some(isDirectNotesEdit) && !fragments.length) return { ok: true, errors: [], fragments }
   if (!fragments.length) {
     return {
       ok: false,
-      errors: [`no changelog fragment: add ${FRAGMENT_DIR}/<task-or-branch>.md (see ${FRAGMENT_DIR}/README.md) or apply the "skip-changelog" label`],
+      errors: [`no changelog fragment: add ${FRAGMENT_DIR}/<task-or-branch>.md (see ${FRAGMENT_DIR}/README.md), edit a ${RELEASE_DIR}/<version>-notes.md, or apply the "skip-changelog" label`],
       fragments,
     }
   }
@@ -73,35 +74,22 @@ export function gateDecision(changedFiles, readFile) {
   return { ok: errors.length === 0, errors, fragments }
 }
 
-const VERSION_RE = /^## \[(?!Unreleased\])/m
+export const RELEASE_DIR = 'docs/release'
+const VERSION_OK = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const notesFile = (version) => `${version}-notes.md`
 
 /**
- * Returns the new CHANGELOG.md text: the "## [Unreleased]" body (minus its
- * HTML comment) and every fragment are merged per section into
- * "## [<version>] - <date>", Unreleased is left with only its comment, and the
- * compare links at the bottom are updated.
+ * Returns the text of the new `docs/release/<version>-notes.md`: every fragment
+ * merged per section into "## [<version>] - <date>". `repoUrl`/`prev` (both
+ * optional) add the compare link the heading resolves to.
  */
-export function foldRelease(changelog, fragments, { version, date }) {
-  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version || '')) throw new Error(`invalid version "${version}" (expected X.Y.Z)`)
+export function foldRelease(fragments, { version, date, repoUrl, prev }) {
+  if (!VERSION_OK.test(version || '')) throw new Error(`invalid version "${version}" (expected X.Y.Z)`)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error(`invalid date "${date}" (expected YYYY-MM-DD)`)
-  const text = String(changelog).replace(/\r\n/g, '\n')
-  if (text.includes(`## [${version}]`)) throw new Error(`version ${version} is already in CHANGELOG.md`)
-
-  const unrelStart = text.indexOf('## [Unreleased]')
-  if (unrelStart < 0) throw new Error('CHANGELOG.md has no "## [Unreleased]" section')
-  const headerEnd = text.indexOf('\n', unrelStart) + 1
-  const rest = text.slice(headerEnd)
-  const nextVersion = rest.search(VERSION_RE)
-  const linksAt = rest.search(/^\[Unreleased\]:/m)
-  const bodyEnd = nextVersion >= 0 ? nextVersion : linksAt >= 0 ? linksAt : rest.length
-  const unreleasedBody = rest.slice(0, bodyEnd)
-  const tail = rest.slice(bodyEnd)
-
-  const comments = (unreleasedBody.match(/<!--[\s\S]*?-->/g) || []).join('\n')
   const merged = new Map()
   const order = []
-  // the printed heading is the first spelling seen (the changelog's own, since
-  // the Unreleased body is read first), so "Notas de deploy" stays Portuguese
+  // the printed heading is the first spelling seen, so an alias keeps the
+  // spelling the earliest fragment used
   const label = new Map()
   const add = (name, body) => {
     const key = canonicalSection(name)
@@ -113,33 +101,37 @@ export function foldRelease(changelog, fragments, { version, date }) {
     }
     merged.get(key).push(body)
   }
-  for (const s of parseFragment(unreleasedBody.replace(/<!--[\s\S]*?-->/g, ''))) add(s.name, s.body)
   for (const f of fragments) {
     const errors = validateFragment(f.text)
     if (errors.length) throw new Error(`${f.file}: ${errors.join('; ')}`)
     for (const s of parseFragment(f.text)) add(s.name, s.body)
   }
-  if (!order.length) throw new Error('nothing to release: no fragments and an empty [Unreleased] section')
+  if (!order.length) throw new Error(`nothing to release: no fragments in ${FRAGMENT_DIR}/`)
 
   const known = SECTIONS.filter((s) => merged.has(s))
   const unknown = order.filter((s) => !SECTIONS.includes(s))
   const sectionText = [...known, ...unknown].map((s) => `### ${label.get(s)}\n\n${merged.get(s).join('\n')}\n`).join('\n')
+  let link = ''
+  if (repoUrl) link = `\n${prev ? `[${version}]: ${repoUrl}/compare/v${prev}...v${version}` : `[${version}]: ${repoUrl}/releases/tag/v${version}`}\n`
+  return `## [${version}] - ${date}\n\n${sectionText}${link}`
+}
 
-  const prevMatch = /^## \[(\d+\.\d+\.\d+[^\]]*)\]/m.exec(tail)
-  const prev = prevMatch ? prevMatch[1] : null
-  let newTail = tail
-  const unrelLink = /^\[Unreleased\]: (.+?)\/compare\/\S+\.\.\.HEAD$/m
-  const m = unrelLink.exec(newTail)
-  if (m) {
-    const repo = m[1]
-    const versionLink = prev ? `[${version}]: ${repo}/compare/v${prev}...v${version}` : `[${version}]: ${repo}/releases/tag/v${version}`
-    newTail = newTail.replace(m[0], `[Unreleased]: ${repo}/compare/v${version}...HEAD\n${versionLink}`)
-  }
+const INDEX_ITEM = /^- \[(\d[^\]]*)\]\(/m
 
-  const head = text.slice(0, headerEnd)
-  const unreleased = comments ? `\n${comments}\n\n` : '\n'
-  const versionBlock = `## [${version}] - ${date}\n\n${sectionText}\n`
-  return `${head}${unreleased}${versionBlock}${newTail}`
+/** The index with `- [version](version-notes.md) - date` added above the newest entry. */
+export function addToIndex(index, { version, date }) {
+  const text = String(index).replace(/\r\n/g, '\n')
+  if (text.includes(`- [${version}](`)) throw new Error(`version ${version} is already in ${RELEASE_DIR}/index.md`)
+  const line = `- [${version}](${notesFile(version)}) - ${date}\n`
+  const m = INDEX_ITEM.exec(text)
+  if (m) return text.slice(0, m.index) + line + text.slice(m.index)
+  return `${text.replace(/\n*$/, '\n')}\n${line}`
+}
+
+/** Newest version listed in the index, or null. */
+export function latestInIndex(index) {
+  const m = INDEX_ITEM.exec(String(index))
+  return m ? m[1] : null
 }
 
 // ---------------------------------------------------------------------------- CLI
@@ -211,7 +203,7 @@ function main(argv) {
       for (const e of d.errors) process.stderr.write(`::error::${e}\n`)
       return 1
     }
-    process.stdout.write(d.fragments.length ? `changelog fragment(s) ok: ${d.fragments.join(', ')}\n` : 'CHANGELOG.md edited directly.\n')
+    process.stdout.write(d.fragments.length ? `changelog fragment(s) ok: ${d.fragments.join(', ')}\n` : 'release notes edited directly.\n')
     return 0
   }
 
@@ -225,22 +217,33 @@ function main(argv) {
 
   if (cmd === 'release') {
     const date = args.date || new Date().toISOString().slice(0, 10)
-    const clPath = path.join(root, 'CHANGELOG.md')
+    const indexPath = path.join(root, RELEASE_DIR, 'index.md')
     const fragments = listFragments(root)
-    let next
+    let notes, index
     try {
-      next = foldRelease(readFileSync(clPath, 'utf8'), fragments, { version: arg, date })
+      const oldIndex = readFileSync(indexPath, 'utf8')
+      // compare link: repo and previous version come from the newest notes file's footer
+      const prev = latestInIndex(oldIndex)
+      let repoUrl
+      if (prev && existsSync(path.join(root, RELEASE_DIR, notesFile(prev)))) {
+        const m = /^\[[^\]]+\]: (\S+?)\/(?:compare|releases)\//m.exec(readFileSync(path.join(root, RELEASE_DIR, notesFile(prev)), 'utf8'))
+        repoUrl = m && m[1]
+      }
+      if (existsSync(path.join(root, RELEASE_DIR, notesFile(arg || '')))) throw new Error(`${RELEASE_DIR}/${notesFile(arg)} already exists`)
+      notes = foldRelease(fragments, { version: arg, date, repoUrl, prev })
+      index = addToIndex(oldIndex, { version: arg, date })
     } catch (e) {
       process.stderr.write(`${e.message}\n`)
       return 1
     }
     if (args.dryRun) {
-      process.stdout.write(next)
+      process.stdout.write(notes)
       return 0
     }
-    writeFileSync(clPath, next)
+    writeFileSync(path.join(root, RELEASE_DIR, notesFile(arg)), notes)
+    writeFileSync(indexPath, index)
     for (const f of fragments) unlinkSync(path.join(root, f.file))
-    process.stdout.write(`CHANGELOG.md: released ${arg} (${date}) from ${fragments.length} fragment(s).\n`)
+    process.stdout.write(`${RELEASE_DIR}/${notesFile(arg)}: released ${arg} (${date}) from ${fragments.length} fragment(s).\n`)
     return 0
   }
 

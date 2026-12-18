@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=b92f547e2210d8476f013b8ae6fe503fd399c2f9 status=current -->
+<!-- i18n: source=README.md source-hash=dd6c3e87ffc833a1f282f0f3bddc142ec1f7c749 status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -500,7 +500,7 @@ Contribuições são bem-vindas! Veja o **[CONTRIBUTING.md](docs/pt-BR/CONTRIBUT
 de desenvolvimento, padrões de commit e QA. Ao participar, você concorda com o
 [Código de Conduta](CODE_OF_CONDUCT.md). Vulnerabilidades devem ser reportadas de forma
 privada — veja a [política de segurança](docs/pt-BR/SECURITY.md). O histórico de mudanças fica no
-[CHANGELOG.md](CHANGELOG.md).
+[docs/release/](docs/release/index.md).
 
 ## Créditos
 

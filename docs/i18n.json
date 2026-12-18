@@ -14,7 +14,7 @@
     "README.md",
     "SECURITY.md",
     "CONTRIBUTING.md",
-    "RELEASE.md",
+    "docs/release/2.0.0-upgrade.md",
     "docs/*.md",
     "dashboards/README.md"
   ],

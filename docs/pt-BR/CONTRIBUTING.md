@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=0b1919654bb65131cbe8052ce5379b0ba8b433f0 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=9f2040edde5547c6ab9ee6d27df0f47e019422d2 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -228,11 +228,12 @@ perf: fluidez de streaming + TTFT
 ```
 
 Mudanças relevantes para quem usa/deploya o app ganham um **fragmento de changelog**:
-um arquivo `changelog.d/<tarefa-ou-branch>.md` com as mesmas seções do
-[CHANGELOG.md](../../CHANGELOG.md) (`### Added`, `### Fixed`…). Não edite o `CHANGELOG.md`
-direto: com vários PRs abertos, todos mexendo nas mesmas linhas de `## [Unreleased]`,
-cada rebase virava conflito. Os fragmentos são consolidados no release; veja
-[`changelog.d/README.md`](../../changelog.d/README.md).
+um arquivo `docs/release/upcoming_changes/<tarefa-ou-branch>.md` com as mesmas seções do
+[notas de versão](../release/index.md) (`### Added`, `### Fixed`…). Não edite os arquivos
+de notas direto: com vários PRs abertos, todos mexendo nas mesmas linhas, cada rebase
+virava conflito. Os fragmentos são consolidados num novo `docs/release/<versão>-notes.md`
+no release; veja
+[`docs/release/upcoming_changes/README.md`](../release/upcoming_changes/README.md).
 
 ## Testes e QA
 
@@ -362,7 +363,7 @@ mudanças de UI, rode `npm run test:e2e`. Valide contra um workspace real via
   pulado com um aviso, e continua verde, quando os secrets `LAKEBASE_CI_*` não existem (forks,
   repositórios sem service principal de CI). Veja
   [operations.md](operations.md#ci-branch-lakebase-efêmera).
-- O CI também exige um fragmento em `changelog.d/` (ou uma edição do `CHANGELOG.md`).
+- O CI também exige um fragmento em `docs/release/upcoming_changes/` (ou uma edição de um `docs/release/<versão>-notes.md`).
   Se a mudança não for relevante para quem usa/deploya (docs, chore, ajustes de CI),
   aplique a label `skip-changelog` no PR para dispensar essa checagem.
 

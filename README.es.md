@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=b92f547e2210d8476f013b8ae6fe503fd399c2f9 status=machine -->
+<!-- i18n: source=README.md source-hash=dd6c3e87ffc833a1f282f0f3bddc142ec1f7c749 status=current -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
@@ -310,7 +310,7 @@ npm run qa   # QA de deck-elements + deck-composition + mine-pptx + hojas de cá
 
 ## Contribuir
 
-¡Las contribuciones son bienvenidas! Consulta **[CONTRIBUTING.md](docs/es/CONTRIBUTING.md)** para el flujo de desarrollo, las convenciones de commits y el QA. Al participar, aceptas el [Código de Conducta](CODE_OF_CONDUCT.md). Reporta las vulnerabilidades de forma privada. Consulta la [política de seguridad](docs/es/SECURITY.md). El historial de cambios está en [CHANGELOG.md](CHANGELOG.md).
+¡Las contribuciones son bienvenidas! Consulta **[CONTRIBUTING.md](docs/es/CONTRIBUTING.md)** para el flujo de desarrollo, las convenciones de commits y el QA. Al participar, aceptas el [Código de Conducta](CODE_OF_CONDUCT.md). Reporta las vulnerabilidades de forma privada. Consulta la [política de seguridad](docs/es/SECURITY.md). El historial de cambios está en [docs/release/](docs/release/index.md).
 
 ## Créditos
 

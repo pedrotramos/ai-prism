@@ -1,6 +1,6 @@
 // Tests for scripts/changelog-fragments.mjs: the CI gate (a PR must carry a
-// changelog fragment or a CHANGELOG.md edit) and the release fold (fragments
-// become one version section in CHANGELOG.md). Run with:
+// changelog fragment or a docs/release/*-notes.md edit) and the release fold
+// (fragments become docs/release/<version>-notes.md plus an index entry). Run with:
 //   node --test tests/changelogFragments.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,29 +14,26 @@ import {
   validateFragment,
   gateDecision,
   foldRelease,
+  addToIndex,
+  latestInIndex,
 } from '../scripts/changelog-fragments.mjs'
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'changelog-fragments.mjs')
 
-const CHANGELOG = `# Changelog
+const INDEX = `# Release notes
 
-Intro line.
+Intro.
 
-## [Unreleased]
+- [1.4.0](1.4.0-notes.md) - 2026-11-03
+- [1.3.0](1.3.0-notes.md) - 2026-10-19
+`
 
-<!-- Add unreleased changes here. -->
-
-### Fixed
-
-- Existing unreleased fix.
-
-## [1.4.0] - 2026-11-03
+const NOTES_140 = `## [1.4.0] - 2026-11-03
 
 ### Added
 
 - Old feature.
 
-[Unreleased]: https://github.com/o/r/compare/v1.4.0...HEAD
 [1.4.0]: https://github.com/o/r/compare/v1.3.0...v1.4.0
 `
 
@@ -56,33 +53,27 @@ test('validateFragment rejects a fragment without any known section', () => {
 })
 
 test('gateDecision passes on a valid fragment, on a CHANGELOG.md edit, and fails otherwise', () => {
-  const read = (f) => ({ 'changelog.d/W0-5.md': '### Added\n\n- x\n', 'changelog.d/bad.md': 'nothing\n' })[f]
-  assert.equal(gateDecision(['server/a.js', 'changelog.d/W0-5.md'], read).ok, true)
+  const read = (f) => ({ 'docs/release/upcoming_changes/W0-5.md': '### Added\n\n- x\n', 'docs/release/upcoming_changes/bad.md': 'nothing\n' })[f]
+  assert.equal(gateDecision(['server/a.js', 'docs/release/upcoming_changes/W0-5.md'], read).ok, true)
   assert.equal(gateDecision(['CHANGELOG.md'], read).ok, true)
+  assert.equal(gateDecision(['docs/release/1.4.1-notes.md'], read).ok, true)
+  assert.equal(gateDecision(['docs/release/index.md'], read).ok, false)
   const none = gateDecision(['server/a.js'], read)
   assert.equal(none.ok, false)
   assert.match(none.errors.join(' '), /no changelog fragment/)
   // the README of the folder is documentation, not an entry
-  assert.equal(gateDecision(['changelog.d/README.md'], read).ok, false)
-  const bad = gateDecision(['changelog.d/bad.md'], read)
+  assert.equal(gateDecision(['docs/release/upcoming_changes/README.md'], read).ok, false)
+  const bad = gateDecision(['docs/release/upcoming_changes/bad.md'], read)
   assert.equal(bad.ok, false)
-  assert.match(bad.errors.join(' '), /changelog\.d\/bad\.md/)
+  assert.match(bad.errors.join(' '), /upcoming_changes\/bad\.md/)
 })
 
-test('foldRelease moves Unreleased + fragments into a dated version and updates the compare links', () => {
-  const out = foldRelease(CHANGELOG, [
-    { file: 'changelog.d/a.md', text: '### Added\n\n- From fragment A.\n' },
-    { file: 'changelog.d/b.md', text: '### Fixed\n\n- From fragment B.\n\n### Added\n\n- From fragment B too.\n' },
-  ], { version: '1.5.0', date: '2026-11-20' })
-  const expected = `# Changelog
-
-Intro line.
-
-## [Unreleased]
-
-<!-- Add unreleased changes here. -->
-
-## [1.5.0] - 2026-11-20
+test('foldRelease merges fragments into one dated notes section with the compare link', () => {
+  const out = foldRelease([
+    { file: 'docs/release/upcoming_changes/a.md', text: '### Added\n\n- From fragment A.\n' },
+    { file: 'docs/release/upcoming_changes/b.md', text: '### Fixed\n\n- From fragment B.\n\n### Added\n\n- From fragment B too.\n' },
+  ], { version: '1.5.0', date: '2026-11-20', repoUrl: 'https://github.com/o/r', prev: '1.4.0' })
+  assert.equal(out, `## [1.5.0] - 2026-11-20
 
 ### Added
 
@@ -91,39 +82,39 @@ Intro line.
 
 ### Fixed
 
-- Existing unreleased fix.
 - From fragment B.
 
-## [1.4.0] - 2026-11-03
-
-### Added
-
-- Old feature.
-
-[Unreleased]: https://github.com/o/r/compare/v1.5.0...HEAD
 [1.5.0]: https://github.com/o/r/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/o/r/compare/v1.3.0...v1.4.0
-`
-  assert.equal(out, expected)
+`)
 })
 
-test('foldRelease refuses a version that already exists and an empty release', () => {
-  assert.throws(() => foldRelease(CHANGELOG, [], { version: '1.4.0', date: '2026-11-20' }), /already in CHANGELOG/)
-  const empty = CHANGELOG.replace('### Fixed\n\n- Existing unreleased fix.\n\n', '')
-  assert.throws(() => foldRelease(empty, [], { version: '1.5.0', date: '2026-11-20' }), /nothing to release/)
+test('foldRelease refuses an empty release and an invalid version', () => {
+  assert.throws(() => foldRelease([], { version: '1.5.0', date: '2026-11-20' }), /nothing to release/)
+  assert.throws(() => foldRelease([{ file: 'a.md', text: '### Added\n\n- x\n' }], { version: '1.5', date: '2026-11-20' }), /invalid version/)
 })
 
-test('CLI release writes CHANGELOG.md and deletes the folded fragments, keeping the README', () => {
+test('addToIndex puts the new version on top and refuses a duplicate', () => {
+  const out = addToIndex(INDEX, { version: '1.5.0', date: '2026-11-20' })
+  assert.match(out, /Intro\.\n\n- \[1\.5\.0\]\(1\.5\.0-notes\.md\) - 2026-11-20\n- \[1\.4\.0\]/)
+  assert.equal(latestInIndex(out), '1.5.0')
+  assert.throws(() => addToIndex(INDEX, { version: '1.4.0', date: '2026-11-20' }), /already in/)
+})
+
+test('CLI release writes the notes file and the index entry and deletes the fragments, keeping the README', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'cl-frag-'))
-  mkdirSync(path.join(dir, 'changelog.d'))
-  writeFileSync(path.join(dir, 'CHANGELOG.md'), CHANGELOG)
-  writeFileSync(path.join(dir, 'changelog.d', 'README.md'), '# How to\n')
-  writeFileSync(path.join(dir, 'changelog.d', 'W0-5.md'), '### Added\n\n- Harness.\n')
+  const rel = path.join(dir, 'docs/release')
+  mkdirSync(path.join(rel, 'upcoming_changes'), { recursive: true })
+  writeFileSync(path.join(rel, 'index.md'), INDEX)
+  writeFileSync(path.join(rel, '1.4.0-notes.md'), NOTES_140)
+  writeFileSync(path.join(rel, 'upcoming_changes', 'README.md'), '# How to\n')
+  writeFileSync(path.join(rel, 'upcoming_changes', 'W0-5.md'), '### Added\n\n- Harness.\n')
   execFileSync(process.execPath, [SCRIPT, 'release', '1.5.0', '--date', '2026-11-20', '--root', dir])
-  const cl = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')
-  assert.match(cl, /## \[1\.5\.0\] - 2026-11-20\n\n### Added\n\n- Harness\./)
-  assert.equal(existsSync(path.join(dir, 'changelog.d', 'W0-5.md')), false)
-  assert.deepEqual(readdirSync(path.join(dir, 'changelog.d')), ['README.md'])
+  const notes = readFileSync(path.join(rel, '1.5.0-notes.md'), 'utf8')
+  assert.match(notes, /^## \[1\.5\.0\] - 2026-11-20\n\n### Added\n\n- Harness\./)
+  assert.match(notes, /\[1\.5\.0\]: https:\/\/github\.com\/o\/r\/compare\/v1\.4\.0\.\.\.v1\.5\.0/)
+  assert.match(readFileSync(path.join(rel, 'index.md'), 'utf8'), /- \[1\.5\.0\]\(1\.5\.0-notes\.md\) - 2026-11-20\n- \[1\.4\.0\]/)
+  assert.equal(existsSync(path.join(rel, 'upcoming_changes', 'W0-5.md')), false)
+  assert.deepEqual(readdirSync(path.join(rel, 'upcoming_changes')), ['README.md'])
 })
 
 test('CLI check exits 1 with a message when no fragment is present', () => {
@@ -140,9 +131,11 @@ test('CLI check exits 1 with a message when no fragment is present', () => {
   assert.match(stderr, /no changelog fragment/)
 })
 
-test('foldRelease merges an alias into the heading the changelog already uses', () => {
-  const cl = CHANGELOG.replace('### Fixed\n\n- Existing unreleased fix.\n', '### Notas de deploy\n\n- Existing note.\n')
-  const out = foldRelease(cl, [{ file: 'changelog.d/a.md', text: '### Deploy notes\n\n- New note.\n' }], { version: '1.5.0', date: '2026-11-20' })
+test('foldRelease merges an alias into the heading the first fragment used', () => {
+  const out = foldRelease([
+    { file: 'a.md', text: '### Notas de deploy\n\n- Existing note.\n' },
+    { file: 'b.md', text: '### Deploy notes\n\n- New note.\n' },
+  ], { version: '1.5.0', date: '2026-11-20' })
   assert.match(out, /### Notas de deploy\n\n- Existing note\.\n- New note\.\n/)
   assert.equal(out.includes('### Deploy notes'), false)
 })
