@@ -68,6 +68,17 @@ const POSITIVE: string[] = [
   'cada tres días envíame el resumen',
   'cada otro día revisa el precio',
   'de 3 en 3 horas revisa el dólar',
+  // sub-hour and adjective forms (QA r2)
+  'a cada meia hora, confira o preço do ouro',
+  'a cada quinze minutos, verifique o status',
+  'every half hour, check the stock price',
+  'every fifteen minutes, check the status',
+  'cada media hora, revisa el precio del oro',
+  'cada quince minutos, revisa el estado',
+  'cada cuarto de hora revisa el dólar',
+  'me mande o relatório diário',
+  'send me a daily report',
+  'envíame el informe semanal',
 ]
 const NEGATIVE: string[] = [
   'quanto é 2+2?',
@@ -84,6 +95,9 @@ const NEGATIVE: string[] = [
   'resuma este texto',
   'what time is it',
   'escreva um poema sobre o mar',
+  'I have a question about daily reports',
+  'uma dúvida sobre os relatórios diários',
+  'tengo una duda sobre los informes diarios',
 ]
 
 test('corpus: >= 25 positives across pt/en/es, plus negatives', () => {
