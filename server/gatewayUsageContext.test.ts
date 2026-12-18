@@ -16,29 +16,102 @@ const walk = (dir: string): string[] =>
     return statSync(p).isDirectory() ? walk(p) : /\.(ts|js|mjs)$/.test(n) && !/\.test\.|\.qa\.|\.lint\./.test(n) ? [p] : []
   })
 
-// STRUCTURAL guard. A file that knows a gateway/serving MODEL path (the typesafe routers, chat/completions, embeddings, responses, invocations, or a URL helper for them) may only
-// reach it through fetchTagged (server/llm.ts), which adds usage_context. Any other fetch in such a file fails, whatever the URL variable is called or where it is declared
-// (an alias two lines above the call used to slip through a window check). Control-plane GETs (`/api/2.x/serving-endpoints` lists) are the only allowlisted raw fetches.
-const GATEWAY_MARKER = /\/ai-gateway\/typesafe\/|\/serving-endpoints\/(?:chat\/completions|embeddings|responses)|\/invocations\b|\bchatUrl\b|\binvocationsUrl\b|\bgatewayUrl\b/
-const RAW_FETCH = /(?<![.\w])(?:fetch|fetchImpl|doFetch)\(/g
-/** raw (untagged) fetches allowed in a gateway-aware file: file -> how many, and why */
-const ALLOWED_RAW: Record<string, { count: number; why: string }> = {
-  'agents/unitySource.ts': { count: 1, why: 'the GET of the control plane (/api/2.0/serving-endpoints list and get): not a model call' },
+// STRUCTURAL guard (sched-obs QA r2). A file that knows a gateway MODEL path (the typesafe routers, chat/completions, embeddings, the Responses hop, invocations, any serving
+// path that is not the /api/2.x control plane, or a URL helper for them) may reach the network ONLY through fetchTagged (server/llm.ts), which adds usage_context.
+// It is a scan for REFERENCES, not for call syntax, so an alias cannot hide: any token that contains "fetch" (fetch, globalThis.fetch, window.fetch, `const f = fetch`,
+// `{ fetch } = globalThis`, `['fetch']`, fetch.bind, fetchImpl, doFetch, node-fetch...) and any other HTTP client (axios, undici, XMLHttpRequest, https.request) is a raw
+// call, wherever its URL was declared and whatever the variable is called. The few legitimate references are exact snippets per file (ALLOWED), each matched by its
+// whole text, so it cannot be widened by a count: the one control-plane GET of the Unity agents source is matched by METHOD and PATH.
+const GATEWAY_MARKER = /\/ai-gateway\/typesafe\/|(?<!\/api\/2\.\d)\/serving-endpoints|\/invocations\b|\bchatUrl\b|\binvocationsUrl\b|\bgatewayUrl\b/
+const FETCH_TOKEN = /\b\w*fetch\w*\b/gi
+const OTHER_CLIENT = /\b(?:axios|undici|XMLHttpRequest|superagent)\b|\bhttps?\.request\b|(?:require\(|from |import\()\s*['"`](?:node:)?https?['"`]/
+
+interface Allowance {
+  /** the exact text that may stay (whole-text match; at most `max` times) */
+  re: RegExp
+  max: number
+  /** text that must also be present, or the allowance does not apply (the path the GET is allowed to reach) */
+  requires?: RegExp
+  why: string
 }
-const code = (text: string) =>
-  text
-    .split('\n')
-    .filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l))
-    .join('\n')
+const CONTROL_PLANE_PATH_DECL = /const CONTROL_PLANE_PATH = '\/api\/2\.0\/serving-endpoints'/
+const ALLOWED: Record<string, Allowance[]> = {
+  // the one place that holds the real fetch for the gateway: fetchTagged's default implementation
+  'llm.ts': [{ re: /impl: typeof fetch = fetch/g, max: 1, why: 'fetchTagged defaults to the real fetch' }],
+  'agents/unitySource.ts': [
+    { re: /const fetchImpl = deps\.fetchImpl \?\? fetch/g, max: 1, why: 'the injectable fetch (tests); every use of it is checked below' },
+    {
+      re: /fetchImpl\(`\$\{origin\}\$\{CONTROL_PLANE_PATH\}\$\{suffix\}`, \{ method: 'GET', redirect: 'manual', signal, headers: controlHeaders\(c\) \}\)/g,
+      max: 1,
+      requires: CONTROL_PLANE_PATH_DECL,
+      why: 'the GET of the control plane (the endpoint list and one endpoint): method GET, path /api/2.0/serving-endpoints, and nothing else',
+    },
+  ],
+}
+
+const stripComments = (text: string) => text.replace(/\/\*[^]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1')
+
+/** the argument texts of a call whose `(` is at `open`, split at top level, and the index of its `)` */
+function callArgs(src: string, open: number): { args: string[]; end: number } | null {
+  const args: string[] = []
+  let depth = 0
+  let quote = ''
+  let from = open + 1
+  for (let i = open; i < src.length; i++) {
+    const ch = src[i]!
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') quote = ch
+    else if (ch === '(' || ch === '[' || ch === '{') depth++
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      depth--
+      if (depth === 0) return (args.push(src.slice(from, i)), { args, end: i })
+    } else if (ch === ',' && depth === 1) (args.push(src.slice(from, i)), (from = i + 1))
+  }
+  return null
+}
+
+/** fetchTagged(a, b, c, fetchImpl): the injected fetch handed to the tagged helper as its 4th argument is not a raw call; anywhere else it is */
+function dropTaggedImpl(src: string): string {
+  let out = ''
+  let at = 0
+  for (const m of src.matchAll(/\bfetchTagged\(/g)) {
+    if (m.index! < at) continue
+    const open = m.index! + m[0].length - 1
+    const call = callArgs(src, open)
+    if (!call) continue
+    if (call.args.length === 4 && call.args[3]!.trim() === 'fetchImpl') {
+      out += src.slice(at, open) + `(${call.args.slice(0, 3).join(',')})`
+      at = call.end + 1
+    }
+  }
+  return out + src.slice(at)
+}
+
+/** what still reaches the network in `text` once the file's exact allowances are taken out: empty when every gateway call goes through fetchTagged */
+export function rawNetworkReferences(name: string, text: string): string[] {
+  let src = stripComments(text)
+  for (const a of ALLOWED[name] ?? []) {
+    if (a.requires && !a.requires.test(src)) continue
+    let n = 0
+    src = src.replace(a.re, (m) => (++n <= a.max ? ' ' : m))
+  }
+  src = src.replace(/\b\w+\??:\s*typeof\s+fetch\b/g, ' ') // a type member (`fetchImpl?: typeof fetch`) declares, never calls
+  src = dropTaggedImpl(src).replace(/\bfetchTagged\b/g, ' ')
+  const found = [...(src.match(FETCH_TOKEN) ?? [])]
+  if (OTHER_CLIENT.test(src)) found.push('another HTTP client')
+  return found
+}
 
 export function untaggedGatewayFetches(files: Array<{ name: string; text: string }>): string[] {
   const bad: string[] = []
   for (const f of files) {
-    const src = code(f.text)
-    if (!GATEWAY_MARKER.test(src)) continue
-    const raw = (src.match(RAW_FETCH) ?? []).length
-    const allowed = ALLOWED_RAW[f.name]?.count ?? 0
-    if (raw > allowed) bad.push(`${f.name}: ${raw} raw fetch call(s), ${allowed} allowed: send gateway calls through fetchTagged`)
+    if (!GATEWAY_MARKER.test(stripComments(f.text))) continue
+    const raw = rawNetworkReferences(f.name, f.text)
+    if (raw.length) bad.push(`${f.name}: ${raw.length} raw network reference(s) (${[...new Set(raw)].join(', ')}): send gateway calls through fetchTagged`)
   }
   return bad
 }
@@ -46,10 +119,10 @@ export function untaggedGatewayFetches(files: Array<{ name: string; text: string
 test('sched-obs: every gateway model call in server/ goes through fetchTagged (structural, not a text window)', () => {
   const files = walk(SERVER).map((f) => ({ name: path.relative(SERVER, f), text: readFileSync(f, 'utf8') }))
   assert.deepEqual(untaggedGatewayFetches(files), [], 'a gateway call outside fetchTagged drops out of the cost dashboard')
-  for (const [file, a] of Object.entries(ALLOWED_RAW)) {
+  for (const [file, list] of Object.entries(ALLOWED)) {
     const f = files.find((x) => x.name === file)
-    assert.ok(f, `${file} (allowlisted: ${a.why}) still exists`)
-    assert.equal((code(f!.text).match(RAW_FETCH) ?? []).length, a.count, `${file}: the allowlist is exact, so a new raw fetch cannot hide behind it`)
+    assert.ok(f, `${file} (allowlisted: ${list.map((a) => a.why).join('; ')}) still exists`)
+    for (const a of list) assert.equal((stripComments(f!.text).match(a.re) ?? []).length, a.max, `${file}: "${a.why}" is present exactly ${a.max} time(s), so the allowlist cannot go stale or widen`)
   }
 })
 

@@ -118,16 +118,15 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
     mine.set(key, now() + UNITY_HIDE_MS)
   }
 
-  // The only HTTP call of this module: the caller's token, the workspace origin, no redirect. Never throws on a status; throws on a network error.
-  // a POST body is a model call: it carries the usage_context tag (sched-obs), so the agent's spend is AI Prism's like every other gateway call
-  const call = (c: UserCtx, origin: string, method: 'GET' | 'POST', path: string, signal: AbortSignal, body?: Record<string, unknown>) => {
-    const init: RequestInit = {
-      method,
-      redirect: 'manual',
-      signal,
-      headers: { authorization: `Bearer ${c.token}`, accept: method === 'POST' ? 'text/event-stream, application/json' : 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-    }
-    return body !== undefined ? fetchTagged(`${origin}${path}`, init, body, fetchImpl) : fetchImpl(`${origin}${path}`, init)
+  // The only HTTP calls of this module: the caller's token, the workspace origin, no redirect. Never throws on a status; throws on a network error.
+  // Two shapes, and the guard (server/gatewayUsageContext.test.ts) pins both: a GET of the control plane (the endpoint list and one endpoint: not a model call) is the ONLY
+  // raw call; every model call (the POST of the Responses hop) goes through fetchTagged, which adds the usage_context tag (sched-obs) so the agent's spend is AI Prism's.
+  const CONTROL_PLANE_PATH = '/api/2.0/serving-endpoints'
+  const controlHeaders = (c: UserCtx) => ({ authorization: `Bearer ${c.token}`, accept: 'application/json' })
+  const controlGet = (c: UserCtx, origin: string, suffix: '' | `/${string}`, signal: AbortSignal) => fetchImpl(`${origin}${CONTROL_PLANE_PATH}${suffix}`, { method: 'GET', redirect: 'manual', signal, headers: controlHeaders(c) })
+  const modelPost = (c: UserCtx, origin: string, path: string, signal: AbortSignal, body: Record<string, unknown>) => {
+    const init: RequestInit = { method: 'POST', redirect: 'manual', signal, headers: { authorization: `Bearer ${c.token}`, accept: 'text/event-stream, application/json', 'content-type': 'application/json' } }
+    return fetchTagged(`${origin}${path}`, init, body, fetchImpl)
   }
 
   const cardOf = (e: Record<string, unknown>, name: string): AgentCard => {
@@ -158,7 +157,7 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
       const ac = new AbortController()
       const timer = setTimeout(() => ac.abort(), listTimeoutMs)
       try {
-        const res = await call(c, origin, 'GET', '/api/2.0/serving-endpoints', ac.signal)
+        const res = await controlGet(c, origin, '', ac.signal)
         if (res.status === 403) return [] // no serving access at all: nothing to offer, not an error
         if (res.status !== 200) throw coded('internal_error')
         const json = (await res.json().catch(() => null)) as { endpoints?: unknown } | null
@@ -186,7 +185,7 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
       const origin = base()
       if (!name || !origin || !c.token || isHidden(c, key)) return null
       try {
-        const res = await call(c, origin, 'GET', `/api/2.0/serving-endpoints/${encodeURIComponent(name)}`, AbortSignal.timeout(listTimeoutMs))
+        const res = await controlGet(c, origin, `/${encodeURIComponent(name)}`, AbortSignal.timeout(listTimeoutMs))
         if (res.status === 403) {
           hide(c, key)
           return null
@@ -217,7 +216,7 @@ export function createUnitySource(deps: UnitySourceDeps = {}): AgentSourceAdapte
       const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(remaining)])
       const cap = AGENT_RESULT_CAP.unity
       try {
-        const res = await call(c, origin, 'POST', '/serving-endpoints/responses', signal, { model: name, input: [{ role: 'user', content: input.message }], stream: true })
+        const res = await modelPost(c, origin, '/serving-endpoints/responses', signal, { model: name, input: [{ role: 'user', content: input.message }], stream: true })
         if (res.status === 403) {
           hide(c, key)
           return refuse('no_access')
