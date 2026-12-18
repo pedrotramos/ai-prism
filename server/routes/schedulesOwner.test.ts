@@ -107,15 +107,22 @@ function fakeService() {
   return { svc, rows, calls, add }
 }
 
-async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown> } = {}) {
+type GrantViewT = { state: 'none' | 'active' | 'expiring' | 'invalid'; code?: string; capability: 'ok' }
+async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; identity?: string } = {}) {
   const f = fakeService()
   const runNowCalls: string[] = []
+  const grantLookups: string[] = []
   const app = express()
   app.use(express.json())
   registerScheduleRoutes(app, {
     auth: fakeAuth,
-    env: { SCHEDULES_ENABLED: o.enabled === false ? '0' : '1' },
+    env: { SCHEDULES_ENABLED: o.enabled === false ? '0' : '1', ...(o.identity ? { SCHEDULES_IDENTITY: o.identity } : {}) },
     svc: f.svc,
+    // the caller's own grant, by e-mail (an owner not listed has an active one: the older tests never meet the rule)
+    grantState: async (owner: string) => {
+      grantLookups.push(owner)
+      return (o.grant ?? {})[owner] ?? { state: 'active', capability: 'ok' }
+    },
     runNow: async (owner, id) => {
       runNowCalls.push(`${owner}:${id}`)
       return (o.runNow ? await o.runNow(owner, id) : { kind: 'queued', runId: 'r1' }) as never
@@ -130,7 +137,7 @@ async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string
     const text = await r.text()
     return { status: r.status, json: text ? (JSON.parse(text) as Record<string, any>) : null }
   }
-  return { ...f, call, runNowCalls, close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))) }
+  return { ...f, call, runNowCalls, grantLookups, close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))) }
 }
 
 test('GET /api/schedules lists only the caller\'s schedules, with the unread count; nobody sees another\'s', async () => {
@@ -331,5 +338,80 @@ test('GET /api/schedules/bridge reports degraded from isSchedulesDegraded() (the
     schedulesDegraded.recordSuccess()
     server.closeAllConnections()
     server.close()
+  }
+})
+
+// sched-resume-grant: resuming needs a usable grant (the user: "resume nao pediu para eu reautenticar"). The server refuses with 409 grant_required and the schedule stays paused.
+test('resume with no usable grant is 409 grant_required and the schedule stays paused (none, revoked, expired, invalid, mismatch, scope)', async () => {
+  const unusable: GrantViewT[] = [
+    { state: 'none', capability: 'ok' },
+    { state: 'invalid', code: 'grant_revoked', capability: 'ok' },
+    { state: 'invalid', code: 'grant_expired', capability: 'ok' },
+    { state: 'invalid', code: 'not_authorized', capability: 'ok' },
+    { state: 'invalid', code: 'grant_identity_mismatch', capability: 'ok' },
+    { state: 'invalid', code: 'grant_scope_invalid', capability: 'ok' },
+  ]
+  for (const g of unusable) {
+    const s = await serve({ grant: { [ANA]: g } })
+    try {
+      s.add(ANA, '1', { status: 'paused_user' })
+      const r = await s.call('POST', '/api/schedules/1/resume', ANA)
+      assert.equal(r.status, 409, JSON.stringify(g))
+      assert.equal(r.json!.code, 'grant_required')
+      assert.equal(s.rows.get('1')!.status, 'paused_user', 'still paused')
+      assert.ok(!s.calls.some((c) => c.startsWith('resume:')), 'the service is never asked to resume')
+    } finally {
+      await s.close()
+    }
+  }
+})
+
+test('resume with an active or expiring grant is 200 and resumes (no popup case)', async () => {
+  for (const st of ['active', 'expiring'] as const) {
+    const s = await serve({ grant: { [ANA]: { state: st, capability: 'ok' } } })
+    try {
+      s.add(ANA, '1', { status: 'paused_user' })
+      assert.equal((await s.call('POST', '/api/schedules/1/resume', ANA)).status, 200)
+      assert.equal(s.rows.get('1')!.status, 'active')
+    } finally {
+      await s.close()
+    }
+  }
+})
+
+test('pause never needs a grant; under the bridge identity resume does not look at the grant at all', async () => {
+  const none: Record<string, GrantViewT> = { [ANA]: { state: 'none', capability: 'ok' } }
+  const a = await serve({ grant: none })
+  try {
+    a.add(ANA, '1')
+    assert.equal((await a.call('POST', '/api/schedules/1/pause', ANA)).status, 200)
+    assert.equal(a.grantLookups.length, 0)
+  } finally {
+    await a.close()
+  }
+  const b = await serve({ grant: none, identity: 'bridge' })
+  try {
+    b.add(ANA, '1', { status: 'paused_user' })
+    assert.equal((await b.call('POST', '/api/schedules/1/resume', ANA)).status, 200)
+    assert.equal(b.grantLookups.length, 0)
+  } finally {
+    await b.close()
+  }
+})
+
+test('IDOR: the grant is looked up by the caller, never by a request parameter; another user\'s schedule stays 404', async () => {
+  const s = await serve({ grant: { [ANA]: { state: 'none', capability: 'ok' }, [BOB]: { state: 'active', capability: 'ok' } } })
+  try {
+    s.add(ANA, '1', { status: 'paused_user' })
+    // bob has a grant, ana does not: bob naming ana's owner in the body or the query changes nothing
+    const r = await s.call('POST', '/api/schedules/1/resume?owner=' + BOB, BOB, { owner: BOB, email: BOB })
+    assert.equal(r.status, 404)
+    assert.deepEqual([...new Set(s.grantLookups)].filter((x) => x !== BOB), [], 'only the caller\'s grant is ever read')
+    const own = await s.call('POST', '/api/schedules/1/resume?owner=' + BOB, ANA, { owner: BOB })
+    assert.equal(own.status, 409)
+    assert.deepEqual([...new Set(s.grantLookups)].sort(), [ANA, BOB].sort())
+    assert.equal(s.rows.get('1')!.status, 'paused_user')
+  } finally {
+    await s.close()
   }
 })
