@@ -17,6 +17,8 @@ import type { EditRefusal } from '../../components/studio/versionsLogic.ts'
 import type { useT } from '../../lib/i18n.tsx'
 import type { ToastsState } from '../Toasts.tsx'
 import { withNewSession } from './useSessions.ts'
+import { provisionalTitle } from '../../../../shared/provisionalTitle.ts'
+import type { NewChatRow } from '../../lib/useTurnUnread.ts'
 import { attachmentManifest, bundleOriginOf, isRefusalCode, refusalText } from '../../lib/folderBundle.ts'
 import type { ChatMessage, RetryRoute, SessionsState } from './useSessions.ts'
 import type { SettingsState } from './useSettingsState.ts'
@@ -465,7 +467,7 @@ interface UseTurnStreamArgs {
   /** the name the assistant answers under (the branded one while branding is on); the desktop notification carries it */
   assistantName?: string
   /** the user left a chat whose turn goes on in the background (the sidebar starts watching it for its dot) */
-  onBackground?: (chatId: Id | null) => void
+  onBackground?: (chatId: Id | null, newChat?: NewChatRow | null) => void
   /** the turn the user left ended and this tab saw it on its own stream (a stream that was not dropped: the production path reads the end from the unread list) */
   onBackgroundEnd?: (chatId: Id | null) => void
 }
@@ -493,6 +495,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
   const detachedRef = useRef(new WeakSet<AbortController>())
   const detachChatRef = useRef(new WeakMap<AbortController, Id | null>())
   const releasedRef = useRef(new WeakSet<AbortController>()) // the run was told it was left behind (once)
+  // the sidebar row a NEW chat gets, kept on its turn from the first message: if the chat is left before the server announced it, the row is made from this
+  const newChatRowRef = useRef(new WeakMap<AbortController, NewChatRow>())
   const endedRef = useRef(new WeakSet<AbortController>()) // the end of the left turn was reported (once)
   // A Stop is an order to end the run, never to keep it going in the background. `stopsRef`: the runs a Stop was sent for (false = sent, true = the
   // server confirmed it). `stopOnRunRef`: turns left while their Stop was still waiting for the run id (the cancel goes out the moment it arrives).
@@ -768,6 +772,10 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       // `projectId` too: a new chat started from a project's "new chat" lives in that project (W3-2).
       // A temporary chat can never be in a project, so it never carries one.
       const inProject = !currentId && !startsTemporary && s.pendingProjectId ? { projectId: s.pendingProjectId } : {}
+      // a new chat that is not temporary will be listed: the row it gets is known now, in case the user leaves before the server announces it
+      if (!currentId && !startsTemporary) {
+        newChatRowRef.current.set(ctrl, { title: provisionalTitle(prompt, fileList.map((f) => f.name)), model, system_prompt: systemPrompt, enabled_tools: enabledTools, ephemeral: false, project_id: inProject.projectId ?? null })
+      }
       // aligned with the `files` parts (after any media chunking): which archives are a packed folder and which a ZIP the user picked
       const origins = uploadFiles.map((f) => (/\.zip$/i.test(f.name) ? bundleOriginOf(f) ?? 'zip' : null))
       const bundleOrigin = origins.some(Boolean) ? { bundleOrigin: origins } : {}
@@ -987,7 +995,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     }
     const chat = detachChatRef.current.get(ctrl) ?? null
     void backgroundTurn(runId).catch(() => undefined) // a failed mark only loses the dot: the answer is stored either way
-    onBackground?.(chat)
+    onBackground?.(chat, chat == null ? newChatRowRef.current.get(ctrl) ?? null : null)
     ctrl.abort()
   }
   // The left turn finished and this tab saw it: one report per turn (the unread list reports the same end, and whoever comes second finds it done).
