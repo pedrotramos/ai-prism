@@ -428,6 +428,63 @@ test('GET /api/sessions/:id/turn: a run that ended 1 minute ago other than succe
   assert.equal((await call('GET', `/api/sessions/${sid}/turn`, A)).status, 204)
 })
 
+// ---- bg-turns: a turn the user left (backgrounded) finishes, is persisted in full, and shows up as unread until the chat is opened ----------------
+
+for (const route of ROUTES) {
+  test(`bg-turns ${route.name}: backgrounded + disconnected, the turn commits in full (message, usage_ledger), is listed unread for its owner only, and opening the chat clears it`, { skip: SKIP }, async () => {
+    const marker = `bg-${route.name}-${stamp}`
+    let hold!: ReturnType<typeof gw.hold>
+    const r = await route.start(marker, () => (hold = gw.hold(heldMatch(marker), { head: 4 })))
+    await hold.entered
+    const sessionId = await sessionOf(r)
+    await r.stream.until((f) => f.some((x) => x.event.type === 'token'))
+    const runId = r.stream.frames()[0]!.event.runId
+    // the user switches to another chat: the client says so, then drops the connection
+    assert.equal((await call('POST', `/api/turns/${runId}/background`, A)).status, 204)
+    assert.equal((await call('POST', `/api/turns/${runId}/background`, B)).status, 404, 'another user cannot touch the run (IDOR)')
+    r.stream.abort()
+    await r.stream.finished()
+    // still running: not unread yet, but reported as running
+    const mid = await call('GET', '/api/turns/unread', A)
+    assert.equal(mid.status, 200)
+    assert.deepEqual(mid.body.unread, [])
+    assert.ok(mid.body.running.map(String).includes(sessionId))
+    hold.release()
+    assert.ok(await waitFor(async () => (await runRow(sessionId))?.status === 'succeeded'), JSON.stringify(await runRow(sessionId)))
+    const rows = await assistantRows(sessionId)
+    assert.match(rows[rows.length - 1].content, /OK/, 'the answer was saved in full')
+    assert.ok((await q(`SELECT count(*)::int AS n FROM usage_ledger WHERE session_id = $1`, [sessionId]))[0].n >= 1, 'the ledger rows of the turn were written')
+    // the cost footer reads the same ledger: the turn that was left shows its calls to its owner, as if they had stayed, and to nobody else
+    const footer = await call('GET', `/api/usage/summary?sessionId=${sessionId}`, A)
+    assert.equal(footer.status, 200)
+    assert.ok(footer.body.session.usd > 0 && footer.body.session.byKind.chat.calls >= 1, JSON.stringify(footer.body.session))
+    assert.equal(Number((await call('GET', `/api/usage/summary?sessionId=${sessionId}`, B)).body.session?.usd ?? 0), 0, 'another user sees none of it')
+    const done = await call('GET', '/api/turns/unread', A)
+    assert.deepEqual(done.body.unread.map((u: Loose) => ({ sessionId: String(u.sessionId), status: u.status })), [{ sessionId, status: 'succeeded' }])
+    assert.deepEqual(Object.keys(done.body.unread[0]).sort(), ['sessionId', 'status'], 'ids and a status only: never message content')
+    assert.deepEqual((await call('GET', '/api/turns/unread', B)).body.unread, [], 'another user sees nothing')
+    // another user opening the chat clears nothing
+    await call('POST', `/api/sessions/${sessionId}/turn/opened`, B)
+    assert.equal((await call('GET', '/api/turns/unread', A)).body.unread.length, 1)
+    assert.equal((await call('POST', `/api/sessions/${sessionId}/turn/opened`, A)).status, 204)
+    assert.deepEqual((await call('GET', '/api/turns/unread', A)).body.unread, [])
+  })
+}
+
+test('bg-turns: a turn that finished while the user watched it (never backgrounded) creates no unread; a failed backgrounded run is listed as failed; reopening a run clears the mark', { skip: SKIP }, async () => {
+  const seen = await seedChat(A, `bgw-${stamp}`)
+  assert.deepEqual((await call('GET', '/api/turns/unread', A)).body.unread.filter((u: Loose) => String(u.sessionId) === seen.sessionId), [])
+  const sid = String((await q(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [A]))[0].id)
+  await q(`INSERT INTO turn_runs (owner_email, session_id, route, run_as, status, error_code, instance_id, lease_expires_at, finished_at, backgrounded_at) VALUES ($1, $2, 'chat', 'user', 'failed', 'model_error', 'other', now(), now(), now())`, [A, sid])
+  const u = (await call('GET', '/api/turns/unread', A)).body.unread.filter((x: Loose) => String(x.sessionId) === sid)
+  assert.deepEqual(u.map((x: Loose) => x.status), ['failed'])
+  assert.equal((await call('POST', `/api/sessions/${sid}/turn/opened`, A)).status, 204)
+  assert.deepEqual((await call('GET', '/api/turns/unread', A)).body.unread.filter((x: Loose) => String(x.sessionId) === sid), [])
+  // a user-stopped run is not news
+  await q(`INSERT INTO turn_runs (owner_email, session_id, route, run_as, status, instance_id, lease_expires_at, finished_at, backgrounded_at) VALUES ($1, $2, 'chat', 'user', 'cancelled', 'other', now(), now(), now())`, [A, sid])
+  assert.deepEqual((await call('GET', '/api/turns/unread', A)).body.unread.filter((x: Loose) => String(x.sessionId) === sid), [])
+})
+
 // ---- busy and limit -------------------------------------------------------------------------------------------
 
 test('409 turn_busy when a run of ANOTHER process holds the chat (the database says busy); GET /api/sessions/:id shows it busy; an expired lease does not block', { skip: SKIP }, async () => {
