@@ -17,9 +17,10 @@ const EVIDENCE = new URL('../../.kilobrain/v2-scope/evidence/bg-turns/', import.
 
 const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-async function open(browser, { theme = 'dark', uiLang = 'en' } = {}) {
+async function open(browser, { theme = 'dark', uiLang = 'en', initScript } = {}) {
   const ctx = await newVariantContext(browser, { theme, mobile: false })
   await ctx.addInitScript((l) => localStorage.setItem('prism-ui-lang', l), uiLang)
+  if (initScript) await ctx.addInitScript(initScript)
   const page = await ctx.newPage()
   const s = { calls: [], unread: [], running: [], committedA: false }
   await page.route('**/api/turns/unread', (r) => json(r, { unread: s.unread, running: s.running }))
@@ -106,6 +107,50 @@ test('a turn that ends while the user is looking at the chat leaves no dot; a fa
   const dot = sidebar.getByTestId('chat-unread-dot')
   await expect(dot).toHaveCount(1)
   await expect(dot).toHaveAttribute('aria-label', /fail/i)
+  await ctx.close()
+})
+
+test('QA regression: a backgrounded turn still sends the opt-in desktop alert when the tab hides before completion', async ({ browser }) => {
+  const { ctx, page } = await open(browser, { initScript: () => {
+    localStorage.setItem('prism-notify', '1')
+    window.__visibilityState = 'visible'
+    window.__desktopAlerts = []
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__visibilityState })
+    class TestNotification {
+      static permission = 'granted'
+      constructor(title, options) { window.__desktopAlerts.push({ title, options }) }
+    }
+    Object.defineProperty(window, 'Notification', { configurable: true, value: TestNotification })
+  } })
+  const sidebar = page.locator('#app-sidebar')
+  await sendPrompt(page, 'Question for A')
+  await page.waitForFunction(() => !!window.__sse)
+  await page.evaluate((run) => {
+    window.__sse.push({ type: 'run', runId: run, seq: 1 })
+    window.__sse.push({ type: 'token', value: 'Partial answer of A' })
+  }, RUN_A)
+  await expect(page.getByText('Partial answer of A')).toBeVisible()
+  await sidebar.getByText('Fix flaky pytest in ingestion job').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+  await page.evaluate(() => { window.__visibilityState = 'hidden' })
+  await page.evaluate(() => {
+    window.__sse.push({ type: 'done' })
+    window.__sse.end()
+  })
+  await expect.poll(() => page.evaluate(() => window.__desktopAlerts.length)).toBe(1)
+  await ctx.close()
+})
+
+test('QA regression: failed background turn keeps failure state beside scheduled unread', async ({ browser }) => {
+  const { ctx, page, s } = await open(browser)
+  await page.locator('#app-sidebar').getByText('Fix flaky pytest in ingestion job').first().click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${B}$`))
+  await page.route('**/api/schedules/unread', (r) => json(r, { sessionIds: [A], count: 1 }))
+  s.unread = [{ sessionId: A, status: 'failed' }]
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const dot = page.locator('#app-sidebar').getByTestId('chat-unread-dot')
+  await expect(dot).toHaveCount(1)
+  await expect(dot).toHaveAttribute('data-failed', '')
   await ctx.close()
 })
 
