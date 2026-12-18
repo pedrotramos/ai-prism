@@ -100,15 +100,14 @@ export function scheduleState(status: string): StateInfo {
   }
 }
 
-/** "Executar agora" needs an active schedule (a paused one is skipped at the fire) and an activated bridge. */
-export const canRunNow = (status: string, bridge: string): boolean => status === 'active' && bridge === 'active'
+/** "Executar agora" needs an active schedule (a paused one is skipped at the fire) and her offline grant in the `active` state. */
+export const canRunNow = (status: string, grant: string): boolean => status === 'active' && grant === 'active'
 
 const ERRORS: Record<string, string> = {
   run_pending: 'schedules.error.runPending',
   admin_paused: 'schedules.error.adminPaused',
   frequency_too_high: 'schedules.error.frequencyTooHigh',
   frequency_below_floor: 'schedules.error.frequencyBelowFloor',
-  not_activated: 'schedules.error.notActivated',
   not_runnable: 'schedules.error.notRunnable',
   schedules_off: 'schedules.error.schedulesOff',
   not_found: 'schedules.error.notFound',

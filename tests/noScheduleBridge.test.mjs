@@ -30,6 +30,12 @@ const JUSTIFIED = {
   'scripts/fixtures/chart-eval/core.json': 'the waterfall (bridge) chart fixture',
   'shared/chart/testFixtures.ts': 'the waterfall (bridge) chart fixture',
   'client/src/components/blocks/ChartBlock.test.ts': 'the waterfall (bridge) chart fixture',
+  // the env-ignore test feeds the retired value
+  'server/scheduler/schedulesIdentityIgnored.test.ts': 'the retired SCHEDULES_IDENTITY value as test input',
+  // the migration tests name the dropped table
+  'server/db/scheduleBridgesRetired.rls.test.ts': 'the migration test of 0061 (the dropped table)',
+  'server/db/schedules.rls.test.ts': 'the 0054 down/up round trip drops the table 0054 up still creates',
+  'server/rls.test.js': 'the policy count comment of 0061',
   // this file
   'tests/noScheduleBridge.test.mjs': 'the guard itself',
 }
@@ -50,7 +56,7 @@ test('every justified exception still has the word (the list does not rot)', () 
   for (const f of Object.keys(JUSTIFIED)) {
     let n = 0
     try {
-      n = execFileSync('git', ['grep', '-ilc', 'bridge', '--', f], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean).length
+      n = execFileSync('git', ['grep', '-il', 'bridge', '--', f], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean).length
     } catch (e) {
       if (e.status !== 1) throw e
     }

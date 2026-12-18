@@ -68,6 +68,7 @@ import { startAgentScheduler, startScheduleEngine } from './scheduler/index.ts'
 import { schedulesEngineGuard } from './scheduler/engineGuard.ts'
 import { readNonProdMarker } from './db/agentScheduler.ts'
 import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation, wireScheduleFire } from './scheduler/fireWiring.ts'
+import { noteLegacySchedulesIdentity } from './scheduler/grantDispatch.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -165,8 +166,10 @@ app.use(finalErrorHandler())
 // No stop() on SIGTERM: this boot has no shutdown hook; a run cut off by a redeploy is failed as lease_expired by the
 // next tick of any instance and never re-run (ADR-0018).
 if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
-// scheduled tasks (sched-t1/t3; off unless SCHEDULES_ENABLED=1): the engine claims due slots, the dispatcher starts the owner's bridge job as the app SP, and the
-// fire route (wired here) runs the turns as the user. No stop(), like the agent scheduler: a dispatch that dies with the process is failed by the next claim.
+// scheduled tasks (sched-t1/t3; off unless SCHEDULES_ENABLED=1): the engine claims due slots and fires each in this process with the owner's offline grant (the turns run as the user,
+// never as the app SP). No stop(), like the agent scheduler: a dispatch that dies with the process is failed by the next claim.
+// a leftover SCHEDULES_IDENTITY (the retired rollback switch) is ignored and said so once; it never fails boot
+if (!process.env.NODE_TEST_CONTEXT) noteLegacySchedulesIdentity()
 if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
   wireScheduleFire()
   // the engine (and with it the keep-alive and the key rotation) starts only inside the deployment of record: a local process sharing the database must never mint

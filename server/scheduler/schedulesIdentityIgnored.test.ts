@@ -27,9 +27,9 @@ test('a leftover SCHEDULES_IDENTITY=bridge is logged once per process and ignore
   assert.doesNotMatch(s.lines[0]!, /token|secret/i)
 })
 
-test('unset, grant or any other value logs nothing and does not throw', () => {
+test('unset, empty or grant logs nothing and does not throw', () => {
   const note = (gd as Record<string, unknown>).noteLegacySchedulesIdentity as (env: Record<string, string | undefined>, log: unknown) => boolean
-  for (const v of [undefined, '', 'grant', 'nonsense']) {
+  for (const v of [undefined, '', 'grant', ' GRANT ']) {
     const s = spy()
     assert.doesNotThrow(() => note({ SCHEDULES_IDENTITY: v }, s.log))
     assert.equal(s.lines.length, 0, String(v))

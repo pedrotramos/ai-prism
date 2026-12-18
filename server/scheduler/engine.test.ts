@@ -75,8 +75,6 @@ function fakeDb(clock: ReturnType<typeof fakeClock>, schedules: Sched[], opts: {
         dispatchId: `d${++n}`,
         ownerEmail: g[0]!.owner,
         slotAt: new Date(g[0]!.next).toISOString(),
-        bridgeJobId: 7,
-        bridgeState: 'active',
         runs: g.map((s) => ({ runId: `r${s.id}-${s.next}`, scheduleId: s.id, slotAt: new Date(s.next).toISOString() })),
       }))
       for (const s of due) s.next = nextSlot(s.cadence, new Date(clock.now()), s.owner).getTime()
@@ -367,7 +365,7 @@ test('envelope OFF: ZERO token-endpoint calls and ZERO run-now across a slot tic
   const envelope = { on: false }
   let tokenCalls = 0 // the fake OIDC token endpoint: every mint (a slot's, a keep-alive's) goes through it
   let runNow = 0
-  const d: ClaimedDispatch = { dispatchId: 'd1', ownerEmail: 'a@x.test', slotAt: new Date().toISOString(), bridgeJobId: null, bridgeState: null, runs: [{ runId: 'r1', scheduleId: 's1', slotAt: new Date().toISOString() }] }
+  const d: ClaimedDispatch = { dispatchId: 'd1', ownerEmail: 'a@x.test', slotAt: new Date().toISOString(), runs: [{ runId: 'r1', scheduleId: 's1', slotAt: new Date().toISOString() }] }
   const h = maintenanceHarness(['a@x.test', 'b@x.test'], {
     envelope,
     dispatches: [d],

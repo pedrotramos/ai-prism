@@ -237,7 +237,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
     const block = { type: 'schedule-proposal', proposalId: pid, name: `Bitcoin ${RUN}`, prompt: 'x', cadence: { freq: 'hourly', minute: 0, tz: 'America/Sao_Paulo' }, language: 'pt', stagedBy: OWNER, tools: ['web_search', 'genie_one'] }
     await query(`INSERT INTO chat_messages (session_id, role, content, blocks) VALUES ($1, 'assistant', 'a', $2::jsonb)`, [sid, JSON.stringify([block])])
     // the HTTP body is {proposalId} and nothing else reaches acceptScheduleProposal; the route test pins that, here the store's own signature has no tools
-    const accepted = await sched.acceptScheduleProposal(OWNER, pid, new Date(), 'grant')
+    const accepted = await sched.acceptScheduleProposal(OWNER, pid, new Date())
     assert.equal(accepted.kind, 'created')
     const id = accepted.kind === 'created' ? accepted.schedule.id : '0'
     try {

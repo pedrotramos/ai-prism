@@ -29,14 +29,6 @@ bundle:
 include:
   - bundle/optional/*.yml
 
-# bundle/schedules/ is what a user runs once to turn scheduling on (activate.ipynb, bridge.py, activation.py). It is listed
-# here because _app.json (written by deploy.sh / deploy.ps1 / the installer) is gitignored and the default sync skips ignored
-# files. The folder's ACL (CAN_RUN for users, nothing for the app service principal, never /Workspace/Shared) is set by
-# bundle/auto_config.py. `include` only adds to the default sync.
-sync:
-  include:
-    - bundle/schedules/*
-
 variables:
   tools_catalog:
     description: >-
@@ -412,8 +404,6 @@ resources:
       # We still set `command` here to pin the entrypoint.
       config:
         command: ["node", "server-dist/index.cjs"]
-        # Scheduled tasks: SCHEDULES_ACTIVATE_PATH is deliberately NOT set here (config.env does not reach the app, see above). deploy.sh /
-        # deploy.ps1 write it into bundle/schedules/_app.json, which is synced with the source and read by the server at boot.
 
 # Cloud-agnostic: no host is hardcoded here. The workspace comes from the CLI
 # profile you deploy with (`-p <PROFILE>`), so the SAME bundle deploys to any

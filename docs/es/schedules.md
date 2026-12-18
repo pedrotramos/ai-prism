@@ -230,7 +230,7 @@ Si la comprobación de arranque de la propia app descubre que el gateway rechaza
    - *Quitar `SCHEDULES_ENABLED` y volver a desplegar*: las rutas responden 404 y el motor se detiene. Las tablas quedan.
    - *Borrar la integración* (un account admin, `databricks account custom-app-integration delete <id>`): todo refresh token
      se rechaza: el endpoint de token responde `401 invalid_client` (observado en vivo; cuánto tarda en detenerse una autorización activa no se midió). Es el interruptor para todos. Consulta el [runbook](#runbook-de-incidente).
-   - Mientras no se retire el bridge por usuario anterior, `SCHEDULES_IDENTITY=bridge` lo restaura. El valor por defecto es
+   - La concesión es la única identidad: `SCHEDULES_IDENTITY` ya no existe. Un valor que quede en el entorno de un despliegue antiguo se ignora y el servidor lo registra una vez al arrancar.
      `grant`.
 
 ## Baja de personas

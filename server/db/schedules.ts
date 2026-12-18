@@ -20,7 +20,7 @@ export type { RunView, SchedulePatch, ScheduleView } from '../scheduler/schedule
 
 /** Per-owner jitter window: an owner's schedules on one cron minute share one instant, different owners spread over this (design §14.1). */
 export const JITTER_WINDOW_MS = 90_000
-/** The most runs one bridge run-now carries (the fire request's OBO token lives 1 h; about 6 sequential turns at TURN_MAX_MS). */
+/** The most runs one dispatch carries (the fire request's OBO token lives 1 h; about 6 sequential turns at TURN_MAX_MS). */
 export const MAX_RUNS_PER_DISPATCH = 5
 
 export class ScheduleError extends Error {
@@ -95,7 +95,7 @@ export interface ScheduleInput {
   language?: 'pt' | 'en' | 'es' | null
   model?: string | null
   tools?: string[]
-  /** `paused_system` + a code is how a schedule is saved while the owner has no bridge yet (T6); default active */
+  /** `paused_system` + a code is how a schedule is saved while the owner has no grant yet; default active */
   status?: 'active' | 'paused_system'
   disabledReason?: string
 }
@@ -173,14 +173,13 @@ export type AcceptOutcome =
  *     back (`exists`), or `used` when she has since deleted it. The lock makes two overlapping accepts one;
  *   - the block must have been staged FOR HER: the tool records the turn's user in `stagedBy`, and a copy of someone else's block (a snapshot-share fork,
  *     which keeps blocks) names the other user, so it is not_found like any foreign id;
- *   - the admin's envelope (T7's assertWithinEnvelope: the floor and her maximum, counted under the lock) and the bridge state decide the outcome and the
- *     status: active only with an active bridge, else paused_system (not_activated, or the broken bridge's code).
+ *   - the admin's envelope (T7's assertWithinEnvelope: the floor and her maximum, counted under the lock) and HER offline grant decide the outcome and the
+ *     status: active only with an active grant, else paused_system (not_authorized).
  */
 export async function acceptScheduleProposal(
   ownerEmail: string,
   proposalId: string,
-  now: Date = new Date(),
-  identity: 'grant' | 'bridge' = 'bridge'
+  now: Date = new Date()
 ): Promise<AcceptOutcome> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proposalId)) return { kind: 'not_found' }
   const id = proposalId.toLowerCase()
@@ -219,17 +218,9 @@ export async function acceptScheduleProposal(
       if (e instanceof ScheduleError && e.code === 'schedules_limit') return { kind: 'refused', code: 'schedule_limit' }
       throw e
     }
-    // under the offline grant (sched-g-t5) the status follows HER grant: active only with an active one, else paused for lack of it (the grant callback resumes it)
-    let active: boolean
-    let reason: string
-    if (identity === 'grant') {
-      active = (await getGrantMeta(c, ownerEmail))?.state === 'active'
-      reason = 'not_authorized'
-    } else {
-      const bridge = (await c.query(`SELECT state, code FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
-      active = bridge?.state === 'active'
-      reason = bridge?.state === 'broken' && bridge.code ? bridge.code : 'not_activated'
-    }
+    // the status follows HER offline grant: active only with an active one, else paused for lack of it (the grant callback resumes it)
+    const active = (await getGrantMeta(c, ownerEmail))?.state === 'active'
+    const reason = 'not_authorized'
     const language = block.language === 'pt' || block.language === 'en' || block.language === 'es' ? block.language : null
     const schedule = await insertSchedule(c, ownerEmail, {
       name: String(block.name ?? ''),
@@ -464,34 +455,4 @@ export async function deleteSchedule(ownerEmail: string, id: string): Promise<bo
     }
     return gone
   })
-}
-
-export interface BridgeRow {
-  jobId: number
-  scriptVersion: number
-  state: 'pending' | 'active' | 'broken'
-  code: string | null
-  verifiedAt: Date | null
-}
-/** The owner's registered bridge job, or null. (The registration route and the verification are sched-t2.) */
-export async function getBridge(ownerEmail: string): Promise<BridgeRow | null> {
-  return withTx(ownerEmail, null, async (c: DbClient) => {
-    const r = (await c.query(`SELECT job_id, script_version, state, code, verified_at FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
-    return r ? { jobId: Number(r.job_id), scriptVersion: r.script_version, state: r.state, code: r.code, verifiedAt: r.verified_at } : null
-  })
-}
-/** Records (or replaces) the owner's bridge as pending: the app has not verified it yet. */
-export async function upsertBridge(ownerEmail: string, b: { jobId: number; scriptVersion: number }): Promise<void> {
-  if (!Number.isSafeInteger(b.jobId) || b.jobId <= 0 || !isInt(b.scriptVersion, 1, 10_000)) throw new ScheduleError('bridge_invalid')
-  await withTx(ownerEmail, null, async (c: DbClient) => {
-    await c.query(
-      `INSERT INTO schedule_bridges (owner_email, job_id, script_version, state, code, verified_at) VALUES ($1, $2::bigint, $3, 'pending', NULL, NULL)
-       ON CONFLICT (owner_email) DO UPDATE SET job_id = EXCLUDED.job_id, script_version = EXCLUDED.script_version, state = 'pending', code = NULL, verified_at = NULL, registered_at = now()`,
-      [ownerEmail, b.jobId, b.scriptVersion]
-    )
-  })
-}
-/** Removes the owner's bridge record (the user deletes the job herself: the app cannot). */
-export async function deleteBridge(ownerEmail: string): Promise<boolean> {
-  return withTx(ownerEmail, null, async (c: DbClient) => ((await c.query(`DELETE FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rowCount ?? 0) > 0)
 }

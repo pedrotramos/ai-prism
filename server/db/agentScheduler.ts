@@ -390,7 +390,7 @@ export async function recordRunOutcome(
 // The same identity and clock rules as the agent claim above, on the schedule tables, under their OWN advisory lock (APR8): a schedule claim never makes an
 // agent claim answer `locked`. A tick is ONE transaction that fails stale runs, claims every due slot (one `schedule_runs` row per slot, UNIQUE (schedule_id,
 // slot_at) as the backstop of the lock), groups one owner's runs of one instant into ONE `schedule_dispatches` row (at most 5 runs), advances next_run_at and
-// returns the earliest remaining slot, so the engine's cache needs no read of its own. It reads schedules, bridges (job_id and state) and never schedule_contents.
+// returns the earliest remaining slot, so the engine's cache needs no read of its own. It reads schedules and never schedule_contents.
 
 export interface ScheduleClaimOptions {
   /** the process, for tracing only: nothing is stored under it (the lock and the UNIQUE slot decide who claims) */
@@ -415,9 +415,6 @@ export interface ClaimedDispatch {
   dispatchId: string
   ownerEmail: string
   slotAt: string
-  /** the owner's registered bridge job, or null (none: the dispatcher maps it to bridge_missing) */
-  bridgeJobId: number | null
-  bridgeState: string | null
   runs: ClaimedScheduleRun[]
 }
 export interface ScheduleClaimResult {
@@ -581,19 +578,7 @@ export async function claimScheduleDispatches(o: ScheduleClaimOptions): Promise<
       }
       if (!runs.length) continue
       await c.query(`INSERT INTO schedule_dispatches (id, owner_email, status, claimed_at) VALUES ($1::uuid, $2, 'claimed', ${NOW(3)})`, [dispatchId, g.owner, now])
-      dispatches.push({ dispatchId, ownerEmail: g.owner, slotAt: new Date(g.slot).toISOString(), bridgeJobId: null, bridgeState: null, runs })
-    }
-    if (dispatches.length) {
-      const owners = [...new Set(dispatches.map((d) => d.ownerEmail))]
-      const bridges = await c.query(`SELECT owner_email, job_id, state FROM schedule_bridges WHERE owner_email = ANY($1::text[])`, [owners])
-      const by = new Map<string, Raw>(bridges.rows.map((b: Raw) => [b.owner_email, b]))
-      for (const d of dispatches) {
-        const b = by.get(d.ownerEmail)
-        if (b) {
-          d.bridgeJobId = Number(b.job_id)
-          d.bridgeState = b.state
-        }
-      }
+      dispatches.push({ dispatchId, ownerEmail: g.owner, slotAt: new Date(g.slot).toISOString(), runs })
     }
     const next = (await c.query(`SELECT min(next_run_at) AS at FROM schedules WHERE status = 'active'`)).rows[0].at as Date | null
     return { dispatches, skipped, locked: false, recovered, nextDueAt: next ?? null, enabled: true }
@@ -651,7 +636,6 @@ export type ManualRunResult =
   | { kind: 'not_found' }
   | { kind: 'admin_paused' }
   | { kind: 'not_runnable' }
-  | { kind: 'not_activated' }
   | { kind: 'run_pending' }
   | { kind: 'schedules_off' }
 
@@ -661,7 +645,7 @@ export type ManualRunResult =
  * clicks at once make one run and one `run_pending` (the unique index on active runs is the backstop). It writes as the scheduler identity because the
  * owner has no insert policy on runs and dispatches: the fire is the only place a user's session changes them.
  */
-export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now & { requireBridge?: boolean } = {}): Promise<ManualRunResult> {
+export async function queueManualRun(ownerEmail: string, scheduleId: string, o: Now = {}): Promise<ManualRunResult> {
   if (typeof scheduleId !== 'string' || !/^\d{1,18}$/.test(scheduleId) || !ownerEmail) return { kind: 'not_found' }
   const now = nowParam(o)
   return withTx('', null, async (c: DbClient): Promise<ManualRunResult> => {
@@ -672,11 +656,9 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
     if (!s) return { kind: 'not_found' }
     if (s.status === 'paused_admin') return { kind: 'admin_paused' }
     if (s.status !== 'active') return { kind: 'not_runnable' }
-    // the global stop (the admin's envelope switch, the same ENVELOPE_ON as the claim and markDispatching) holds for a manual run; read in this same transaction
+    // the global stop (the admin's envelope switch, the same ENVELOPE_ON as the claim) holds for a manual run; read in this same transaction
     if (!(await c.query(`SELECT ${ENVELOPE_ON} AS on`)).rows[0].on) return { kind: 'schedules_off' }
-    // under the offline grant (sched-g-t4) there is no bridge: the owner's grant is checked when the run mints its token, not here
-    const b = o.requireBridge === false ? null : (await c.query(`SELECT job_id, state FROM schedule_bridges WHERE owner_email = $1`, [ownerEmail])).rows[0]
-    if (o.requireBridge !== false && (!b || b.state !== 'active')) return { kind: 'not_activated' }
+    // the owner's grant is checked when the run mints its token, not here
     if ((await c.query(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1::bigint AND status IN ${ACTIVE_RUN} LIMIT 1`, [scheduleId])).rows.length) return { kind: 'run_pending' }
     const dispatchId = crypto.randomUUID()
     const run = (
@@ -688,77 +670,24 @@ export async function queueManualRun(ownerEmail: string, scheduleId: string, o: 
     ).rows[0]
     await c.query(`INSERT INTO schedule_dispatches (id, owner_email, status, claimed_at) VALUES ($1::uuid, $2, 'claimed', ${NOW(3)})`, [dispatchId, ownerEmail, now])
     const slotAt = iso(run.slot_at)
-    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, bridgeJobId: b ? Number(b.job_id) : null, bridgeState: b ? b.state : null, runs: [{ runId: run.id, scheduleId, slotAt }] } }
+    return { kind: 'queued', dispatch: { dispatchId, ownerEmail, slotAt, runs: [{ runId: run.id, scheduleId, slotAt }] } }
   })
 }
 
-/**
- * The verification state and code of the given owners' bridges (sched-t7: the admin list's `bridgeState`). The admin identity has no policy on schedule_bridges
- * (a row carries the job id), so this reads as the scheduler identity and selects state and code only: nothing else about a bridge leaves the table.
- */
-export async function readBridgeStates(owners: string[]): Promise<Map<string, { state: string; code: string | null }>> {
-  const out = new Map<string, { state: string; code: string | null }>()
-  if (!owners.length) return out
-  return withTx('', null, async (c: DbClient) => {
-    await asScheduler(c)
-    const r = await c.query(`SELECT owner_email, state, code FROM schedule_bridges WHERE owner_email = ANY($1::text[])`, [owners])
-    for (const b of r.rows as Raw[]) out.set(b.owner_email, { state: b.state, code: b.code ?? null })
-    return out
-  })
-}
-
-// ---- dispatch bookkeeping (sched-t3, design-schedules-jobs.md 5.4, 6.1, 6.3) ----------------------------------------------------------------------
-// The dispatcher and the watchdog write as the scheduler identity, for ONE dispatch each, named by id and owner. The fire route writes as the owner
-// (server/db/scheduleFire.ts).
-
-/**
- * claimed -> dispatched, for the dispatch and its runs, BEFORE run-now (the fire arrives about 2 minutes later and must find it dispatched). False when it is
- * no longer `claimed` (another process took it, or it already failed): the caller does not call Jobs.
- */
-export async function markDispatching(dispatchId: string, ownerEmail: string, o: Now = {}): Promise<boolean> {
-  if (!UUID_RE.test(dispatchId)) return false
-  const now = nowParam(o)
-  return withTx('', null, async (c: DbClient) => {
-    await asScheduler(c)
-    // The transition is conditional on the PERSISTED envelope switch, in the same statement (sched-t7, design 5.5): a claim that committed before an off
-    // (possibly on another replica) can no longer reach Jobs once the off is committed. Only a run-now already issued before the off may finish.
-    const r = await c.query(
-      `UPDATE schedule_dispatches SET status = 'dispatched', dispatched_at = ${NOW(3)}
-        WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' AND ${ENVELOPE_ON}
-          AND EXISTS (SELECT 1 FROM schedule_runs r WHERE r.dispatch_id = schedule_dispatches.id AND r.status = 'claimed') RETURNING id`,
-      [dispatchId, ownerEmail, now]
-    )
-    if (!r.rows.length) {
-      // nothing moved: another process took it (nothing more to do), or the envelope is off, and then the claimed runs are released as skipped, never failed
-      await c.query(`UPDATE schedule_runs SET status = 'skipped', error_code = 'envelope_off', finished_at = now() WHERE dispatch_id = $1::uuid AND status = 'claimed' AND NOT ${ENVELOPE_ON}`, [dispatchId])
-      await c.query(`UPDATE schedule_dispatches SET status = 'expired' WHERE id = $1::uuid AND owner_email = $2 AND status = 'claimed' AND NOT ${ENVELOPE_ON}`, [dispatchId, ownerEmail])
-      return false
-    }
-    await c.query(`UPDATE schedule_runs SET status = 'dispatched', dispatched_at = ${NOW(2)} WHERE dispatch_id = $1::uuid AND status = 'claimed'`, [dispatchId, now])
-    return true
-  })
-}
-
-/** The Jobs run id of the dispatch, for the watchdog's runs/get. Only while it is waiting for its fire. */
-export async function recordJobRun(dispatchId: string, ownerEmail: string, jobRunId: number): Promise<void> {
-  if (!UUID_RE.test(dispatchId) || !Number.isSafeInteger(jobRunId) || jobRunId <= 0) return
-  await withTx('', null, async (c: DbClient) => {
-    await asScheduler(c)
-    await c.query(`UPDATE schedule_dispatches SET job_run_id = $3::bigint WHERE id = $1::uuid AND owner_email = $2 AND status = 'dispatched'`, [dispatchId, ownerEmail, jobRunId])
-  })
-}
+// ---- dispatch bookkeeping (sched-t3, design-schedules-jobs.md 6.3; sched-g-t4) -----------------------------------------------------------------------
+// The dispatcher writes as the scheduler identity, for ONE dispatch each, named by id and owner. The fire claim writes as the owner (server/db/scheduleFire.ts).
 
 /**
  * Fails a dispatch that is claimed or dispatched, and its runs, with `code` (each run counted on its schedule). ONE transaction. `pauseOwner` (a permanent
- * code: the owner is inactive, the bridge or the SP's permission is gone) also pauses EVERY active schedule of the owner as the system, in that same
- * transaction. `onlyUnfired` (the watchdog) requires the dispatch to be waiting for its fire. Returns false when nothing was waiting (it fired, or it already
+ * code: the owner is inactive, the grant is gone) also pauses EVERY active schedule of the owner as the system, in that same
+ * transaction. Returns false when nothing was waiting (it fired, or it already
  * failed): then nothing was written.
  */
 export async function failScheduleDispatch(
   dispatchId: string,
   ownerEmail: string,
   code: string,
-  o: Now & { pauseOwner?: boolean; onlyUnfired?: boolean; failureThreshold?: number } = {}
+  o: Now & { pauseOwner?: boolean; failureThreshold?: number } = {}
 ): Promise<boolean> {
   if (!UUID_RE.test(dispatchId) || !/^[a-z_]{1,48}$/.test(code)) return false
   const now = nowParam(o)
@@ -766,7 +695,7 @@ export async function failScheduleDispatch(
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
     const d = await c.query(
-      `UPDATE schedule_dispatches SET status = 'failed' WHERE id = $1::uuid AND owner_email = $2 AND status IN ${o.onlyUnfired ? `('dispatched')` : `('claimed', 'dispatched')`} RETURNING id`,
+      `UPDATE schedule_dispatches SET status = 'failed' WHERE id = $1::uuid AND owner_email = $2 AND status IN ('claimed', 'dispatched') RETURNING id`,
       [dispatchId, ownerEmail]
     )
     if (!d.rows.length) return false

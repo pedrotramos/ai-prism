@@ -1939,7 +1939,7 @@ export async function runTurnHeadless(input: HeadlessTurnInput): Promise<Headles
 
 // ---- the scheduled turn (scheduled tasks, sched-t3; design-schedules-jobs.md 5.4, 14.3 T3) ----
 // A scheduled run is an ORDINARY CHAT TURN as the user: the same turnOptionsFor → prepareTurn → runAssistantTurn → finishTurn as /api/chat for a NEW chat, with
-// the user's own token (the one the bridge's fire request carried), in her own new chat, titled with the schedule's name. Differences from /api/chat, each
+// the user's own token (the one the owner's offline grant minted), in her own new chat, titled with the schedule's name. Differences from /api/chat, each
 // deliberate: no browser (TurnRunner.start gives the engine a response nobody watches), no attachments, no AI title (the name is the title), no completion hooks
 // (a scheduled prompt teaches the memory nothing), and the usage rows carry kind 'scheduled' (still the user's, on her ledger). It never touches the app SP.
 // <schedule-turn>

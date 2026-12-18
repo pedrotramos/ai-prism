@@ -1,6 +1,6 @@
 // Scheduled tasks, the administrator's side (sched-t7). Design: design-schedules-jobs.md §5.5 (admin envelope and pause, D48), design-runner.md D.5.
 //
-//   GET  /api/admin/schedules?status&owner&cursor&limit   { items, nextCursor }  every owner's schedules: the D.5 allowlist plus bridgeState/bridgeCode
+//   GET  /api/admin/schedules?status&owner&cursor&limit   { items, nextCursor }  every owner's schedules: the D.5 allowlist
 //   GET  /api/admin/schedules/settings                    { enabled, maxRunCostUsd, maxPerUser, minFrequency, ranges, frequencies, featureFlag, readiness: { integration, keyStore, ready } }
 //   PUT  /api/admin/schedules/settings                    { enabled?, maxRunCostUsd?, maxPerUser?, minFrequency? } → the stored settings | 400 invalid_setting
 //   POST /api/admin/schedules/:id/pause    { reason }     → { ok } | 400 reason_required | 404 | 409 not_active
@@ -21,7 +21,6 @@ import { SCHEDULE_FREQUENCIES, SCHEDULE_SETTING_RANGES, ADMIN_PAGE_MAX } from '.
 import { ScheduleError } from '../db/schedules.ts'
 import { grantUsable } from '../scheduler/grantUsable.ts'
 import type { GrantStateFn } from '../scheduler/grantUsable.ts'
-import { schedulesIdentity } from '../scheduler/grantDispatch.ts'
 import { sharedOfflineGrant } from '../scheduler/offlineGrant.ts'
 import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
 import type { ScheduleSignal } from '../scheduler/scheduleEvents.ts'
@@ -183,12 +182,10 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   app.post('/api/admin/schedules/:id/resume', auth, requireAdmin, guarded('admin schedule resume', async (req, res) => {
     const id = req.params.id as string
     if (!/^\d{1,18}$/.test(id)) return code(res, 404, 'not_found')
-    if (schedulesIdentity(env) === 'grant') {
-      // An admin cannot authorize for someone else: the grant that matters is the schedule's OWNER's.
-      const owner = await db.scheduleOwnerAsAdmin(authed(req).email, authed(req).token, id)
-      if (!owner) return code(res, 404, 'not_found')
-      if (!(await grantUsable(grantState, owner))) return code(res, 409, 'grant_required')
-    }
+    // An admin cannot authorize for someone else: the grant that matters is the schedule's OWNER's.
+    const owner = await db.scheduleOwnerAsAdmin(authed(req).email, authed(req).token, id)
+    if (!owner) return code(res, 404, 'not_found')
+    if (!(await grantUsable(grantState, owner))) return code(res, 409, 'grant_required')
     const r = await db.resumeScheduleAsAdmin(authed(req).email, authed(req).token, id)
     if (r === 'not_found') return code(res, 404, 'not_found')
     if (r === 'not_paused') return code(res, 409, 'not_paused')
@@ -206,7 +203,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   app.post('/api/admin/schedule-owners/resume', auth, requireAdmin, guarded('admin owner resume', async (req, res) => {
     const owner = isObj(req.body) && typeof req.body.owner === 'string' ? req.body.owner.trim() : ''
     if (!EMAIL_RE.test(owner)) return code(res, 400, 'owner_required')
-    if (schedulesIdentity(env) === 'grant' && !(await grantUsable(grantState, owner))) return code(res, 409, 'grant_required')
+    if (!(await grantUsable(grantState, owner))) return code(res, 409, 'grant_required')
     res.json({ changed: await db.resumeOwnerAsAdmin(authed(req).email, authed(req).token, owner) })
   }))
 }

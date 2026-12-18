@@ -10,7 +10,7 @@ import { adminSchedulesApi, AdminSchedulesApiError } from './adminSchedulesApi.t
 import type { AdminScheduleRow, ScheduleEnvelopeSettings, ScheduleFrequency } from './adminSchedulesApi.ts'
 
 // Settings → Agents (admins): the scheduled-tasks envelope and the metadata list (sched-t7, design-schedules-jobs.md §5.5).
-// The list shows metadata only (owner, cadence, status, bridge state, cost): the server never sends the text of a schedule, so there is nothing here to hide.
+// The list shows metadata only (owner, cadence, status, cost): the server never sends the text of a schedule, so there is nothing here to hide.
 // This is admin-only copy, so the prerequisites line may name the platform pieces.
 
 const errorKey = (code: string | null | undefined) => `schedAdmin.errors.${code && KNOWN.has(code) ? code : 'internal_error'}`
@@ -265,7 +265,6 @@ function Row({ row, locale, onChanged }: { row: AdminScheduleRow; locale: string
           {t('schedAdmin.row.id', { id: row.id })} · {row.ownerEmail}
         </p>
         <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(`schedAdmin.status.${row.status}`)}</span>
-        <span className="inline-flex items-center rounded-badge bg-[var(--surface-3)] px-2 py-0.5 text-caption font-semibold text-[var(--muted)]">{t(`schedAdmin.bridge.${row.bridgeState}`)}</span>
       </div>
       <p className="text-label text-[var(--muted)]">
         {t(`schedAdmin.freq.${row.frequency}`)} · {row.cadenceLabel.split(' · ')[1]} · {t('schedAdmin.row.next', { when: when(row.nextRunAt) })} · {t('schedAdmin.row.runs', { n: row.runCount })}

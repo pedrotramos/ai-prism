@@ -160,7 +160,7 @@ test('"Run now" while a run is pending: 409 run_pending says so, and nothing els
 })
 
 test('history: each run opens its chat, and the unread dots (page, run, chat row) clear once it is opened', async ({ browser }) => {
-  const runs = { 1: [run('a', { sessionId: SESSION, unread: true }), run('b', { status: 'failed', errorCode: 'bridge_timeout' })] }
+  const runs = { 1: [run('a', { sessionId: SESSION, unread: true }), run('b', { status: 'failed', errorCode: 'dispatch_timeout' })] }
   const { ctx, page, s, rows } = await open(browser, { schedules: [sched('1', { unread: 1 })], runs, unread: [SESSION] })
   const row = rows.first()
   await expect(row.getByTestId('unread-dot')).toBeVisible()

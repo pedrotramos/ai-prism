@@ -50,8 +50,6 @@ export interface AdminScheduleRow {
   totalCostUsd: number
   consecutiveFailures: number
   ownerLastAccessedAt: string | null
-  bridgeState: 'active' | 'broken' | 'pending' | 'none'
-  bridgeCode: string | null
 }
 export interface AdminSchedulePage {
   items: AdminScheduleRow[]

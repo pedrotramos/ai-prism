@@ -20,11 +20,11 @@ test('scheduleState: the label key and the actions a state allows (admin_paused 
   assert.deepEqual(scheduleState('paused_admin'), { key: 'schedules.state.pausedAdmin', canPause: false, canResume: false, canEdit: false, readOnly: true })
 })
 
-test('canRunNow: only an active schedule (the fire skips a paused one) and only when the bridge is active', () => {
+test('canRunNow: only an active schedule (the fire skips a paused one) and only when her grant is active', () => {
   assert.equal(canRunNow('active', 'active'), true)
   assert.equal(canRunNow('paused_user', 'active'), false)
   assert.equal(canRunNow('paused_admin', 'active'), false)
-  assert.equal(canRunNow('active', 'not_activated'), false)
+  assert.equal(canRunNow('active', 'none'), false)
 })
 
 test('errorKeyOf maps the route codes to catalog keys, and anything else to the generic one', () => {
@@ -33,7 +33,6 @@ test('errorKeyOf maps the route codes to catalog keys, and anything else to the 
   assert.equal(errorKeyOf('frequency_too_high'), 'schedules.error.frequencyTooHigh')
   assert.equal(errorKeyOf('frequency_below_floor'), 'schedules.error.frequencyBelowFloor')
   assert.equal(errorKeyOf('cadence_cap'), 'schedules.error.generic')
-  assert.equal(errorKeyOf('not_activated'), 'schedules.error.notActivated')
   assert.equal(errorKeyOf('schedules_off'), 'schedules.error.schedulesOff')
   assert.equal(errorKeyOf('weird'), 'schedules.error.generic')
   assert.equal(errorKeyOf(undefined), 'schedules.error.generic')
