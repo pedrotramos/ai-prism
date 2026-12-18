@@ -17,6 +17,7 @@ export function splitStableMarkdown(text: string): { frozen: string[]; tail: str
   let pos = 0
   let fence: { ch: string; len: number } | null = null
   let blankFrom = -1 // the offset where the current run of blank lines began (-1: not in one)
+  let hasContent = false // the current piece holds a non-blank line (a piece of blank lines alone is never cut off)
   while (pos < text.length) {
     let eol = text.indexOf('\n', pos)
     const complete = eol !== -1
@@ -30,10 +31,11 @@ export function splitStableMarkdown(text: string): { frozen: string[]; tail: str
     } else if (!line.trim()) {
       if (complete && blankFrom === -1) blankFrom = pos
     } else {
-      if (blankFrom !== -1 && pos > start && continuesNothing(line)) {
+      if (blankFrom !== -1 && hasContent && continuesNothing(line)) {
         frozen.push(text.slice(start, pos))
         start = pos
       }
+      hasContent = true
       blankFrom = -1
       const m = FENCE.exec(line)
       if (m) fence = { ch: m[1]![0]!, len: m[1]!.length }

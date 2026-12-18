@@ -18,6 +18,12 @@ test('paragraphs and headings freeze once a blank line and a next block follow t
   assert.equal(s.tail, 'Third being written')
 })
 
+test('leading blank lines stay with the first block (a piece of nothing renders nothing but its separator)', () => {
+  const s = splitStableMarkdown('\n\nThe answer.\n\nMore')
+  assert.deepEqual(s.frozen, ['\n\nThe answer.\n\n'])
+  assert.equal(s.tail, 'More')
+})
+
 test('the block being written (no next block yet) is never frozen', () => {
   const s = splitStableMarkdown('First para.\n\n')
   assert.deepEqual(s.frozen, [])
