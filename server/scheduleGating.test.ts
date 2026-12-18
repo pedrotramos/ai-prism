@@ -52,6 +52,22 @@ const POSITIVE: string[] = [
   'programa esto para que corra cada día',
   'de hora en hora actualiza el precio',
   'a diario dime el clima',
+  // written numbers and other forms (QA r1)
+  'de duas em duas horas, confira o preço do ouro',
+  'a cada duas horas, confira o dólar',
+  'de 2 em 2 horas verifique o status',
+  'a cada três dias me mande o relatório',
+  'uma vez a cada dia me avise',
+  'duas vezes por dia me diga o clima',
+  'every two hours check the price',
+  'check the stock price every other day',
+  'every twelve hours send me the report',
+  'three times a day remind me to hydrate',
+  'dos veces al día, revisa el precio del oro',
+  'cada dos horas, revisa el tipo de cambio',
+  'cada tres días envíame el resumen',
+  'cada otro día revisa el precio',
+  'de 3 en 3 horas revisa el dólar',
 ]
 const NEGATIVE: string[] = [
   'quanto é 2+2?',
@@ -109,7 +125,7 @@ test('the gate that opens the classifier still skips trivial chat, and opens on 
 })
 
 test('wantsLiveData: prices, quotes and news in pt/en/es; not plain chat', () => {
-  for (const t of ['preço da ação da anthropic', 'cotação do dólar hoje', 'bitcoin price now', 'latest news about OpenAI', 'precio del oro hoy', 'últimas notícias da Selic']) assert.equal(wantsLiveData(t), true, t)
+  for (const t of ['preço da ação da anthropic', 'cotação do dólar hoje', 'bitcoin price now', 'latest news about OpenAI', 'precio del oro hoy', 'últimas notícias da Selic', '¿Cuál es el pronóstico del tiempo para mañana?', 'pronostico para hoy']) assert.equal(wantsLiveData(t), true, t)
   for (const t of ['quanto é 2+2?', 'escreva um poema', 'hello']) assert.equal(wantsLiveData(t), false, t)
 })
 

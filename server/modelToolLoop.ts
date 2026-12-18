@@ -176,6 +176,11 @@ export async function runModelToolLoop({
           // never silent: a model that loses its tools answers "I cannot" about things the app can do (the GPT-6.1 Sol incident, sched-intent)
           logger.warn('model rejected the tools; the turn continues without them', { model, err: String(e?.message || e).slice(0, 300) })
           toolDefs = null
+          // the tools are gone for the rest of the turn, so the line that says "you can propose a schedule" goes with them
+          for (let i = apiMessages.length - 1; i >= 0; i--) {
+            const m = apiMessages[i]
+            if (m?.role === 'system' && typeof m.content === 'string' && /^(?:Agendamento|Scheduling|Programación):/.test(m.content)) apiMessages.splice(i, 1)
+          }
           result = await runRound(apiMessages, null)
         } else {
           throw e

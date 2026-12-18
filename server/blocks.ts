@@ -1157,8 +1157,11 @@ const SCHEDULE_EXPLICIT_RE = new RegExp(
 // A cadence that names its unit ("a cada hora", "toda hora cheia", "todos los días", "every morning", "uma vez por hora", "hora a hora"): enough ON ITS OWN to offer the tool. A false positive
 // is cheap (the model just does not call propose_schedule and nothing is scheduled without the click), a miss costs the user a retry, so this leans to offering.
 const UNITS_RE = `${WEEKDAYS_RE}|dia|dias|d[ií]a|d[ií]as|semana|semanas|m[eê]s|mes|hora|horas|manh[aã]|tarde|noite|noche|ma[nñ]ana|madrugada|minuto|minutos|fim\\s+de\\s+semana|day|week|weekday|weekdays|weekend|month|hour|morning|afternoon|evening|night|minute`
+// a count in digits or in words (pt, en, es) and the units it takes: "a cada 2 horas", "de duas em duas horas", "cada dos horas", "dos veces al día"
+const NUM_RE = `(?:\\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|doze|one|two|three|four|five|six|seven|eight|nine|ten|twelve|uno|una|dos|tres|cuatro|siete|ocho|nueve|diez|doce)`
+const NUM_UNIT_RE = 'horas?|hours?|hrs?|h|minutos?|minutes?|mins?|dias?|d[ií]as?|days?|semanas?|weeks?|meses|mes|months?'
 const SCHEDULE_CADENCE_RE = new RegExp(
-  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a\\s+cada|every|each)\\s+(?:${UNITS_RE})|(?:a\\s+cada|cada|every|each)\\s+\\d+\\s*(?:horas?|hours?|hrs?|h|minutos?|minutes?|mins?|dias?|days?|semanas?|weeks?|meses|months?)|(?:de\\s+)?hora\\s+(?:a|em|en)\\s+hora|hour\\s+by\\s+hour|uma\\s+vez\\s+(?:por|ao|a)\\s+(?:hora|dia|semana|m[eê]s)|una\\s+vez\\s+(?:por|al|a\\s+la)\\s+(?:hora|d[ií]a|semana|mes)|once\\s+(?:an?|per|every|each)\\s+(?:hour|day|week|month)|twice\\s+(?:an?|per)\\s+(?:hour|day|week))${R}`,
+  `${L}(?:(?:tod[oa]s?(?:\\s+(?:as|os|los|las))?|cada|a\\s+cada|every|each)\\s+(?:${UNITS_RE})|(?:a\\s+cada|cada|every|each)\\s+${NUM_RE}\\s*(?:${NUM_UNIT_RE})|de\\s+${NUM_RE}\\s+(?:em|en)\\s+${NUM_RE}\\s*(?:${NUM_UNIT_RE})|(?:every|each)\\s+other\\s+(?:day|week|month|hour)|(?:a\\s+cada|cada)\\s+(?:outro|otro)\\s+(?:dia|d[ií]a|semana|m[eê]s|mes|hora)|${NUM_RE}\\s+(?:vezes|veces|times)\\s+(?:por|ao|al|a|per|each)\\s+(?:dia|d[ií]a|hora|semana|m[eê]s|mes|day|hour|week|month)|(?:de\\s+)?hora\\s+(?:a|em|en)\\s+hora|hour\\s+by\\s+hour|uma\\s+vez\\s+(?:por|ao|a)\\s+(?:hora|dia|semana|m[eê]s)|una\\s+vez\\s+(?:por|al|a\\s+la)\\s+(?:hora|d[ií]a|semana|mes)|once\\s+(?:an?|per|every|each)\\s+(?:hour|day|week|month)|twice\\s+(?:an?|per)\\s+(?:hour|day|week))${R}`,
   'iu'
 )
 // A bare cadence ADVERB ("check this daily", "hourly updates"): a request, unless it is a question about what the word means.
@@ -1190,7 +1193,7 @@ export const wantsSchedule = (text: string) => {
 }
 // A live-data ask (price, quote, news, weather, FX, crypto) in pt, en or es: it lets the web search register before its first availability probe has landed (webSearchForTurn).
 const LIVE_DATA_RE = new RegExp(
-  `${L}(?:pre[çc]os?|cota[çc][ãa]o|cota[çc][õo]es|precios?|cotizaci[oó]n|prices?|quotes?|stocks?|a[çc][ãa]o\\s+d[ao]|a[çc][õo]es|bolsa|ticker|bitcoin|btc|ethereum|cripto\\w*|crypto\\w*|d[oó]lar|c[aâ]mbio|exchange\\s+rate|selic|not[ií]cias?|noticias?|news|headlines|manchetes|clima|previs[ãa]o\\s+do\\s+tempo|weather|el\\s+tiempo)${R}`,
+  `${L}(?:pre[çc]os?|cota[çc][ãa]o|cota[çc][õo]es|precios?|cotizaci[oó]n|prices?|quotes?|stocks?|a[çc][ãa]o\\s+d[ao]|a[çc][õo]es|bolsa|ticker|bitcoin|btc|ethereum|cripto\\w*|crypto\\w*|d[oó]lar|c[aâ]mbio|exchange\\s+rate|selic|not[ií]cias?|noticias?|news|headlines|manchetes|clima|previs[ãa]o\\s+do\\s+tempo|weather|el\\s+tiempo|pron[oó]sticos?)${R}`,
   'iu'
 )
 export const wantsLiveData = (text: string) => LIVE_DATA_RE.test(String(text || ''))
