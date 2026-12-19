@@ -50,7 +50,6 @@ Puedes pasar las etiquetas de cuatro maneras. Todas pasan por la misma validaci�
 | `deploy.sh` (Linux/macOS) | `--tag cost_center=1234 --tag area=Finanças` (repetible) |
 | `deploy.sh` (entorno) | `TAGS="cost_center=1234,area=Finanças" ./deploy.sh DEV` |
 | `deploy.ps1` (Windows) | `-Tag 'cost_center=1234','area=Finanças'` o `-Tag "cost_center=1234,area=Finanças"` |
-| Notebook instalador | campo **8. Tags de recurso** (la etiqueta del notebook está en portugués): `cost_center=1234,area=Finanças` |
 
 Ejemplo:
 
@@ -64,15 +63,15 @@ Ejemplo:
   (incluidas las acentuadas), **números**, espacios y los símbolos `_ + - = . : / @`.
 - Sin comillas, comas, punto y coma, barras invertidas, paréntesis y similares.
 - **Como máximo 24 etiquetas del operador**, más la integrada, para un total de 25. Es el
-  límite de la Jobs API, que recibe las etiquetas del job de auto-config. `deploy.sh` y el
-  notebook rechazan una lista más larga antes de tocar cualquier recurso.
+  límite de la Jobs API, que recibe las etiquetas del job de auto-config. `deploy.sh` y
+  `deploy.ps1` rechazan una lista más larga antes de tocar cualquier recurso.
 - Las claves que solo difieren en mayúsculas y minúsculas (`Area` y `area`) se rechazan,
   porque PowerShell las trata como la misma clave.
 - El SQL Warehouse acepta como máximo **20** `query_tags` por statement. El runtime reserva
   espacio para la etiqueta integrada y descarta (con una advertencia en el log) las
   etiquetas del operador que superen ese límite.
 
-Las validaciones son las mismas en `deploy.sh`, `deploy.ps1`, el notebook y el runtime
+Las validaciones son las mismas en `deploy.sh`, `deploy.ps1` y el runtime
 (`server/resourceTags.ts`), y están cubiertas por las pruebas en `tests/resourceTags.test.mjs`.
 
 ## Dónde va cada etiqueta
@@ -225,12 +224,11 @@ recibe el id.
 1. Un admin de la cuenta crea la policy en **Settings → Compute → Serverless usage
    policies → Manage** (en el workspace, o en la consola de la cuenta), con las etiquetas de
    costo que quieras.
-2. Pasa el id al instalador:
+2. Pasa el id al script de despliegue:
    ```bash
    ./deploy.sh --usage-policy-id <id> DEV ai_prism
    ```
-   (en Windows, `-UsagePolicyId <id>`; en el notebook, el campo **7. Serverless usage policy
-   id**, cuya etiqueta está en portugués).
+   (en Windows, `-UsagePolicyId <id>`).
 3. Sin el id, no se asigna nada. Un id no válido aparece en `bundle deploy`.
 
 La policy cubre la **App** y el **job de auto-config**. El SQL Warehouse y Lakebase reciben
@@ -238,7 +236,7 @@ las etiquetas por sus propios campos, descritos arriba.
 
 ## Ruta nativa del bundle (sin el script de despliegue)
 
-`databricks bundle deploy` directo, sin `deploy.sh`, `deploy.ps1` ni el notebook, funciona,
+`databricks bundle deploy` directo, sin `deploy.sh` ni `deploy.ps1`, funciona,
 pero con una diferencia:
 
 - las **etiquetas de los recursos** (warehouse, Lakebase, job, objetos de UC) se aplican

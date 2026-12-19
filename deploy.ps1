@@ -2,7 +2,7 @@
 AI Prism - full deploy from PowerShell (Windows), the equivalent of deploy.sh.
 
   .\deploy.ps1 <PROFILE> [CATALOG] [-Tag 'key=value',...] [-LakebaseSuspendMinutes N]
-               [-UsagePolicyId ID] [-ClusterClassico ID] [-SkipBuild] [-SkipSmoke]
+               [-UsagePolicyId ID] [-ClusterClassico ID] [-SkipSmoke]
 
   PROFILE   CLI profile (databricks auth login --host <url> --profile <name>).
             No host is hard-coded here: the workspace is the profile's.
@@ -37,21 +37,20 @@ disabled, with the reason. -RecreateIntegration is for incidents only (every use
 -SchedulesOauthOnly runs only that step plus the publish. Without -AccountProfile the deploy completes, schedules stay `not_configured`
 and the one command for the account admin is printed.
 
-Build and smoke (on by default): the script runs `npm run bundle` before deploying and
-`npm run smoke` against the app URL at the end, with your OAuth token; either failing
-makes the script fail. -SkipBuild (or AI_PRISM_SKIP_BUILD=1) deploys client/dist and
-server-dist exactly as they are on disk (a release zip, a machine without Node).
--SkipSmoke (or AI_PRISM_SKIP_SMOKE=1) skips the post-deploy smoke.
+Build and smoke (on by default): the repository does not commit client/dist or server-dist, so
+the script always runs `npm ci --include=dev` and `npm run bundle` before deploying (it stops
+right away without Node 22 or newer), and `npm run smoke` against the app URL at the end, with
+your OAuth token; any of them failing makes the script fail. -SkipSmoke (or AI_PRISM_SKIP_SMOKE=1)
+skips the post-deploy smoke. From zero to a running app: docs/setup.md.
 
-What it does: npm run bundle -> bundle deploy (Lakebase, SQL Warehouse, cost and
+What it does: npm ci --include=dev + npm run bundle -> bundle deploy (Lakebase, SQL Warehouse, cost and
 operations dashboards, job, app) -> start the app -> run the auto-config (SP role, your
 app tables to the owner role, UDF, tags, volume, admin) -> `node scripts/migrate.mjs
 prepare` (opens the owner hand-off) -> publish the code -> npm run smoke ->
 `node scripts/migrate.mjs up --role <app SP>` as you, the database owner
 (least-privilege grants; closes the hand-off). Once opened, every exit path closes the
 hand-off and the run only succeeds when it is closed; without node it is never opened
-and the run fails at the end. Safe to re-run (idempotent). Needs the Databricks CLI, plus Node 22 + npm with `npm ci` done
-unless both -SkipBuild and -SkipSmoke; works on Windows PowerShell 5.1 and PowerShell 7.
+and the run fails at the end. Safe to re-run (idempotent). Needs the Databricks CLI, plus Node 22 + npm; works on Windows PowerShell 5.1 and PowerShell 7.
 #>
 param(
   [Parameter(Mandatory = $true, Position = 0)][string]$Perfil,
@@ -66,8 +65,6 @@ param(
   [string]$UsagePolicyId = $env:SERVERLESS_USAGE_POLICY_ID,
   # Lakebase (optional): idle minutes before the database scales to zero, 1 to 10080.
   [string]$LakebaseSuspendMinutes = $env:LAKEBASE_SUSPEND_MINUTES,
-  # Deploy client/dist + server-dist as they are on disk (no `npm run bundle`).
-  [switch]$SkipBuild,
   # Scheduled runs as the user while offline (design 15.7): profile of an ACCOUNT ADMIN. After `bundle deploy` it runs
   # scripts\schedules-oauth.ps1 (find or create the public OAuth app integration, UC grants for the app, client id in app.yaml).
   # Idempotent. Without it the deploy completes, schedules stay `not_configured` and the command for the account admin is printed.
@@ -87,7 +84,6 @@ $App = 'ai-prism'
 $Target = if ($env:AI_PRISM_TARGET) { $env:AI_PRISM_TARGET } else { 'dev' }
 $Job = 'ai_prism_auto_config'
 $Utf8 = New-Object System.Text.UTF8Encoding $false
-if ($env:AI_PRISM_SKIP_BUILD -in @('1', 'true')) { $SkipBuild = $true }
 if ($env:AI_PRISM_SKIP_SMOKE -in @('1', 'true')) { $SkipSmoke = $true }
 
 # CLI command that stops the script when it fails (exit code != 0)
@@ -186,15 +182,26 @@ $cliMajor = [int]$cliVersion.Matches[0].Groups[1].Value; $cliMinor = [int]$cliVe
 if ($cliMajor -lt 1 -or ($cliMajor -eq 1 -and $cliMinor -lt 20)) {
   throw "Databricks CLI $($cliVersion.Matches[0].Value) is too old: this release needs >= 1.20. Upgrade it and run again; nothing was deployed."
 }
-# The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
 if ($SchedulesOauthOnly -and -not $AccountProfile) { throw '-SchedulesOauthOnly needs -AccountProfile <account admin profile>' }
 if ($RecreateIntegration -and -not $AccountProfile) { throw '-RecreateIntegration needs -AccountProfile <account admin profile>' }
 if ($KeyStore -notin @('', 'uc', 'secret_scope')) { throw "-KeyStore must be uc or secret_scope (got: $KeyStore)" }
 if ($KeyStore -and -not $AccountProfile) { throw '-KeyStore needs -AccountProfile <account admin profile>' }
-if (-not $SchedulesOauthOnly -and (-not $SkipBuild -or -not $SkipSmoke) -and -not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  throw ('npm not found: install Node 22 and run `npm ci` so the deploy can build the app and smoke it, ' +
-    'or pass -SkipBuild -SkipSmoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy client/dist + ' +
-    'server-dist exactly as they are on disk, without the post-deploy smoke.')
+if (-not $SchedulesOauthOnly) {
+  # The build always runs here (client/dist and server-dist are not committed) and needs Node 22 + npm.
+  if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+    throw ('npm not found: install Node 22 (https://nodejs.org) so the deploy can build the app. ' +
+      'Step by step, from zero to a running app: docs/setup.md')
+  }
+  $nodeVersion = if (Get-Command node -ErrorAction SilentlyContinue) { ((& node --version 2>$null) -join ' ').Trim() } else { '' }
+  $nodeMatch = [regex]::Match($nodeVersion, '^v?(\d+)\.')
+  if (-not $nodeMatch.Success) {
+    throw ('node not found (or its version could not be read): install Node 22 (https://nodejs.org) so the deploy can build the app. ' +
+      'Step by step, from zero to a running app: docs/setup.md')
+  }
+  if ([int]$nodeMatch.Groups[1].Value -lt 22) {
+    throw ("Node $nodeVersion is too old: the build needs Node 22 or newer. Install Node 22 (https://nodejs.org) and run again; nothing was deployed. " +
+      'Step by step, from zero to a running app: docs/setup.md')
+  }
 }
 
 Set-Location -Path $PSScriptRoot
@@ -237,19 +244,21 @@ if (-not $SchedulesOauthOnly) {
   Test-LakebaseProject $App $Perfil
 }
 
-# Build: client/dist + server-dist are what the App runs. Feature branches do not
-# commit them (their file names carry a content hash), so the copy on disk can be
-# older than the code. Built here, before anything is deployed; a failed build stops.
+# Build: client/dist + server-dist are what the App runs. The repository does not commit
+# them, so every deploy builds them here, before anything is deployed. .npmrc has
+# omit=dev, so the devDependencies the build needs are asked for explicitly.
 if ($SchedulesOauthOnly) {
   # nothing to build
-} elseif ($SkipBuild) {
-  Write-Host '==> build skipped (-SkipBuild): deploying client/dist + server-dist as they are on disk'
 } else {
+  Write-Host '==> npm ci --include=dev'
+  & npm ci --include=dev
+  if ($LASTEXITCODE -ne 0) {
+    throw 'npm ci failed: nothing was deployed. Registry unreachable (ETIMEDOUT) or a proxy in the way? See docs/setup.md, troubleshooting.'
+  }
   Write-Host '==> npm run bundle (client/dist + server-dist)'
   & npm run bundle
   if ($LASTEXITCODE -ne 0) {
-    throw ('npm run bundle failed: nothing was deployed. Fix the build (did you run `npm ci`?), ' +
-      'or pass -SkipBuild to deploy the artifacts already on disk.')
+    throw 'npm run bundle failed: nothing was deployed. Fix the build error above; see docs/setup.md, troubleshooting.'
   }
 }
 

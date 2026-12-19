@@ -416,7 +416,7 @@ contra la URL de la app y, al final, ejecuta `migrate.mjs up --role <app SP>` co
 de datos (migraciones, grants de mínimo privilegio, cierra el traspaso). El target viene de
 `AI_PRISM_TARGET` (`dev` por defecto; `prod` para el despliegue oficial). Un smoke fallido no hace
 rollback: la versión nueva ya está en producción, así que lee la tabla del smoke antes de dar
-acceso a los usuarios. La descripción completa y las opciones (`--skip-build`, `--skip-smoke`,
+acceso a los usuarios. La descripción completa y las opciones (`--skip-smoke`,
 etiquetas, usage policy) están en [onboarding-deployment.md](onboarding-deployment.md).
 
 ```bash

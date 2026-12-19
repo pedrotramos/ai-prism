@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -64,7 +64,9 @@ test('the matcher flags real domains and passes reserved ones', () => {
   assert.deepEqual(offenders(`a@${real} b@${corp}`), [real, corp])
 })
 
-test('the tracked runtime bundle is scanned and carries no real fallback address', () => {
+// server-dist is build output (not tracked): this runs wherever the build ran (the CI build job runs it right after `npm run bundle`).
+const BUNDLE_BUILT = existsSync(path.join(ROOT, 'server-dist/index.cjs'))
+test('the built runtime bundle is scanned and carries no real fallback address', { skip: !BUNDLE_BUILT && 'server-dist not built (npm run bundle)' }, () => {
   const bundle = readFileSync(path.join(ROOT, 'server-dist/index.cjs'), 'utf8')
   assert.deepEqual(offenders(bundle), [])
   assert.ok(!SKIP_PATH.test('server-dist/index.cjs'), 'server-dist/index.cjs must not be skipped by the guard')

@@ -44,7 +44,9 @@ test('databricks.yml syncs the (gitignored) build output to the workspace', () =
 test('the notebook installer is retired, with no reference left', () => {
   assert.equal(existsSync(path.join(ROOT, 'Install AI Prism.py')), false)
   assert.equal(existsSync(path.join(ROOT, 'scripts/build-installer-notebook.py')), false)
-  const hits = git('grep', '-lIE', 'Install AI Prism|Instalar AI Prism|build-installer-notebook|AI_PRISM_SKIP_BUILD|--skip-build|-SkipBuild|dist-drift-mode',
+  // git grep exits 1 when nothing matches: that is the passing case
+  const grep = (...a) => { try { return git('grep', ...a) } catch (e) { if (e.status === 1) return ''; throw e } }
+  const hits = grep('-lIE', 'Install AI Prism|Instalar AI Prism|build-installer-notebook|AI_PRISM_SKIP_BUILD|--skip-build|-SkipBuild|dist-drift-mode',
     '--', '.', ':!docs/release', ':!CHANGELOG.md', ':!tests/repoHygiene.test.mjs', ':!tests/deployWrappers.test.mjs').split('\n').filter(Boolean)
   assert.deepEqual(hits, [], `stale references: ${hits.join(', ')}`)
 })

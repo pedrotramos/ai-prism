@@ -10,6 +10,10 @@
 > personalizas como quieras. Tus datos se quedan en tu cuenta de Databricks y no se
 > usan para entrenar modelos de terceros.
 
+> **¿Primera vez aquí?** Sigue [Setup: de un clon limpio a una app funcionando](setup.md).
+> Es el camino único de configuración (requisitos, Lakebase, catálogo, despliegue, primer
+> admin, verificación). Esta página es la referencia detallada de los mismos pasos.
+
 Esta guía te lleva de un "workspace vacío" a una "app funcionando para el equipo" con
 **un solo comando**. Toda la infraestructura (Lakebase, SQL Warehouse, App,
 dashboards, UDF) la aprovisiona un **Databricks Asset Bundle**. No creas recursos a mano.
@@ -81,8 +85,8 @@ quien hizo el despliegue como **bootstrap de admin**.
   la línea `key store: <backend> (<ref>), reason: <reason>` que imprime el paso. No hay client secret ni clave que rotar
   después: la app rota su propio llavero. La primera clave se crea sola después de la primera solicitud, sin reiniciar; como comprobación de cordura tras el primer despliegue, busca `key rotation: created k1` en el log de la app. No se necesita job, notebook ni acceso de red serverless.
 - **Node.js 22.18+** y **npm** (`engines` de `package.json`; los tests end-to-end necesitan
-  22.19+), con `npm ci --include=dev` hecho: `deploy.sh` / `deploy.ps1` compilan los artefactos
-  antes del despliegue y ejecutan el smoke después (ver el paso 3).
+  22.19+): `deploy.sh` / `deploy.ps1` ejecutan `npm ci --include=dev` y el build antes del
+  despliegue, y el smoke después (ver el paso 3). Se detienen al inicio con un Node más antiguo.
 
 **Verificación:** `databricks current-user me -p <PROFILE>` devuelve tu correo electrónico.
 
@@ -96,12 +100,12 @@ quien hizo el despliegue como **bootstrap de admin**.
 
 ## 2. Generar los artefactos (2 min)
 
-La App ejecuta artefactos ya compilados (`client/dist` + `server-dist/index.cjs`), no el
-código fuente. Los pull requests de funcionalidades no hacen commit de esos artefactos, así
-que la copia en disco puede ser más antigua que el código. `deploy.sh` / `deploy.ps1`
-(Opción A, abajo) ejecutan `npm run bundle` por su cuenta antes del despliegue y se
-detienen si el build falla. Con los comandos manuales (Opción B), **siempre** vuelve a
-compilar antes de desplegar:
+La App ejecuta artefactos compilados (`client/dist` + `server-dist/index.cjs`), no el
+código fuente. El repositorio no los incluye (están en `.gitignore`) y `databricks.yml`
+envía las dos carpetas al workspace con `sync.include`. `deploy.sh` / `deploy.ps1`
+(Opción A, abajo) ejecutan `npm ci --include=dev` y `npm run bundle` por su cuenta antes de
+cada despliegue y se detienen si alguno falla. Con los comandos manuales (Opción B),
+**siempre** compila antes de desplegar:
 
 ```bash
 npm ci --include=dev   # solo la primera vez (ver la nota de devDeps más abajo)
@@ -127,12 +131,12 @@ idempotentes:
 ./deploy.sh <PROFILE> <EXISTING-CATALOG>       # sin CREATE CATALOG (metastore compartido): un catálogo existente
 ./deploy.sh --tag cost_center=1234 --tag area=Finanças <PROFILE>
 ./deploy.sh --lakebase-suspend-minutes 30 --usage-policy-id <id> <PROFILE>
-./deploy.sh --skip-build --skip-smoke <PROFILE>   # artefactos tal cual, sin smoke
+./deploy.sh --skip-smoke <PROFILE>   # sin smoke
 ```
 
 ```powershell
 .\deploy.ps1 <PERFIL> [CATALOGO] -Tag 'cost_center=1234','area=Finanças' -LakebaseSuspendMinutes 30 -UsagePolicyId <id>
-.\deploy.ps1 <PERFIL> -SkipBuild -SkipSmoke
+.\deploy.ps1 <PERFIL> -SkipSmoke
 ```
 
 Opciones: `--tag key=value` (repetible, hasta 24; ver [docs/tags.md](../tags.md)),
@@ -140,13 +144,10 @@ Opciones: `--tag key=value` (repetible, hasta 24; ver [docs/tags.md](../tags.md)
 de 1 a 10080), `--usage-policy-id ID` (una política de uso serverless que un administrador
 ya creó en la cuenta) y `--classic-cluster-id ID` (para un workspace sin serverless: el ID
 de un cluster clásico de usuario único, Dedicated o Single. El warehouse pasa a ser Pro
-clásico y el auto-config se ejecuta en ese cluster), `--skip-build` (no ejecuta
-`npm run bundle`: despliega `client/dist` + `server-dist` tal como están en disco, por
-ejemplo desde un zip de release o en una máquina sin Node) y `--skip-smoke` (no ejecuta
-el smoke al final). En PowerShell son `-SkipBuild` y `-SkipSmoke`. Cada opción tiene una
+clásico y el auto-config se ejecuta en ese cluster) y `--skip-smoke` (no ejecuta el smoke
+al final; en PowerShell, `-SkipSmoke`). El build no se puede omitir. Cada opción tiene una
 variable de entorno equivalente (`TAGS`, `LAKEBASE_SUSPEND_MINUTES`,
-`SERVERLESS_USAGE_POLICY_ID`, `CLASSIC_CLUSTER_ID`, `AI_PRISM_SKIP_BUILD=1`,
-`AI_PRISM_SKIP_SMOKE=1`). Consulta `./deploy.sh --help`. Los scripts muestran sus
+`SERVERLESS_USAGE_POLICY_ID`, `CLASSIC_CLUSTER_ID`, `AI_PRISM_SKIP_SMOKE=1`). Consulta `./deploy.sh --help`. Los scripts muestran sus
 mensajes en inglés.
 
 El script ejecuta estos pasos, en este orden:
@@ -155,8 +156,8 @@ El script ejecuta estos pasos, en este orden:
    `bundle destroy` anterior (ver *Solución de problemas comunes*). Si es así, el script
    se detiene antes de cambiar nada y muestra los comandos para restaurarlo o purgarlo.
    Nunca purga por su cuenta.
-2. Ejecuta `npm run bundle` (`client/dist` + `server-dist`). Si el build falla, se
-   detiene antes de desplegar nada.
+2. Ejecuta `npm ci --include=dev` y `npm run bundle` (`client/dist` + `server-dist`). Si
+   alguno falla, se detiene antes de desplegar nada.
 3. Escribe el catálogo y las etiquetas en `app.yaml` (`AI_PRISM_RESOURCE_TAGS`) y en
    `.databricks/bundle/<destino>/variable-overrides.json`.
 4. Ejecuta `bundle deploy` e inicia la app.
@@ -178,19 +179,8 @@ El script ejecuta estos pasos, en este orden:
 
 El script termina con un código distinto de cero si falla cualquier paso, incluido el
 smoke. Un smoke que falla **no revierte** el despliegue: la versión nueva ya está
-publicada, así que lee la tabla del smoke antes de dar acceso a los usuarios. Sin `npm`
-en el PATH, el script se detiene al inicio e indica `--skip-build --skip-smoke`.
-
-El notebook **`Install AI Prism.py`** (en la raíz del proyecto, generado por
-`scripts/build-installer-notebook.py`) hace lo mismo desde dentro del workspace, sin
-terminal. Sus campos reflejan las opciones de arriba (catálogo, serverless, minutos de
-Lakebase, política de uso y etiquetas). Empieza con `action = check` (acción: `check` verifica, `install` instala), que no crea nada.
-La interfaz del notebook está en inglés; los campos son `catalog` (catálogo), `action`, `source` (origen),
-`cli_zip`, `serverless` (`yes`/`no`), `lakebase_minutes_until_sleep`, `usage_policy_id` y `tags`.
-Ejecuta el mismo `deploy.sh` en un cluster, que normalmente no tiene Node: allí el
-despliegue usa los artefactos ya compilados del zip de release y necesita
-`AI_PRISM_SKIP_BUILD=1` y `AI_PRISM_SKIP_SMOKE=1` (ejecuta el smoke después, desde una
-máquina con Node, como en la Opción B).
+publicada, así que lee la tabla del smoke antes de dar acceso a los usuarios. Sin Node 22
+o sin `npm` en el PATH, el script se detiene al inicio y apunta a la [guía de setup](setup.md).
 
 > **Catálogo por defecto.** Sin el segundo argumento el despliegue usa `ai_prism` y el job
 > de auto-config intenta crearlo. Eso exige `CREATE CATALOG` en el metastore. En un
@@ -272,7 +262,7 @@ El bundle (`databricks.yml`) gestiona estos recursos:
 | **Job de auto-config** (`jobs`) | crea el **rol de Postgres del SP de la app** en Lakebase (`databricks_create_role`) y el **traspaso de propiedad** (`ai_prism_owner`), la UDF `ai_prism_python_exec` y el Volume de imágenes (todo en el catálogo `ai_prism`), y **registra el bootstrap de admin** (quien hizo el despliegue) en la tabla `app_admins` |
 
 > **Etiquetas de recursos y opciones avanzadas** (`--tag`, política de uso, minutos de
-> Lakebase) existen solo en `deploy.sh`, `deploy.ps1` y el notebook. Con los comandos
+> Lakebase) existen solo en `deploy.sh` y `deploy.ps1`. Con los comandos
 > manuales, las etiquetas se aplican a los recursos del bundle. La app las usa en AI
 > Gateway y en SQL solo después de actualizar `AI_PRISM_RESOURCE_TAGS` en `app.yaml`.
 > Ver [docs/tags.md](../tags.md), "Caminho nativo do bundle".
@@ -444,9 +434,9 @@ verificación). `PG_SSL_VERIFY=0` la desactiva para diagnóstico.
 | Síntoma | Causa probable | Acción |
 |---|---|---|
 | `bundle deploy` falla en Lakebase / endpoint | el recurso de Postgres serverless no está disponible en la región o en la cuenta | confirma la disponibilidad de Lakebase serverless; ajusta `databricks.yml` |
-| El despliegue se detiene con "The Lakebase project ... is soft-deleted" (o el error de la API menciona `delete ... purge`) | un `databricks bundle destroy` anterior eliminó el proyecto `ai-prism` de forma **reversible**, y todavía ocupa el nombre | `deploy.sh`, `deploy.ps1` y el notebook muestran los dos comandos. Para **recuperar los datos**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. Para **borrarlo definitivamente** (destructivo, se pierden los datos): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. Ningún script purga por su cuenta |
+| El despliegue se detiene con "The Lakebase project ... is soft-deleted" (o el error de la API menciona `delete ... purge`) | un `databricks bundle destroy` anterior eliminó el proyecto `ai-prism` de forma **reversible**, y todavía ocupa el nombre | `deploy.sh` y `deploy.ps1` muestran los dos comandos. Para **recuperar los datos**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. Para **borrarlo definitivamente** (destructivo, se pierden los datos): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. Ningún script purga por su cuenta |
 | Reinstalación sobre una instalación anterior: el despliegue falla porque ya existe un SQL Warehouse con el mismo nombre (en modo `dev` el nombre es `[dev <user>] ai-prism`) | la instalación anterior dejó el warehouse y el estado del nuevo bundle no lo reconoce como suyo | **conservarlo:** `databricks warehouses list -p <PROFILE>` para obtener el id, luego `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` y vuelve a desplegar. **O eliminarlo** (lo que lo use deja de funcionar): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>` y vuelve a desplegar. Para un proyecto de Lakebase soft-deleted de la misma reinstalación, usa la fila anterior (purge) |
-| El despliegue se detiene en "npm run bundle failed" (o "npm not found") | build roto, `npm ci` sin hacer o una máquina sin Node | ejecuta `npm ci --include=dev` y `npm run bundle` para ver el error; para desplegar los artefactos que ya están en disco, usa `--skip-build` (`-SkipBuild`) |
+| El despliegue se detiene en "npm ci failed", "npm run bundle failed", "npm not found" o "Node ... is too old" | registry inaccesible, build roto o una máquina sin Node 22 | ejecuta `npm ci --include=dev` y `npm run bundle` para ver el error; instala Node 22; mira la tabla de problemas de [Setup](setup.md) |
 | El despliegue termina con "smoke FAILED" | la versión nueva está publicada, pero un recorrido de usuario falla (identidad, modelos, chat, Lakebase o artefacto) | lee la tabla del smoke (la fila **FAIL** indica el paso y el error) y los logs de la app; "could not get an OAuth token" pide `databricks auth login -p <PROFILE>`. `--skip-smoke` despliega sin esta comprobación |
 | El despliegue se detiene en `bundle summary` con "workspace_id … does not match the connected workspace" (Databricks CLI 1.28) | el perfil en `~/.databrickscfg` tiene un `workspace_id` desactualizado (por ejemplo, se copió el perfil de otro workspace) | el script muestra la solución (y el ID del workspace conectado cuando el error lo indica): edite `~/.databrickscfg`, corrija o elimine la línea `workspace_id` de ese perfil y vuelva a ejecutar `./deploy.sh`. `databricks auth login` **no** reescribe un `workspace_id` desactualizado |
 | El despliegue se detiene con "The app's deployment is still in progress after …s" | `apps start` dispara un despliegue y `apps deploy` se rechaza mientras corre; el script espera hasta 600 s (`AI_PRISM_DEPLOY_WAIT_SECS`, consulta cada `AI_PRISM_DEPLOY_POLL_SECS`, por defecto 5) | revise `databricks apps get ai-prism -p <PERFIL>`, espere a que termine el despliegue y vuelva a ejecutar `./deploy.sh` |
