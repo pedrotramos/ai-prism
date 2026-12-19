@@ -1,5 +1,5 @@
 // Input budgets of the deck studio (W2-16), the client mirror of
-// server/routes/decks.js (deckInputBudgetViolation). The server is the
+// server/routes/decks.ts (deckInputBudgetViolation). The server is the
 // authority: it answers 413 { code, limit, slide | image } above a budget. The
 // studio checks the same numbers first so the user gets a clear, localized
 // message without uploading tens of megabytes, and keeps the work on screen.
