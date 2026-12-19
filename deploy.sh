@@ -26,9 +26,6 @@
 #   --classic-cluster-id ID      workspace WITHOUT serverless: id of a Dedicated / Single user
 #                                classic cluster. The SQL Warehouse becomes classic Pro and the
 #                                auto-config runs on that cluster. Same as CLASSIC_CLUSTER_ID=ID.
-#   --skip-build                 do not run `npm run bundle` first; deploy client/dist and
-#                                server-dist exactly as they are on disk (for example a release
-#                                zip, or a machine without Node). Same as AI_PRISM_SKIP_BUILD=1.
 #   --account-profile P          profile of an ACCOUNT ADMIN (databricks auth login --host <accounts host>
 #                                --account-id <id> --profile P). Turns on scheduled runs as the user while they
 #                                are offline: after the auto-config (it needs the schema) it runs scripts/schedules-oauth.sh, which
@@ -39,7 +36,7 @@
 #                                the deploy still succeeds and the schedules stay disabled, with the reason.
 #                                Without it the deploy completes, schedules stay `not_configured`, and it prints
 #                                the command an account admin runs later.
-#   --schedules-oauth-only       run only that account step plus the publish (no build, auto-config, database or
+#   --schedules-oauth-only       run only that account step plus the publish (builds first; no auto-config, database or
 #                                smoke). Needs --account-profile. Add --recreate-integration only for an incident
 #                                (the integration was deleted): every user then authorizes again.
 #   --key-store uc|secret_scope  where the app keeps its token keys (needs --account-profile). Normally you pass nothing: the
@@ -56,14 +53,15 @@
 #   ./deploy.sh DEV
 #   ./deploy.sh --tag cost_center=1234 --tag area=Finance DEV ai_prism
 #   ./deploy.sh --lakebase-suspend-minutes 30 --usage-policy-id <id> DEV
-#   ./deploy.sh --skip-build --skip-smoke DEV
+#   ./deploy.sh --skip-smoke DEV
 #
 # Lakebase (soft delete): an earlier `databricks bundle destroy` leaves the Lakebase
 # project deleted in a reversible way, and it still holds the name. Before anything
 # else the deploy checks for that and prints both commands (restore or purge). It
 # NEVER purges by itself; see docs/onboarding-deployment.md, troubleshooting.
 #
-# What it does: npm run bundle (client/dist + server-dist) → bundle deploy (Lakebase,
+# What it does: npm ci --include=dev + npm run bundle (client/dist + server-dist, always: the
+# repository does not commit them) → bundle deploy (Lakebase,
 # SQL Warehouse, cost and operations dashboards, job, app) → start the app → run the
 # auto-config (SP role, your app tables to the owner role, UDF, volume, tags, admin) →
 # `node scripts/migrate.mjs prepare` (opens the owner hand-off for the app SP) →
@@ -75,9 +73,9 @@
 # script exit non-zero. Safe to re-run (idempotent).
 #
 # Requires: a recent Databricks CLI (with the `bundle` and `postgres` groups), python3,
-# an authenticated profile, and Node 22 + npm with `npm ci` done (unless both
-# --skip-build and --skip-smoke). `bundle deploy` alone does not republish the App
-# code; this script does.
+# an authenticated profile, and Node 22 + npm (the build runs here, on your machine).
+# `bundle deploy` alone does not republish the App code; this script does.
+# From zero to a running app: docs/setup.md.
 set -euo pipefail
 
 APP=ai-prism
@@ -90,7 +88,6 @@ usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' 
 # --- arguments: options with a value (separate or with =) mixed with the positionals ---
 TAG_ARGS=()
 POSITIONAL=()
-SKIP_BUILD="${AI_PRISM_SKIP_BUILD:-0}"
 SKIP_SMOKE="${AI_PRISM_SKIP_SMOKE:-0}"
 ACCOUNT_PROFILE="${AI_PRISM_ACCOUNT_PROFILE:-}"
 OAUTH_ONLY=0
@@ -112,7 +109,6 @@ while [ $# -gt 0 ]; do
     --recreate-integration)   RECREATE=1; shift ;;
     --key-store)              KEY_STORE="${2:?--key-store needs uc or secret_scope}"; shift 2 ;;
     --key-store=*)            KEY_STORE="${1#*=}"; shift ;;
-    --skip-build)             SKIP_BUILD=1; shift ;;
     --skip-smoke)             SKIP_SMOKE=1; shift ;;
     -h|--help)                usage; exit 0 ;;
     --)                       shift; while [ $# -gt 0 ]; do POSITIONAL+=("$1"); shift; done ;;
@@ -147,7 +143,6 @@ if [ -n "${LAKEBASE_SUSPEND_MINUTES:-}" ]; then
   [[ "$LAKEBASE_SUSPEND_MINUTES" =~ ^[0-9]+$ ]] && [ "$((10#$LAKEBASE_SUSPEND_MINUTES))" -ge 1 ] && [ "$((10#$LAKEBASE_SUSPEND_MINUTES))" -le 10080 ] \
     || { echo "--lakebase-suspend-minutes must be a number from 1 to 10080 (minutes)" >&2; exit 1; }
 fi
-[ "$SKIP_BUILD" = 1 ] || [ "$SKIP_BUILD" = true ] && SKIP_BUILD=1 || SKIP_BUILD=0
 [ "$SKIP_SMOKE" = 1 ] || [ "$SKIP_SMOKE" = true ] && SKIP_SMOKE=1 || SKIP_SMOKE=0
 # Databricks CLI >= 1.20: from there the only bundle engine is the direct one (no Terraform), and
 # this bundle's configuration is planned for it. Older CLIs fail later with obscure errors.
@@ -161,13 +156,27 @@ if [ "$CLI_MAJOR" -lt 1 ] || { [ "$CLI_MAJOR" -eq 1 ] && [ "$CLI_MINOR" -lt 20 ]
   echo "Databricks CLI $CLI_VERSION is too old: this release needs >= 1.20. Upgrade it (https://docs.databricks.com/dev-tools/cli/install) and run again; nothing was deployed." >&2
   exit 1
 fi
-# The build and the smoke both need npm (and Node 22). Fail now, not after the deploy.
-if [ "$OAUTH_ONLY" = 0 ] && { [ "$SKIP_BUILD" = 0 ] || [ "$SKIP_SMOKE" = 0 ]; } && ! command -v npm >/dev/null 2>&1; then
-  echo "npm not found: install Node 22 and run \`npm ci\` so the deploy can build the app and smoke it," >&2
-  echo "or pass --skip-build --skip-smoke (AI_PRISM_SKIP_BUILD=1 AI_PRISM_SKIP_SMOKE=1) to deploy" >&2
-  echo "client/dist + server-dist exactly as they are on disk, without the post-deploy smoke." >&2
-  exit 1
-fi
+# The build always runs here (client/dist and server-dist are not committed) and needs Node 22 + npm.
+# Fail now, not after the deploy.
+{
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "npm not found: install Node 22 (https://nodejs.org) so the deploy can build the app." >&2
+    echo "Step by step, from zero to a running app: docs/setup.md" >&2
+    exit 1
+  fi
+  NODE_VERSION="$(node --version 2>/dev/null | head -1 || true)"
+  NODE_MAJOR="$(printf '%s' "$NODE_VERSION" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\)\..*/\1/p')"
+  if [ -z "$NODE_MAJOR" ]; then
+    echo "node not found (or its version could not be read): install Node 22 (https://nodejs.org) so the deploy can build the app." >&2
+    echo "Step by step, from zero to a running app: docs/setup.md" >&2
+    exit 1
+  fi
+  if [ "$NODE_MAJOR" -lt 22 ]; then
+    echo "Node $NODE_VERSION is too old: the build needs Node 22 or newer. Install Node 22 (https://nodejs.org) and run again; nothing was deployed." >&2
+    echo "Step by step, from zero to a running app: docs/setup.md" >&2
+    exit 1
+  fi
+}
 
 # --- Lakebase: project soft-deleted by an earlier destroy? ---
 # get-project + list-projects without --show-deleted (get-project has no such flag).
@@ -224,21 +233,20 @@ if [ "$OAUTH_ONLY" = 0 ]; then
 fi
 
 # --- build: client/dist + server-dist are what the App runs ---
-# Feature branches do not commit these artifacts (their file names carry a content
-# hash), so the copy on disk can be older than the code. Build them here, before
-# anything is deployed; a failed build stops the run.
-if [ "$OAUTH_ONLY" = 1 ]; then
-  :
-elif [ "$SKIP_BUILD" = 1 ]; then
-  echo "==> build skipped (--skip-build): deploying client/dist + server-dist as they are on disk"
-else
-  echo "==> npm run bundle (client/dist + server-dist)"
-  npm run bundle || {
-    echo "npm run bundle failed: nothing was deployed. Fix the build (did you run \`npm ci\`?)," >&2
-    echo "or pass --skip-build to deploy the artifacts already on disk." >&2
-    exit 1
-  }
-fi
+# They are not committed (the repository carries no build output), so every deploy builds
+# them here, before anything is deployed. `.npmrc` has omit=dev, so the devDependencies the
+# build needs (vite, esbuild, typescript) are asked for explicitly. A failed step stops the run.
+# Every path that runs `bundle deploy` builds first, --schedules-oauth-only included: it deploys too.
+echo "==> npm ci --include=dev"
+npm ci --include=dev || {
+  echo "npm ci failed: nothing was deployed. Registry unreachable (ETIMEDOUT) or a proxy in the way? See docs/setup.md, troubleshooting." >&2
+  exit 1
+}
+echo "==> npm run bundle (client/dist + server-dist)"
+npm run bundle || {
+  echo "npm run bundle failed: nothing was deployed. Fix the build error above; see docs/setup.md, troubleshooting." >&2
+  exit 1
+}
 
 echo "==> catalog: $CATALOG  ·  profile: $PROFILE  ·  target: $TARGET"
 # The App runtime reads env ONLY from app.yaml (not from the bundle variables), so the

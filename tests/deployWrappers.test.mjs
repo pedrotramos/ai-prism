@@ -123,6 +123,7 @@ exit 0
 // makes that subcommand exit 1 AFTER the real one has committed its work.
 // FAKE_NODE_KILL_PARENT="<subcommand>" sends SIGTERM to the wrapper after running it.
 const FAKE_NODE = `#!/bin/bash
+if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then echo "\${FAKE_NODE_VERSION:-v22.11.0}"; exit 0; fi
 if [ "$PGPASSWORD" = "${FAKE_PG_TOKEN}" ]; then pw=expected; elif [ -n "$PGPASSWORD" ]; then pw=set; else pw=unset; fi
 echo "node $* PGHOST=\${PGHOST:-} PGUSER=\${PGUSER:-} PGDATABASE=\${PGDATABASE:-} PGSSLMODE=\${PGSSLMODE:-} PGPASSWORD=$pw" >> "$FAKE_LOG"
 if [ -n "$FAKE_NODE_FAIL" ] && [[ " $FAKE_NODE_FAIL " == *" $2 "* ]]; then echo "fake node failure: $2" >&2; exit \${FAKE_NODE_EXIT:-1}; fi
@@ -217,6 +218,8 @@ function assertBuildDeploySmokeOrder(res) {
   const autoConfig = at(res.calls, 'databricks bundle run')
   const smoke = at(res.calls, 'npm run smoke')
   assert.ok(build >= 0, `npm run bundle never ran:\n${res.calls.join('\n')}`)
+  const install = at(res.calls, 'npm ci --include=dev')
+  assert.ok(install >= 0 && install < build, `npm ci --include=dev must run before the build (.npmrc has omit=dev):\n${res.calls.join('\n')}`)
   assert.ok(build < deploy, 'the build must run before bundle deploy')
   // W1-5: the auto-config (SP role + owner hand-off) runs BEFORE the new code is
   // published, so the first request of the new code can move the schema
@@ -233,8 +236,8 @@ function assertBuildDeploySmokeOrder(res) {
 }
 
 const SHELLS = [
-  { name: 'deploy.sh', run: runSh, skipBuild: ['--skip-build'], skipSmoke: ['--skip-smoke'], account: ['--account-profile'], keyStore: '--key-store', only: ['--schedules-oauth-only'], skip: false },
-  { name: 'deploy.ps1', run: runPs1, skipBuild: ['-SkipBuild'], skipSmoke: ['-SkipSmoke'], account: ['-AccountProfile'], keyStore: '-KeyStore', only: ['-SchedulesOauthOnly'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
+  { name: 'deploy.sh', run: runSh, skipSmoke: ['--skip-smoke'], account: ['--account-profile'], keyStore: '--key-store', only: ['--schedules-oauth-only'], skip: false },
+  { name: 'deploy.ps1', run: runPs1, skipSmoke: ['-SkipSmoke'], account: ['-AccountProfile'], keyStore: '-KeyStore', only: ['-SchedulesOauthOnly'], skip: !PWSH && 'pwsh not installed (set PWSH=/path/to/pwsh)' },
 ]
 
 for (const sh of SHELLS) {
@@ -296,7 +299,7 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('databricks account custom-app-integration list')).length, 1)
   })
 
-  t('--schedules-oauth-only publishes the client id too (the same re-sync, no build, auto-config, database or smoke)', () => {
+  t('--schedules-oauth-only publishes the client id too (the same re-sync, no auto-config, database or smoke)', () => {
     const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_REQUIRE_SCHEDULES_CLIENT_ID: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=yes'), res.calls.join('\n'))
@@ -376,12 +379,14 @@ for (const sh of SHELLS) {
     assert.equal(at(res.calls, 'databricks grants update schema ai_prism.ai_prism_keys'), -1)
   })
 
-  t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {
+  t('--schedules-oauth-only runs just the account setup and the publish: it builds first, no auto-config, database or smoke', () => {
     const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.ok(at(res.calls, 'databricks account custom-app-integration list') >= 0)
     assert.ok(at(res.calls, 'databricks apps deploy') > at(res.calls, 'databricks account custom-app-integration list'))
-    for (const never of ['npm run bundle', 'npm run smoke', 'databricks bundle run', 'node scripts/migrate.mjs']) assert.equal(at(res.calls, never), -1, never)
+    const install = at(res.calls, 'npm ci --include=dev'), build = at(res.calls, 'npm run bundle'), deploy = at(res.calls, 'databricks bundle deploy')
+    assert.ok(install >= 0 && install < build && build < deploy, `build must precede every bundle deploy:\n${res.calls.join('\n')}`)
+    for (const never of ['npm run smoke', 'databricks bundle run', 'node scripts/migrate.mjs']) assert.equal(at(res.calls, never), -1, never)
   })
 
   t('--schedules-oauth-only without an account profile is a usage error', () => {
@@ -480,11 +485,20 @@ for (const sh of SHELLS) {
     assert.equal(at(res.calls, 'databricks apps deploy'), -1)
   })
 
-  t('a failed build stops the run before anything is deployed', () => {
+  t('a failed build stops the run before anything is deployed and points to the setup guide, not to a skip flag', () => {
     const res = sh.run(['DEV'], { env: { FAKE_NPM_FAIL: 'bundle' } })
     assert.notEqual(res.code, 0, res.out)
     assert.equal(at(res.calls, 'databricks bundle deploy'), -1, 'bundle deploy ran after a failed build')
-    assert.match(res.out, /skip-?build/i)
+    assert.doesNotMatch(res.out, /skip-?build/i)
+    assert.match(res.out, /docs\/setup\.md/)
+  })
+
+  t('a failed npm ci stops the run before the build and before anything is deployed', () => {
+    const res = sh.run(['DEV'], { env: { FAKE_NPM_FAIL: '--include=dev' } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(at(res.calls, 'npm run bundle'), -1, 'the build ran after a failed npm ci')
+    assert.equal(at(res.calls, 'databricks bundle deploy'), -1, 'bundle deploy ran after a failed npm ci')
+    assert.match(res.out, /docs\/setup\.md/)
   })
 
   t('a failed smoke makes the run exit non-zero after the deploy', () => {
@@ -495,17 +509,21 @@ for (const sh of SHELLS) {
     assert.match(res.out, /skip-?smoke/i)
   })
 
-  t('the skip flags turn off the build and the smoke', () => {
-    const res = sh.run([...sh.skipBuild, ...sh.skipSmoke, 'DEV'])
+  t('--skip-smoke turns off only the smoke: the build still runs', () => {
+    const res = sh.run([...sh.skipSmoke, 'DEV'])
     assert.equal(res.code, 0, res.out)
-    assert.equal(at(res.calls, 'npm '), -1, `npm ran:\n${res.calls.join('\n')}`)
+    assert.ok(at(res.calls, 'npm ci --include=dev') >= 0 && at(res.calls, 'npm run bundle') >= 0, res.calls.join('\n'))
+    assert.equal(at(res.calls, 'npm run smoke'), -1)
     assert.ok(at(res.calls, 'databricks bundle deploy') >= 0)
   })
 
-  t('AI_PRISM_SKIP_BUILD=1 and AI_PRISM_SKIP_SMOKE=1 work like the flags', () => {
-    const res = sh.run(['DEV'], { env: { AI_PRISM_SKIP_BUILD: '1', AI_PRISM_SKIP_SMOKE: '1' } })
-    assert.equal(res.code, 0, res.out)
-    assert.equal(at(res.calls, 'npm '), -1, `npm ran:\n${res.calls.join('\n')}`)
+  t('the skip-build flag and AI_PRISM_SKIP_BUILD are gone: the build always runs', () => {
+    const flag = sh.run([sh.name === 'deploy.sh' ? '--skip-build' : '-SkipBuild', 'DEV'])
+    assert.notEqual(flag.code, 0, flag.out)
+    assert.equal(at(flag.calls, 'databricks bundle deploy'), -1)
+    const env = sh.run(['DEV'], { env: { AI_PRISM_SKIP_BUILD: '1' } })
+    assert.equal(env.code, 0, env.out)
+    assert.ok(at(env.calls, 'npm run bundle') >= 0, 'AI_PRISM_SKIP_BUILD must not skip the build any more')
   })
 
   t('a Databricks CLI older than 1.20 fails before deploying and names the minimum', () => {
@@ -523,18 +541,30 @@ for (const sh of SHELLS) {
     }
   })
 
-  t('without npm on PATH it fails before deploying and names the escape flags', () => {
+  t('without npm on PATH it fails before deploying and points to the setup guide (no skip flag)', () => {
     const res = sh.run(['DEV'], { npm: false })
     assert.notEqual(res.code, 0, res.out)
     assert.equal(at(res.calls, 'databricks bundle deploy'), -1)
     assert.match(res.out, /npm/)
-    assert.match(res.out, /skip-?build/i)
+    assert.match(res.out, /docs\/setup\.md/)
+    assert.doesNotMatch(res.out, /skip-?build/i)
   })
 
-  t('without npm, skipping both steps still deploys', () => {
-    const res = sh.run([...sh.skipBuild, ...sh.skipSmoke, 'DEV'], { npm: false })
-    assert.equal(res.code, 0, res.out)
-    assert.ok(at(res.calls, 'databricks bundle run') >= 0)
+  t('Node older than 22 fails before deploying with a clear message', () => {
+    for (const v of ['v20.18.0', 'v18.0.0', 'v21.7.3']) {
+      const res = sh.run(['DEV'], { env: { FAKE_NODE_VERSION: v } })
+      assert.notEqual(res.code, 0, `${v}: ${res.out}`)
+      assert.equal(at(res.calls, 'databricks bundle deploy'), -1, `${v} deployed:\n${res.calls.join('\n')}`)
+      assert.match(res.out, /Node 22/)
+      assert.ok(res.out.includes(v.replace(/^v/, '')) || res.out.includes(v), `the message names the version found (${v}): ${res.out}`)
+    }
+  })
+
+  t('Node 22 and newer are accepted (the major is compared as a number)', () => {
+    for (const v of ['v22.0.0', 'v22.11.0', 'v24.1.0']) {
+      const res = sh.run(['DEV'], { env: { FAKE_NODE_VERSION: v } })
+      assert.equal(res.code, 0, `${v}: ${res.out}`)
+    }
   })
 
   // W1-5: after the smoke, the deploying identity (the table owner) runs
@@ -645,14 +675,13 @@ for (const sh of SHELLS) {
     assert.doesNotMatch(res.out, /Done:/)
   })
 
-  t('without node the hand-off is never opened and the run fails after the deploy, naming the recovery', () => {
+  t('without node it fails before anything is deployed (the build needs Node 22), naming the setup guide', () => {
     const res = sh.run(['DEV'], { node: false })
     assert.notEqual(res.code, 0, res.out)
     assert.equal(at(res.calls, 'node '), -1)
-    assert.ok(at(res.calls, 'databricks apps deploy') >= 0, 'the app is still deployed (it runs on public)')
-    assert.match(res.out, /node/i)
-    assert.match(res.out, /public/)
-    assert.match(res.out, /deploy\.(sh|ps1)/)
+    assert.equal(at(res.calls, 'databricks bundle deploy'), -1, 'nothing may be deployed without Node')
+    assert.match(res.out, /Node 22/)
+    assert.match(res.out, /docs\/setup\.md/)
     assert.doesNotMatch(res.out, /Done:/)
   })
 
@@ -687,13 +716,14 @@ test('deploy.sh: parses a leading-zero poll interval as base 10', () => {
   assert.equal(at(res.calls, 'databricks apps deploy'), -1)
 })
 
-test('deploy.sh --help documents --skip-build and --skip-smoke', () => {
+test('deploy.sh --help documents --skip-smoke and no longer mentions the build skip', () => {
   const res = runSh(['--help'])
   assert.equal(res.code, 0, res.out)
-  assert.match(res.out, /--skip-build/)
   assert.match(res.out, /--skip-smoke/)
-  assert.match(res.out, /AI_PRISM_SKIP_BUILD/)
   assert.match(res.out, /AI_PRISM_SKIP_SMOKE/)
+  assert.doesNotMatch(res.out, /skip-?build/i)
+  assert.doesNotMatch(res.out, /AI_PRISM_SKIP_BUILD/)
+  assert.match(res.out, /docs\/setup\.md/)
   assert.equal(res.calls.length, 0, '--help must not call anything')
 })
 
