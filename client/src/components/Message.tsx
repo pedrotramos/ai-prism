@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Icon from './Icons.tsx'
 import Logo from './Logo.tsx'
 import BlockRenderer from './blocks/BlockRenderer.tsx'
@@ -20,6 +20,7 @@ import NoticeCard from './message/NoticeCard.tsx'
 import AgentAuthCard from './message/AgentAuthCard.tsx'
 import { authCardFor } from '../lib/a2aOauth.ts'
 import ActionButton from './message/ActionButton.tsx'
+import { getSpeakingId, subscribeSpeech } from '../lib/speech.ts'
 import CopyButton from './message/CopyButton.tsx'
 import { coerceAttachmentItems, splitTrailingNotice, showThinkingRow, showActionToolbar, groupSegments, toolKindCounts } from './message/logic.ts'
 import BundleChip from './message/BundleChip.tsx'
@@ -134,7 +135,7 @@ interface MessageModel {
 interface MessageProps {
   msg: MessageData
   models: MessageModel[]
-  onSpeak: (text: string) => void
+  onSpeak: (text: string, id?: string) => void
   /** the footer's figure, reconciled with the other footers of the chat (ChatView): they add up to the chat's total */
   costText?: string
   onRegenerate: (id: number) => void
@@ -350,6 +351,9 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
   const assistantName = useAssistantName()
+  // boolean selector: only the bubble being read re-renders when speech starts/stops
+  const isSpeaking = () => getSpeakingId() === String(msg.id)
+  const speaking = useSyncExternalStore(subscribeSpeech, isSpeaking, isSpeaking)
   const { locale } = useI18n()
   const isUser = msg.role === 'user'
   const text = stripAttachments(msg.content)
@@ -678,8 +682,12 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
                     <Icon.Regenerate size={15} />
                   </ActionButton>
                 )}
-                <ActionButton label={t('message.listenResponse')} onClick={() => onSpeak(plainText)}>
-                  <Icon.Speaker size={15} />
+                <ActionButton
+                  label={speaking ? t('message.stopListening') : t('message.listenResponse')}
+                  pressed={speaking}
+                  onClick={() => onSpeak(plainText, String(msg.id))}
+                >
+                  {speaking ? <Icon.Stop size={15} /> : <Icon.Speaker size={15} />}
                 </ActionButton>
                 <ActionButton label={t('message.exportPdf')} onClick={() => exportMessageToPdf(exportRef.current, t('message.pdfTitle', { name: assistantName }))}>
                   <Icon.FileText size={15} />
