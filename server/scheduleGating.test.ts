@@ -222,3 +222,46 @@ test('negated web-search requests do not make a down backend available', async (
     })
   }
 })
+
+// ---- design-intent-negation (ADR-1): clause-scoped negation, matrix rows 20-33 --------------------------------------------------------------------------------
+
+const NEGATION_MATRIX: [string, boolean][] = [
+  ['Busque na web o preço atual do Bitcoin, mas não pesquise Ethereum.', true],
+  ['Busque na web o preço atual do Bitcoin em USD, mas não pesquise Ethereum.', true],
+  ["Search the web for the Acme CEO, but don't search LinkedIn.", true],
+  ['Busca en la web el CEO de Acme, pero no busques en LinkedIn.', true],
+  ['Busque na web quem é o CEO da Acme; não pesquise a Wikipedia.', true],
+  ['Não deixe de pesquisar na web quem é o CEO da Acme', true],
+  ["Don't forget to search the web for the Acme CEO", true],
+  ['No olvides buscar en la web quién es el CEO de Acme', true],
+  ['Pesquise no Google e consulte a cotação do dólar', true],
+  ['Não pesquise na web; me diga o preço do Bitcoin de cabeça.', false],
+  ['Busque na web o preço do Bitcoin. Na verdade, não pesquise na web, use o que você sabe.', false],
+  ['Qual o preço do Bitcoin? Não precisa pesquisar Ethereum.', false],
+  ['oi, tudo bem?', false],
+  [EXPLICIT_WEB[0]!, true],
+]
+
+test('negation matrix: wantsLiveData, the down-candidate registration and the directive agree on every row', async () => {
+  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const { webFallbackDirective } = (await import('./blocks.ts')) as Loose
+  const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
+  let n = 0
+  for (const [prompt, want] of NEGATION_MATRIX) {
+    const email = `neg-matrix-${n++}@x.test`
+    markCandidate(email, cand, 'down', { code: 'timeout' })
+    const live = wantsLiveData(prompt)
+    assert.equal(live, want, prompt)
+    assert.equal(webSearchForTurn({ email, toolPolicy: {}, modelTools: true, env: { WEB_SEARCH_BACKEND: 'auto' }, liveData: live }).registered, want, `registered: ${prompt}`)
+    assert.equal(!!webFallbackDirective({ hasWebSearch: true, liveData: live, lang: 'pt' }), want, `directive: ${prompt}`)
+  }
+  assert.equal(shouldClassifyIntent('oi, tudo bem?', [], {}), false, 'a greeting is still never classified')
+})
+
+test('negation matrix: a long hostile message is bounded (no catastrophic backtracking)', () => {
+  const t0 = Date.now()
+  wantsLiveData('não ' + 'a '.repeat(20000) + 'busque')
+  wantsLiveData('busque ' + 'x '.repeat(20000) + 'web')
+  assert.ok(Date.now() - t0 < 500)
+})
