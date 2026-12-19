@@ -6,6 +6,7 @@ import { backgroundTurn, cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, p
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
 import { createPacer } from '../../lib/streamPacer.ts'
+import { streamMotionOn } from '../../lib/streamPrefs.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
@@ -154,14 +155,15 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // smooth-stream: the text is not painted as it arrives but through a pacer (lib/streamPacer.ts) that reveals a growing prefix of it every frame,
   // so a burst from the network shows as a steady flow (the lag behind the network is bounded). Anything that rewrites the text apart from a
   // token (a tool marker, the blocks, a notice, an error, the end of the turn) is a sequence point: it reveals everything first.
-  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const motion = streamMotionOn() // the preference (Settings → Preferences) and prefers-reduced-motion: off = each chunk shown at the next frame, no fade
   const pacer = createPacer({
     getText: () => accRef.value,
     paint: (n) => setTarget({ content: n >= accRef.value.length ? accRef.value : accRef.value.slice(0, n) }),
     now: () => performance.now(),
     raf: (cb) => requestAnimationFrame(cb),
     caf: (h) => cancelAnimationFrame(h),
-    paced: !reduced,
+    paced: motion,
+    hidden: () => typeof document !== 'undefined' && document.hidden,
   })
   // a re-attach replays the frames it missed (or the whole run): until the server's `replay_end` frame (the live point) tokens are history, shown at the
   // next frame, not re-typed

@@ -34,6 +34,8 @@ export interface PacerOptions {
   caf: (h: number) => void
   /** false: reveal per chunk at the next frame, no animation (prefers-reduced-motion) */
   paced: boolean
+  /** the tab is in the background: no frames run there, so the text is shown at once (the pace estimate is left alone) */
+  hidden?: () => boolean
 }
 export interface Pacer {
   /** the text grew (tokens were appended to what getText returns); `budgetMs` overrides the lag this chunk may have (0: history, shown at the next frame) */
@@ -177,6 +179,7 @@ export function createPacer(o: PacerOptions): Pacer {
       const now = o.now()
       const chars = total - seen
       seen = total
+      if (o.hidden?.() && !frozen) return void (total !== shown && paint(total))
       if (!o.paced) return void schedule()
       if (budgetMs != null) {
         queue.push({ end: total, deadline: now + budgetMs })
