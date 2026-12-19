@@ -36,6 +36,7 @@ env.RATE_LIMIT_TURNS_PER_MIN = '0'
 env.ARCHIVE_IN_PROCESS = '1'
 env.ARCHIVE_MAX_BYTES = '6000'
 env.ARCHIVE_TEXT_CHARS = '300'
+env.ARCHIVE_MAX_IMAGE_TOTAL_BYTES = '80'
 env.RATE_LIMIT_ARCHIVES_PER_10MIN = '4'
 env.RATE_LIMIT_ARCHIVE_INFLATED_PER_HOUR = String(512 * 1024)
 delete env.DATABRICKS_CLIENT_ID
@@ -365,4 +366,46 @@ test('images nested in a zip reach the model as image parts labeled with their z
   assert.equal(att[0].read, 3)
   assert.deepEqual(att[0].images.map((i) => i.path), ['site/assets/deep/a/b/chart.png', 'site/assets/img/logo.png'])
   assert.equal(att[0].skipped, 2, 'the junk is named as not read')
+})
+
+test('a renamed non-image does not consume the image budget before a valid image', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('bad-image-before-good')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)])
+  const zip = await benignZip({ 'a-fake.png': Buffer.alloc(80, 3), 'z-real.png': PNG })
+  const before = gw.requests.length
+  const r = await chat(user, { prompt: 'Describe the image' }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const sent = gw.requests.slice(before).map((x) => x.body).filter((b) => b && Array.isArray(b.messages))
+  const parts = sent.flatMap((b) => b.messages).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  assert.equal(parts.filter((p) => p.type === 'image_url').length, 1)
+  assert.ok(parts.some((p) => p.type === 'text' && p.text === '[Imagem: site.zip/z-real.png]'))
+})
+
+test('ZIP image skip reasons in the model context follow the selected UI language', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('localized-image-skip')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)])
+  const zip = await benignZip({ 'one.png': PNG, 'two.png': PNG, 'three.png': PNG })
+  const r = await chat(user, { prompt: 'Describe the images', responseLang: 'en', uiLang: 'en' }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const [row] = await userRows(user)
+  assert.match(row.content, /Over the image size budget of this ZIP/)
+  assert.doesNotMatch(row.content, /image_over_budget/)
+})
+
+test('a ZIP image on an explicitly selected non-vision model is not sent as an image part', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('nonvision-image')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)])
+  const zip = await benignZip({ 'assets/chart.png': PNG })
+  const before = gw.requests.length
+  const model = 'databricks-glm-5-3'
+  const r = await chat(user, { prompt: 'Describe the image', model }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const sent = gw.requests.slice(before).map((x) => x.body).filter((b) => b && Array.isArray(b.messages))
+  const request = sent.find((b) => b.model === model)
+  assert.ok(request, `the explicit model request was not observed: ${sent.map((b) => b.model).join(', ')}`)
+  const parts = request.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  assert.equal(parts.filter((p) => p.type === 'image_url').length, 0)
 })
