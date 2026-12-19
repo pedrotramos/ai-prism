@@ -2185,7 +2185,13 @@ export default function registerTurnRoutes(app: Loose) {
             archiveRefusal = e.code
             break
           }
-          const { text: bundleText, manifest, images: bundleImages } = buildBundle(name, extracted, { origin, textChars: ARCHIVE_LIMITS.bundleTextChars })
+          const { text: bundleText, manifest, images: bundleImages } = buildBundle(name, extracted, {
+            origin,
+            textChars: ARCHIVE_LIMITS.bundleTextChars,
+            lang: msgLang(opts.responseLang, opts.uiLang),
+            // an explicitly selected model without vision gets no image parts (Auto keeps its vision routing)
+            acceptImages: opts.auto === true || modelById(opts.model)?.vision !== false,
+          })
           logger.info(`archive_ingest route=chat outcome=ok entries=${extracted.entries} read=${manifest.read} skipped=${manifest.skipped} inflated_bytes=${extracted.inflatedBytes} ms=${Date.now() - started} worker=fresh`)
           // images at any depth of the archive are vision input, each preceded by its zip path (attachImagesToLastUserTurn)
           for (const im of bundleImages) imageAttachments.push({ name: im.label, label: im.label, dataUrl: `data:${im.mime};base64,${Buffer.from(im.data).toString('base64')}` })

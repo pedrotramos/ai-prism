@@ -182,6 +182,7 @@ const catalog: Record<keyof typeof en, string> = {
   'attach.skip.image_over_count': 'Demasiadas imágenes en este ZIP: solo las primeras llegan al modelo',
   'attach.skip.image_too_large': 'Imagen demasiado grande',
   'attach.skip.image_over_budget': 'Por encima del límite de bytes de imágenes de este ZIP',
+  'attach.skip.model_no_vision': 'El modelo elegido no acepta imágenes',
   'attach.skip.unsafe_name': 'El nombre tiene caracteres inseguros',
   'attach.err.zip_invalid': 'Este ZIP está dañado o no es un archivo ZIP.',
   'attach.err.zip_encrypted': 'Los ZIP protegidos con contraseña no se admiten.',

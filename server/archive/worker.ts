@@ -1,6 +1,7 @@
 // Worker entry: one archive, one fresh worker_thread (no state shared between users'
 // archives). Runs the guard AND the member text extraction here, so the inflated bytes
-// never reach the main thread: the reply holds only text and the manifest.
+// never reach the main thread: the reply holds the text, the manifest and (chat only) the
+// accepted images, capped per archive (ARCHIVE_MAX_IMAGES / _IMAGE_BYTES / _IMAGE_TOTAL_BYTES).
 // Built as its own entry (`server-dist/archive-worker.mjs`, scripts/build-appkit.mjs).
 import { parentPort, workerData } from 'node:worker_threads'
 import { ArchiveError, extractZip } from './zipGuard.ts'

@@ -173,7 +173,7 @@ test('a benign zip: blocks in the user row, the object-form attachment persisted
   assert.match(row.content, /### Arquivo: nota\.txt\nplain note/)
   // a file the policy does not read is skipped and named as not read
   assert.match(row.content, /Não lidos \(1\)/)
-  assert.match(row.content, /proj\/data\.bin \(unsupported_type\)/)
+  assert.match(row.content, /proj\/data\.bin \(Tipo de arquivo sem suporte\)/)
   const att = JSON.parse(row.attachments)
   assert.equal(att.length, 2, 'the zip is ONE attachment')
   assert.equal(att[0].name, 'proj.zip')
@@ -214,7 +214,7 @@ test('the text budget: members past it are named as not read in the context and 
   assert.equal(att.skipped, 2)
   assert.ok(att.skippedList.every((s) => s.reason === 'over_text_budget'))
   assert.match(row.content, /Não lidos \(2\)/)
-  assert.match(row.content, /d\/m4\.txt \(over_text_budget\)/)
+  assert.match(row.content, /d\/m4\.txt \(Acima do limite de texto desta mensagem\)/)
 })
 
 test('a zip counts as one of the 10 attachments: zip + 9 files is accepted', { skip: SKIP }, async () => {

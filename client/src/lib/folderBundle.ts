@@ -30,7 +30,7 @@ export interface ArchivePolicy {
 export type ClientSkipReason =
   | 'hidden' | 'ignored_dir' | 'symlink' | 'not_regular' | 'nested_archive' | 'unsupported_type' | 'type_mismatch'
   | 'binary' | 'too_large' | 'bad_path' | 'duplicate' | 'over_count' | 'over_text_budget' | 'secret_like'
-  | 'image_over_count' | 'image_too_large' | 'image_over_budget'
+  | 'image_over_count' | 'image_too_large' | 'image_over_budget' | 'model_no_vision'
   | 'image' | 'unsafe_name'
 
 export interface BundleEntry {

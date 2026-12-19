@@ -179,6 +179,7 @@ export default {
   'attach.skip.image_over_count': 'Too many images in this ZIP: only the first ones go to the model',
   'attach.skip.image_too_large': 'Image too large',
   'attach.skip.image_over_budget': 'Over the image size budget of this ZIP',
+  'attach.skip.model_no_vision': 'The selected model does not accept images',
   'attach.skip.unsafe_name': 'Name has unsafe characters',
   'attach.err.zip_invalid': 'This ZIP is damaged or is not a ZIP file.',
   'attach.err.zip_encrypted': 'Password-protected ZIPs are not supported.',

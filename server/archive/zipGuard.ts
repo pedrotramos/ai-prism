@@ -34,7 +34,7 @@ export type ArchiveRefusal =
 export type SkipReason =
   | 'hidden' | 'ignored_dir' | 'symlink' | 'not_regular' | 'nested_archive' | 'unsupported_type'
   | 'type_mismatch' | 'binary' | 'too_large' | 'bad_path' | 'duplicate' | 'over_count' | 'over_text_budget' | 'secret_like'
-  | 'image_over_count' | 'image_too_large' | 'image_over_budget'
+  | 'image_over_count' | 'image_too_large' | 'image_over_budget' | 'model_no_vision'
 
 export interface SkippedMember { path: string; reason: SkipReason }
 
@@ -326,7 +326,10 @@ export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: Ex
           chunk: (c) => { iparts.push(c) },
           done: (n) => {
             const data = n === 0 ? Buffer.alloc(0) : toBuffer(iparts)
-            if (!magicMatches(extOf(path), data.subarray(0, 12))) return skip(path, 'type_mismatch')
+            if (!magicMatches(extOf(path), data.subarray(0, 12))) {
+              imageBytes -= info.declaredSize // a renamed non-image never held budget: it must not starve a valid image
+              return skip(path, 'type_mismatch')
+            }
             images.push({ path, mime, bytes: n, data: new Uint8Array(data) })
           },
         }
