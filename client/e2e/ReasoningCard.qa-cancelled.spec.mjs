@@ -129,9 +129,17 @@ test('stop after the last tool result still shows stopped after reload', async (
   await page.evaluate(() => window.__qaStream.send({ type: 'tool_result', id: 'qa-completed', status: 'ok', result: 'OK', durationMs: 900 }))
   await expect(card.locator('li[data-tool-state="done"]')).toHaveCount(1)
 
+  // every data-outcome the thread renders from the moment Stop is pressed: it must never be `ok` (no window before the reloaded thread arrives)
+  await page.evaluate(() => {
+    window.__outcomes = []
+    const sample = () => document.querySelectorAll('[data-reasoning-card]').forEach((c) => window.__outcomes.push(c.getAttribute('data-outcome')))
+    new MutationObserver(sample).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-outcome'] })
+  })
   const cancelResponse = page.waitForResponse((response) => response.url().endsWith(`/api/turns/${RUN_ID}/cancel`))
   await page.locator('button[title="Stop"]').click()
   expect((await cancelResponse).status()).toBe(202)
+  // Stop is on screen at once: stopped before the stream ends and before any reload
+  await expect(card).toHaveAttribute('data-outcome', 'stopped')
   serveCancelledTurn = true
   holdReload = true
   await page.evaluate(() => {
@@ -141,11 +149,14 @@ test('stop after the last tool result still shows stopped after reload', async (
   await expect.poll(() => typeof releaseReload === 'function').toBe(true)
   releaseReload()
   holdReload = false
-  const liveOutcome = await card.getAttribute('data-outcome')
+  const lastCard = () => page.locator('[data-msg-role="assistant"]').last().locator('[data-reasoning-card]')
+  await expect(lastCard()).toHaveAttribute('data-outcome', 'stopped')
+  const outcomes = await page.evaluate(() => window.__outcomes)
+  expect(outcomes.length).toBeGreaterThan(0)
+  expect(outcomes).not.toContain('ok')
   await page.reload()
-  const persistedCard = page.locator('[data-msg-role="assistant"]').last().locator('[data-reasoning-card]')
-  const persistedOutcome = await persistedCard.getAttribute('data-outcome')
-  expect({ liveOutcome, persistedOutcome }).toEqual({ liveOutcome: 'stopped', persistedOutcome: 'stopped' })
+  const persistedCard = lastCard()
+  await expect(persistedCard).toHaveAttribute('data-outcome', 'stopped')
   await expect(persistedCard.locator('.reason-icon-running')).toHaveCount(0)
   await context.close()
 })

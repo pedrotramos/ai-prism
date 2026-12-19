@@ -57,6 +57,7 @@ test('reasoningOutcome: judged on the card\'s own calls, whatever the turn does'
   assert.equal(reasoningOutcome([ok, bad], false), 'failed')
   assert.equal(reasoningOutcome([ok, ok], false, true), 'stopped') // cancelled after the last result
   assert.equal(reasoningOutcome([ok, bad], false, true), 'stopped')
+  assert.equal(reasoningOutcome([ok, run], true, true), 'stopped') // Stop pressed while a step still runs: stopped at once
   assert.equal(reasoningOutcome([], true), 'none')
   assert.equal(reasoningOutcome([], false), 'none')
 })
