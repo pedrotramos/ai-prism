@@ -217,13 +217,15 @@ interface ReasoningCardProps {
   calls: StepToolCall[]
   /** The turn is still working in this card: it opens by itself and shows the sweep. */
   active?: boolean
+  /** The turn was stopped (or cut short) on this card: finished steps still read as stopped, not as a success. */
+  ended?: boolean
 }
 
 // The "reasoning card": one collapsible card per run of steps, spectrum sweep
 // on the top edge while the turn is working, the steps as a timeline. It opens
 // by itself while it is the live tail of the turn and folds once the answer
 // moves on; a click by the user wins over that.
-export default function ReasoningCard({ reasoning, calls, active = false }: ReasoningCardProps) {
+export default function ReasoningCard({ reasoning, calls, active = false, ended = false }: ReasoningCardProps) {
   const t = useT() as Translate
   const [manual, setManual] = useState<boolean | null>(null)
   const open = manual == null ? active : manual
@@ -246,8 +248,8 @@ export default function ReasoningCard({ reasoning, calls, active = false }: Reas
         ? t('reasoning.analyzed', { time, steps: stepsText })
         : t('reasoning.analyzedNoTime', { steps: stepsText })
   const kinds = toolKindCounts(calls)
-  const outcome = reasoningOutcome(calls, running)
-  const failedText = outcome === 'failed' ? (sum.failed === 1 ? t('reasoning.failedOne') : t('reasoning.failedMany', { count: sum.failed })) : null
+  const outcome = reasoningOutcome(calls, active, ended)
+  const failedText = (outcome === 'failed' || (outcome === 'stopped' && sum.failed > 0)) ? (sum.failed === 1 ? t('reasoning.failedOne') : t('reasoning.failedMany', { count: sum.failed })) : null
 
   return (
     <div data-reasoning-card data-running={running ? 'true' : 'false'} data-open={open ? 'true' : 'false'} data-outcome={outcome} className="reason">

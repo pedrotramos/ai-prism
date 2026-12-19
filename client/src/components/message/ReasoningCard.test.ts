@@ -48,13 +48,16 @@ const run = { name: 'ask_genie_one', status: 'running', elapsedMs: 1000 }
 const render = (props: Record<string, unknown>, lang = 'en') =>
   m.renderToStaticMarkup(m.createElement(m.I18nProvider, { uiLang: lang }, m.createElement(m.ReasoningCard, { calls: [], ...props })))
 
-test('reasoningOutcome: running wins while the card is active; a leftover running call on an inactive card is stopped', () => {
-  assert.equal(reasoningOutcome([ok], true), 'running')
-  assert.equal(reasoningOutcome([ok, bad], true), 'running')
+test('reasoningOutcome: judged on the card\'s own calls, whatever the turn does', () => {
+  assert.equal(reasoningOutcome([ok, run], true), 'running')
+  assert.equal(reasoningOutcome([ok, ok], true), 'ok') // turn still streaming text, tools done
+  assert.equal(reasoningOutcome([ok, bad], true), 'failed')
   assert.equal(reasoningOutcome([ok, run], false), 'stopped')
   assert.equal(reasoningOutcome([ok, ok], false), 'ok')
   assert.equal(reasoningOutcome([ok, bad], false), 'failed')
-  assert.equal(reasoningOutcome([bad], false), 'failed')
+  assert.equal(reasoningOutcome([ok, ok], false, true), 'stopped') // cancelled after the last result
+  assert.equal(reasoningOutcome([ok, bad], false, true), 'stopped')
+  assert.equal(reasoningOutcome([], true), 'none')
   assert.equal(reasoningOutcome([], false), 'none')
 })
 
@@ -85,6 +88,18 @@ test('partial failure shows the alert, counting only the failed steps', () => {
   const html = render({ calls: [ok, bad, bad] })
   assert.match(html, /data-outcome="failed"/)
   assert.match(html, /2 failed/)
+})
+
+test('active card whose tools all finished shows the check at once', () => {
+  assert.match(render({ calls: [ok], active: true }), /data-outcome="ok"/)
+  assert.match(render({ calls: [ok, bad], active: true }), /data-outcome="failed"/)
+})
+
+test('a stopped turn after the last result: stopped, with the failure count kept', () => {
+  assert.match(render({ calls: [ok], ended: true }), /data-outcome="stopped"/)
+  const html = render({ calls: [ok, bad], ended: true })
+  assert.match(html, /data-outcome="stopped"/)
+  assert.match(html, /1 failed/)
 })
 
 test('stopped turn: neutral stopped icon, never a running state', () => {
