@@ -67,7 +67,7 @@ The OBO scopes are in `user_api_scopes` in `databricks.yml`. They must be in the
 ### 6. Who is an administrator?
 
 - **Owner:** the email in `APP_OWNER_EMAIL`, when set. The bundle does **not** set this variable.
-- **Admins:** the `app_admins` table, by email or by workspace group (the group list comes from SCIM, using the user's own token; if SCIM fails, groups grant no access).
+- **Admins:** the `app_admins` table, by email or by workspace group (the group list comes from SCIM, using the user's own token; if SCIM fails, groups grant no access). Group membership is cached for 60 s: after a group revocation a member may still read or post in a project chat for up to 60 s, while privileged changes (attach/detach, members, files, shares, admin changes) revalidate fresh.
 - **Bootstrap:** the auto-config job (`bundle/auto_config.py`) records the person who deployed the app as the first admin.
 
 Admin routes go through `requireAdmin`. There is no two-person approval for changing admins.
@@ -146,7 +146,7 @@ Yes, in the web fetch (`server/web.ts`): it blocks `localhost`, private IPs (IPv
 
 ### 14. Is the database connection verified?
 
-**Yes, verified by default since 2.1.0 (G3, C-08).** TLS is on by default (`PGSSLMODE=require`, set in `app.yaml`; `PGSSLMODE=disable` turns it off and is for a local database only) and the server certificate is verified against Node's trust store: Lakebase presents a publicly trusted certificate (Let's Encrypt, checked on a live Autoscaling endpoint and its pooler host). `PG_SSL_CA` pins a CA instead. The only way to turn verification off is the explicit `PGSSL_ALLOW_UNVERIFIED=1` (or the older `PG_SSL_VERIFY=0`), which logs one warning at boot (`pgSslOptions` in `server/db/pool.ts`, `SECURITY.md`, tests in `server/pgSsl.test.ts`, including a local fake TLS endpoint with an untrusted certificate).
+**Yes, verified by default since 2.1.0 (G3, C-08).** TLS is on by default (`PGSSLMODE=require`, set in `app.yaml`; `PGSSLMODE=disable` turns it off and is for a local database only) and the server certificate is verified against Node's trust store: Lakebase presents a publicly trusted certificate (Let's Encrypt, checked on a live Autoscaling endpoint and its pooler host). `PG_SSL_CA` pins a CA instead. Verification is turned off only by an explicit opt-out: `PGSSL_ALLOW_UNVERIFIED=1`, or the legacy `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Each one logs a warning at boot (`pgSslOptions` in `server/db/pool.ts`, `SECURITY.md`, tests in `server/pgSsl.test.ts`, including a local fake TLS endpoint with an untrusted certificate).
 
 ---
 

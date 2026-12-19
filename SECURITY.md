@@ -77,6 +77,8 @@ Set it in the `env` of `app.yaml` (the `config.env` of `databricks.yml` does not
 
 All Postgres connections use the same identity (the app's service principal, or the local user in dev). So every read **and every write** must filter by owner in its own SQL: `chat_sessions.user_email` and, for anything that belongs to a session (messages, tool calls, embeddings, artifacts, the Genie conversation), an `EXISTS` on the caller's session. An enumerable numeric id (BIGSERIAL) cannot be enough on its own.
 
+**Group membership and revocation (C-10).** SCIM groups are cached for 60 s. Plain reads and posts in a project chat can use that cache, so a revoked group member keeps read/post access for at most 60 s. Every privileged mutation (attach or detach a chat, members, files, editing or deleting a project, every sharing mutation, admin routes that change data) drops the cache and revalidates fresh, and changing admins through the app clears it.
+
 What this version strengthened:
 
 - **Writes by id** that used to rely on an earlier check now re-check the owner in the same statement (`server/ownerScopedWrites.ts`): variant reactivation (the `variant_group` comes from the client), message embeddings, tool calls, the Genie conversation (read and write), skill embedding, and creation of decks, spreadsheets, documents, and images (a session that belongs to someone else gets a 404).

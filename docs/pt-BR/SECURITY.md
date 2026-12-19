@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=cdbfb9ab006acaa4c1e1a7e6ddf67fd2364619d1 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=67ff62dcfdb10e415cc8752af143349b8608953e status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -131,6 +131,8 @@ usuário local em dev). Por isso, cada leitura **e cada gravação** precisa fil
 dono no próprio SQL: `chat_sessions.user_email` e, para o que pertence a uma sessão
 (mensagens, tool calls, embeddings, artefatos, conversa Genie), um `EXISTS` sobre a
 sessão do chamador. Um id numérico enumerável (BIGSERIAL) não pode ser suficiente.
+
+**Associação a grupos e revogação (C-10).** Os grupos SCIM ficam em cache por 60 s. Leituras e postagens comuns num chat de projeto podem usar esse cache, então um membro de grupo revogado mantém leitura/postagem por no máximo 60 s. Toda mutação privilegiada (anexar ou desanexar um chat, membros, arquivos, editar ou excluir um projeto, toda mutação de compartilhamento, rotas de admin que alteram dados) descarta o cache e revalida na hora, e mudar admins pelo app o limpa.
 
 O que foi reforçado nesta versão:
 

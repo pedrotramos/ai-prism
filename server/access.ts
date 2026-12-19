@@ -106,7 +106,7 @@ const MAX_ENTRIES = 5000
 export function createGroupResolver({
   fetchImpl = fetch,
   host = workspaceHost,
-  now = Date.now,
+  now = () => Date.now(), // late-bound: a mocked Date moves the cache clock too
   ttlMs = GROUPS_TTL_MS,
   failTtlMs = GROUPS_FAIL_TTL_MS,
   timeoutMs = GROUPS_TIMEOUT_MS,

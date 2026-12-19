@@ -14,7 +14,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 |---|---|---|---|---|
 | `CONTRIBUTING.md` | `0a3f0fc` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
 | `README.md` | `c0bd09b` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
-| `SECURITY.md` | `cdbfb9a` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
+| `SECURITY.md` | `67ff62d` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `8f3732c` | [current](pt-BR/README.md) | [current](es/README.md) |  |
 | `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [machine](es/agents.md) (English changed) |  |
@@ -31,8 +31,8 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
 | `docs/schedules.md` | `212ff59` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
-| `docs/security-faq.md` | `07294c4` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `d62bc5f` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-faq.md` | `9aa02d1` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
+| `docs/security-threat-model.md` | `0bbc0fb` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `32dcdc9` | [current](pt-BR/setup.md) | [machine](es/setup.md) |  |
 | `docs/tags.md` | `12e3b25` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |

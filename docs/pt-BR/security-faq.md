@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=07294c4137b07ceb699c400cc56e404b59619fb4 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=9aa02d179ca5c1f763221240341863bf2e4d409c status=current -->
 # FAQ de segurança do AI Prism
 
 [English](../security-faq.md) · **Português (Brasil)** · [Español](../es/security-faq.md)
@@ -113,7 +113,7 @@ bundle, não no `app.yaml`: o `bundle deploy` não aplica os escopos do `app.yam
   essa variável.
 - **Admins:** tabela `app_admins`, por e-mail ou por grupo do workspace (a lista de
   grupos vem do SCIM com o token do próprio usuário; se o SCIM falhar, grupos não
-  dão acesso).
+  dão acesso). A associação a grupos fica em cache por 60 s: depois de revogar um grupo, um membro ainda pode ler ou postar num chat de projeto por até 60 s, enquanto as mudanças privilegiadas (anexar/desanexar, membros, arquivos, compartilhamentos, mudanças de admin) revalidam na hora.
 - **Bootstrap:** o job de auto-config (`bundle/auto_config.py`) grava quem fez o deploy
   como primeiro admin.
 
@@ -249,7 +249,7 @@ instâncias multiplicam o teto, e um limite de requisições não é um teto de 
 
 ### 14. A conexão com o banco é verificada?
 
-**Sim, verificado por padrão desde a 2.1.0 (G3, C-08).** O TLS vem ligado por padrão (`PGSSLMODE=require`, definido no `app.yaml`; `PGSSLMODE=disable` o desliga e serve só para um banco local) e o certificado do servidor é verificado contra o trust store do Node: o Lakebase apresenta um certificado publicamente confiável (Let's Encrypt, verificado num endpoint Autoscaling real e no host do pooler). `PG_SSL_CA` fixa uma CA no lugar. A única forma de desligar a verificação é o explícito `PGSSL_ALLOW_UNVERIFIED=1` (ou o antigo `PG_SSL_VERIFY=0`), que registra um aviso na subida (`pgSslOptions` em `server/db/pool.ts`, `SECURITY.md`, testes em `server/pgSsl.test.ts`, inclusive um endpoint TLS falso local com certificado não confiável).
+**Sim, verificado por padrão desde a 2.1.0 (G3, C-08).** O TLS vem ligado por padrão (`PGSSLMODE=require`, definido no `app.yaml`; `PGSSLMODE=disable` o desliga e serve só para um banco local) e o certificado do servidor é verificado contra o trust store do Node: o Lakebase apresenta um certificado publicamente confiável (Let's Encrypt, verificado num endpoint Autoscaling real e no host do pooler). `PG_SSL_CA` fixa uma CA no lugar. A verificação só é desligada por uma exceção explícita: `PGSSL_ALLOW_UNVERIFIED=1`, ou os antigos `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Cada uma registra um aviso na subida (`pgSslOptions` em `server/db/pool.ts`, `SECURITY.md`, testes em `server/pgSsl.test.ts`, inclusive um endpoint TLS falso local com certificado não confiável).
 
 ---
 

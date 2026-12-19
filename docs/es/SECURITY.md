@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=cdbfb9ab006acaa4c1e1a7e6ddf67fd2364619d1 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=67ff62dcfdb10e415cc8752af143349b8608953e status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -79,6 +79,8 @@ Defínelo en el `env` de `app.yaml` (el `config.env` de `databricks.yml` no lleg
 ## Aislamiento entre usuarios
 
 Todas las conexiones a Postgres usan la misma identidad (el service principal de la app, o el usuario local en desarrollo). Por eso, cada lectura **y cada escritura** debe filtrar por dueño en su propio SQL: `chat_sessions.user_email` y, para todo lo que pertenece a una sesión (mensajes, llamadas a tools, embeddings, artefactos, la conversación de Genie), un `EXISTS` sobre la sesión de quien llama. Un id numérico enumerable (BIGSERIAL) no puede bastar por sí solo.
+
+**Pertenencia a grupos y revocación (C-10).** Los grupos SCIM se guardan en caché 60 s. Las lecturas y los envíos comunes en un chat de proyecto pueden usar esa caché, así que un miembro de grupo revocado conserva lectura/envío como máximo 60 s. Toda mutación privilegiada (adjuntar o desadjuntar un chat, miembros, archivos, editar o eliminar un proyecto, toda mutación de uso compartido, rutas de admin que cambian datos) descarta la caché y revalida al instante, y cambiar admins desde la app la limpia.
 
 Lo que esta versión reforzó:
 

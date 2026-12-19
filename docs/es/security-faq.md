@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=07294c4137b07ceb699c400cc56e404b59619fb4 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=9aa02d179ca5c1f763221240341863bf2e4d409c status=current -->
 # Preguntas frecuentes de seguridad de AI Prism
 
 [English](../security-faq.md) · [Português (Brasil)](../pt-BR/security-faq.md) · **Español**
@@ -70,7 +70,7 @@ Los scopes OBO están en `user_api_scopes` en `databricks.yml`. Deben estar en e
 ### 6. ¿Quién es administrador?
 
 - **Owner:** el correo en `APP_OWNER_EMAIL`, cuando está definido. El bundle **no** define esta variable.
-- **Admins:** la tabla `app_admins`, por correo o por grupo del workspace (la lista de grupos viene de SCIM con el token del propio usuario; si SCIM falla, los grupos no dan acceso).
+- **Admins:** la tabla `app_admins`, por correo o por grupo del workspace (la lista de grupos viene de SCIM con el token del propio usuario; si SCIM falla, los grupos no dan acceso). La pertenencia a grupos se guarda en caché 60 s: tras revocar un grupo, un miembro aún puede leer o escribir en un chat de proyecto hasta 60 s, mientras que los cambios privilegiados (adjuntar/desadjuntar, miembros, archivos, uso compartido, cambios de admin) revalidan al instante.
 - **Bootstrap:** el job de auto-config (`bundle/auto_config.py`) registra a quien hizo el deploy como primer admin.
 
 Las rutas de administración pasan por `requireAdmin`. No hay doble aprobación para cambiar admins.
@@ -149,7 +149,7 @@ Sí, en el fetch web (`server/web.ts`): bloquea `localhost`, IPs privadas (IPv4 
 
 ### 14. ¿Se verifica la conexión con la base de datos?
 
-**Sí, verificado por defecto desde la 2.1.0 (G3, C-08).** TLS está activado por defecto (`PGSSLMODE=require`, definido en `app.yaml`; `PGSSLMODE=disable` lo desactiva y es solo para una base de datos local) y el certificado del servidor se verifica contra el almacén de confianza de Node: Lakebase presenta un certificado públicamente confiable (Let's Encrypt, comprobado en un endpoint Autoscaling real y en el host del pooler). `PG_SSL_CA` fija una CA en su lugar. La única forma de desactivar la verificación es el explícito `PGSSL_ALLOW_UNVERIFIED=1` (o el antiguo `PG_SSL_VERIFY=0`), que registra una advertencia al arrancar (`pgSslOptions` en `server/db/pool.ts`, `SECURITY.md`, pruebas en `server/pgSsl.test.ts`, incluido un endpoint TLS falso local con un certificado no confiable).
+**Sí, verificado por defecto desde la 2.1.0 (G3, C-08).** TLS está activado por defecto (`PGSSLMODE=require`, definido en `app.yaml`; `PGSSLMODE=disable` lo desactiva y es solo para una base de datos local) y el certificado del servidor se verifica contra el almacén de confianza de Node: Lakebase presenta un certificado públicamente confiable (Let's Encrypt, comprobado en un endpoint Autoscaling real y en el host del pooler). `PG_SSL_CA` fija una CA en su lugar. La verificación solo se desactiva con una excepción explícita: `PGSSL_ALLOW_UNVERIFIED=1`, o los antiguos `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Cada una registra una advertencia al arrancar (`pgSslOptions` en `server/db/pool.ts`, `SECURITY.md`, pruebas en `server/pgSsl.test.ts`, incluido un endpoint TLS falso local con un certificado no confiable).
 
 ---
 
