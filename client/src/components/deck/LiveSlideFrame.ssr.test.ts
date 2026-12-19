@@ -42,6 +42,16 @@ test('LiveSlideFrame keeps its frame size and background in server-rendered mark
     background: '#abcdef',
   }))
 
-  assert.match(html, /style="aspect-ratio:16\/9;background:#abcdef"/)
-  assert.match(html, /style="width:1280px;height:720px;transform:scale\(0\.5\);pointer-events:none"/)
+  // the sizing is declared in a scoped <style> (not an inline style prop: the token audit counts those) and read by the classes
+  const decl = /<style>\.(lsf\w+)\{([^}]*)\}<\/style>/.exec(html)
+  assert.ok(decl, html)
+  assert.equal(decl[2], '--live-bg:#abcdef;--live-w:1280px;--live-h:720px;--live-scale:0.5')
+  assert.match(html, new RegExp(`class="[^"]*aspect-video[^"]*${decl[1]}[^"]*"`))
+  assert.match(html, /<iframe[^>]*class="[^"]*w-\[var\(--live-w\)\][^"]*h-\[var\(--live-h\)\][^"]*scale\(var\(--live-scale\)\)/)
+})
+
+test('a background that is not a colour cannot break out of the scoped rule', () => {
+  const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background: 'red}body{display:none' }))
+  const rule = /<style>([^<]*)<\/style>/.exec(html)?.[1] ?? ''
+  assert.ok(!rule.includes('display:none') && rule.startsWith('.lsf') && rule.split('}').length === 2, rule)
 })
