@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, RefObject, MutableRefObject } from 'react'
 import { useI18n } from '../../lib/i18n.tsx'
-import { answerSnippet, activeTurn, buildTurns, stepIndex, turnTimestamp, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
+import { answerSnippet, activeTurn, buildTurns, stepIndex, turnTimestamp, railCardPlacement, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
 import type { RailMessage, RailStep } from './turnRailLogic.ts'
 
 // a jump's hold is released when the animation ends, or the user takes the scroll back, or after this long
@@ -41,6 +41,7 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef, jumpin
   const [shown, setShown] = useState(-1)
   const [focusIdx, setFocusIdx] = useState(-1)
   const listRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const visible = turns.length >= TURN_RAIL_MIN_TURNS
 
@@ -115,8 +116,44 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef, jumpin
     itemRefs.current[n]?.focus()
   }
 
+  const shownTurn = shown >= 0 ? turns[shown] : undefined
+  const cardPrompt = shownTurn ? answerSnippet(shownTurn.prompt, PROMPT_MAX) || '…' : ''
+  const cardAnswer = shownTurn ? answerSnippet(shownTurn.answer, SNIPPET_MAX) : ''
+
+  // The card is measured, not laid out: it sits beside the hovered dash, centered on it and clamped into the chat
+  // scroller (never over the top bar or the composer, never off-screen). The coordinates reach CSS only as
+  // --turn-card-x/y (same approach as SourcePopover); the classes do the rest. Re-placed when the window resizes
+  // or anything scrolls (capture: the rail list's own scroll does not bubble), and when the card's text changes.
+  useLayoutEffect(() => {
+    const card = cardRef.current
+    const dash = itemRefs.current[shown]
+    if (!card || !dash) return
+    const place = () => {
+      const d = dash.getBoundingClientRect()
+      const b = scrollRef.current?.getBoundingClientRect()
+      const { x, y } = railCardPlacement({
+        dashTop: d.top,
+        dashBottom: d.bottom,
+        dashRight: d.right,
+        cardH: card.offsetHeight,
+        boundTop: b?.top ?? 0,
+        boundBottom: b?.bottom ?? window.innerHeight,
+        viewportH: window.innerHeight,
+      })
+      card.style.setProperty('--turn-card-x', `${Math.round(x)}px`)
+      card.style.setProperty('--turn-card-y', `${Math.round(y)}px`)
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [shown, cardPrompt, cardAnswer, scrollRef])
+
   if (!visible) return null
-  const stamp = shown >= 0 ? turnTimestamp(turns[shown]!.createdAt, locale) : ''
+  const stamp = shownTurn ? turnTimestamp(shownTurn.createdAt, locale) : ''
   const roving = focusIdx >= 0 ? focusIdx : active
 
   return (
@@ -145,22 +182,22 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef, jumpin
                   className={`h-0.5 rounded-pill transition-all duration-fast ${i === active ? 'w-4 bg-fg' : 'w-2 bg-faint group-hover:bg-fg group-focus-visible:bg-fg'}`}
                 />
               </button>
-              {/* fixed with no offsets stays at its in-flow spot (just below this dash, lifted to its middle by the margin) yet is never clipped by the rail's own scroll: placed with classes, not a style */}
-              {i === shown && (
-                <div
-                  id="turn-rail-card"
-                  role="tooltip"
-                  className="fixed ml-8 -mt-1.5 -translate-y-1/2 w-72 rounded-card border border-[var(--border)] bg-raised shadow-overlay px-4 py-3 space-y-1 pointer-events-none"
-                >
-                  <p className="text-body font-semibold text-fg line-clamp-2">{answerSnippet(turn.prompt, PROMPT_MAX) || '…'}</p>
-                  <p className="text-body text-muted line-clamp-3">{answerSnippet(turn.answer, SNIPPET_MAX) || t('turnRail.noAnswer')}</p>
-                  {stamp && <p className="text-caption text-faint pt-1">{stamp}</p>}
-                </div>
-              )}
             </div>
           ))}
         </div>
       </nav>
+      {shownTurn && (
+        <div
+          ref={cardRef}
+          id="turn-rail-card"
+          role="tooltip"
+          className="fixed left-[var(--turn-card-x,0)] top-[var(--turn-card-y,-9999px)] z-dropdown w-72 rounded-card border border-[var(--border)] bg-raised shadow-overlay px-4 py-3 space-y-1 pointer-events-none"
+        >
+          <p className="text-body font-semibold text-fg line-clamp-2">{cardPrompt}</p>
+          <p className="text-body text-muted line-clamp-3">{cardAnswer || t('turnRail.noAnswer')}</p>
+          {stamp && <p className="text-caption text-faint pt-1">{stamp}</p>}
+        </div>
+      )}
     </div>
   )
 }

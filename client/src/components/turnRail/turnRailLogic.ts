@@ -93,3 +93,32 @@ export function turnTimestamp(d: string | null | undefined, locale = 'en'): stri
     return date.toLocaleString()
   }
 }
+
+export interface CardPlacementInput {
+  /** the hovered dash, in viewport coordinates */
+  dashTop: number
+  dashBottom: number
+  dashRight: number
+  cardH: number
+  /** the chat scroller's box: the card stays inside it, so it never covers the top bar or the composer */
+  boundTop: number
+  boundBottom: number
+  /** when given, the bounds are also clipped to [0, viewportH] */
+  viewportH?: number
+  margin?: number
+  gap?: number
+}
+
+/**
+ * Where the hover card goes (viewport coordinates, for position: fixed): to the right of the dash, centered on it,
+ * then clamped into the bounds with a margin. The rail sits at the left edge, so there is no horizontal flip.
+ */
+export function railCardPlacement(i: CardPlacementInput): { x: number; y: number } {
+  const margin = i.margin ?? 8
+  const gap = i.gap ?? 8
+  const top = Math.max(i.boundTop, 0) + margin
+  const bottom = Math.min(i.boundBottom, i.viewportH ?? Infinity) - margin
+  const centered = (i.dashTop + i.dashBottom) / 2 - i.cardH / 2
+  const y = i.cardH > bottom - top ? top : Math.min(Math.max(centered, top), bottom - i.cardH)
+  return { x: i.dashRight + gap, y }
+}

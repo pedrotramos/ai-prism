@@ -240,6 +240,21 @@ test('resizing the window while the card is shown keeps it inside', async ({ bro
   await ctx.close()
 })
 
+test('screenshots: the card at the last dash of a 200-turn thread, light and dark', async ({ browser }) => {
+  test.skip(!SHOTS, 'evidence only')
+  mkdirSync(EVIDENCE, { recursive: true })
+  for (const theme of ['light', 'dark']) {
+    const { ctx, page } = await open(browser, 200, { theme, mobile: false })
+    await railList(page).evaluate((e) => { e.scrollTop = e.scrollHeight })
+    await dashes(page).last().hover()
+    const card = page.getByRole('tooltip')
+    await expect(card).toBeVisible()
+    await expect(card).toHaveCSS('opacity', '1')
+    await page.screenshot({ path: `${EVIDENCE}long-thread-last-dash-${theme}.png` })
+    await ctx.close()
+  }
+})
+
 test('screenshots: rail and card in light and dark', async ({ browser }) => {
   test.skip(!SHOTS, 'evidence only')
   mkdirSync(EVIDENCE, { recursive: true })
