@@ -318,6 +318,21 @@ export function stepsSummary(calls: StepCall[]): StepsSummary {
   return { count: calls.length, totalMs, running, failed }
 }
 
+export type ReasoningOutcome = 'running' | 'stopped' | 'failed' | 'ok' | 'none'
+
+/**
+ * How the card's steps ended, for the header icon. Any failed step (even with
+ * others ok) is `failed`; a call still `running` on a card that is no longer
+ * active belongs to a stopped turn, so it is `stopped`, never a spinner forever.
+ */
+export function reasoningOutcome(calls: StepCall[], active: boolean): ReasoningOutcome {
+  if (active) return 'running'
+  if (calls.length === 0) return 'none'
+  const sum = stepsSummary(calls)
+  if (sum.running) return 'stopped'
+  return sum.failed > 0 ? 'failed' : 'ok'
+}
+
 /** One entry per tool family, in first-seen order: the chips of the header and the AI line "with …". */
 export function toolKindCounts(calls: Array<{ name?: string }>): Array<{ kind: StepKind; count: number }> {
   const order: StepKind[] = []
