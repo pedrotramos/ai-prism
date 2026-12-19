@@ -164,6 +164,11 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
     caf: (h) => cancelAnimationFrame(h),
     paced: motion,
     hidden: () => typeof document !== 'undefined' && document.hidden,
+    onVisibility: (cb) => {
+      if (typeof document === 'undefined') return () => {}
+      document.addEventListener('visibilitychange', cb)
+      return () => document.removeEventListener('visibilitychange', cb)
+    },
   })
   // a re-attach replays the frames it missed (or the whole run): until the server's `replay_end` frame (the live point) tokens are history, shown at the
   // next frame, not re-typed

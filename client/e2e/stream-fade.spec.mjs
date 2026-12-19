@@ -84,3 +84,79 @@ test('the preference off: no fade spans', async ({ browser }) => {
   expect((await page.evaluate(() => window.__sf.added)).length).toBe(0)
   await ctx.close()
 })
+
+// the work of a 5k-token fast stream on the REAL component path (counted, not timed): React commits through the devtools hook, DOM mutations through a MutationObserver
+const COMMIT_HOOK = String.raw`(() => {
+  const w = { commits: 0, frames: 0 }
+  window.__work = w
+  window.__prismRenders = { n: 0 }
+  const noop = () => {}
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { isDisabled: false, supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE: noop, onScheduleFiberRoot: noop, onCommitFiberUnmount: noop, onPostCommitFiberRoot: noop, onCommitFiberRoot: () => { w.commits++ } }
+  const tick = () => { w.frames++; requestAnimationFrame(tick) }
+  requestAnimationFrame(tick)
+})()`
+const TABLE = '| region | revenue |\n| --- | --- |\n' + Array.from({ length: 6 }, (_, i) => `| r${i} | ${i * 10} |`).join('\n')
+const para2 = (i) => Array.from({ length: 90 }, (_, j) => `q${i}w${j}`).join(' ') // ~600 chars
+const BIG = Array.from({ length: 36 }, (_, i) => (i === 12 ? TABLE : i === 20 ? '- a\n- b\n- c' : para2(i))).join('\n\n') // ~5k tokens (~21k chars)
+
+test('5k-token fast stream: React commits <= frames, the frozen blocks (table, list, paragraphs) are never touched again, fade spans stay bounded', async ({ browser }) => {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  await ctx.addInitScript(HELD_STREAM)
+  await ctx.addInitScript(COMMIT_HOOK)
+  const page = await ctx.newPage()
+  await page.goto('/#/chat')
+  await sendPrompt(page, 'Quanto vendemos?')
+  await page.waitForFunction(() => !!window.__held)
+  await page.evaluate((sid) => window.__held.send({ type: 'meta', sessionId: sid, isNew: true }), ids.s2)
+  await page.evaluate((v) => window.__held.send({ type: 'token', value: v }), BIG.slice(0, 200))
+  await page.locator('[data-msg-role="assistant"] .prose-chat p').first().waitFor()
+  await page.evaluate(() => {
+    const prose = document.querySelector('[data-msg-role="assistant"]:last-of-type .prose-chat')
+    const w = window.__work
+    w.records = 0
+    w.frozenWrites = 0
+    w.maxSf = 0
+    // the block of a node = the child of the markdown container (the parent of the first paragraph) that holds it
+    const blockOf = (n) => {
+      const host = prose.querySelector('p')?.parentElement
+      let el = n.nodeType === 1 ? n : n.parentElement
+      while (el && el.parentElement !== host) el = el.parentElement
+      return el
+    }
+    // records are judged once per frame against the blocks as they stand then (a block finishes a frame or two after its last write)
+    let pending = []
+    new MutationObserver((recs) => pending.push(...recs)).observe(prose, { childList: true, subtree: true, characterData: true, attributes: true })
+    const judge = () => {
+      const host = prose.querySelector('p')?.parentElement
+      const blocks = host ? [...host.children] : []
+      for (const r of pending) {
+        w.records++
+        const b = blockOf(r.target)
+        const i = b ? blocks.indexOf(b) : -1
+        // the live block is the last (a table is its wrapper + export bar: the last two, a list one more): anything older is finished
+        if (i >= 0 && i < blocks.length - 5) (w.frozenWrites++, (w.why ||= []).push(`${r.type} ${r.target.nodeName} in ${b.nodeName} #${i}/${blocks.length}`))
+      }
+      pending = []
+      if (!w.probe && blocks.length >= 8) w.probe = blocks[3] // a finished block, followed for the rest of the stream
+      w.maxSf = Math.max(w.maxSf, prose.querySelectorAll('.sf').length)
+      requestAnimationFrame(judge)
+    }
+    requestAnimationFrame(judge)
+  })
+  // 40-token bursts (~200 chars) every 50 ms: a fast model
+  for (let i = 200; i < BIG.length; i += 200) {
+    await page.evaluate((v) => window.__held.send({ type: 'token', value: v }), BIG.slice(i, i + 200))
+    await page.waitForTimeout(50)
+  }
+  await expect(prose(page)).toContainText('q35w89', { timeout: 15000 })
+  const w = await page.evaluate(() => ({ ...window.__work, renders: window.__prismRenders.n, blocks: document.querySelector('[data-msg-role="assistant"]:last-of-type .prose-chat p').parentElement.children.length, probeKept: !!window.__work.probe?.isConnected }))
+  expect(w.commits, `React commits ${w.commits} vs frames ${w.frames}`).toBeLessThanOrEqual(w.frames)
+  // memo boundary: per frame only the live piece renders; finished pieces render once each (without memo this is frames x blocks)
+  expect(w.renders, `MarkdownPiece renders ${w.renders} for ${w.commits} commits and ${w.blocks} blocks`).toBeLessThanOrEqual(w.commits + 3 * w.blocks)
+  expect(w.frozenWrites, 'DOM writes inside finished blocks: ' + JSON.stringify(w.why)).toBe(0)
+  expect(w.probeKept, 'a finished block is never re-mounted').toBe(true)
+  expect(w.maxSf, 'fade spans alive at once').toBeLessThanOrEqual(120)
+  // linear: DOM records per frame are bounded (a re-render of the whole message per frame would be hundreds)
+  expect(w.records / w.frames, `${w.records} DOM records over ${w.frames} frames`).toBeLessThan(40)
+  await ctx.close()
+})

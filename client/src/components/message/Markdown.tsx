@@ -190,6 +190,9 @@ const COMPONENTS = { ...MARKDOWN_COMPONENTS, 'cite-mark': CiteMark, 'unc-mark': 
  * back so raw `[[S1` syntax never shows.
  */
 const MarkdownPiece = memo(function MarkdownPiece({ text, streaming, fade = false }: { text: string; streaming: boolean; fade?: boolean }) {
+  // test hook (e2e work counts): a page that installs `__prismRenders` counts the renders of a piece; nothing else sets it
+  const counter = (globalThis as { __prismRenders?: { n: number } }).__prismRenders
+  if (counter) counter.n++
   // the live tail's new text fades in (streamFade.ts): one span per frame, committed after the DOM is updated so the next frame cuts after it
   const state = useRef(fade ? newFadeState() : null)
   const rehype = fade && state.current ? [fadePlugin(state.current)] : streaming ? REHYPE_NONE : REHYPE_FINAL
