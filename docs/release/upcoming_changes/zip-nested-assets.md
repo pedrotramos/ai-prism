@@ -1,0 +1,3 @@
+### Fixed
+
+- **Imagens dentro de pastas de um ZIP agora são lidas**: ao anexar um ZIP, os `.png`, `.jpg`, `.gif` e `.webp` em qualquer nível de pasta chegam ao modelo como imagens, cada uma identificada pelo caminho dentro do ZIP (o mesmo que o HTML referencia); `.svg` é lido como texto. Limites por ZIP: 10 imagens, 5 MiB cada e 20 MiB no total (`ARCHIVE_MAX_IMAGES`, `ARCHIVE_MAX_IMAGE_BYTES`, `ARCHIVE_MAX_IMAGE_TOTAL_BYTES`); o que ficar de fora é listado como não lido, com o motivo em pt/en/es. Com um modelo escolhido que não aceita imagens, elas não são enviadas e aparecem como não lidas. Todos os limites de segurança do ZIP continuam valendo.
