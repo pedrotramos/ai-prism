@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTurns, answerSnippet, activeTurn, stepIndex, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
+import { buildTurns, answerSnippet, activeTurn, stepIndex, turnTimestamp, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
 
 const u = (id: number, content: string, created_at = '2026-12-10T23:12:00Z') => ({ id, role: 'user', content, created_at })
 const a = (id: number, content: string, extra = {}) => ({ id, role: 'assistant', content, ...extra })
@@ -54,3 +54,20 @@ test('stepIndex clamps, Home/End jump', () => {
 })
 
 test('the rail needs at least 3 turns', () => assert.equal(TURN_RAIL_MIN_TURNS, 3))
+
+test('turnTimestamp: localized date and time; empty when missing or invalid', () => {
+  assert.equal(turnTimestamp('2026-12-10T23:12:00Z', 'en-US').replace(/\s/g, ' ').replace(/\u202f/g, ' ').includes('Dec 10'), true)
+  assert.match(turnTimestamp('2026-12-10T23:12:00Z', 'pt-BR'), /dez/i)
+  assert.equal(turnTimestamp(null), '')
+  assert.equal(turnTimestamp('nope'), '')
+})
+
+test('buildTurns counts work: 200 turns touch each message a bounded number of times', () => {
+  let reads = 0
+  const msgs = Array.from({ length: 400 }, (_, i) => {
+    const m = { id: i, role: i % 2 ? 'assistant' : 'user', created_at: null as string | null }
+    return Object.defineProperty(m, "content", { get: () => (reads++, "x") }) as unknown as { id: number; role: string; content: string }
+  })
+  assert.equal(buildTurns(msgs).length, 200)
+  assert.ok(reads <= 400 * 3, `content reads: ${reads}`)
+})

@@ -1,5 +1,5 @@
 // Spanish UI catalog — message: chat messages, reasoning, tool trace and inline artifact blocks.
-// Namespaces owned by this file: message.*, reasoning.*, loading.*, deckQuestions.*, chart.*, table.*, spreadsheetBlock.*, deckBlock.*, imageBlock.*, docBlock.*.
+// Namespaces owned by this file: message.*, reasoning.*, loading.*, deckQuestions.*, chart.*, turnRail.*, table.*, spreadsheetBlock.*, deckBlock.*, imageBlock.*, docBlock.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/message.ts'
 
@@ -269,6 +269,10 @@ const catalog: Record<keyof typeof en, string> = {
   'message.unc.cardTitle': 'Confianza: {level}. {label}',
   'message.unc.meterAria': 'Confianza {level}, {n} de 3',
   'message.unc.markAria': '{value}, valor provisional, confianza {level}',
+  // turn rail (the strip of dashes beside the thread)
+  'turnRail.label': 'Turnos de la conversación',
+  'turnRail.goTo': 'Ir al mensaje {n} de {total}: {prompt}',
+  'turnRail.noAnswer': 'Aún sin respuesta',
 }
 
 export default catalog

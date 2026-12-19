@@ -19,6 +19,7 @@ import type { CatalogAgent } from '../lib/agentCatalog.ts'
 import Message from '../components/Message.tsx'
 import Welcome from '../components/Welcome.tsx'
 import SessionSkeleton from '../components/SessionSkeleton.tsx'
+import TurnRail from '../components/turnRail/TurnRail.tsx'
 import CompactionDivider from '../components/CompactionDivider.tsx'
 import * as Icon from '../components/Icons.tsx'
 import { COMPACTION_ROLE } from '../lib/compaction.ts'
@@ -406,6 +407,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       {costSummary && <CostDialog summary={costSummary} onClose={() => setCostSummary(null)} />}
 
       <TableExportTitleContext.Provider value={currentSession?.title || ''}>
+      <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {s.loadingSession ? (
           <SessionSkeleton />
@@ -437,7 +439,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                 const bare = failed && !(m.content || '').trim() && !m.blocks?.length
                 const prompt = failed ? [...messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.content : ''
                 return (
-                  <div key={key} className="space-y-3">
+                  <div key={key} data-turn={m.role === 'user' ? key : undefined} className="space-y-3">
                     {!bare && (
                       <ErrorBoundary variant="message" resetKey={`${m.id}:${m.content?.length || 0}`}>
                         <Message
@@ -505,6 +507,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
             </div>
           </ErrorBoundary>
         )}
+      </div>
+      {!home && !missing && !s.loadingSession && <TurnRail scrollRef={scrollRef} messages={messages} stickToBottomRef={stickToBottomRef} />}
       </div>
       </TableExportTitleContext.Provider>
 
