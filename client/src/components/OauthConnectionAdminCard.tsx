@@ -14,7 +14,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 // Where an account admin creates the custom OAuth app integration. A plain documentation link: the client does not know the workspace host.
 const OAUTH_DOCS_URL = 'https://docs.databricks.com/aws/en/integrations/enable-disable-oauth'
 // The audit query for key and token use (docs/schedules.md, section "Audit").
-// the ring rotates every 90 days (server/scheduler/keyRotation.ts ROTATE_AFTER_MS): shown as the next rotation after a manual one
+// the ring rotates every 90 days (server/domains/schedules/keyRotation.ts ROTATE_AFTER_MS): shown as the next rotation after a manual one
 const ROTATE_EVERY_MS = 90 * 24 * 3600 * 1000
 const SCHEDULES_AUDIT_URL = DOCS_LINKS.schedulesAudit.url
 
