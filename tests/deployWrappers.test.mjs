@@ -187,12 +187,12 @@ function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_00
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null } = {}) {
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null, fakeSleep = false } = {}) {
   const box = sandbox('deploy.ps1', { npm, node, appYaml })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
-    env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
+    env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...(fakeSleep ? { AI_PRISM_TEST_SLEEP_LOG: box.log } : {}), ...env }),
     timeout: timeoutMs,
   })
   return finish(box, r)
@@ -434,11 +434,10 @@ for (const sh of SHELLS) {
     assert.match(res.out, /deployment status|apps get|could not read/i)
   })
 
-  // Timing is counted, not measured (team rule: perf/timing tests count work). deploy.sh runs against a stub `sleep` that records each call and
-  // returns at once, so its poll loop terminates in simulated time; deploy.ps1 (Start-Sleep cannot be stubbed) keeps the real clock, with only a
-  // generous hang detector and no wall-time upper bound.
+  // Timing is counted, not measured (team rule: perf/timing tests count work). deploy.sh runs against a stub `sleep` and deploy.ps1 through its
+  // AI_PRISM_TEST_SLEEP_LOG seam (Invoke-DeploySleep); both record each call and return at once, so the poll loop ends in simulated time. Only a
+  // generous hang detector remains as a real-time guard.
   const sleepCalls = (res) => res.calls.filter((c) => c.startsWith('sleep '))
-  const isSh = sh.name === 'deploy.sh'
   const HANG_GUARD_MS = 60_000
 
   t('uses the default 5-second poll interval for non-numeric input', () => {
@@ -455,7 +454,7 @@ for (const sh of SHELLS) {
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after 1s/)
     // limit 1s, step 5s: exactly one poll sleep, and it is the default 5 seconds
-    if (isSh) assert.deepEqual(sleepCalls(res), ['sleep 5'], res.calls.join('\n'))
+    assert.deepEqual(sleepCalls(res), ['sleep 5'], res.calls.join('\n'))
     assert.equal(at(res.calls, 'databricks apps deploy'), -1)
   })
 
@@ -463,7 +462,7 @@ for (const sh of SHELLS) {
     const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' }, fakeSleep: true, timeoutMs: HANG_GUARD_MS })
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after \d+s/)
-    if (isSh) assert.deepEqual(sleepCalls(res), ['sleep 1', 'sleep 1'], res.calls.join('\n'))
+    assert.deepEqual(sleepCalls(res), ['sleep 1', 'sleep 1'], res.calls.join('\n'))
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 
@@ -477,7 +476,7 @@ for (const sh of SHELLS) {
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after 2s/)
     // interval 0 is clamped to 1s, so the 2s limit is reached after exactly two simulated sleeps
-    if (isSh) assert.deepEqual(sleepCalls(res), ['sleep 1', 'sleep 1'], res.calls.join('\n'))
+    assert.deepEqual(sleepCalls(res), ['sleep 1', 'sleep 1'], res.calls.join('\n'))
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 
