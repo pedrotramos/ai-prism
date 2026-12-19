@@ -192,3 +192,19 @@ test('the fallback without Intl.Segmenter cuts on grapheme boundaries too (every
     assert.ok(ok.has(cut), `cut ${cut} (wanted ${want}) is inside a grapheme`)
   }
 })
+
+test('a hidden tab shows the text at once (no frames run there) and the pace estimate is not polluted', () => {
+  let t = 0
+  let text = ''
+  const paints: number[] = []
+  let hidden = true
+  const pacer = createPacer({ getText: () => text, paint: (n) => paints.push(n), now: () => t, raf: () => 1, caf: () => {}, paced: true, hidden: () => hidden })
+  text = 'abcdef'
+  pacer.push()
+  assert.deepEqual(paints, [6])
+  hidden = false
+  text += 'gh'
+  t = 50
+  pacer.push()
+  assert.deepEqual(paints, [6]) // visible again: paced, shown by the next frame
+})
