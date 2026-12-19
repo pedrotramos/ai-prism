@@ -375,6 +375,45 @@ test('SCIM groups: a group member reads the project; a SCIM error or a missing g
   }
 })
 
+test('C-10 revocation: attaching a personal session revalidates group membership', { skip: SKIP }, async () => {
+  const fx = await projectWithChat('group-revoke-attach')
+  assert.equal((await call('POST', `/api/projects/${fx.pid}/members`, OWNER, { kind: 'group', principal: GROUP, role: 'view' })).status, 201)
+  const personal = await chat(GROUPIE, { prompt: 'personal before group revocation' })
+  assert.equal(personal.status, 200)
+  const sessionId = personal.events.find((e) => e.type === 'meta')?.sessionId
+  assert.ok(sessionId)
+
+  const { createServer } = await import('node:http')
+  const { projectGroups } = await import('../../server/access.ts')
+  let groups = [{ display: GROUP }]
+  const scim = createServer((req, res) => {
+    if (!req.url?.startsWith('/api/2.0/preview/scim/v2/Me')) {
+      res.statusCode = 404
+      return res.end()
+    }
+    res.setHeader('content-type', 'application/json')
+    res.setHeader('connection', 'close')
+    res.end(JSON.stringify({ userName: GROUPIE, emails: [{ value: GROUPIE }], groups }))
+  })
+  await new Promise((resolve) => scim.listen(0, '127.0.0.1', resolve))
+  const previousHost = env.DATABRICKS_HOST
+  env.DATABRICKS_HOST = `http://127.0.0.1:${scim.address().port}`
+  projectGroups.invalidate(GROUPIE)
+  try {
+    assert.equal((await call('GET', `/api/projects/${fx.pid}`, GROUPIE)).status, 200, 'prime the group cache')
+    groups = []
+    const attached = await call('POST', `/api/projects/${fx.pid}/sessions`, GROUPIE, { sessionId, acknowledge: true })
+    assert.equal(attached.status, 404, 'a revoked group member must not share a personal chat')
+    assert.equal((await q(`SELECT project_id FROM chat_sessions WHERE id = $1`, [sessionId]))[0].project_id, null)
+  } finally {
+    projectGroups.invalidate(GROUPIE)
+    if (previousHost === undefined) delete env.DATABRICKS_HOST
+    else env.DATABRICKS_HOST = previousHost
+    scim.close(() => {})
+    scim.closeAllConnections()
+  }
+})
+
 // ---- files ----------------------------------------------------------------------
 
 function filesForm(files) {
