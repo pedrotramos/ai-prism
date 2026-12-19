@@ -56,14 +56,14 @@ test('C-01: a ref whose name carries a backtick and SQL is dropped and never rea
 test('C-01: a valid discovered function still works end to end, rebuilt from the catalog', async () => {
   const built = await build([ucRef({ comment: 'client comment', params: [{ name: 'y', type: 'STRING', jsonSchema: { type: 'string' } }] })])
   assert.equal(built.tools.length, 1)
-  const [name, resolver] = [...built.resolvers.entries()][0] as Loose
+  const [name, resolver] = [...built.resolvers.entries()][0]! as Loose
   // the params and the comment are the catalog's (x INT), not the client's
   assert.deepEqual(resolver.ref.params.map((p: Loose) => p.name), ['x'])
   assert.equal(resolver.ref.comment, 'doubles a number')
   const out = await invokeTool('tok', resolver, { x: 21 })
   assert.match(out.resultText, /42/)
   assert.equal(callsOfFunction().length, 1)
-  assert.equal(callsOfFunction()[0].statement, 'SELECT `main`.`tools`.`double_it`(:p0)')
+  assert.equal(callsOfFunction()[0]?.statement, 'SELECT `main`.`tools`.`double_it`(:p0)')
   assert.ok(name.startsWith('uc__'))
 })
 
