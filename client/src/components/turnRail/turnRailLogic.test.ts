@@ -107,3 +107,30 @@ test('railCardPlacement: bounds are clipped to the viewport height', () => {
   const { y } = railCardPlacement({ ...P, dashTop: 2500, dashBottom: 2512, boundBottom: 2600, viewportH: 900 })
   assert.equal(y + P.cardH, 900 - 8)
 })
+
+test('answerSnippet does not leak a marker fragment when truncation cuts its closing delimiter', () => {
+  const marker = `{{toolcall:${'SENTINEL'.repeat(300)}}}`
+  assert.equal(answerSnippet(marker, 160), '')
+})
+
+test('answerSnippet: a long marker before the prose does not hide it, and a marker straddling the cut never leaks', () => {
+  const long = `{{toolcall:${'SENTINEL'.repeat(300)}}}`
+  assert.equal(answerSnippet(`${long} Real text after.`, 160), 'Real text after.')
+  const filler = 'word '.repeat(31) // 155 chars: the 160-char cut falls inside the next marker
+  const s = answerSnippet(`${filler}{{toolcall:SENTINEL1234}} tail`, 160)
+  assert.ok(!s.includes('SENTINEL') && !s.includes('toolcall'), s)
+})
+
+test('answerSnippet: half markers at the end (a streaming tail) and an unterminated fence disappear', () => {
+  assert.equal(answerSnippet('Done so far {{toolcall:abc', 160), 'Done so far')
+  assert.equal(answerSnippet('Done so far {{', 160), 'Done so far')
+  assert.equal(answerSnippet('Done so far [[S1,', 160), 'Done so far')
+  assert.equal(answerSnippet('Done so far\n```prism-block\n{"a":', 160), 'Done so far')
+})
+
+test('answerSnippet stays linear on pathological input (counted by the cap on its work, not by wall time)', () => {
+  for (const unit of ['[', '<a', '{{', '[[', '![']) {
+    const s = answerSnippet(unit.repeat(300_000), 100)
+    assert.ok(s.length <= 101)
+  }
+})
