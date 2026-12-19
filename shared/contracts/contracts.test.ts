@@ -119,3 +119,17 @@ test('validateBody: valid body continues with the parsed value; invalid answers 
   const missing = run(schema, undefined)
   assert.equal(missing.status, 400)
 })
+
+test('client checkTurnEvent: strict throws without echoing values, lenient passes the frame through', async () => {
+  const { checkTurnEvent } = await import('../../client/src/lib/turnEventParse.ts')
+  const bad = { type: 'run', runId: 'SECRET-VALUE', seq: 'x' }
+  assert.throws(() => checkTurnEvent(bad, true), (e: Error) => /off contract/.test(e.message) && !e.message.includes('SECRET-VALUE'))
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    assert.equal(checkTurnEvent(bad, false), bad)
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(checkTurnEvent({ type: 'done' }, true), { type: 'done' })
+})
