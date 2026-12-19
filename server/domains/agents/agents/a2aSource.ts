@@ -4,20 +4,20 @@
 // remote App enforce what she may do) or, only where an admin opted in, as the app (`runsAs: 'app'`, shown as a chip). Every byte goes through a2aClient and
 // a2aGuard; a Databricks token reaches only this workspace's hosts. The agent's words are untrusted data: capped, marked by the registry, and never part of
 // an error or a log line, which carry a fixed code only. The contextId of a chat and agent is kept so a follow-up continues the conversation.
-import { AGENT_RESULT_CAP, agentToolFnName } from '../../shared/agents.ts'
-import type { AgentCard, AgentKey, AgentState, AgentToolResult } from '../../shared/agents.ts'
+import { AGENT_RESULT_CAP, agentToolFnName } from '../../../../shared/agents.ts'
+import type { AgentCard, AgentKey, AgentState, AgentToolResult } from '../../../../shared/agents.ts'
 import { a2aConfig, isDatabricksUrl } from '../a2aGuard.ts'
 import { callAgent } from '../a2aClient.ts'
 import type { CallState } from '../a2aClient.ts'
 import { credentialFor } from '../a2aAuth.ts'
 import type { Credential } from '../a2aAuth.ts'
-import { sharedOAuthService } from '../db/a2aOauthStore.ts'
+import { sharedOAuthService } from '../../../db/a2aOauthStore.ts'
 import type { SecretReader } from '../a2aSecrets.ts'
-import { realTx } from '../db/studioAgentsApi.ts'
-import type { Tx, Who } from '../db/studioAgentsApi.ts'
-import { deleteAgentContext, getAgentContext, listCatalog, saveAgentContext, setAgentState } from '../db/agentCatalog.ts'
-import type { CatalogEntry } from '../db/agentCatalog.ts'
-import { logger } from '../log.ts'
+import { realTx } from '../../../db/studioAgentsApi.ts'
+import type { Tx, Who } from '../../../db/studioAgentsApi.ts'
+import { deleteAgentContext, getAgentContext, listCatalog, saveAgentContext, setAgentState } from '../../../db/agentCatalog.ts'
+import type { CatalogEntry } from '../../../db/agentCatalog.ts'
+import { logger } from '../../../log.ts'
 import { errCode } from './sources.ts'
 import type { AgentSourceAdapter, Lang, UserCtx } from './sources.ts'
 

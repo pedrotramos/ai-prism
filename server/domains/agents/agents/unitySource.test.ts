@@ -1,15 +1,15 @@
 // agents-t9: the Unity Gateway source of the agent catalog (design-agents §8 T9, D3). Serving agents are listed and invoked with the CALLER's OBO token
 // (the platform enforces CAN_QUERY with it); a 403 hides the card for that user for 10 minutes; UC agent services show nothing in 2.0.0.
 // Run against the fake workspace in tests/helpers/ucFake.mjs (no live calls).
-//   node --test server/agents/unitySource.test.ts
+//   node --test server/domains/agents/agents/unitySource.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { createUnitySource, AGENT_TASK_PREFIXES, UNITY_LIST_TIMEOUT_MS, UNITY_HIDE_MS, isUnityAgentTask } from './unitySource.ts'
 import { AGENT_LIST_BUDGET_MS, createAgentRegistry } from './sources.ts'
 import type { UserCtx } from './sources.ts'
-import { setLogWriter } from '../log.ts'
-import { startUcFake } from '../../tests/helpers/ucFake.mjs'
+import { setLogWriter } from '../../../log.ts'
+import { startUcFake } from '../../../../tests/helpers/ucFake.mjs'
 
 const A = 'a@example.invalid'
 const B = 'b@example.invalid'

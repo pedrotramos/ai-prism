@@ -5,20 +5,20 @@
 //   DELETE /api/a2a/oauth/:provider             Disconnect: the caller's row is deleted
 //   GET/PUT/DELETE /api/admin/a2a-oauth-providers[/:id]   the admin's provider config (urls, client id, scopes, hostPatterns; a secret only as a UC reference)
 //
-//   node --test server/routes/a2aOauth.test.ts
+//   node --test server/domains/agents/routes/a2aOauth.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerA2aOauthRoutes from './a2aOauth.ts'
 import { createOAuthService, openState } from '../a2aOauth.ts'
 import { a2aConfig } from '../a2aGuard.ts'
-import { ADMIN_MUTATION_ROUTES } from '../audit.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
-import { startOauthStub } from '../../tests/helpers/oauthStub.mjs'
+import { ADMIN_MUTATION_ROUTES } from '../../../audit.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
+import { startOauthStub } from '../../../../tests/helpers/oauthStub.mjs'
 
 const KEY = randomBytes(32)
 const ADMIN = 'admin@example.com'

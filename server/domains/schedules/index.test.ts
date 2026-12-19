@@ -10,8 +10,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startAgentScheduler } from './index.ts'
 import type { SchedulerDb } from './index.ts'
-import { notifyAgentsChanged } from '../agents/events.ts'
-import { nextOccurrence } from '../agents/schedule.ts'
+import { notifyAgentsChanged } from '../agents/agents/events.ts'
+import { nextOccurrence } from '../agents/agents/schedule.ts'
 import type { ClaimedRun, RunOutcome } from './run.ts'
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} }

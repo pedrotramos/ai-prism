@@ -1,16 +1,16 @@
 // propose_schedule (sched-t6, design-schedules-jobs.md 14.3 T6, design-runner.md 4.2): the tool only STAGES a `schedule-proposal` block. It never writes a
-// schedule: the card's click does (server/routes/scheduleProposals.ts). The only database access is ONE read, the owner's count, injected here so the
+// schedule: the card's click does (server/domains/schedules/routes/scheduleProposals.ts). The only database access is ONE read, the owner's count, injected here so the
 // test counts every call.
 //
-//   node --test server/scheduleTool.test.ts
+//   node --test server/domains/schedules/scheduleTool.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { scheduleToolDef, invokeScheduleTool, sanitizeScheduleProposal, checkEnvelope, SCHEDULE_TOOL_NAME, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
-import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks, detectCapabilities } from './blocks.ts'
-import { buildToolDefs, GENIE_ONE_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME } from './tools.ts'
-import { TOOL_FN_NAMES, offlineToolClass, toTurnRef } from '../shared/schedulesOffline.ts'
-import { FIXED_TOOL_REFS } from './scheduler/admission.ts'
+import { createArtifactStage, applyStagedArtifacts } from '../../artifactPersist.ts'
+import { extractPrismBlocks, detectCapabilities } from '../../blocks.ts'
+import { buildToolDefs, GENIE_ONE_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME } from '../../tools.ts'
+import { TOOL_FN_NAMES, offlineToolClass, toTurnRef } from '../../../shared/schedulesOffline.ts'
+import { FIXED_TOOL_REFS } from './admission.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any

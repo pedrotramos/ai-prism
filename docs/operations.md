@@ -935,7 +935,7 @@ grows with how much the caller has written (about 0.5 s at 70,000 vectors).
 ### 6.14 Unattended runs: identity
 
 A scheduled agent runs one chat turn with nobody at the keyboard. This subsection says whose identity each part of
-that run uses. The scheduler (`server/scheduler/index.ts`) starts the run core (`server/scheduler/run.ts`,
+that run uses. The scheduler (`server/domains/schedules/index.ts`) starts the run core (`server/domains/schedules/run.ts`,
 `runTurnHeadless` in `server/turn.ts`) only when `AGENTS_ENABLED=1`; with the variable absent nothing starts it, the
 agent routes answer 404 `agents_disabled` and the UI is hidden. The three interactive turn routes behave exactly as
 before. Enabling, monitoring and rolling back: [6.15](#615-scheduled-agents-enable-grants-monitor-disable-roll-back).

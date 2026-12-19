@@ -7,18 +7,18 @@
 //   - no secret VALUE is ever read from a body or written to a response; every failure carries a code, never the remote's words;
 //   - every write route is audited (ADMIN_MUTATION_ROUTES) and has a JSON body class (JSON_ROUTE_LIMITS).
 //
-//   node --test server/routes/adminAgentCatalog.test.ts
+//   node --test server/domains/agents/routes/adminAgentCatalog.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerAdminAgentCatalogRoutes from './adminAgentCatalog.ts'
-import { ADMIN_MUTATION_ROUTES } from '../audit.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { ADMIN_MUTATION_ROUTES } from '../../../audit.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 import { a2aConfig } from '../a2aGuard.ts'
-import { startA2aStub } from '../../tests/helpers/a2aStub.mjs'
+import { startA2aStub } from '../../../../tests/helpers/a2aStub.mjs'
 
 const ADMIN = 'admin@example.com'
 const SECRET = ['sec', Math.random().toString(36).slice(2), 'k'.repeat(14)].join('_')

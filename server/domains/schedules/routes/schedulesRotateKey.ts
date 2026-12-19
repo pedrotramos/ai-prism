@@ -1,5 +1,5 @@
 // POST /api/admin/schedules/rotate-key: "Rotacionar chave agora" (design-schedules-jobs.md §15.19.5). Incidents only: it runs the key ring's normal rotation
-// path once (server/scheduler/keyRotation.ts rotateNow, behind the advisory-lock leader), whatever the age of the newest key; the grants migrate to the new
+// path once (server/domains/schedules/keyRotation.ts rotateNow, behind the advisory-lock leader), whatever the age of the newest key; the grants migrate to the new
 // key on their next write.
 //
 // Admin only (requireAdmin), behind the CSRF guard of /api (server/middleware/index.ts), a small JSON class (JSON_ROUTE_LIMITS), audited as
@@ -10,10 +10,10 @@
 // fails nothing is rotated and the answer is 503 `audit_failed`. After the rotation a SECOND row records the outcome ('completed' with the new primary, or
 // 'failed' with a fixed code); if that write fails the 'started' row still proves the action, so the answer stays 200 with the result.
 import type { Express, RequestHandler } from 'express'
-import { authed } from './authed.ts'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { logger } from '../log.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { logger } from '../../../log.ts'
 
 export interface RotateKeyResult {
   primary: string
@@ -24,7 +24,7 @@ type Who = { email: string; token: string | null }
 export interface SchedulesRotateKeyDeps {
   auth?: RequestHandler
   requireAdmin?: RequestHandler
-  /** runs the rotation; default: the production wiring (server/scheduler/rotateKeyAdmin.ts) */
+  /** runs the rotation; default: the production wiring (server/domains/schedules/rotateKeyAdmin.ts) */
   rotate?: (who: Who) => Promise<RotateKeyResult>
   /** writes the audit row after a rotation; default: admin_audit in its own transaction */
   audit?: (who: Who, details: Record<string, unknown>) => Promise<void>
@@ -38,7 +38,7 @@ export default function registerSchedulesRotateKeyRoutes(app: Express, deps: Sch
 
   app.post('/api/admin/schedules/rotate-key', auth, requireAdmin, async (req, res) => {
     const who: Who = { email: authed(req).email, token: authed(req).token ?? null }
-    const audit = deps.audit ?? (await import('../scheduler/rotateKeyAdmin.ts')).realRotateKeyAudit
+    const audit = deps.audit ?? (await import('../rotateKeyAdmin.ts')).realRotateKeyAudit
     // AUDIT BEFORE ACTING: the 'started' row proves the admin's action. If it cannot be written nothing is rotated, so an unaudited rotation cannot happen.
     try {
       await audit(who, { outcome: 'started' })
@@ -48,7 +48,7 @@ export default function registerSchedulesRotateKeyRoutes(app: Express, deps: Sch
     }
     let result: RotateKeyResult
     try {
-      const rotate = deps.rotate ?? (await import('../scheduler/rotateKeyAdmin.ts')).realRotateKey
+      const rotate = deps.rotate ?? (await import('../rotateKeyAdmin.ts')).realRotateKey
       result = await rotate(who)
     } catch (e) {
       const raw = (e as { code?: unknown } | null)?.code

@@ -4,7 +4,7 @@
 //   oauth2-user      T11: the invoker's own token for the agent's provider (PKCE, stored encrypted, refreshed), ONLY to the provider's hostPatterns; with no
 //                    connection the call answers auth_required (reason oauth_not_connected) and no request is made
 //
-//   node --test server/a2aAuth.test.ts
+//   node --test server/domains/agents/a2aAuth.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { A2aError, a2aConfig } from './a2aGuard.ts'

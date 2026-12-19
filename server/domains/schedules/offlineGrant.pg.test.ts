@@ -7,8 +7,8 @@
 //   state / revoke   owner-only
 //   logs      no token, secret, code, verifier or state in any console output, injected log event or returned error
 //
-//   PGPORT=<port> node --test server/scheduler/offlineGrant.pg.test.ts       (skipped without a local Postgres with pgvector)
-import { userHash } from '../log.ts'
+//   PGPORT=<port> node --test server/domains/schedules/offlineGrant.pg.test.ts       (skipped without a local Postgres with pgvector)
+import { userHash } from '../../log.ts'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -17,14 +17,14 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 
-import { buildTokenKeyRing, parseTokenKeys } from '../tokenKeys.ts'
-import { holdScheduleGrantLock } from '../db/pool.ts'
-import { scheduleGrantCallbackLockName, scheduleGrantLockName } from '../lockKeys.ts'
-import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
-import { OFFLINE_SCOPES, BASE_SCOPES, SESSION_LIFETIME_MINUTES } from '../../shared/schedulesOauth.ts'
+import { buildTokenKeyRing, parseTokenKeys } from '../../tokenKeys.ts'
+import { holdScheduleGrantLock } from '../../db/pool.ts'
+import { scheduleGrantCallbackLockName, scheduleGrantLockName } from '../../lockKeys.ts'
+import { startFakeOidc } from '../../../tests/helpers/fakeOidc.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
+import { OFFLINE_SCOPES, BASE_SCOPES, SESSION_LIFETIME_MINUTES } from '../../../shared/schedulesOauth.ts'
 import type { OfflineGrant, OfflineGrantConfig, OfflineGrantDeps, OwnerLease } from './offlineGrant.ts'
-import type { DbClient } from '../db/pool.ts'
+import type { DbClient } from '../../db/pool.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
@@ -62,7 +62,7 @@ const SKIP = await skipReason()
 const skip = SKIP || false
 
 let raw: pg.Client
-let G: typeof import('../db/scheduleGrants.ts')
+let G: typeof import('../../db/scheduleGrants.ts')
 let OG: typeof import('./offlineGrant.ts')
 const quiet = { log() {}, warn() {} }
 const b64 = (b: Buffer) => b.toString('base64')
@@ -77,7 +77,7 @@ async function setup() {
   await adm.connect()
   try {
     const hasRole = await adm.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
-    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     await adm.query(`CREATE DATABASE ${SCRATCH}`)
   } finally {
     await adm.end()
@@ -85,11 +85,11 @@ async function setup() {
   raw = new pg.Client(conn(SCRATCH))
   await raw.connect()
   await raw.query(`CREATE EXTENSION IF NOT EXISTS vector`)
-  const { migrateUp } = await import('../db/migrate.ts')
-  const { applyAppGrants } = await import('../db/grants.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../db/grants.ts')
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
-  G = await import('../db/scheduleGrants.ts')
+  G = await import('../../db/scheduleGrants.ts')
   OG = await import('./offlineGrant.ts')
 }
 if (!SKIP) await setup()

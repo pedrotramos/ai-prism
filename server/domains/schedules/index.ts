@@ -11,12 +11,12 @@
 // The timer: armed for min(earliest next_run_at, now + max sleep) and unref'd, so it never keeps the process alive.
 // `kick()` (and the in-process notifyAgentsChanged signal from the routes) only RE-ARMS it; it never claims on its own.
 // The process clock arms timers and nothing else: what is due, late or expired is decided by the database's clock.
-import { claimRuns, earliestNextRunAt, finishRun, recordRunOutcome, renewLease, DEFAULT_FAILURE_THRESHOLD } from '../db/agentScheduler.ts'
-import { readAgentSettings } from '../db/agents.ts'
-import { onAgentsChanged } from '../agents/events.ts'
-import { nextOccurrence } from '../agents/schedule.ts'
-import { withSpan } from '../telemetry.ts'
-import { logger } from '../log.ts'
+import { claimRuns, earliestNextRunAt, finishRun, recordRunOutcome, renewLease, DEFAULT_FAILURE_THRESHOLD } from '../../db/agentScheduler.ts'
+import { readAgentSettings } from '../../db/agents.ts'
+import { onAgentsChanged } from '../agents/index.ts'
+import { nextOccurrence } from '../agents/index.ts'
+import { withSpan } from '../../telemetry.ts'
+import { logger } from '../../log.ts'
 import { executeAgentRun, PERMANENT_RUN_ERRORS } from './run.ts'
 import type { ClaimedRun, RunOutcome } from './run.ts'
 
@@ -292,3 +292,6 @@ export function startAgentScheduler(o: AgentSchedulerOptions = {}): { stop(): Pr
 // Scheduled tasks (sched-t1): the engine with its next-due cache lives in ./engine.ts; re-exported here so the scheduler has one entry point.
 export { startScheduleEngine, SCHEDULE_ENGINE_DEFAULTS } from './engine.ts'
 export type { ScheduleEngine, ScheduleEngineOptions, ScheduleDb } from './engine.ts'
+
+// The rest of the domain's public surface (design-2-1.md §2.1): what the agents domain imports.
+export { admitAgentTools, FIXED_TOOL_REFS } from './admission.ts'

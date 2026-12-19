@@ -2,10 +2,10 @@
 // it live (Q-r); this keeps the proof honest in production. After a mint, `tools/list` on Genie One with that token: 200 = ok; 401/403 = denied (Genie One, web
 // search and every MCP service are then withheld from scheduled turns: shared/schedulesOffline.ts); anything else is not a verdict. A verdict is cached for 24 h and is
 // about the DEPLOYMENT, never a user. The token goes only in the Authorization header, and nothing it could appear in is logged.
-import { workspaceHost } from '../authz.ts'
-import { logger } from '../log.ts'
-import { OFFLINE_GENIE_ONE_SERVICE } from '../../shared/schedulesOffline.ts'
-import type { OfflineGatewayStatus } from '../../shared/schedulesOffline.ts'
+import { workspaceHost } from '../../authz.ts'
+import { logger } from '../../log.ts'
+import { OFFLINE_GENIE_ONE_SERVICE } from '../../../shared/schedulesOffline.ts'
+import type { OfflineGatewayStatus } from '../../../shared/schedulesOffline.ts'
 
 export const GATEWAY_CHECK_TTL_MS = 24 * 3600_000
 const TIMEOUT_MS = 10_000

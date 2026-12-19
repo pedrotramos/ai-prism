@@ -4,12 +4,12 @@
 //   AC3  31 days, weekly + monthly: exactly ONE boot read, one claim and one finish per slot, and no other database call
 //   AC5  a timer chain past setTimeout's 24.8 days still fires on time (a fake setTimer refuses a delay above 2^31-1, as Node would turn it into 1 ms)
 //   and: flag off = null, a signal re-arms with no read, `enabled` lives in the cache, touch() refreshes at most once per 5 min
-//   node --test server/scheduler/engine.test.ts
+//   node --test server/domains/schedules/engine.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startScheduleEngine } from './engine.ts'
 import type { ScheduleDb, ClaimedDispatch } from './engine.ts'
-import { nextSlot } from '../db/schedules.ts'
+import { nextSlot } from '../../db/schedules.ts'
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} }
 const ON = { SCHEDULES_ENABLED: '1' }
@@ -505,7 +505,7 @@ test('sched-k4 D1: the early retry is BOUNDED: a rotation deferred forever is re
 // A timer keeps the AsyncLocalStorage context of whoever armed it (Node), so every later tick logged the request_id of the proposals/accept request that armed it, 49 minutes
 // earlier. Every engine entry point (the timer's wake, the boot read, a touch, a signal's re-arm) runs in a context of its own with its own run id.
 import { AsyncResource } from 'node:async_hooks'
-import { runWithRequestContext, currentRequestContext } from '../log.ts'
+import { runWithRequestContext, currentRequestContext } from '../../log.ts'
 
 test('sched-obs: logs of the engine never carry the request_id of the request that started or signalled it; each tick has its own run id', async () => {
   const clock = fakeClock(Date.parse('2026-12-16T22:00:00Z'))

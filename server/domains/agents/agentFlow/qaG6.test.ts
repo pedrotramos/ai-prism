@@ -1,7 +1,7 @@
 // QA-only red tests for T3. These do not modify the implementation.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isOutwardSend } from '../../shared/agentGraph.ts'
+import { isOutwardSend } from '../../../../shared/agentGraph.ts'
 import { runGraph } from './checkedRun.ts'
 import type { RunDeps } from './runner.ts'
 

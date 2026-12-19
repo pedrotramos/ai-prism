@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
 import { createSchedulesAdminView } from './schedulesAdminView.ts'
-import { parseTokenKeys } from '../tokenKeys.ts'
-import type { KeyStoreStatus } from '../tokenKeyStore.ts'
+import { parseTokenKeys } from '../../tokenKeys.ts'
+import type { KeyStoreStatus } from '../../tokenKeyStore.ts'
 
 const KEY_B64 = randomBytes(32).toString('base64')
 const RING = parseTokenKeys(`k2:${KEY_B64},k1:${randomBytes(32).toString('base64')}`)

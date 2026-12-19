@@ -2,7 +2,7 @@
 //
 //   AC3 envelope off => 0 dispatches (run-now) and 0 database reads at slots, counted through SchedulerDb-style fakes
 //   + schedulesEnvelopeEnabled(): what T4's `capability` function calls, answered from the engine's cache with no database read
-//   node --test server/scheduler/envelope.test.ts
+//   node --test server/domains/schedules/envelope.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startScheduleEngine } from './engine.ts'

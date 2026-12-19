@@ -1,22 +1,22 @@
 // What a claimed due slot does under the offline grant (sched-g-t4, design-schedules-jobs.md §15.3, §15.4 "mint", §15.8): it fires IN PROCESS, as the owner.
 //
 //   onDispatch(d):  envelope off? -> release the claim (ZERO mints)
-//                   mint(owner)   -> a 1 h access token whose `sub` is the owner (server/scheduler/offlineGrant.ts; SCIM `Me` active is checked inside it)
+//                   mint(owner)   -> a 1 h access token whose `sub` is the owner (server/domains/schedules/offlineGrant.ts; SCIM `Me` active is checked inside it)
 //                   app access    -> the owner may still use the app (T0 Q-h; see `appAccess`)
 //                   fire claim    -> ONE owner-side transaction: dispatch claimed -> fired, runs -> running, the prompt of each (server/db/scheduleFire.ts)
-//                   runFiredRuns  -> the runs, one chat each, with the minted token; re-minted ONCE if it would expire mid-batch (server/scheduler/fireRuns.ts)
+//                   runFiredRuns  -> the runs, one chat each, with the minted token; re-minted ONCE if it would expire mid-batch (server/domains/schedules/fireRuns.ts)
 //
 // D61: a scheduled turn runs with the USER's token and never the app SP's. There is no SP fallback here: a grant that cannot be minted fails the dispatch and, for
 // every permanent reason, pauses the owner's schedules (`paused_system`, the GrantCode as the visible reason) until the user authorizes again. This module names
-// neither the SP identity nor the headless turn (server/scheduler/schedule.lint.test.ts), and it takes the grant as a function, so it does not even import it.
+// neither the SP identity nor the headless turn (server/domains/schedules/schedule.lint.test.ts), and it takes the grant as a function, so it does not even import it.
 //
 // Nothing here ever logs a token, a refresh token or a secret: a log line carries a dispatch id and a CODE, never an error's message (which can carry what the
 // token endpoint said).
-import type { FireClaim } from '../db/scheduleFire.ts'
-import type { GrantCode } from '../../shared/schedulesOauth.ts'
+import type { FireClaim } from '../../db/scheduleFire.ts'
+import type { GrantCode } from '../../../shared/schedulesOauth.ts'
 import { runFiredRuns } from './fireRuns.ts'
 import type { ScheduleRunOutcome, TurnStarter } from './fireRuns.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../log.ts'
 
 /** What a dispatch needs of the engine's ClaimedDispatch (structural: this module's import closure stays off the database module of the scheduler, see the lint). */
 export interface DispatchInput {
@@ -24,7 +24,7 @@ export interface DispatchInput {
   ownerEmail: string
 }
 
-/** What `OfflineGrant.mint` answers (server/scheduler/offlineGrant.ts MintResult). */
+/** What `OfflineGrant.mint` answers (server/domains/schedules/offlineGrant.ts MintResult). */
 export type GrantMint = { ok: true; token: string; expiresAt: number } | { ok: false; code: GrantCode; transient: boolean }
 
 /**
@@ -96,7 +96,7 @@ export interface GrantDispatchDeps {
     /** releases a claimed dispatch that will not run (the envelope is off): its runs are skipped, never failed */
     skipDispatches(dispatchIds: string[], code?: string): Promise<unknown>
   }
-  /** told the minted token once per dispatch (the engine's self-check of the gateway MCP, server/scheduler/offlineGateway.ts: cached 24 h). A failure never fails the slot. */
+  /** told the minted token once per dispatch (the engine's self-check of the gateway MCP, server/domains/schedules/offlineGateway.ts: cached 24 h). A failure never fails the slot. */
   selfCheck?(token: string): Promise<unknown>
   startTurn: TurnStarter
   finish: (ownerEmail: string, runId: string, out: ScheduleRunOutcome) => Promise<unknown>

@@ -1,7 +1,7 @@
 // The key rotation's wiring (sched-g-t4, D52): the engine PIGGYBACKS its tick on a database wake that already happens; it is never started on a timer of its own
 // (no boot run, no interval, no leader lock outside such a tick). Only when schedules are on and the identity is the grant. The key store is whichever the deploy chose
 // (Unity Catalog secrets or the app's own secret scope, design §15.20): both rotate by themselves.
-//   node --test server/scheduler/keyRotationWiring.test.ts
+//   node --test server/domains/schedules/keyRotationWiring.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { scheduleKeyRotation, resetScheduleKeyRotation } from './keyRotationWiring.ts'

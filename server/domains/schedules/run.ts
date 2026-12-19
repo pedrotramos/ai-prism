@@ -9,17 +9,17 @@
 // Error codes (§1.8). Permanent (the scheduler disables the schedule at once): PERMANENT_RUN_ERRORS. Transient (they
 // count toward the consecutive-failure threshold): sp_unavailable, gateway_error, timeout, lease_lost, lease_expired,
 // db_error. Neither: cost_cap (the answer so far is committed with a notice) and shutdown (cancelled).
-import { approvalHash } from '../agents/definition.ts'
-import type { AgentDefinition } from '../agents/definition.ts'
-import { getAgent } from '../db/agents.ts'
-import { appServiceToken, createSession, addMessage, getToolPolicy, listMcpCatalogRows } from '../db.ts'
-import { buildMcpCatalog } from '../externalMcp.ts'
-import { getUserModels, pickModelId } from '../models.ts'
-import { currentRunAs, withRunIdentity } from '../runIdentity.ts'
-import { runTurnHeadless } from '../turn.ts'
-import type { HeadlessTurnInput, HeadlessTurnResult } from '../turn.ts'
-import { runWithUsageScope } from '../usage.ts'
-import { logger } from '../log.ts'
+import { approvalHash } from '../agents/index.ts'
+import type { AgentDefinition } from '../agents/index.ts'
+import { getAgent } from '../../db/agents.ts'
+import { appServiceToken, createSession, addMessage, getToolPolicy, listMcpCatalogRows } from '../../db.ts'
+import { buildMcpCatalog } from '../../externalMcp.ts'
+import { getUserModels, pickModelId } from '../../models.ts'
+import { currentRunAs, withRunIdentity } from '../../runIdentity.ts'
+import { runTurnHeadless } from '../../turn.ts'
+import type { HeadlessTurnInput, HeadlessTurnResult } from '../../turn.ts'
+import { runWithUsageScope } from '../../usage.ts'
+import { logger } from '../../log.ts'
 import { admitAgentTools, admittedToolIdentifiers } from './admission.ts'
 import type { AdmissionContext } from './admission.ts'
 

@@ -9,18 +9,18 @@
 //   GET    /api/schedules/:id/runs
 //   POST   /api/schedules/opened           { sessionId }  (the run's chat was opened: the unread dot clears)
 //
-//   node --test server/routes/schedulesOwner.test.ts
+//   node --test server/domains/schedules/routes/schedulesOwner.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerScheduleRoutes from './schedules.ts'
 import type { ScheduleService } from './schedules.ts'
-import { ScheduleError } from '../db/schedules.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { ScheduleError } from '../../../db/schedules.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 const ANA = 'ana@example.com'
 const BOB = 'bob@example.com'
@@ -106,7 +106,7 @@ function fakeService() {
   return { svc, rows, calls, add }
 }
 
-import type { GrantView as GrantViewT } from '../../shared/schedulesOauth.ts'
+import type { GrantView as GrantViewT } from '../../../../shared/schedulesOauth.ts'
 async function serve(o: { enabled?: boolean; runNow?: (owner: string, id: string) => Promise<unknown>; grant?: Record<string, GrantViewT>; grantThrows?: boolean } = {}) {
   const f = fakeService()
   const runNowCalls: string[] = []

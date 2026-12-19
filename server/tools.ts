@@ -36,9 +36,9 @@ import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webS
 import { webSearchEngine } from './webSearchEngine.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
 import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
-import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
-import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './agents/sources.ts'
-import type { AgentRegistry } from './agents/sources.ts'
+import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './domains/schedules/scheduleTool.ts'
+import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './domains/agents/agents/sources.ts'
+import type { AgentRegistry } from './domains/agents/agents/sources.ts'
 import { agentToolFnName } from '../shared/agents.ts'
 import type { AgentKey } from '../shared/agents.ts'
 

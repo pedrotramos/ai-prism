@@ -1,15 +1,15 @@
 // agents-t5: the `agents` tool group and the `agent` branch of server/tools.ts, the `toolChoice` plumbing of the loop and llm.ts, and the
 // loop's agent progress meta. Pure: the registry and the model are injected, there is no database and no gateway.
-//   node --test server/agents/agentTools.test.ts
+//   node --test server/domains/agents/agents/agentTools.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
-const { buildToolDefs, invokeTool, TOOL_GROUP_KEYS } = await import('../tools.ts')
+const { buildToolDefs, invokeTool, TOOL_GROUP_KEYS } = await import('../../../tools.ts')
 const { createAgentRegistry } = await import('./sources.ts')
-const { runModelToolLoop } = await import('../modelToolLoop.ts')
-const llm = await import('../llm.ts')
-import type { AgentCard, AgentKey, AgentToolResult } from '../../shared/agents.ts'
+const { runModelToolLoop } = await import('../../../modelToolLoop.ts')
+const llm = await import('../../../llm.ts')
+import type { AgentCard, AgentKey, AgentToolResult } from '../../../../shared/agents.ts'
 import type { AgentSourceAdapter } from './sources.ts'
 
 const card = (n: number, over: Partial<AgentCard> = {}): AgentCard => ({
@@ -176,7 +176,7 @@ test('tool_progress and tool_result carry meta.source / meta.key (and the steps)
 })
 
 test('the chip of an agent call reads @name · what was asked', async () => {
-  const { toolCallLabel } = await import('../toolLabels.ts')
+  const { toolCallLabel } = await import('../../../toolLabels.ts')
   assert.equal(toolCallLabel({ kind: 'agent', label: 'Relatório' }, { message: 'resuma a semana' }, 'agent_s_1', 'pt'), '@Relatório · resuma a semana')
   assert.equal(toolCallLabel({ kind: 'agent' }, {}, 'agent_s_1', 'en'), '@agent')
 })

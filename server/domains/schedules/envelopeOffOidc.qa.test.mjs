@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { startScheduleEngine } from './engine.ts'
 import { createGrantDispatcher } from './grantDispatch.ts'
 import { schedulesEnvelopeEnabled } from './envelope.ts'
-import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
+import { startFakeOidc } from '../../../tests/helpers/fakeOidc.mjs'
 
 const HOUR = 60 * 60 * 1000
 

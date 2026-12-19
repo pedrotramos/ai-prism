@@ -1,6 +1,6 @@
 // sched-intent: the system prompt states the scheduling capability, so no model claims it "cannot schedule" when it can, and says an admin must enable it when it is off.
 //
-//   node --test server/scheduleDirective.test.ts
+//   node --test server/domains/schedules/scheduleDirective.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

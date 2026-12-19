@@ -1,15 +1,15 @@
 // sched-g-journey-fix, defect 1: "repita a cada hora" / "Me responda isso a cada hora" never offered propose_schedule. The regex needed a verb from a short list and the intent
 // classifier could not return `schedule`. The classifier now decides (authoritative when it ran), the regex is the fast-path / fallback, and the gate opens on any cadence signal.
 //
-//   node --test server/scheduleIntent.test.ts
+//   node --test server/domains/schedules/scheduleIntent.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 type Loose = any
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
-const { detectCapabilities, shouldClassifyIntent } = (await import('./blocks.ts')) as Loose
-const router = await import('./intentRouter.ts')
-const llm = await import('./llm.ts')
+const { detectCapabilities, shouldClassifyIntent } = (await import('../../blocks.ts')) as Loose
+const router = await import('../../intentRouter.ts')
+const llm = await import('../../llm.ts')
 
 const fake = (schedule: boolean | undefined) => ({ intents: { deck: false, spreadsheet: false, image: false, document: false, data: false, ...(schedule === undefined ? {} : { schedule }) } })
 

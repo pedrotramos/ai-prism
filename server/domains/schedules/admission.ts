@@ -7,8 +7,8 @@
 // `kind`), plus `artifact:*` (a capability the interactive turn infers from the prompt, here an explicit grant) and
 // `mcp-external:<service>` (the picker's { kind: 'mcp-external', connectionName }). parseTurnToolRefs is its inverse,
 // used by runTurnHeadless, so a ref cannot be admitted without being understood by the turn.
-import type { AgentDefinition, AgentToolRef } from '../agents/definition.ts'
-import { isAgentKey } from '../agents/sources.ts'
+import type { AgentDefinition, AgentToolRef } from '../agents/index.ts'
+import { isAgentKey } from '../agents/index.ts'
 
 export type AdmissionCode = 'tool_not_allowed' | 'mcp_not_in_catalog' | 'mcp_class_refused' | 'web_search_off' | 'model_not_allowed'
 

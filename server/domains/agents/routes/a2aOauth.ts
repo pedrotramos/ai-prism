@@ -11,19 +11,19 @@
 // Every route is behind auth; the admin ones also behind requireAdmin, and the actor is the authenticated admin, never a body field. The return from the
 // provider is ALWAYS a redirect to a fixed same-origin path carrying a provider id and a code from a fixed set: no token, code, state or provider text
 // is ever echoed, logged or put in a URL. The state cookie is HttpOnly, SameSite=Lax (the provider's return is a top-level GET), scoped to this path.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
 import { a2aConfig } from '../a2aGuard.ts'
 import { OAuthError, PROVIDER_ID_RE, parseProviderInput } from '../a2aOauth.ts'
 import type { OAuthProvider, OAuthService } from '../a2aOauth.ts'
-import { createProviderStore, sharedOAuthService } from '../db/a2aOauthStore.ts'
-import type { ProviderStore } from '../db/a2aOauthStore.ts'
+import { createProviderStore, sharedOAuthService } from '../../../db/a2aOauthStore.ts'
+import type { ProviderStore } from '../../../db/a2aOauthStore.ts'
 import { createA2aStore } from '../agents/a2aSource.ts'
-import type { CatalogEntry } from '../db/agentCatalog.ts'
-import { logger } from '../log.ts'
+import type { CatalogEntry } from '../../../db/agentCatalog.ts'
+import { logger } from '../../../log.ts'
 
 export interface A2aOauthRouteDeps {
   auth?: RequestHandler

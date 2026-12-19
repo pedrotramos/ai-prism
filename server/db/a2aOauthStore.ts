@@ -7,8 +7,8 @@ import { realTx } from './studioAgentsApi.ts'
 import type { Tx, Who } from './studioAgentsApi.ts'
 import { consumeOAuthState, deleteOAuthToken, getOAuthToken, listOAuthConnections, saveOAuthToken } from './agentCatalog.ts'
 import { recordAdminAction, actorHash } from '../audit.ts'
-import { createOAuthService, parseProviderInput } from '../a2aOauth.ts'
-import type { OAuthProvider, OAuthService, OAuthStore } from '../a2aOauth.ts'
+import { createOAuthService, parseProviderInput } from '../domains/agents/a2aOauth.ts'
+import type { OAuthProvider, OAuthService, OAuthStore } from '../domains/agents/a2aOauth.ts'
 
 const PREFIX = 'a2a_oauth_provider:'
 

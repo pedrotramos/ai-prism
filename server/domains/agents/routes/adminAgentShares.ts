@@ -10,17 +10,17 @@
 // Every route sits behind auth + requireAdmin. The reviewer is the authenticated admin, derived by the database from the transaction identity;
 // no field of a body names one. A decision is ONE call to aip_admin_decide_agent_share, which writes the decision, the audit row (agent.share.*)
 // and the owner's notification together. A request that does not exist is 404; the owner cannot decide her own request (403 own_request).
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import { outwardSends } from '../../shared/agentGraph.ts'
-import { cleanAdminReason } from '../../shared/observability.ts'
-import { createAdminShareStore } from '../db/studioAgentsApi.ts'
-import type { AdminShareRow, AdminShareStore } from '../db/studioAgentsApi.ts'
-import type { ShareStatus } from '../db/agentSharing.ts'
-import { logger } from '../log.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
+import { outwardSends } from '../../../../shared/agentGraph.ts'
+import { cleanAdminReason } from '../../../../shared/observability.ts'
+import { createAdminShareStore } from '../../../db/studioAgentsApi.ts'
+import type { AdminShareRow, AdminShareStore } from '../../../db/studioAgentsApi.ts'
+import type { ShareStatus } from '../../../db/agentSharing.ts'
+import { logger } from '../../../log.ts'
 
 export interface AdminAgentShareRouteDeps {
   auth?: RequestHandler

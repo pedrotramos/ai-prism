@@ -3,18 +3,18 @@
 // for carriers, expiring the rest to grant_expired 97 days after the successor, (3) delete the UC secret only when no carrier remains.
 // This file drives the logic with an in-memory store and a fake UC API; the SQL, the lock and the RLS are proven on a real Postgres in
 // server/db/scheduleTokenKeys.rls.test.ts.
-//   node --test server/scheduler/keyRotation.test.ts
+//   node --test server/domains/schedules/keyRotation.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 
-import { createFakeUcSecrets } from '../../tests/helpers/ucSecretsFake.mjs'
-import { createFakeSecretScopes } from '../../tests/helpers/secretScopesFake.mjs'
+import { createFakeUcSecrets } from '../../../tests/helpers/ucSecretsFake.mjs'
+import { createFakeSecretScopes } from '../../../tests/helpers/secretScopesFake.mjs'
 import { ROTATE_AFTER_MS, RETIRE_AFTER_MS, RETIRE_MIN_SUCCESSOR_AGE_MS, createKeyRotation } from './keyRotation.ts'
-import { sealUnderFence } from '../db/scheduleGrants.ts'
-import { createKeyRingProvider } from '../tokenKeyStore.ts'
-import { createScopeKeyStore, createUcKeyStore, parseScopeRef, ucRef } from '../keyStores.ts'
-import type { KeyBackend } from '../keyStores.ts'
+import { sealUnderFence } from '../../db/scheduleGrants.ts'
+import { createKeyRingProvider } from '../../tokenKeyStore.ts'
+import { createScopeKeyStore, createUcKeyStore, parseScopeRef, ucRef } from '../../keyStores.ts'
+import type { KeyBackend } from '../../keyStores.ts'
 import type { KeyRotationStore, KeyRotationTx } from './keyRotation.ts'
 
 const MIN = 60_000

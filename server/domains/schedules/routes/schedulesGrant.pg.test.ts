@@ -8,7 +8,7 @@
 //             DELETE forgets the grant and pauses the active ones as not_authorized
 //   logs      no code, state, nonce, token or secret in any console output, log line or response body
 //
-//   PGPORT=<port> node --test server/routes/schedulesGrant.pg.test.ts      (skipped without a local Postgres with pgvector)
+//   PGPORT=<port> node --test server/domains/schedules/routes/schedulesGrant.pg.test.ts      (skipped without a local Postgres with pgvector)
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -21,11 +21,11 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import pg from 'pg'
 
-import { authed } from './authed.ts'
-import { parseTokenKeys } from '../tokenKeys.ts'
-import { startFakeOidc } from '../../tests/helpers/fakeOidc.mjs'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
-import { OFFLINE_SCOPES, BASE_SCOPES } from '../../shared/schedulesOauth.ts'
+import { authed } from '../../../routes/authed.ts'
+import { parseTokenKeys } from '../../../tokenKeys.ts'
+import { startFakeOidc } from '../../../../tests/helpers/fakeOidc.mjs'
+import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'
+import { OFFLINE_SCOPES, BASE_SCOPES } from '../../../../shared/schedulesOauth.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
@@ -63,9 +63,9 @@ const SKIP = await skipReason()
 const skip = SKIP || false
 
 let raw: pg.Client
-let S: typeof import('../db/schedules.ts')
+let S: typeof import('../../../db/schedules.ts')
 let register: typeof import('./schedulesGrant.ts').default
-let OG: typeof import('../scheduler/offlineGrant.ts')
+let OG: typeof import('../offlineGrant.ts')
 const quiet = { log() {}, warn() {} }
 const KEY0 = randomBytes(32)
 const RING = parseTokenKeys(`k0:${KEY0.toString('base64')}`)
@@ -75,7 +75,7 @@ async function setup() {
   await adm.connect()
   try {
     const hasRole = await adm.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
-    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     await adm.query(`CREATE DATABASE ${SCRATCH}`)
   } finally {
     await adm.end()
@@ -83,14 +83,14 @@ async function setup() {
   raw = new pg.Client(conn(SCRATCH))
   await raw.connect()
   await raw.query(`CREATE EXTENSION IF NOT EXISTS vector`)
-  const { migrateUp } = await import('../db/migrate.ts')
-  const { applyAppGrants } = await import('../db/grants.ts')
+  const { migrateUp } = await import('../../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../../db/grants.ts')
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
   env.PGDATABASE = SCRATCH // the app's own pool (withTx) from here on: as the app role, FORCE RLS
   env.PGUSER = APP_ROLE
-  S = await import('../db/schedules.ts')
-  OG = await import('../scheduler/offlineGrant.ts')
+  S = await import('../../../db/schedules.ts')
+  OG = await import('../offlineGrant.ts')
   register = (await import('./schedulesGrant.ts')).default
 }
 if (!SKIP) await setup()
@@ -619,7 +619,7 @@ test('scopes: dashboards.genie is not requested; an echo in the bundle’s vocab
     assert.deepEqual(new Set(requested), new Set(ALL))
   })
   // an echo in the other vocabulary: every canonical scope replaced by one of its aliases
-  const { SCOPE_ALIASES } = await import('../../shared/schedulesOauth.ts')
+  const { SCOPE_ALIASES } = await import('../../../../shared/schedulesOauth.ts')
   const inverse = new Map<string, string>()
   for (const [alias, canonical] of Object.entries(SCOPE_ALIASES)) if (!inverse.has(canonical)) inverse.set(canonical, alias)
   fake.state.scope = ALL.map((x) => inverse.get(x) ?? x).join(' ')

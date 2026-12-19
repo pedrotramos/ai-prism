@@ -5,10 +5,10 @@
 import { createKeyRotation } from './keyRotation.ts'
 import type { KeyRotation, KeyRotationOptions } from './keyRotation.ts'
 import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
-import { createKeyStores, keyStoreConfig, keyStoreLocation } from '../keyStores.ts'
-import { createPgKeyRotationStore } from '../db/scheduleTokenKeys.ts'
-import { withTx } from '../db/pool.ts'
-import { recordAdminAction } from '../audit.ts'
+import { createKeyStores, keyStoreConfig, keyStoreLocation } from '../../keyStores.ts'
+import { createPgKeyRotationStore } from '../../db/scheduleTokenKeys.ts'
+import { withTx } from '../../db/pool.ts'
+import { recordAdminAction } from '../../audit.ts'
 
 type Who = { email: string; token: string | null }
 

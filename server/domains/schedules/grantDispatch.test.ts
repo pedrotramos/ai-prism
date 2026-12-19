@@ -1,7 +1,7 @@
 // grantDispatch (sched-g-t4, design-schedules-jobs.md §15.4 "mint", §15.8): a due slot is fired IN PROCESS with the owner's minted token. Every dependency is a fake
 // (token endpoint behind `mint`, the database, the turn): no Postgres, no network. The SQL of the new fire claim is proven in scheduleFire.pg.test.ts.
 //
-//   node --test server/scheduler/grantDispatch.test.ts
+//   node --test server/domains/schedules/grantDispatch.test.ts
 //
 //   - the minted token (never an SP token) reaches the fire claim and the turn; the run is finished; the dispatch is `fired` by the claim
 //   - the admin's envelope off => ZERO mints (and nothing started; the claimed dispatch is released)
@@ -18,7 +18,7 @@ import { runFiredRuns } from './fireRuns.ts'
 import type { ScheduleRunOutcome, StartedTurn, TurnStarter } from './fireRuns.ts'
 import { startScheduleEngine } from './engine.ts'
 import type { ClaimedDispatch, ScheduleDb } from './engine.ts'
-import type { FiredRun } from '../db/scheduleFire.ts'
+import type { FiredRun } from '../../db/scheduleFire.ts'
 
 const OWNER = 'ceo@example.com'
 const D1 = '0b6f3f5e-5a0e-4a52-9a3b-111111111111'

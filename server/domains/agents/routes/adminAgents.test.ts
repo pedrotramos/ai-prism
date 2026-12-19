@@ -8,18 +8,18 @@
 //   AC7 an approve with a stale hash -> 409 and the route does nothing else (no hint to the scheduler)
 //   Review focus: the admin identity is the caller's (never a body field); error answers carry codes, not prose.
 //
-//   node --test server/routes/adminAgents.test.ts
+//   node --test server/domains/agents/routes/adminAgents.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 
 import registerAdminAgentRoutes from './adminAgents.ts'
-import { AgentsError } from '../db/agents.ts'
-import type { AdminAgentRow } from '../db/agents.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { AgentsError } from '../../../db/agents.ts'
+import type { AdminAgentRow } from '../../../db/agents.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 const ADMIN = 'admin@example.com'
 const USER = 'user@example.com'

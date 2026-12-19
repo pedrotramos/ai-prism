@@ -89,7 +89,7 @@ export const AGENT_ERROR_CODES: readonly string[] = [
   'agents_disabled', 'agents_limit', 'agents_setting_off', 'approval_expired', 'not_approved', 'bad_state', 'busy', 'conflict', 'revision_required',
   'no_schedule', 'invalid_setting', 'not_found', 'bad_query', 'admin_required', 'internal_error', 'stale', 'reason_required', 'expected_hash_required',
   'invalid_days', 'bad_status',
-  // validateAgentInput (server/agents/definition.ts)
+  // validateAgentInput (server/domains/agents/agents/definition.ts)
   'field_invalid', 'field_required', 'field_too_long', 'model_not_in_catalog', 'tools_too_many', 'tool_unknown', 'tool_duplicate', 'mcp_not_in_catalog',
   'mcp_class_refused', 'schedule_invalid', 'schedule_too_frequent', 'timezone_invalid',
   // run history: the codes a finished or skipped run can carry (design-w4 §1.8; the run core lands in W4-4b/4c)

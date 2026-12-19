@@ -3,13 +3,13 @@
 // short in-memory cache and never written anywhere. The UC API is a loopback stub here: no live call.
 //   docs: https://docs.databricks.com/aws/en/security/secrets/unity-catalog-secrets
 //
-//   node --test server/a2aSecrets.test.ts
+//   node --test server/domains/agents/a2aSecrets.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { a2aConfig } from './a2aGuard.ts'
 import { createSecretReader, parseSecretRef, secretTtlMs } from './a2aSecrets.ts'
-import { logger } from './log.ts'
+import { logger } from '../../log.ts'
 
 const SP = ['sp', 'tok', Math.random().toString(36).slice(2), 'a'.repeat(12)].join('_')
 const USER = ['user', 'tok', Math.random().toString(36).slice(2), 'b'.repeat(12)].join('_')

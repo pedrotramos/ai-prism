@@ -13,13 +13,13 @@
 // it. The admin's identity for the audit is the caller's (req.email), never a body field. A decision is ONE call to
 // decideAgent, which writes the decision and its admin_audit row in one transaction (a stale hash writes neither); a
 // settings change is ONE call to writeAgentSettings (value + audit row). Answers are {error, code} with a stable key.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import * as realDb from '../db/agents.ts'
-import { AGENT_SETTING_RANGES } from '../db/agents.ts'
-import type { AdminAgentRow, AgentStatus } from '../db/agents.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import * as realDb from '../../../db/agents.ts'
+import { AGENT_SETTING_RANGES } from '../../../db/agents.ts'
+import type { AdminAgentRow, AgentStatus } from '../../../db/agents.ts'
 import { notifyAgentsChanged } from '../agents/events.ts'
 import { envGate, guarded, sendCode } from './agents.ts'
 

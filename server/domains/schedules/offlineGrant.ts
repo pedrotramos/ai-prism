@@ -19,15 +19,15 @@
 // or the platform's own words. The module has no logging channel of its own: events go to the injected sink with fixed fields.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
-import { newPkce, stateLedgerId, defaultRedirectBase } from '../a2aOauth.ts'
-import { consumeOAuthState, decryptToken, encryptToken } from '../db/agentCatalog.ts'
-import { readEnvelopePersisted } from '../db/agentScheduler.ts'
-import { claimRefresh, releaseRefresh } from '../db/scheduleGrantMarker.ts'
-import { logger, userHash } from '../log.ts'
-import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../db/scheduleGrants.ts'
-import type { DbClient } from '../db/pool.ts'
+import { newPkce, stateLedgerId, defaultRedirectBase } from '../agents/a2aOauth.ts'
+import { consumeOAuthState, decryptToken, encryptToken } from '../../db/agentCatalog.ts'
+import { readEnvelopePersisted } from '../../db/agentScheduler.ts'
+import { claimRefresh, releaseRefresh } from '../../db/scheduleGrantMarker.ts'
+import { logger, userHash } from '../../log.ts'
+import { deleteGrant, fenceKey, getGrantMeta, hashOf, invalidateGrant, readGrantSecret, rotateRefreshToken, saveGrant } from '../../db/scheduleGrants.ts'
+import type { DbClient } from '../../db/pool.ts'
 import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
-import type { TokenKeyRing } from '../tokenKeys.ts'
+import type { TokenKeyRing } from '../../tokenKeys.ts'
 import {
   ASSUME_REQUESTED_SCOPES_WHEN_NOT_ECHOED,
   AUTHORIZE_ENDPOINT_PATH,
@@ -49,8 +49,8 @@ import {
   SCIM_TIMEOUT_MS,
   TOKEN_ENDPOINT_PATH,
   TOKEN_TIMEOUT_MS
-} from '../../shared/schedulesOauth.ts'
-import type { GrantCode, GrantView } from '../../shared/schedulesOauth.ts'
+} from '../../../shared/schedulesOauth.ts'
+import type { GrantCode, GrantView } from '../../../shared/schedulesOauth.ts'
 
 export type { GrantCode, GrantView }
 
@@ -239,20 +239,20 @@ export function createOfflineGrant(deps: OfflineGrantDeps = {}): OfflineGrant {
   const tx: NonNullable<OfflineGrantDeps['tx']> =
     deps.tx ??
     (async (owner, fn) => {
-      const { withTx } = await import('../db/pool.ts')
+      const { withTx } = await import('../../db/pool.ts')
       return withTx(owner, null, fn)
     })
   const persistRetryDelay = deps.persistRetryDelayMs ?? 100
   const lock: NonNullable<OfflineGrantDeps['lock']> =
     deps.lock ??
     (async (owner) => {
-      const { holdScheduleGrantLock } = await import('../db/pool.ts')
+      const { holdScheduleGrantLock } = await import('../../db/pool.ts')
       return holdScheduleGrantLock(owner)
     })
   const callbackLock: NonNullable<OfflineGrantDeps['callbackLock']> =
     deps.callbackLock ??
     (async (owner) => {
-      const { holdScheduleGrantLock } = await import('../db/pool.ts')
+      const { holdScheduleGrantLock } = await import('../../db/pool.ts')
       return holdScheduleGrantLock(owner, { callback: true })
     })
   const emit = (e: GrantEvent) => {

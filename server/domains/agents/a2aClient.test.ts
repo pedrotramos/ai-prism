@@ -7,12 +7,12 @@
 //     through the stub; oauth_disabled / oauth_failed belong to the oauth2-user flow (T11), not to this client;
 //   - a Databricks token never reaches a host that is not the workspace's: asserted on the headers the stub RECEIVED.
 //
-//   node --test server/a2aClient.test.ts
+//   node --test server/domains/agents/a2aClient.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { A2aError, a2aConfig, isDatabricksUrl } from './a2aGuard.ts'
 import { callAgent, createIdGate, fetchAgentCard, validateAgentCard } from './a2aClient.ts'
-import { startA2aStub } from '../tests/helpers/a2aStub.mjs'
+import { startA2aStub } from '../../../tests/helpers/a2aStub.mjs'
 
 const TOKEN = ['tok', 'en', Math.random().toString(36).slice(2), 'x'.repeat(12)].join('_') // built at runtime: the secret scan blocks token-shaped literals
 

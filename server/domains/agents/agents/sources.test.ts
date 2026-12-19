@@ -1,11 +1,11 @@
 // agents-t5 (design-agents §6.1/§6.2): the seam every agent source plugs into. Studio ships now; Unity and A2A (T9-T11) register the same adapter shape.
-//   node --test server/agents/sources.test.ts
+//   node --test server/domains/agents/agents/sources.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { agentSourceAllowed, agentToolResultText, createAgentRegistry, errCode, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, selectAgentRefs, sourceOfKey, toolChoiceFor } from './sources.ts'
-import { setLogWriter } from '../log.ts'
+import { setLogWriter } from '../../../log.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
-import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
+import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../../../shared/agents.ts'
 
 const ctx: UserCtx = { email: 'a@example.com', groups: [], token: 'obo', isAdmin: false, lang: 'pt' }
 const card = (key: AgentKey, name: string, description = ''): AgentCard => ({

@@ -1,6 +1,6 @@
 // The offline gateway self-check (sched-g-t4, design §15.19.1): after a mint, `tools/list` on Genie One with the offline token tells whether the gateway MCP
 // accepts the offline grant. Cached 24 h; never per user; the token goes only in the Authorization header and is never logged. Fakes only.
-//   node --test server/scheduler/offlineGateway.test.ts
+//   node --test server/domains/schedules/offlineGateway.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createOfflineGateway } from './offlineGateway.ts'

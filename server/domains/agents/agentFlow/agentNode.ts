@@ -8,12 +8,12 @@
 //     was approved, because the invoker then saw exactly what could leave (design G6).
 // The loop writes to a response that never ends and a `send` that drops events: a run reports through the runner's own
 // events, not the chat stream.
-import { isOutwardSend } from '../../shared/agentGraph.ts'
+import { isOutwardSend } from '../../../../shared/agentGraph.ts'
 import type { ApprovalSend, RunCtx, RunDeps } from './runner.ts'
-import { runModelToolLoop as realLoop } from '../modelToolLoop.ts'
-import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../tools.ts'
-import { getToolPolicy } from '../db.ts'
-import { getHiddenMcpNames, getMcpCatalog } from '../externalMcp.ts'
+import { runModelToolLoop as realLoop } from '../../../modelToolLoop.ts'
+import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../../../tools.ts'
+import { getToolPolicy } from '../../../db.ts'
+import { getHiddenMcpNames, getMcpCatalog } from '../../../externalMcp.ts'
 
 // Loose: the loop and the tool builder speak untyped gateway payloads.
 type Loose = any

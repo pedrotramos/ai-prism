@@ -5,7 +5,7 @@
 // artifact persistence. Per-turn post-processing must run on all three routes:
 // it lives once in prepareTurn/finishTurn, and a per-session lock
 // (server/turnLock.js) lets only one turn run per session at a time.
-import { isValidTimeZone } from './agents/definition.ts'
+import { isValidTimeZone } from './domains/agents/agents/definition.ts'
 import { provisionalTitle } from './provisionalTitle.ts'
 import {
   createSession,
@@ -38,9 +38,9 @@ import type { ModelRoutingPolicy } from './modelRoutingPolicy.ts'
 import { modelById, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, reportUsage, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
-import { parseTurnToolRefs } from './scheduler/admission.ts'
-import { mentionedKeys, selectAgentRefs, toolChoiceFor } from './agents/sources.ts'
-import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
+import { parseTurnToolRefs } from './domains/schedules/admission.ts'
+import { mentionedKeys, selectAgentRefs, toolChoiceFor } from './domains/agents/agents/sources.ts'
+import { createHeadlessRequest, createHeadlessResponse } from './domains/schedules/headlessResponse.ts'
 import { extractText } from './files.ts'
 import { ARCHIVE_LIMITS } from './archive/limits.ts'
 import { ArchiveError } from './archive/zipGuard.ts'
@@ -70,8 +70,8 @@ import { linkFullResults } from './genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
-import { scheduleCapabilityState, scheduleDirective } from './scheduleDirective.ts'
-import { schedulesEnvelopeEnabled } from './scheduler/envelope.ts'
+import { scheduleCapabilityState, scheduleDirective } from './domains/schedules/scheduleDirective.ts'
+import { schedulesEnvelopeEnabled } from './domains/schedules/envelope.ts'
 import { warmWebSearch, webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { logEgress } from './egressLog.ts'
@@ -103,11 +103,11 @@ import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
 import { randomUUID } from 'node:crypto'
-import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
-import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
+import { registerScheduledTurnStarter } from './domains/schedules/fireRuns.ts'
+import { offlineGatewayStatus } from './domains/schedules/offlineGateway.ts'
 import { hasRecordedWebSearch, offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, toTurnRef, usedToolIds } from '../shared/schedulesOffline.ts'
 import type { DroppedTool } from '../shared/schedulesOffline.ts'
-import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
+import type { StartedTurn, TurnResult } from './domains/schedules/fireRuns.ts'
 import type { FiredRun } from './db/scheduleFire.ts'
 import { trace, context, SpanStatusCode } from '@opentelemetry/api'
 import { startSpan } from './telemetry.ts'
@@ -1805,7 +1805,7 @@ function failTurn(res: Loose, send: Loose, e: Loose, t: Loose) {
 // ---- the headless turn (scheduled agents, W4-4b) ----
 //
 // The same prepareTurn → runAssistantTurn → finishTurn the three routes run, driven by a synthetic request and
-// response (server/scheduler/headlessResponse.ts) instead of an Express one. It acts as the app's service principal
+// response (server/domains/schedules/headlessResponse.ts) instead of an Express one. It acts as the app's service principal
 // (`req.token` is the SP's token; the caller opened withRunIdentity({ runAs: 'app_sp' }) around the whole run) on
 // the owner's rows (`req.email`, the RLS identity). Differences from a route, each deliberate:
 //   - the model's tools are exactly the agent's admitted refs (no Python, no adopted connections, no web search

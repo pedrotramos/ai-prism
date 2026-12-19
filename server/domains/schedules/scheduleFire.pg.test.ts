@@ -4,7 +4,7 @@
 //   AC7  failScheduleDispatch with pauseOwner pauses EVERY active schedule of the owner in ONE transaction; another owner is untouched
 //   AC8  every new query runs as the app role (the scheduler identity or the owner) under FORCE RLS
 //
-//   node --test server/scheduler/scheduleFire.pg.test.ts
+//   node --test server/domains/schedules/scheduleFire.pg.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -15,7 +15,7 @@ import pg from 'pg'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -49,14 +49,14 @@ const SKIP = await skipReason()
 const skip = SKIP || false
 
 let raw: pg.Client
-let sched: typeof import('../db/agentScheduler.ts')
-let fire: typeof import('../db/scheduleFire.ts')
+let sched: typeof import('../../db/agentScheduler.ts')
+let fire: typeof import('../../db/scheduleFire.ts')
 async function setup() {
   const adm = new pg.Client(conn(ADMIN_DB))
   await adm.connect()
   try {
     const hasRole = await adm.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
-    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await adm.query(fs.readFileSync(path.join(HERE, '..', '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     await adm.query(`CREATE DATABASE ${SCRATCH}`)
   } finally {
     await adm.end()
@@ -65,14 +65,14 @@ async function setup() {
   await raw.connect()
   await raw.query(`CREATE EXTENSION IF NOT EXISTS vector`)
   const log = { log() {}, warn() {} }
-  const { migrateUp } = await import('../db/migrate.ts')
-  const { applyAppGrants } = await import('../db/grants.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../db/grants.ts')
   await migrateUp(raw, { log })
   await applyAppGrants(raw, { role: APP_ROLE, log })
   env.PGDATABASE = SCRATCH
   env.PGUSER = APP_ROLE
-  sched = await import('../db/agentScheduler.ts')
-  fire = await import('../db/scheduleFire.ts')
+  sched = await import('../../db/agentScheduler.ts')
+  fire = await import('../../db/scheduleFire.ts')
 }
 if (!SKIP) await setup()
 after(async () => {

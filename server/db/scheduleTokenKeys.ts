@@ -6,7 +6,7 @@ import type { DbClient } from './pool.ts'
 import { withTx } from './pool.ts'
 import { withKeyRotationLeader } from './agentScheduler.ts'
 import { expireGrantOfKey } from './scheduleGrants.ts'
-import type { KeyRotationStore, KeyRotationTx } from '../scheduler/keyRotation.ts'
+import type { KeyRotationStore, KeyRotationTx } from '../domains/schedules/keyRotation.ts'
 import type { KeyBackend } from '../keyStores.ts'
 
 export interface KeyMeta {

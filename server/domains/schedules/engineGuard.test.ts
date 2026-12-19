@@ -1,6 +1,6 @@
 // The engine guard (sched-g-t4, design §15.19.3 item 3): the engine, the keep-alive and the key rotation start only inside the deployment of record, so a local
 // process sharing the database can never mint against real rows, invalidate them or rotate the shared keys.
-//   node --test server/scheduler/engineGuard.test.ts
+//   node --test server/domains/schedules/engineGuard.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { schedulesEngineGuard } from './engineGuard.ts'

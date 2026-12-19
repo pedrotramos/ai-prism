@@ -11,12 +11,12 @@
 // (/ai-gateway/agent-services is "unmanaged", `:invoke` is a 404). The capability probe is therefore the constant below: no invocation path is known,
 // so `unity:service:*` cards are never listed, resolved or invoked in 2.0.0, and the workspace is not even asked. The day a probe finds an
 // invocation route, set it in AGENT_SERVICE_INVOCATION and add the adapter; the key shape and the tool name are already in place.
-import { workspaceHostOf } from '../citations.ts'
-import { logger } from '../log.ts'
-import { fetchTagged } from '../llm.ts'
+import { workspaceHostOf } from '../../../citations.ts'
+import { logger } from '../../../log.ts'
+import { fetchTagged } from '../../../llm.ts'
 import { errCode } from './sources.ts'
-import { AGENT_RESULT_CAP, agentToolFnName } from '../../shared/agents.ts'
-import type { AgentCard, AgentKey, AgentToolResult } from '../../shared/agents.ts'
+import { AGENT_RESULT_CAP, agentToolFnName } from '../../../../shared/agents.ts'
+import type { AgentCard, AgentKey, AgentToolResult } from '../../../../shared/agents.ts'
 import type { AgentSourceAdapter, Lang, UserCtx } from './sources.ts'
 
 /**

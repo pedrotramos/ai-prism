@@ -1,12 +1,12 @@
 // agents-t5: GET /api/agent-catalog. Identity is mocked (x-test-email); the Studio source runs over the in-memory store whose rank rules mirror
 // the real one. Isolation is app-level: the cards are the caller's, never another user's.
-//   node --test server/routes/agentCatalog.test.ts
+//   node --test server/domains/agents/routes/agentCatalog.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerAgentCatalogRoutes from './agentCatalog.ts'
 import { createAgentRegistry } from '../agents/sources.ts'
 import { createStudioSource } from '../agents/studioSource.ts'

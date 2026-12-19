@@ -4,7 +4,7 @@ import express from 'express'
 import { createServer } from 'node:net'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerAdminAgentRoutes from './adminAgents.ts'
 
 test('an admin middleware database failure returns only a stable error code', async () => {

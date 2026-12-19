@@ -1,21 +1,21 @@
 // Scheduled tasks: the owner's own schedules ("Meus agendamentos", design-schedules-jobs.md 14.2, §15). Every call names the caller as the owner, and another user's
-// id is indistinguishable from none (404). Scheduled runs happen in the app process with the owner's offline grant (server/routes/schedulesGrant.ts and
-// server/scheduler/grantDispatch.ts); there is no job, notebook or registration route here.
+// id is indistinguishable from none (404). Scheduled runs happen in the app process with the owner's offline grant (server/domains/schedules/routes/schedulesGrant.ts and
+// server/domains/schedules/grantDispatch.ts); there is no job, notebook or registration route here.
 //
 //   GET    /api/schedules                list      GET /api/schedules/unread    sessions with an unread run      POST /api/schedules/opened   mark a run chat opened
 //   PATCH  /api/schedules/:id            edit      POST /api/schedules/:id/(pause|resume)    DELETE /api/schedules/:id
 //   GET    /api/schedules/:id/runs       history   POST /api/schedules/:id/run  "Executar agora"
 // SCHEDULES_ENABLED=1 turns the feature on (404 schedules_disabled otherwise).
 import type { Express, RequestHandler } from 'express'
-import { authed } from './authed.ts'
-import { auth as defaultAuth } from '../middleware/auth.ts'
-import { logger } from '../log.ts'
-import { getFireDeps } from '../scheduler/fireRuns.ts'
-import type { RunNowResult } from '../scheduler/fireRuns.ts'
-import { grantUsable } from '../scheduler/grantUsable.ts'
-import type { GrantStateFn } from '../scheduler/grantUsable.ts'
-import type { ScheduleService } from '../scheduler/scheduleService.ts'
-export type { ScheduleService } from '../scheduler/scheduleService.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as defaultAuth } from '../../../middleware/auth.ts'
+import { logger } from '../../../log.ts'
+import { getFireDeps } from '../fireRuns.ts'
+import type { RunNowResult } from '../fireRuns.ts'
+import { grantUsable } from '../grantUsable.ts'
+import type { GrantStateFn } from '../grantUsable.ts'
+import type { ScheduleService } from '../scheduleService.ts'
+export type { ScheduleService } from '../scheduleService.ts'
 
 type Env = Record<string, string | undefined>
 export interface ScheduleRouteDeps {
@@ -23,7 +23,7 @@ export interface ScheduleRouteDeps {
   env?: Env
   /** the owner's CRUD (tests); production: server/db/schedules.ts */
   svc?: ScheduleService
-  /** "Executar agora" (tests); production: the wiring server/scheduler/fireWiring.ts sets */
+  /** "Executar agora" (tests); production: the wiring server/domains/schedules/fireWiring.ts sets */
   runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
   /** the owner's own grant view (tests); production: the shared offline grant's `state`. Read by the CALLER's e-mail only. */
   grantState?: GrantStateFn

@@ -4,19 +4,19 @@
 //   AC1 a non-admin gets 403 on every route (and no identity 401) and nothing reaches the data layer
 //   AC1 the list answers the data layer's page and nothing else; bad filters are 400 with a code
 //   + pause needs a reason of 1..500 chars; owner pause validates the e-mail; every write route has a body-limit class; a write tells the engine
-//   node --test server/routes/adminSchedules.test.ts
+//   node --test server/domains/schedules/routes/adminSchedules.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerAdminScheduleRoutes from './adminSchedules.ts'
 import registerScheduleGrantRoutes from './schedulesGrant.ts'
-import { createOfflineGrant } from '../scheduler/offlineGrant.ts'
-import { createTokenKeyProvider } from '../tokenKeyStore.ts'
-import { ScheduleError } from '../db/schedules.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { createOfflineGrant } from '../offlineGrant.ts'
+import { createTokenKeyProvider } from '../../../tokenKeyStore.ts'
+import { ScheduleError } from '../../../db/schedules.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 const ADMIN = 'admin@example.com'
 const USER = 'user@example.com'

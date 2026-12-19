@@ -1,13 +1,13 @@
 // sched-intent: a natural recurring request (pt-BR, en, es) offers propose_schedule, whatever the model and whatever the classifier said. A false positive is cheap (the model
 // simply does not call the tool, and nothing is scheduled without the user's click on the card); a miss costs the user a retry, so the gate leans to offering.
 //
-//   node --test server/scheduleGating.test.ts
+//   node --test server/domains/schedules/scheduleGating.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 type Loose = any
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
-const { detectCapabilities, shouldClassifyIntent, wantsLiveData } = (await import('./blocks.ts')) as Loose
+const { detectCapabilities, shouldClassifyIntent, wantsLiveData } = (await import('../../blocks.ts')) as Loose
 
 const POSITIVE: string[] = [
   // pt-BR (the first five are the phrasings that failed live on ws3, 2026-12-18)
@@ -146,7 +146,7 @@ test('wantsLiveData: prices, quotes and news in pt/en/es; not plain chat', () =>
 // ---- web search on a live-data ask ---------------------------------------------------------------------------------------------------------------------------
 
 test('webSearchForTurn: a live-data ask registers the managed search even before its first probe lands (cold process); a plain turn still waits', async () => {
-  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
   const env = { WEB_SEARCH_BACKEND: 'auto' }
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-a@x.test', toolPolicy: {}, modelTools: true, env }).registered, false)
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-b@x.test', toolPolicy: {}, modelTools: true, env, liveData: true }).registered, true)

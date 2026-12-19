@@ -5,17 +5,17 @@
 // identity, the monotonic clock and what is left of the turn as the wall budget (never the owner's token: sharing an agent never shares data
 // access). An approval request inside a chat tool call is declined at once: the invoker has no approval UI there, so an outward send is withheld.
 // The usage of the call is tagged `studio_agent` for the length of the call only (the rest of the chat turn keeps its own kind).
-import { validateGraph } from '../../shared/agentGraph.ts'
+import { validateGraph } from '../../../../shared/agentGraph.ts'
 import { runGraph as realRunGraph } from '../agentFlow/runner.ts'
 import type { RunDeps, RunEvent, RunResult } from '../agentFlow/runner.ts'
-import { createStudioStore } from '../db/studioAgentsApi.ts'
-import type { StudioStore } from '../db/studioAgentsApi.ts'
+import { createStudioStore } from '../../../db/studioAgentsApi.ts'
+import type { StudioStore } from '../../../db/studioAgentsApi.ts'
 import { cardOf, defaultModelDeps, defaultModelId, defaultPrice, triggerOf } from '../routes/studioAgents.ts'
 import { runErrorMessage } from '../studioAgentErrors.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 import { errCode } from './sources.ts'
-import { AGENT_RESULT_CAP } from '../../shared/agents.ts'
-import type { AgentCard, AgentKey, AgentToolResult } from '../../shared/agents.ts'
+import { AGENT_RESULT_CAP } from '../../../../shared/agents.ts'
+import type { AgentCard, AgentKey, AgentToolResult } from '../../../../shared/agents.ts'
 import type { AgentSourceAdapter, UserCtx } from './sources.ts'
 
 type Tag = { kind: 'studio_agent'; agentId: number; runId: number }
@@ -38,8 +38,8 @@ const idOf = (key: AgentKey): number | null => (key.startsWith('studio:') && /^[
 
 /** Scoped to the call: the turn's ledger rows keep their own kind before and after it. */
 async function chatTagUsage<T>(tag: Tag, fn: () => Promise<T>): Promise<T> {
-  const { currentUsageScope, setUsageKind } = await import('../usage.ts')
-  const { withUsageTags } = await import('../usageTags.ts')
+  const { currentUsageScope, setUsageKind } = await import('../../../usage.ts')
+  const { withUsageTags } = await import('../../../usageTags.ts')
   const prev = currentUsageScope()?.kind ?? null
   setUsageKind(tag.kind)
   try {

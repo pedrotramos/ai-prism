@@ -9,17 +9,17 @@
 // The claim is the single source of truth (server/db/agentScheduler.ts claimScheduleDispatches): another replica's edit, a stale cache or a late signal can
 // make a wake early or empty (one extra claim, which also returns the real next slot), never lose a slot and never run one twice.
 //
-// What a claimed dispatch DOES (the grant's in-process fire, server/scheduler/grantDispatch.ts) is behind `onDispatch`, the seam.
-import { claimScheduleDispatches, finishScheduleRun, loadScheduleState, skipClaimedDispatches } from '../db/agentScheduler.ts'
-import type { ClaimedDispatch, ScheduleClaimOptions, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
-import { nextSlot } from '../db/schedules.ts'
+// What a claimed dispatch DOES (the grant's in-process fire, server/domains/schedules/grantDispatch.ts) is behind `onDispatch`, the seam.
+import { claimScheduleDispatches, finishScheduleRun, loadScheduleState, skipClaimedDispatches } from '../../db/agentScheduler.ts'
+import type { ClaimedDispatch, ScheduleClaimOptions, ScheduleClaimResult, ScheduleRunOutcome } from '../../db/agentScheduler.ts'
+import { nextSlot } from '../../db/schedules.ts'
 import { onSchedulesChanged } from './scheduleEvents.ts'
 import { setEnvelopeProvider } from './envelope.ts'
 import type { ScheduleSignal } from './scheduleEvents.ts'
-import { withSpan } from '../telemetry.ts'
-import { logger, runWithRequestContext } from '../log.ts'
+import { withSpan } from '../../telemetry.ts'
+import { logger, runWithRequestContext } from '../../log.ts'
 
-export type { ClaimedDispatch, ClaimedScheduleRun, ScheduleClaimResult, ScheduleRunOutcome } from '../db/agentScheduler.ts'
+export type { ClaimedDispatch, ClaimedScheduleRun, ScheduleClaimResult, ScheduleRunOutcome } from '../../db/agentScheduler.ts'
 type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
 
 /** Every database call the engine makes, so a test can count or replace them. */

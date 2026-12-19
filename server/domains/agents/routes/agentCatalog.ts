@@ -5,14 +5,14 @@
 // Isolation is app-level: each source answers with the CALLER's identity (the Studio source asks the store as her, which scopes by owner and
 // share), so a card that is not hers never reaches the response. A source that fails or is slow is reported in `sources` and the others still
 // answer. The org policy (`agents`, `agents.<source>`) removes a source before it is asked.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
 import { defaultAgentRegistry, errCode, isAgentSource } from '../agents/sources.ts'
 import type { AgentRegistry, Lang, ToolPolicy } from '../agents/sources.ts'
 import { asLang } from '../studioAgentErrors.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 
 export interface AgentCatalogRouteDeps {
   auth?: RequestHandler
@@ -24,7 +24,7 @@ export interface AgentCatalogRouteDeps {
 const MAX_Q = 100
 
 async function defaultToolPolicy(who: { email: string; token: string }): Promise<ToolPolicy> {
-  const { getToolPolicy } = await import('../db.ts')
+  const { getToolPolicy } = await import('../../../db.ts')
   return getToolPolicy(who.email, who.token)
 }
 

@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { A2aError, a2aConfig, checkUrl, createGuardedFetch, redactSecrets } from './a2aGuard.ts'
 import type { Credential } from './a2aAuth.ts'
-import { AGENT_RESULT_CAP } from '../shared/agents.ts'
+import { AGENT_RESULT_CAP } from '../../../shared/agents.ts'
 
 type Cfg = ReturnType<typeof a2aConfig>
 type Resolver = Parameters<typeof createGuardedFetch>[0] extends infer O ? (O extends { resolver?: infer R } ? R : never) : never

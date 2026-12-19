@@ -3,18 +3,18 @@
 // use, expiry, status from her grant, one schedule under overlapping accepts). Here the store is a fake that records what the route hands it, so the tests pin
 // the HTTP contract: what is sent down, what each outcome answers, and that no client field is ever used.
 //
-//   node --test server/routes/scheduleProposals.test.ts
+//   node --test server/domains/schedules/routes/scheduleProposals.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerScheduleProposalRoutes from './scheduleProposals.ts'
 import type { ProposalStore } from './scheduleProposals.ts'
-import type { AcceptOutcome } from '../db/schedules.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import type { AcceptOutcome } from '../../../db/schedules.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any

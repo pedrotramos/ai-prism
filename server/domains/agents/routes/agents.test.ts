@@ -12,21 +12,21 @@
 //   Review focus: ownerEmail in a body is never trusted; error answers carry codes, never a thrown message;
 //   every write route has a body-limit class.
 //
-//   node --test server/routes/agents.test.ts
+//   node --test server/domains/agents/routes/agents.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 
 import registerAgentRoutes from './agents.ts'
-import { AgentsError } from '../db/agents.ts'
-import type { AgentRow, AgentRunRow } from '../db/agents.ts'
+import { AgentsError } from '../../../db/agents.ts'
+import type { AgentRow, AgentRunRow } from '../../../db/agents.ts'
 import { AGENT_LIMITS } from '../agents/definition.ts'
 import type { AgentDefinition, DefinitionContext } from '../agents/definition.ts'
 import { nextOccurrence, describeSchedule } from '../agents/schedule.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 const A = 'ana@example.com'
 const B = 'bruno@example.com'
@@ -679,7 +679,7 @@ test('schedule-preview: DST — a daily 02:30 in America/New_York keeps strictly
 })
 
 // ---- W4-4e Delta 2: GET /api/agents/tool-options (what an owner may put on an agent) ---------------------------
-// the order of the admission table (server/scheduler/admission.ts); the picker orders them itself
+// the order of the admission table (server/domains/schedules/admission.ts); the picker orders them itself
 const ALL_KINDS = ['web_search', 'generate_image', 'genie_one', 'artifact:deck', 'artifact:spreadsheet', 'artifact:document']
 
 test('tool-options: env off -> 404 agents_disabled and nothing is read', async () => {

@@ -7,9 +7,9 @@
 //   invoke   runs the agent as the invoker and returns text the model must treat as untrusted data
 //
 // Pure of I/O apart from what the adapters do; the default registry builds the Studio source on first use.
-import { AGENT_RESULT_CAP, AGENT_SOURCES, agentToolFnName } from '../../shared/agents.ts'
-import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../shared/agents.ts'
-import { logger } from '../log.ts'
+import { AGENT_RESULT_CAP, AGENT_SOURCES, agentToolFnName } from '../../../../shared/agents.ts'
+import type { AgentCard, AgentKey, AgentSource, AgentToolResult } from '../../../../shared/agents.ts'
+import { logger } from '../../../log.ts'
 
 // The only values errCode() will ever return: the codes this module and the Studio runner define, plus Node's network error codes and error
 // classes, named explicitly. Anything else (a code or a class name that a remote system or a caller chose) is 'OTHER': a shape check cannot tell a

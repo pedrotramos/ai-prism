@@ -1,18 +1,18 @@
 // POST /api/admin/schedules/rotate-key ("Rotacionar chave agora", design §15.19.5): admin only, behind the CSRF guard, a small JSON class, audited, one
 // rotateNow() per click, and an answer of {primary, createdAt} only. Identity, the rotation and the audit are fakes.
 //
-//   node --test server/routes/schedulesRotateKey.test.ts
+//   node --test server/domains/schedules/routes/schedulesRotateKey.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerSchedulesRotateKeyRoutes from './schedulesRotateKey.ts'
-import { csrfGuard } from '../csrfGuard.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
-import { ADMIN_MUTATION_ROUTES } from '../audit.ts'
+import { csrfGuard } from '../../../csrfGuard.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
+import { ADMIN_MUTATION_ROUTES } from '../../../audit.ts'
 
 function fakeAuth(req: Request, res: Response, next: NextFunction) {
   const email = req.headers['x-test-email'] as string

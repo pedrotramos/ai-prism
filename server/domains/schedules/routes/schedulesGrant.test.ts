@@ -7,7 +7,7 @@
 //   GET    /api/schedules/grant/callback    the platform's return: the self-closing page (popup) or a 302 back to the chat (redirect)
 //   DELETE /api/schedules/grant             forget the grant, pause the owner's schedules
 //
-//   node --test server/routes/schedulesGrant.test.ts
+//   node --test server/domains/schedules/routes/schedulesGrant.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
@@ -15,11 +15,11 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerScheduleGrantRoutes from './schedulesGrant.ts'
-import type { CompleteResult, OfflineGrant } from '../scheduler/offlineGrant.ts'
-import type { GrantView } from '../../shared/schedulesOauth.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import type { CompleteResult, OfflineGrant } from '../offlineGrant.ts'
+import type { GrantView } from '../../../../shared/schedulesOauth.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 const ANA = 'ana@example.com'
 const BOB = 'bob@example.com'
@@ -150,7 +150,7 @@ test('start: the tab id is a short token or it is dropped (never echoed raw)', a
 })
 
 test('start: the integration is not configured → 503 oauth_not_configured; the feature is off → 404', async () => {
-  const { OfflineGrantError } = await import('../scheduler/offlineGrant.ts')
+  const { OfflineGrantError } = await import('../offlineGrant.ts')
   const h = harness({ begin: async () => Promise.reject(new OfflineGrantError('oauth_not_configured')) })
   await serve(h.app, async (base) => {
     const res = await get(base, '/api/schedules/grant/start')
@@ -165,7 +165,7 @@ test('start: the integration is not configured → 503 oauth_not_configured; the
 })
 
 test('start: the key ring is unreachable (key_unavailable) → 503 with Retry-After, no cookie and no redirect: retryable, never the user’s fault', async () => {
-  const { OfflineGrantError } = await import('../scheduler/offlineGrant.ts')
+  const { OfflineGrantError } = await import('../offlineGrant.ts')
   const h = harness({ begin: async () => Promise.reject(new OfflineGrantError('key_unavailable')) })
   await serve(h.app, async (base) => {
     const res = await get(base, '/api/schedules/grant/start')
@@ -180,7 +180,7 @@ test('start: the key ring is unreachable (key_unavailable) → 503 with Retry-Af
 const NAV = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } // a top-level navigation (the popup); fetch/XHR send */* or application/json
 
 test('start (popup navigation): a failure is a small page in the user’s language that tells the opener, closes itself and never carries the cause; fetch/XHR keep the JSON', async () => {
-  const { OfflineGrantError } = await import('../scheduler/offlineGrant.ts')
+  const { OfflineGrantError } = await import('../offlineGrant.ts')
   const cases: Array<[string, 'key_unavailable' | 'oauth_not_configured', number, boolean]> = [
     ['key_unavailable', 'key_unavailable', 503, true],
     ['oauth_not_configured', 'oauth_not_configured', 503, false]

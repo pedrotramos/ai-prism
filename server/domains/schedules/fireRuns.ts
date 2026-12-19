@@ -7,10 +7,10 @@
 // The offline grant (sched-g-t4) passes `tokenExpiresAt` (what the mint returned) and `remint`: a run starts only if the token outlives a whole turn
 // (TURN_MARGIN_MS), otherwise the owner's token is minted ONCE more for the batch; a second shortfall, or a failed mint, fails the rest as token_expired.
 //
-// This module knows nothing of the app service principal or the headless turn (server/scheduler/schedule.lint.test.ts): the turn is started through the
+// This module knows nothing of the app service principal or the headless turn (server/domains/schedules/schedule.lint.test.ts): the turn is started through the
 // starter that server/turn.ts registers, which runs it with the caller's own token.
-import type { FiredRun } from '../db/scheduleFire.ts'
-import { logger } from '../log.ts'
+import type { FiredRun } from '../../db/scheduleFire.ts'
+import { logger } from '../../log.ts'
 
 /** What a run is finished with (the shape of server/db/agentScheduler.ts ScheduleRunOutcome, which this path does not import). */
 export interface ScheduleRunOutcome {
@@ -142,7 +142,7 @@ export type RunNowResult =
   | { kind: 'run_pending' }
   | { kind: 'schedules_off' }
 
-/** What the schedule routes need, filled once by server/scheduler/fireWiring.ts (the routes import no database module of the scheduler). */
+/** What the schedule routes need, filled once by server/domains/schedules/fireWiring.ts (the routes import no database module of the scheduler). */
 import type { ScheduleService } from './scheduleService.ts'
 export interface FireDeps {
   /** "Executar agora" (sched-t5): queues one manual run for the owner and hands its dispatch to the dispatcher */
@@ -150,7 +150,7 @@ export interface FireDeps {
   svc?: ScheduleService
   runNow?: (ownerEmail: string, scheduleId: string) => Promise<RunNowResult>
   /** the owner's own grant view (OfflineGrant.state), for the resume rule (sched-resume-grant); wired here so the schedule routes never import the grant module (schedule.lint) */
-  grantState?: (ownerEmail: string) => Promise<import('../../shared/schedulesOauth.ts').GrantView>
+  grantState?: (ownerEmail: string) => Promise<import('../../../shared/schedulesOauth.ts').GrantView>
 }
 let wiring: FireDeps | null = null
 export function setFireDeps(d: FireDeps | null): void {

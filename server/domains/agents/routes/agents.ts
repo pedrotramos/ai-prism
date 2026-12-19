@@ -20,22 +20,22 @@
 // approval: validateAgentInput keeps only the definition's own keys. Answers are {error, code} where both are the same
 // stable key (the client translates it through its i18n error keys); a thrown message is logged, never sent.
 // Nothing here runs an agent: a manual run is queued and the scheduler (W4-4c) picks it up after the in-process hint.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import * as realDb from '../db/agents.ts'
-import { AgentsError } from '../db/agents.ts'
-import type { AgentRow } from '../db/agents.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import * as realDb from '../../../db/agents.ts'
+import { AgentsError } from '../../../db/agents.ts'
+import type { AgentRow } from '../../../db/agents.ts'
 import { AGENT_LIMITS, validateAgentInput } from '../agents/definition.ts'
 import type { AgentSchedule } from '../agents/definition.ts'
 import type { DefinitionContext } from '../agents/definition.ts'
 import { nextOccurrence, describeSchedule } from '../agents/schedule.ts'
 import { notifyAgentsChanged } from '../agents/events.ts'
-import { getUserModels } from '../models.ts'
-import { getMcpCatalog, buildMcpCatalog } from '../externalMcp.ts'
-import { getToolPolicy, listMcpCatalogRows } from '../db.ts'
-import { admitAgentTools, FIXED_TOOL_REFS } from '../scheduler/admission.ts'
-import { logger } from '../log.ts'
+import { getUserModels } from '../../../models.ts'
+import { getMcpCatalog, buildMcpCatalog } from '../../../externalMcp.ts'
+import { getToolPolicy, listMcpCatalogRows } from '../../../db.ts'
+import { admitAgentTools, FIXED_TOOL_REFS } from '../../schedules/index.ts'
+import { logger } from '../../../log.ts'
 
 type Env = Record<string, string | undefined>
 type Handler = (req: Request, res: Response) => Promise<unknown>

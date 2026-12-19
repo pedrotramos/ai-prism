@@ -1,14 +1,14 @@
 // The A2A source of the agent catalog (design-agents §6.1/§6.4/§6.6, T10): the admin's enabled A2A entries as cards, and a call to one as the INVOKER
 // (databricks-obo) or as the app (an admin's app-credential, shown as `runsAs: 'app'`). Driven against the loopback stub through the real guard.
 //
-//   node --test server/agents/a2aSource.test.ts
+//   node --test server/domains/agents/agents/a2aSource.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { a2aConfig } from '../a2aGuard.ts'
 import { createA2aSource } from './a2aSource.ts'
 import { createAgentRegistry, invokeAgentTool } from './sources.ts'
-import { logger } from '../log.ts'
-import { startA2aStub } from '../../tests/helpers/a2aStub.mjs'
+import { logger } from '../../../log.ts'
+import { startA2aStub } from '../../../../tests/helpers/a2aStub.mjs'
 
 const TOKEN = ['tok', Math.random().toString(36).slice(2), 'q'.repeat(14)].join('_')
 const SECRET = ['sec', Math.random().toString(36).slice(2), 'w'.repeat(14)].join('_')

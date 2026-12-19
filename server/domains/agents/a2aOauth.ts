@@ -17,11 +17,11 @@
 // secret, when the provider needs one, is a Unity Catalog secret REFERENCE read like D112's (a2aSecrets.ts): never in the database, a body or a response.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { A2aError, a2aConfig, checkUrl, createGuardedFetch, isLoopbackHost, isStrictHostPattern, parsePattern, urlMatchesPattern } from './a2aGuard.ts'
-import { decryptToken, encryptToken, tokenKeyFromEnv } from './db/agentCatalog.ts'
-import type { OAuthConnection, OAuthTokens } from './db/agentCatalog.ts'
+import { decryptToken, encryptToken, tokenKeyFromEnv } from '../../db/agentCatalog.ts'
+import type { OAuthConnection, OAuthTokens } from '../../db/agentCatalog.ts'
 import { parseSecretRef, sharedSecretReader } from './a2aSecrets.ts'
 import type { SecretReader } from './a2aSecrets.ts'
-import type { Who } from './db/studioAgentsApi.ts'
+import type { Who } from '../../db/studioAgentsApi.ts'
 
 type Cfg = ReturnType<typeof a2aConfig>
 

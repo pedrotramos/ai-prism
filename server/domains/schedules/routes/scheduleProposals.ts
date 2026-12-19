@@ -1,5 +1,5 @@
 // POST /api/schedules/proposals/accept (sched-t6): the click on a proposal card, the ONLY write of the proposal flow (propose_schedule stages a card and writes
-// nothing, server/scheduleTool.ts). It lives in its own file so the schedule CRUD routes (T5, server/routes/schedules.ts) stay theirs.
+// nothing, server/domains/schedules/scheduleTool.ts). It lives in its own file so the schedule CRUD routes (T5, server/domains/schedules/routes/schedules.ts) stay theirs.
 //
 //   POST /api/schedules/proposals/accept  { proposalId }
 //
@@ -16,11 +16,11 @@
 //     422 schedule_too_frequent (below the admin envelope's floor)   409 schedule_limit (her maximum)   404 schedules_disabled
 // SCHEDULES_ENABLED=1 turns the feature on.
 import type { Express, RequestHandler } from 'express'
-import { authed } from './authed.ts'
-import { auth as defaultAuth } from '../middleware/auth.ts'
-import { acceptScheduleProposal } from '../db/schedules.ts'
-import type { AcceptOutcome } from '../db/schedules.ts'
-import { logger } from '../log.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as defaultAuth } from '../../../middleware/auth.ts'
+import { acceptScheduleProposal } from '../../../db/schedules.ts'
+import type { AcceptOutcome } from '../../../db/schedules.ts'
+import { logger } from '../../../log.ts'
 
 export interface ProposalStore {
   accept(owner: string, proposalId: string): Promise<AcceptOutcome>

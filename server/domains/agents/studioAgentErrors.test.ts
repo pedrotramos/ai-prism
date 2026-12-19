@@ -2,7 +2,7 @@
 // run_deadline need messages where the routes map run codes to text). A code the catalog does not know falls back to a generic line, never
 // to the raw code or to a thrown message.
 //
-//   node --test server/studioAgentErrors.test.ts
+//   node --test server/domains/agents/studioAgentErrors.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

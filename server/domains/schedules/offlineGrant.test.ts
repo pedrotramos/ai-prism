@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 
 import { configFromEnv, createOfflineGrant, OfflineGrantError } from './offlineGrant.ts'
-import { parseTokenKeys } from '../tokenKeys.ts'
-import { BASE_SCOPES, OFFLINE_SCOPES } from '../../shared/schedulesOauth.ts'
+import { parseTokenKeys } from '../../tokenKeys.ts'
+import { BASE_SCOPES, OFFLINE_SCOPES } from '../../../shared/schedulesOauth.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const RING = parseTokenKeys(`k0:${randomBytes(32).toString('base64')}`)
@@ -85,7 +85,7 @@ test('begin with a decrypt-only ring (a stale key cache) refuses with key_unavai
 
 // ---- sched-obs (1): the production sink writes ONE info line per mint ----------------------------------------------------------------------------------------
 import { logGrantEvent } from './offlineGrant.ts'
-import { setLogWriter } from '../log.ts'
+import { setLogWriter } from '../../log.ts'
 
 function capture(fn: () => void): Array<Record<string, unknown>> {
   const lines: string[] = []

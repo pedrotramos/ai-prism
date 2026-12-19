@@ -1,4 +1,4 @@
-// The frequency rule (design-schedules-jobs.md 14.6): at most one fire per hour per schedule, no total per user. node --test server/scheduler/frequency.test.ts
+// The frequency rule (design-schedules-jobs.md 14.6): at most one fire per hour per schedule, no total per user. node --test server/domains/schedules/frequency.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { frequencyBelowFloor, frequencyTooHigh, minGapMinutes } from './frequency.ts'

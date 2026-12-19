@@ -1,9 +1,9 @@
 // Wires the schedule engine to the app (sched-g-t4): a due slot is fired in this process with the owner's offline grant, and what the owner's schedule routes need.
-// Imported by server/index.js only, so the routes never reach the scheduler's database module or the SP (server/scheduler/schedule.lint.test.ts).
-import { claimFire } from '../db/scheduleFire.ts'
-import * as owned from '../db/schedules.ts'
-import { failScheduleDispatch, finishScheduleRun, queueManualRun, skipClaimedDispatches, listKeepAliveOwners, readEnvelopePersisted } from '../db/agentScheduler.ts'
-import type { ClaimedDispatch } from '../db/agentScheduler.ts'
+// Imported by server/index.js only, so the routes never reach the scheduler's database module or the SP (server/domains/schedules/schedule.lint.test.ts).
+import { claimFire } from '../../db/scheduleFire.ts'
+import * as owned from '../../db/schedules.ts'
+import { failScheduleDispatch, finishScheduleRun, queueManualRun, skipClaimedDispatches, listKeepAliveOwners, readEnvelopePersisted } from '../../db/agentScheduler.ts'
+import type { ClaimedDispatch } from '../../db/agentScheduler.ts'
 import { schedulesEnvelopeEnabled } from './envelope.ts'
 import { tickKeyRotation } from './keyRotationWiring.ts'
 import { createGrantDispatcher } from './grantDispatch.ts'
@@ -11,7 +11,7 @@ import { sharedOfflineGateway } from './offlineGateway.ts'
 import { configFromEnv, sharedOfflineGrant } from './offlineGrant.ts'
 import { runFiredRuns, scheduledTurnStarter, setFireDeps } from './fireRuns.ts'
 import type { ScheduleRunOutcome } from './fireRuns.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../log.ts'
 
 async function finishWithRetry(ownerEmail: string, runId: string, out: ScheduleRunOutcome): Promise<boolean> {
   for (let attempt = 1; ; attempt++) {

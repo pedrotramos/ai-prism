@@ -1,21 +1,21 @@
 // agents-t4 (design-agents §6.2, T4): the Studio agent routes. Identity is mocked (x-test-email) and the store is the in-memory fake
-// (server/routes/studioAgentsFake.ts), whose rank rules mirror the real one; the SQL itself is proven on a real Postgres in
+// (server/domains/agents/routes/studioAgentsFake.ts), whose rank rules mirror the real one; the SQL itself is proven on a real Postgres in
 // server/db/studioAgentsApi.pg.test.ts. Here the HTTP contract is pinned: 404 for strangers (the same body as a missing id), the 409s and
 // 422s, the settings switches, the SSE run events, the run clock handed to the runner, the usage tags and the user-facing run codes.
 //
-//   node --test server/routes/studioAgents.test.ts
+//   node --test server/domains/agents/routes/studioAgents.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 
 import registerStudioAgentRoutes from './studioAgents.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 import { EMPTY_GRAPH, EDITOR, GOOD_GRAPH, OWNER, STRANGER, USER, fakeStore } from './studioAgentsFake.ts'
 import type { RunOpts, RunResult } from '../agentFlow/runner.ts'
-import { setLogWriter } from '../log.ts'
+import { setLogWriter } from '../../../log.ts'
 
 const okResult = (over: Partial<RunResult> = {}): RunResult => ({
   status: 'succeeded',

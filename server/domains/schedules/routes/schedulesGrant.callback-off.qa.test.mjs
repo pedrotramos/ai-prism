@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerScheduleGrantRoutes from './schedulesGrant.ts'
 
 const EMAIL = 'callback-off@example.test'

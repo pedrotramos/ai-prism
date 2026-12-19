@@ -7,7 +7,7 @@
 //   DELETE /api/schedules/grant            "Desativar": the grant row is deleted, her active schedules pause as paused_system / not_authorized
 //
 // The user is always the one the proxy names (`authed(req).email`): no route takes an owner, an e-mail or an id, so another user's grant cannot even be addressed.
-// The state, the PKCE verifier and the browser binding live in server/scheduler/offlineGrant.ts; this file only moves them between HTTP and that module:
+// The state, the PKCE verifier and the browser binding live in server/domains/schedules/offlineGrant.ts; this file only moves them between HTTP and that module:
 //   - the nonce cookie is HttpOnly, Secure, SameSite=Lax (the platform's return is a top-level GET), `__Host-` prefixed (Path=/, no Domain) and REQUIRED on the return;
 //   - `return` is a hash route (`#/schedules`, `#/chat/<id>`), checked here and again where the state is opened: never a URL, never a path;
 //   - the page and the redirect carry only a fixed code from a fixed set. The authorization code, the state, the nonce and every token stay out of every body,
@@ -16,15 +16,15 @@
 import { randomBytes } from 'node:crypto'
 import type { Express, Request, RequestHandler, Response } from 'express'
 
-import { authed } from './authed.ts'
-import { auth as defaultAuth } from '../middleware/auth.ts'
-import { schedulesEnvelopeEnabled } from '../scheduler/envelope.ts'
-import { OfflineGrantError, sharedOfflineGrant } from '../scheduler/offlineGrant.ts'
-import type { BeginMode, OfflineGrant } from '../scheduler/offlineGrant.ts'
-import { readEnvelopePersisted } from '../db/agentScheduler.ts'
-import { pauseSchedulesNotAuthorized, resumeSchedulesAfterGrant } from '../db/schedules.ts'
-import { logger } from '../log.ts'
-import type { GrantView } from '../../shared/schedulesOauth.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as defaultAuth } from '../../../middleware/auth.ts'
+import { schedulesEnvelopeEnabled } from '../envelope.ts'
+import { OfflineGrantError, sharedOfflineGrant } from '../offlineGrant.ts'
+import type { BeginMode, OfflineGrant } from '../offlineGrant.ts'
+import { readEnvelopePersisted } from '../../../db/agentScheduler.ts'
+import { pauseSchedulesNotAuthorized, resumeSchedulesAfterGrant } from '../../../db/schedules.ts'
+import { logger } from '../../../log.ts'
+import type { GrantView } from '../../../../shared/schedulesOauth.ts'
 
 /** What a grant does to the owner's schedules: injected by tests, the SQL of server/db/schedules.ts in production. */
 export interface GrantSchedules {

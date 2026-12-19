@@ -12,21 +12,21 @@
 // a body grants it. The routes work with SCHEDULES_ENABLED off (the admin reads how to switch the feature on); `featureFlag` says which it is. The audit row is
 // written by the data function, in the mutation's own transaction. The owner of a paused schedule gets 403 admin_paused from the owner's routes.
 // Answers are {error, code} with a stable key and never a message text.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler, Request, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import * as realDb from '../db/schedulesAdmin.ts'
-import { SCHEDULE_FREQUENCIES, SCHEDULE_SETTING_RANGES, ADMIN_PAGE_MAX } from '../db/schedulesAdmin.ts'
-import { ScheduleError } from '../db/schedules.ts'
-import { grantUsable } from '../scheduler/grantUsable.ts'
-import type { GrantStateFn } from '../scheduler/grantUsable.ts'
-import { sharedOfflineGrant } from '../scheduler/offlineGrant.ts'
-import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
-import type { ScheduleSignal } from '../scheduler/scheduleEvents.ts'
-import { configFromEnv } from '../scheduler/offlineGrant.ts'
-import { keyStoreConfig } from '../keyStores.ts'
-import { logger } from '../log.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import * as realDb from '../../../db/schedulesAdmin.ts'
+import { SCHEDULE_FREQUENCIES, SCHEDULE_SETTING_RANGES, ADMIN_PAGE_MAX } from '../../../db/schedulesAdmin.ts'
+import { ScheduleError } from '../../../db/schedules.ts'
+import { grantUsable } from '../grantUsable.ts'
+import type { GrantStateFn } from '../grantUsable.ts'
+import { sharedOfflineGrant } from '../offlineGrant.ts'
+import { notifySchedulesChanged } from '../scheduleEvents.ts'
+import type { ScheduleSignal } from '../scheduleEvents.ts'
+import { configFromEnv } from '../offlineGrant.ts'
+import { keyStoreConfig } from '../../../keyStores.ts'
+import { logger } from '../../../log.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -100,7 +100,7 @@ export default function registerAdminScheduleRoutes(app: Express, deps: AdminSch
   const db: AdminSchedulesDb = deps.db || realDb
   const signal = deps.signal || notifySchedulesChanged
   const grantState: GrantStateFn = deps.grantState || ((o) => sharedOfflineGrant().state(o))
-  const keyRing: KeyRingProbe = deps.keyRing || (async () => (await import('../scheduler/sharedKeyProvider.ts')).sharedTokenKeyProvider().ring())
+  const keyRing: KeyRingProbe = deps.keyRing || (async () => (await import('../sharedKeyProvider.ts')).sharedTokenKeyProvider().ring())
 
   const guarded =
     (what: string, fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>

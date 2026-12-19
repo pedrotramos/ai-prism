@@ -1,6 +1,6 @@
 // Lint (sched-t3 AC5, pattern of identity.lint.test.ts): a scheduled turn runs AS THE USER. Neither the app service principal's identity nor the headless turn
 // is reachable from the schedule fire path.
-//   node --test server/scheduler/schedule.lint.test.ts
+//   node --test server/domains/schedules/schedule.lint.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const SERVER = path.join(HERE, '..')
+const SERVER = path.join(HERE, '..', '..')
 const rel = (f: string) => path.relative(SERVER, f).split(path.sep).join('/')
 function code(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
@@ -40,15 +40,15 @@ function closure(entry: string): string[] {
   return [...seen].map(rel).sort()
 }
 
-const FIRE_PATH = ['routes/schedules.ts', 'scheduler/fireRuns.ts', 'db/scheduleFire.ts']
+const FIRE_PATH = ['domains/schedules/routes/schedules.ts', 'domains/schedules/fireRuns.ts', 'db/scheduleFire.ts']
 
 test('AC5 the fire path never names the SP identity or the headless turn', () => {
   for (const f of FIRE_PATH) assert.doesNotMatch(read(f), FORBIDDEN, f)
 })
 
 test('AC5 the fire route reaches neither the headless turn nor the agent runner (import closure of routes/schedules.ts)', () => {
-  const files = closure(path.join(SERVER, 'routes/schedules.ts'))
-  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) assert.ok(!files.includes(banned), `${banned} is reachable from the schedule route`)
+  const files = closure(path.join(SERVER, 'domains/schedules/routes/schedules.ts'))
+  for (const banned of ['turn.ts', 'domains/schedules/run.ts', 'domains/schedules/headlessResponse.ts', 'domains/schedules/identity.ts']) assert.ok(!files.includes(banned), `${banned} is reachable from the schedule route`)
   for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse/, f)
 })
 
@@ -69,37 +69,37 @@ test('AC5 TurnRunner.start refuses the app SP on the schedule route', () => {
 
 test('AC5 no scheduler module outside run.ts holds the app SP token (the jobs-based dispatcher is retired)', () => {
   const users = fs
-    .readdirSync(path.join(SERVER, 'scheduler'))
+    .readdirSync(path.join(SERVER, 'domains', 'schedules'))
     .filter((f) => /\.ts$/.test(f) && !/\.test\./.test(f))
-    .filter((f) => /appServiceToken/.test(read(`scheduler/${f}`)))
+    .filter((f) => /appServiceToken/.test(read(`domains/schedules/${f}`)))
     .sort()
   assert.deepEqual(users, ['run.ts'].filter((f) => users.includes(f)))
 })
 
 // ---- sched-g-t4: the offline-grant path (grantDispatch.ts) ------------------------------------------------------------------------------------------------
 test('G-T4 the grant dispatch path never names the SP identity or the headless turn, and its import closure never reaches them', () => {
-  assert.doesNotMatch(read('scheduler/grantDispatch.ts'), FORBIDDEN)
-  assert.doesNotMatch(read('scheduler/grantDispatch.ts'), /appServiceToken/)
-  const files = closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))
-  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) {
+  assert.doesNotMatch(read('domains/schedules/grantDispatch.ts'), FORBIDDEN)
+  assert.doesNotMatch(read('domains/schedules/grantDispatch.ts'), /appServiceToken/)
+  const files = closure(path.join(SERVER, 'domains/schedules/grantDispatch.ts'))
+  for (const banned of ['turn.ts', 'domains/schedules/run.ts', 'domains/schedules/headlessResponse.ts', 'domains/schedules/identity.ts']) {
     assert.ok(!files.includes(banned), `${banned} is reachable from the grant dispatch path`)
   }
   for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse|app_sp/, f)
 })
 
 test('G-T4 the schedule route and fireRuns have no app_sp / runTurnHeadless (the route is on the grant path too)', () => {
-  for (const f of ['routes/schedules.ts', 'scheduler/fireRuns.ts', 'scheduler/grantDispatch.ts']) assert.doesNotMatch(read(f), /app_sp|runTurnHeadless/, f)
+  for (const f of ['domains/schedules/routes/schedules.ts', 'domains/schedules/fireRuns.ts', 'domains/schedules/grantDispatch.ts']) assert.doesNotMatch(read(f), /app_sp|runTurnHeadless/, f)
 })
 
 test('G-T4 fireWiring dispatches through the grant only (no identity switch) and mints through the shared offline grant', () => {
-  const src = read('scheduler/fireWiring.ts')
+  const src = read('domains/schedules/fireWiring.ts')
   assert.match(src, /createGrantDispatcher/)
   assert.doesNotMatch(src, /schedulesIdentity|createScheduleDispatchRouter/)
   assert.match(src, /sharedOfflineGrant\(\)\.mint|sharedOfflineGrant\(\)/)
 })
 
 test('G-T4 the keep-alive is wired only on the grant path, through the shared grant (it never returns a token)', () => {
-  const src = read('scheduler/fireWiring.ts')
+  const src = read('domains/schedules/fireWiring.ts')
   assert.match(src, /scheduleKeepAlive/)
   assert.match(src, /keepAlive\(/)
   assert.match(src, /listKeepAliveOwners/)
@@ -109,7 +109,7 @@ test('G-T4 D52: the key rotation is handed to the engine (piggybacked), never st
   const idx = fs.readFileSync(path.join(SERVER, 'index.ts'), 'utf8')
   assert.match(idx, /rotation:\s*scheduleRotation/)
   assert.doesNotMatch(idx, /startScheduleKeyRotation/)
-  const w = read('scheduler/keyRotationWiring.ts')
+  const w = read('domains/schedules/keyRotationWiring.ts')
   assert.doesNotMatch(w, /\.start\(|setInterval|setTimeout/)
 })
 
@@ -138,7 +138,7 @@ test('G-T4 no server code calls PATCH, PUT or DELETE on /api/2.0/genie/spaces: t
 })
 
 test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space writer, and offline-tool admission is by shared/schedulesOffline.ts', () => {
-  for (const f of closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))) assert.doesNotMatch(read(f), /genie\/spaces[\s\S]{0,200}(PATCH|PUT|DELETE)/, f)
+  for (const f of closure(path.join(SERVER, 'domains/schedules/grantDispatch.ts'))) assert.doesNotMatch(read(f), /genie\/spaces[\s\S]{0,200}(PATCH|PUT|DELETE)/, f)
   const turn = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
   const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(turn)
   assert.ok(m)

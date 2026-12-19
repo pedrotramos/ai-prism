@@ -3,17 +3,17 @@
 // the admin identity is the caller's (never a body field), the hash the admin reviewed travels to the decision, the outcomes map to the
 // 404 / 403 own_request / 409 hash_mismatch codes, a rejection and a revoke need a reason, and a decision is ONE call.
 //
-//   node --test server/routes/adminAgentShares.test.ts
+//   node --test server/domains/agents/routes/adminAgentShares.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 
 import registerAdminAgentShareRoutes from './adminAgentShares.ts'
-import { ADMIN_MUTATION_ROUTES } from '../audit.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
+import { ADMIN_MUTATION_ROUTES } from '../../../audit.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 
 const ADMIN = 'admin@example.com'
 const USER = 'user@example.com'

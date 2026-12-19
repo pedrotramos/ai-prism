@@ -1,10 +1,10 @@
 // Test-only: an in-memory StudioStore (server/db/studioAgentsApi.ts) with the rank rules of the real one (owner 3, editor member 2, user
 // member 1, nobody 0; a stranger gets null, never a refusal). The SQL is proven on a real Postgres in server/db/studioAgentsApi.pg.test.ts;
 // the route tests use this to pin the HTTP contract. Named without `.test` so tests/run.mjs does not collect it.
-import { graphHash } from '../db/studioAgents.ts'
-import type { StudioAgent, StudioAgentVersion } from '../db/studioAgents.ts'
-import type { AgentSettings, Member, RunRow, StudioStore, Who } from '../db/studioAgentsApi.ts'
-import type { ShareRequest } from '../db/agentSharing.ts'
+import { graphHash } from '../../../db/studioAgents.ts'
+import type { StudioAgent, StudioAgentVersion } from '../../../db/studioAgents.ts'
+import type { AgentSettings, Member, RunRow, StudioStore, Who } from '../../../db/studioAgentsApi.ts'
+import type { ShareRequest } from '../../../db/agentSharing.ts'
 
 export const OWNER = 'owner@example.com'
 export const EDITOR = 'editor@example.com'

@@ -1,7 +1,7 @@
 // agents-t11: the part of an agent call's meta that is stored with the tool call, so the "Autorizar" card is still there after the thread reloads.
 // Only an A2A call that ended auth_required for a well-formed provider is kept, and only the five fields the card reads: never a task id, a cost, or text.
 //
-//   node --test server/agents/agentMeta.test.ts
+//   node --test server/domains/agents/agents/agentMeta.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { persistableAgentMeta } from './agentMeta.ts'

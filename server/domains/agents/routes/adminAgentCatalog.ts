@@ -13,23 +13,23 @@
 // entry cannot be turned on until it is readable. oauth2-user (T11) names a configured provider (unknown_provider) whose hostPatterns include the agent's own host
 // (provider_host_mismatch): the token is only ever sent there. Failures carry a fixed code only.
 import { createHash } from 'node:crypto'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
 import { A2aError, a2aConfig, isDatabricksUrl } from '../a2aGuard.ts'
 import { fetchAgentCard, validateAgentCard } from '../a2aClient.ts'
 import type { CardSummary } from '../a2aClient.ts'
 import { parseSecretRef, sharedSecretReader } from '../a2aSecrets.ts'
 import type { SecretReader } from '../a2aSecrets.ts'
-import { createAdminCatalogStore } from '../db/adminAgentCatalog.ts'
-import type { AdminCatalogStore } from '../db/adminAgentCatalog.ts'
-import type { AuthStrategy, CatalogEntry } from '../db/agentCatalog.ts'
+import { createAdminCatalogStore } from '../../../db/adminAgentCatalog.ts'
+import type { AdminCatalogStore } from '../../../db/adminAgentCatalog.ts'
+import type { AuthStrategy, CatalogEntry } from '../../../db/agentCatalog.ts'
 import { a2aCode } from '../agents/a2aSource.ts'
 import { providerAllowUrl } from '../a2aOauth.ts'
-import { createProviderStore } from '../db/a2aOauthStore.ts'
-import { logger } from '../log.ts'
+import { createProviderStore } from '../../../db/a2aOauthStore.ts'
+import { logger } from '../../../log.ts'
 
 export interface AdminAgentCatalogRouteDeps {
   auth?: RequestHandler

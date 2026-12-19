@@ -7,14 +7,14 @@
 //   - the token is offered ONLY to the provider's hostPatterns;
 //   - no token, code or verifier in an error, a log line or a response.
 //
-//   node --test server/a2aOauth.test.ts
+//   node --test server/domains/agents/a2aOauth.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { a2aConfig } from './a2aGuard.ts'
-import { logger } from './log.ts'
+import { logger } from '../../log.ts'
 import { createOAuthService, newPkce, openState, parseProviderInput, providerAllowUrl, sealState } from './a2aOauth.ts'
-import { startOauthStub } from '../tests/helpers/oauthStub.mjs'
+import { startOauthStub } from '../../../tests/helpers/oauthStub.mjs'
 
 const KEY = randomBytes(32)
 const BASE = 'https://prism.example.com'

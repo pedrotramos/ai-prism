@@ -1,6 +1,6 @@
-// The owner's side of "Meus agendamentos" as the schedule routes see it: types only, so the route imports no database module (server/scheduler/schedule.lint.test.ts).
-// The implementation is server/db/schedules.ts, handed to the route by server/scheduler/fireWiring.ts.
-import type { AgentSchedule } from '../agents/definition.ts'
+// The owner's side of "Meus agendamentos" as the schedule routes see it: types only, so the route imports no database module (server/domains/schedules/schedule.lint.test.ts).
+// The implementation is server/db/schedules.ts, handed to the route by server/domains/schedules/fireWiring.ts.
+import type { AgentSchedule } from '../agents/agents/definition.ts'
 
 export interface ScheduleView {
   id: string

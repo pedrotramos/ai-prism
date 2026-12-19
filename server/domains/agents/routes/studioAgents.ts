@@ -26,26 +26,26 @@
 // Answers are { error, code } with one stable key; a thrown message is logged and never sent. The switches agent_studio_enabled and
 // agent_broad_share_enabled (admin settings; only an explicit false turns one off) answer 404 agents_disabled.
 // A run always uses the INVOKER's identity and token: sharing an agent never shares data access.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import { NODE_CATALOG, RUN_LIMIT_CAPS, RUN_LIMIT_DEFAULTS, MAX_NODES, MAX_EDGES, validateGraph } from '../../shared/agentGraph.ts'
-import type { Graph, GraphError, RunTrigger } from '../../shared/agentGraph.ts'
-import { agentToolFnName } from '../../shared/agents.ts'
-import type { AgentCard, AgentKey } from '../../shared/agents.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
+import { NODE_CATALOG, RUN_LIMIT_CAPS, RUN_LIMIT_DEFAULTS, MAX_NODES, MAX_EDGES, validateGraph } from '../../../../shared/agentGraph.ts'
+import type { Graph, GraphError, RunTrigger } from '../../../../shared/agentGraph.ts'
+import { agentToolFnName } from '../../../../shared/agents.ts'
+import type { AgentCard, AgentKey } from '../../../../shared/agents.ts'
 import { runGraph as realRunGraph } from '../agentFlow/runner.ts'
 import type { RunDeps, RunEvent, RunResult } from '../agentFlow/runner.ts'
-import { ScimUnavailableError, validatePrincipal as realValidatePrincipal } from '../principal.ts'
-import { openSse, makeSend, startPing } from '../sse.ts'
+import { ScimUnavailableError, validatePrincipal as realValidatePrincipal } from '../../../principal.ts'
+import { openSse, makeSend, startPing } from '../../../sse.ts'
 import { asLang, runErrorMessage } from '../studioAgentErrors.ts'
 import type { Lang } from '../studioAgentErrors.ts'
-import { createStudioStore, MAX_MEMBERS } from '../db/studioAgentsApi.ts'
-import type { Member, StudioStore, Who } from '../db/studioAgentsApi.ts'
-import type { StudioAgent } from '../db/studioAgents.ts'
-import type { ShareRequest } from '../db/agentSharing.ts'
+import { createStudioStore, MAX_MEMBERS } from '../../../db/studioAgentsApi.ts'
+import type { Member, StudioStore, Who } from '../../../db/studioAgentsApi.ts'
+import type { StudioAgent } from '../../../db/studioAgents.ts'
+import type { ShareRequest } from '../../../db/agentSharing.ts'
 import { errCode } from '../agents/sources.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 
 type Loose = any
 type Settings = Awaited<ReturnType<StudioStore['settings']>>
@@ -145,21 +145,21 @@ export async function defaultModelDeps(model: string): Promise<Pick<RunDeps, 'll
   return makeModelDeps(model)
 }
 export async function defaultModelId(): Promise<string> {
-  const { resolveModelId } = await import('../models.ts')
+  const { resolveModelId } = await import('../../../models.ts')
   return resolveModelId(undefined)
 }
 async function defaultTagUsage<T>(tag: { kind: 'studio_agent'; agentId: number; runId: number }, fn: () => Promise<T>): Promise<T> {
-  const { setUsageKind } = await import('../usage.ts')
-  const { withUsageTags } = await import('../usageTags.ts')
+  const { setUsageKind } = await import('../../../usage.ts')
+  const { withUsageTags } = await import('../../../usageTags.ts')
   setUsageKind(tag.kind) // the request's ledger rows are 'studio_agent', not 'chat'
   return withUsageTags({ ai_prism_run_kind: tag.kind, ai_prism_agent_id: String(tag.agentId), ai_prism_agent_run_id: String(tag.runId) }, fn)
 }
 export async function defaultPrice(model: string, usage: { prompt_tokens: number; completion_tokens: number }): Promise<number | null> {
-  const { priceUsage } = await import('../usage.ts')
+  const { priceUsage } = await import('../../../usage.ts')
   return priceUsage(model, usage)?.costUsd ?? null
 }
 async function defaultToolPolicy(who: Who): Promise<Record<string, boolean>> {
-  const { getToolPolicy } = await import('../db.ts')
+  const { getToolPolicy } = await import('../../../db.ts')
   return getToolPolicy(who.email, who.token)
 }
 
@@ -210,7 +210,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
   // ---- catalog and validation ------------------------------------------------------------------------------------------------------
   app.get('/api/studio-agents/node-catalog', auth, route('node-catalog', 'studio', async (_req, res, { who }) => {
     const policy = await (deps.toolPolicy ?? defaultToolPolicy)(who).catch(() => ({}) as Record<string, boolean>)
-    const { TOOL_GROUP_KEYS } = await import('../tools.ts')
+    const { TOOL_GROUP_KEYS } = await import('../../../tools.ts')
     const tools = (TOOL_GROUP_KEYS as string[]).map((key) => ({ key, disabled: policy[key] === false }))
     const nodes = Object.fromEntries(Object.entries(NODE_CATALOG.nodes).map(([type, n]) => [type, type === 'agent' && tools.every((t) => t.disabled) ? { ...n, disabled: true } : n]))
     res.setHeader('Cache-Control', 'private, no-store')

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=9db653aebeb75876b305551825c74d03129e5f7d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=6554fb3db2135df39680c29a10bc3923dde3f571 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -956,7 +956,7 @@ vectores de quien consulta, bajo RLS, y crece con lo que la persona ha escrito (
 ### 6.14 Ejecuciones sin supervisión: identidad
 
 Un agente programado ejecuta un turno de chat sin nadie frente al teclado. Esta subsección dice de quién es la
-identidad de cada parte de esa ejecución. El programador (`server/scheduler/index.ts`) inicia el núcleo de la ejecución (`server/scheduler/run.ts`,
+identidad de cada parte de esa ejecución. El programador (`server/domains/schedules/index.ts`) inicia el núcleo de la ejecución (`server/domains/schedules/run.ts`,
 `runTurnHeadless` en `server/turn.ts`) solo con `AGENTS_ENABLED=1`; sin la variable nada lo inicia, las rutas de
 agentes responden 404 `agents_disabled` y la interfaz queda oculta. Las tres rutas interactivas de turno se comportan
 exactamente como antes. Activar, monitorear y revertir: [6.15](#615-agentes-programados-activar-permisos-monitorear-desactivar-revertir).

@@ -2,7 +2,7 @@
 //
 // The tool WRITES NOTHING. It validates the proposal, reads the owner's schedule count once (for the envelope's per-user maximum) and STAGES a
 // `schedule-proposal` block for the answer commit, exactly like the artifact tools (server/artifactPersist.ts): the block is persisted with the message and
-// rendered as a card whose "Schedule" button is the only write (POST /api/schedules/proposals/accept, server/routes/scheduleProposals.ts).
+// rendered as a card whose "Schedule" button is the only write (POST /api/schedules/proposals/accept, server/domains/schedules/routes/scheduleProposals.ts).
 //
 // A proposal the envelope refuses (a cadence below the floor, the owner at her maximum, an invalid zone or time) is still staged, with a `refusal` code, so the
 // refusal is visible ON the card and the model has no cadence to argue with. The block is trusted only when the server staged it (blocks.ts reads the stage's
@@ -14,12 +14,12 @@
 // Provenance: the block records `stagedBy`, the turn's user. Accept requires it to be the caller, so a block copied into another user's chat (a snapshot-share fork)
 // is not acceptable there.
 import crypto from 'node:crypto'
-import { PROPOSAL_TOOL_IDS } from '../shared/schedulesOffline.ts'
-import { describeSchedule } from './agents/schedule.ts'
-import type { AgentSchedule } from './agents/definition.ts'
-import { ScheduleError, countSchedules, nextSlot, parseCadence } from './db/schedules.ts'
-import { frequencyBelowFloor, readScheduleEnvelope } from './db/schedulesAdmin.ts'
-import type { ScheduleEnvelope } from './db/schedulesAdmin.ts'
+import { PROPOSAL_TOOL_IDS } from '../../../shared/schedulesOffline.ts'
+import { describeSchedule } from '../agents/agents/schedule.ts'
+import type { AgentSchedule } from '../agents/agents/definition.ts'
+import { ScheduleError, countSchedules, nextSlot, parseCadence } from '../../db/schedules.ts'
+import { frequencyBelowFloor, readScheduleEnvelope } from '../../db/schedulesAdmin.ts'
+import type { ScheduleEnvelope } from '../../db/schedulesAdmin.ts'
 
 import { SCHEDULE_TOOL_NAME } from './scheduleToolName.ts'
 export { SCHEDULE_TOOL_NAME } from './scheduleToolName.ts'

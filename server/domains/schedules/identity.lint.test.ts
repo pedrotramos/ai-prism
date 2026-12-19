@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const SERVER = path.join(HERE, '..')
+const SERVER = path.join(HERE, '..', '..')
 const OWNER = 'db/agentScheduler.ts'
 
 function walk(dir: string, out: string[] = []): string[] {

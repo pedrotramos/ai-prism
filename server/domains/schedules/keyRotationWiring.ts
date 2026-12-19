@@ -5,10 +5,10 @@
 // fails CLOSED (no rotation). The new key reaches every replica within the provider's cache TTL; `onChange` only drops this process's.
 import { createKeyRotation } from './keyRotation.ts'
 import type { KeyRotation, KeyRotationOptions, TickResult } from './keyRotation.ts'
-import { withTx } from '../db/pool.ts'
+import { withTx } from '../../db/pool.ts'
 import { sharedTokenKeyProvider } from './sharedKeyProvider.ts'
-import { createKeyStores, keyStoreConfig, keyStoreLocation } from '../keyStores.ts'
-import { createPgKeyRotationStore } from '../db/scheduleTokenKeys.ts'
+import { createKeyStores, keyStoreConfig, keyStoreLocation } from '../../keyStores.ts'
+import { createPgKeyRotationStore } from '../../db/scheduleTokenKeys.ts'
 
 export interface KeyRotationWiringDeps {
   env?: Record<string, string | undefined>

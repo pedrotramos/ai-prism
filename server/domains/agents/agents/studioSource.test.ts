@@ -1,10 +1,10 @@
 // agents-t5: the Studio source of the agent catalog and of the chat tool. It runs the T3 runner with the INVOKER's identity, the real monotonic
 // clock and the turn's remaining wall time, tags the usage as studio_agent, and maps run errors to the T4 pt/en/es codes.
-//   node --test server/agents/studioSource.test.ts
+//   node --test server/domains/agents/agents/studioSource.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStudioSource } from './studioSource.ts'
-import { setLogWriter } from '../log.ts'
+import { setLogWriter } from '../../../log.ts'
 import type { UserCtx } from './sources.ts'
 import { fakeStore, GOOD_GRAPH, OWNER, STRANGER, USER } from '../routes/studioAgentsFake.ts'
 import type { RunOpts, RunResult } from '../agentFlow/runner.ts'
@@ -160,7 +160,7 @@ test('the result text is capped at 60,000 characters', async () => {
 })
 
 test('the default usage tagger gives the chat turn its ledger kind back after a run that throws', async () => {
-  const { runWithUsageScope, currentUsageScope } = await import('../usage.ts')
+  const { runWithUsageScope, currentUsageScope } = await import('../../../usage.ts')
   const store = fakeStore()
   const who = { email: OWNER, token: 't' }
   const a = (await store.create(who, { name: 'x' })) as { id: number }
@@ -178,7 +178,7 @@ test('the default usage tagger gives the chat turn its ledger kind back after a 
 
 test('an unreadable settings read is OFF for list, resolve and invoke (fail closed), logged once by code only', async () => {
   const lines: string[] = []
-  const prev = (await import('../log.ts')).setLogWriter((l: string) => lines.push(l))
+  const prev = (await import('../../../log.ts')).setLogWriter((l: string) => lines.push(l))
   try {
     const s = await setup()
     s.store.settings = async () => { throw Object.assign(new Error('pg://user:CANARY-R3@host'), { code: 'ECONNREFUSED' }) }
@@ -193,6 +193,6 @@ test('an unreadable settings read is OFF for list, resolve and invoke (fail clos
     const disabled = await setup({ settings: { catalog: false } })
     assert.deepEqual(out, await disabled.source.invoke(ctxOf(OWNER, 'en'), disabled.key, { message: 'x' }, callOpts()))
   } finally {
-    ;(await import('../log.ts')).setLogWriter(prev)
+    ;(await import('../../../log.ts')).setLogWriter(prev)
   }
 })

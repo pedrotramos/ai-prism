@@ -9,10 +9,10 @@
 // (./runClock.ts). nodeTimeoutMs and runTimeoutMs meter ACTIVE time; waiting for a human has its own budget (maxWaitMs, the
 // union of all waits) and count (maxApprovals); the caller's wallBudgetMs is never paused. `deps.now`, `deps.setTimer` and
 // `deps.clearTimer` are injected together so a test drives time and timers with one virtual clock.
-import { clampRunLimits, outwardSends, validateGraph } from '../../shared/agentGraph.ts'
+import { clampRunLimits, outwardSends, validateGraph } from '../../../../shared/agentGraph.ts'
 import { createRunClock } from './runClock.ts'
 import type { Expiry, RunTiming } from './runClock.ts'
-import type { Graph, GraphEdge, GraphError, GraphNode, RunLimits, RunTrigger } from '../../shared/agentGraph.ts'
+import type { Graph, GraphEdge, GraphError, GraphNode, RunLimits, RunTrigger } from '../../../../shared/agentGraph.ts'
 
 export interface Usage {
   prompt_tokens: number

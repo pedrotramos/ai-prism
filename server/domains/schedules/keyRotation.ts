@@ -21,11 +21,11 @@
 // A store failure is a result code, never a throw: the old key keeps working, and the next tick tries again. The leader never logs a key and never returns one.
 import { randomBytes } from 'node:crypto'
 
-import { UcSecretsError } from '../ucSecrets.ts'
-import { SecretScopesError } from '../secretScopes.ts'
-import { keyNumber, ucRef } from '../keyStores.ts'
-import type { KeyBackend, KeyListing, KeyStore, KeyStores } from '../keyStores.ts'
-import { logger } from '../log.ts'
+import { UcSecretsError } from '../../ucSecrets.ts'
+import { SecretScopesError } from '../../secretScopes.ts'
+import { keyNumber, ucRef } from '../../keyStores.ts'
+import type { KeyBackend, KeyListing, KeyStore, KeyStores } from '../../keyStores.ts'
+import { logger } from '../../log.ts'
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN

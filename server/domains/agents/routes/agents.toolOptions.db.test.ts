@@ -3,7 +3,7 @@
 // the read really throws. Before the fix the helper swallowed the error and the route answered 200 with a partial list.
 // No Postgres with pgvector -> skipped.
 //
-//   node --test server/routes/agents.toolOptions.db.test.ts
+//   node --test server/domains/agents/routes/agents.toolOptions.db.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -13,12 +13,12 @@ import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import pg from 'pg'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 
-const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -74,8 +74,8 @@ if (!SKIP) {
     if (!(await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])).rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('../db/migrate.ts')
-    const { applyAppGrants } = await import('../db/grants.ts')
+    const { migrateUp } = await import('../../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../../db/grants.ts')
     await migrateUp(c, { log: quiet })
     await applyAppGrants(c, { role: APP_ROLE, log: quiet } as any) // any: JS option bag
     // one catalog row of each class the route must tell apart
@@ -92,7 +92,7 @@ if (!SKIP) {
 
 after(async () => {
   if (SKIP) return
-  const db = await import('../db.ts')
+  const db = await import('../../../db.ts')
   await (db as any).closePool?.().catch?.(() => {})
   await superuser(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB}' AND pid <> pg_backend_pid()`).catch(() => {})
   await superuser(`DROP DATABASE IF EXISTS ${DB}`).catch(() => {})

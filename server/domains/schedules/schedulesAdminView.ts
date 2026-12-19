@@ -2,8 +2,8 @@
 // client: its id is not a secret), the key ring's state from the ring dependency (its primary id, age and next rotation: never a key), and the possible-reuse
 // counter. No key bytes, no token and no secret ever enter it: the ring object is read for its id only and is never put in the view.
 import { ROTATE_AFTER_MS } from './keyRotation.ts'
-import type { TokenKeyRing } from '../tokenKeys.ts'
-import type { KeyStoreStatus } from '../tokenKeyStore.ts'
+import type { TokenKeyRing } from '../../tokenKeys.ts'
+import type { KeyStoreStatus } from '../../tokenKeyStore.ts'
 
 export type KeyRingState = 'ok' | 'key_unavailable' | 'uc_secrets_unavailable' | 'key_store_unavailable' | 'not_configured'
 
@@ -68,7 +68,7 @@ export function createSchedulesAdminView(deps: SchedulesAdminDeps): (who: { emai
 
 /** The production wiring: the shared provider, the admin read of schedule_token_keys (migration 0056), the grant service's counters. */
 export async function realSchedulesAdminView(integration: SchedulesAdminDeps['integration']): Promise<(who: { email: string; token: string | null }) => Promise<SchedulesAdminView>> {
-  const [{ sharedTokenKeyProvider }, { sharedOfflineGrant }, { withTx }] = await Promise.all([import('./sharedKeyProvider.ts'), import('./offlineGrant.ts'), import('../db/pool.ts')])
+  const [{ sharedTokenKeyProvider }, { sharedOfflineGrant }, { withTx }] = await Promise.all([import('./sharedKeyProvider.ts'), import('./offlineGrant.ts'), import('../../db/pool.ts')])
   return createSchedulesAdminView({
     integration,
     ring: () => sharedTokenKeyProvider().ring(),
