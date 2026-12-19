@@ -1,0 +1,56 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildTurns, answerSnippet, activeTurn, stepIndex, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
+
+const u = (id: number, content: string, created_at = '2026-12-10T23:12:00Z') => ({ id, role: 'user', content, created_at })
+const a = (id: number, content: string, extra = {}) => ({ id, role: 'assistant', content, ...extra })
+
+test('buildTurns: one entry per user message, paired with the next answer, keyed like ChatView', () => {
+  const turns = buildTurns([u(1, 'Q1'), a(2, 'A1'), u(3, 'Q2'), a(4, 'A2'), { role: 'compaction', content: '' }, u(5, 'Q3')])
+  assert.deepEqual(turns.map((t) => [t.key, t.prompt, t.answer]), [['1', 'Q1', 'A1'], ['3', 'Q2', 'A2'], ['5', 'Q3', '']])
+})
+
+test('buildTurns: a local row without id keys by its index, like the message list', () => {
+  const turns = buildTurns([{ role: 'user', content: 'hi' }])
+  assert.equal(turns[0]!.key, 'local-0')
+})
+
+test('buildTurns: a prompt that is only attachments still gets a turn', () => {
+  assert.equal(buildTurns([u(1, '')]).length, 1)
+})
+
+test('answerSnippet drops code fences, tool/block markers, markdown syntax and collapses whitespace', () => {
+  const raw = '## Title\n\n**Bold** and [a link](https://x.test/p) `code`\n\n```chart\n{"a":1}\n```\n<tool_call>x</tool_call>\n- item one\n\n![img](http://x/y.png)'
+  const s = answerSnippet(raw, 200)
+  assert.equal(s, 'Title Bold and a link code item one')
+  assert.ok(!/[`*#<>\[\]{}]/.test(s))
+})
+
+test('answerSnippet truncates on a word boundary with an ellipsis, never beyond max+1', () => {
+  const s = answerSnippet('word '.repeat(100), 40)
+  assert.ok(s.endsWith('…'))
+  assert.ok(s.length <= 41)
+  assert.equal(answerSnippet('short', 40), 'short')
+  assert.equal(answerSnippet(undefined, 40), '')
+})
+
+test('answerSnippet is linear: a huge answer is cut before sanitizing', () => {
+  const t0 = answerSnippet('x '.repeat(500_000), 100)
+  assert.ok(t0.length <= 101)
+})
+
+test('activeTurn: the last turn whose top has crossed the reading line; the first when none has', () => {
+  assert.equal(activeTurn([-300, -50, 400, 900], 100), 1)
+  assert.equal(activeTurn([200, 500], 100), 0)
+  assert.equal(activeTurn([], 100), -1)
+})
+
+test('stepIndex clamps, Home/End jump', () => {
+  assert.equal(stepIndex(0, 'up', 5), 0)
+  assert.equal(stepIndex(4, 'down', 5), 4)
+  assert.equal(stepIndex(2, 'down', 5), 3)
+  assert.equal(stepIndex(2, 'home', 5), 0)
+  assert.equal(stepIndex(2, 'end', 5), 4)
+})
+
+test('the rail needs at least 3 turns', () => assert.equal(TURN_RAIL_MIN_TURNS, 3))
