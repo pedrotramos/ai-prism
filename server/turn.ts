@@ -1383,11 +1383,13 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // directive and registers it in buildToolDefs, so the directive mentions
   // web_search iff the tool is offered in this turn.
   const toolPolicy = await toolPolicyP
+  // ONE reading of the message per turn: the web search decision and the fallback directive below must agree
+  const liveDataAsk = wantsLiveData(userText)
   const webSearch = headless && !headless.webSearch
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
     : !headless && (webSearchOptedOut(opts.enabledToolRefs) || (opts.offline && (!opts.offline.webSearch || opts.offline.dropped?.some((d: DroppedTool) => d.tool === 'web_search'))))
       ? { registered: false, shadowedServices: new Set<string>(), reason: opts.offline ? 'offline' : 'conversation off' }
-      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, liveData: wantsLiveData(userText), env: await webSearchEngine.env(req.email, req.token) })
+      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, liveData: liveDataAsk, env: await webSearchEngine.env(req.email, req.token) })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
   // evidence: none
   if (blocksInstruction) apiMessages.push({ role: 'system', content: blocksInstruction })
@@ -1478,7 +1480,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
   // a live-data ask on a turn that offers web search: the fallback rule (never "no web access", try the other tools before giving up)
-  const webFallbackLine = webFallbackDirective({ hasWebSearch: webSearch.registered && !!toolDefs?.some((t: Loose) => t?.function?.name === 'web_search'), liveData: wantsLiveData(userText), lang })
+  const webFallbackLine = webFallbackDirective({ hasWebSearch: webSearch.registered && !!toolDefs?.some((t: Loose) => t?.function?.name === 'web_search'), liveData: liveDataAsk, lang })
   // evidence: none
   if (webFallbackLine) apiMessages.push({ role: 'system', content: webFallbackLine })
   // the scheduling capability, said once on a turn that asks for a recurring task (never on a plain one: no growth for trivial chat)

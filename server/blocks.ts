@@ -1207,18 +1207,43 @@ const LIVE_DATA_RE = new RegExp(
 )
 // An explicit ask to look something up on the web ("busque na web", "search the web", "busca en internet", "google X"): the user named the tool, whatever the subject.
 const WEB_ASK_RE = new RegExp(
-  `${L}(?:(?:busc\\w*|pesquis\\w*|procur\\w*|consult\\w*|investig\\w*)\\s+(?:\\S+\\s+){0,3}?(?:na|en\\s+la|en|pela|pel[ao]|on\\s+the)?\\s*(?:web|internet|google|online|on-?line|l[ií]nea)|(?:search|look\\s*(?:up|for)?|find|check|browse)\\s+(?:\\S+\\s+){0,3}?(?:the\\s+)?(?:web|internet|online|google)|google\\s+(?:it|this|that|the|for)|pesquisa\\s+(?:na|em)\\s+(?:web|internet)|b[uú]squeda\\s+(?:en|web)\\s*(?:la\\s+)?(?:web|internet)?)${R}`,
+  `${L}(?:(?:busc\\w*|busqu\\w*|pesquis\\w*|procur\\w*|consult\\w*|investig\\w*)\\s+(?:\\S+\\s+){0,3}?(?:na|en\\s+la|en|pela|pel[ao]|on\\s+the)?\\s*(?:web|internet|google|online|on-?line|l[ií]nea)|(?:search|look\\s*(?:up|for)?|find|check|browse)\\s+(?:\\S+\\s+){0,3}?(?:the\\s+)?(?:web|internet|online|google)|google\\s+(?:it|this|that|the|for)|pesquisa\\s+(?:na|em)\\s+(?:web|internet)|b[uú]squeda\\s+(?:en|web)\\s*(?:la\\s+)?(?:web|internet)?)${R}`,
   'iu'
 )
-// An explicit opt-out of looking things up ("não busque na web", "don't search", "sem pesquisar", "no busques", "sin buscar"): it beats every live-data signal in the same message.
-const WEB_NEGATED_RE = new RegExp(
-  `${L}(?:(?:n[ãa]o|nunca|sem|evite|dispensa|n[ãa]o\\s+precisa(?:\\s+de)?)\\s+(?:\\S+\\s+){0,2}?(?:busc|busqu|pesquis|procur|consult)\\w*|(?:don'?t|do\\s+not|never|without|avoid|no\\s+need\\s+to|not\\s+to)\\s+(?:\\S+\\s+){0,2}?(?:search|look(?:ing)?\\s*(?:up|for)?|brows|googl)\\w*|no\\s+(?:web\\s+)?search(?:es|ing)?|(?:no|nunca|sin|evita)\\s+(?:\\S+\\s+){0,2}?(?:busqu|busc|investig|consult)\\w*)${R}`,
-  'iu'
-)
+// An explicit opt-out of looking things up ("não busque na web", "don't search", "sem pesquisar", "no busques", "sin buscar"). The Spanish `no` negates only ADJACENT to the verb (optionally
+// "hace falta / necesitas / te"), so the Portuguese contraction in "pesquise no Google" is never a negator.
+const NEGATED_SRC =
+  `${L}(?:(?:n[ãa]o|nunca|sem|evite|dispensa|n[ãa]o\\s+precisa(?:\\s+de)?)\\s+(?:\\S+\\s+){0,2}?(?:busc|busqu|pesquis|procur|consult)\\w*|(?:don'?t|do\\s+not|never|without|avoid|no\\s+need\\s+to|not\\s+to)\\s+(?:\\S+\\s+){0,2}?(?:search|look(?:ing)?\\s*(?:up|for)?|brows|googl)\\w*|no\\s+(?:web\\s+)?search(?:es|ing)?|no\\s+(?:(?:hace\\s+falta|necesitas|te)\\s+)?(?:busqu|busc|investig|consult)\\w*|(?:nunca|sin|evita)\\s+(?:\\S+\\s+){0,2}?(?:busqu|busc|investig|consult)\\w*)${R}`
+// A double negation is an ask ("não deixe de pesquisar", "don't forget to search", "no olvides buscar").
+const PSEUDO_NEG_RE = new RegExp(`${L}(?:n[ãa]o\\s+(?:se\\s+)?(?:deixe|esque[çc]a)\\s+de|don'?t\\s+forget\\s+to|be\\s+sure\\s+to|no\\s+(?:te\\s+)?(?:olvides|dejes)(?:\\s+de)?)${R}`, 'giu')
+const CLAUSE_SPLIT_RE = new RegExp(`[.;!?\\n]+|${L}(?:mas|porém|contudo|entretanto|todavia|só\\s+que|exceto|but|however|though|although|except|pero|sin\\s+embargo|aunque|excepto|salvo)${R}`, 'giu')
+const WEB_OBJECT_RE = new RegExp(`^[\\s,:-]*(?:\\S+\\s+){0,3}?(?:web|internet|online|on-?line|google|l[ií]nea)${R}`, 'iu')
+const MAX_LIVE_CHARS = 6000
+
+// ADR-1 (design-intent-negation): negation is scoped to its clause, NegEx-style. An un-negated explicit ask wins over an opt-out aimed elsewhere ("busque X, mas não pesquise Y"); an opt-out with no
+// ask vetoes the implied live-data words; a LATER opt-out that names the web wins over an earlier ask (a self-correction). Regex only, no classifier.
 export const wantsLiveData = (text: string) => {
-  const t = String(text || '')
-  if (WEB_NEGATED_RE.test(t)) return false
-  return LIVE_DATA_RE.test(t) || WEB_ASK_RE.test(t)
+  const t = String(text || '').slice(0, MAX_LIVE_CHARS)
+  const clauses = t.replace(PSEUDO_NEG_RE, ' ').split(CLAUSE_SPLIT_RE)
+  let lastAsk = -1
+  let anyOptOut = false
+  let lastWebOptOut = -1
+  clauses.forEach((clause, i) => {
+    if (!clause) return
+    const negs = [...clause.matchAll(new RegExp(NEGATED_SRC, 'giu'))]
+    if (negs.length) {
+      anyOptOut = true
+      for (const m of negs) {
+        const rest = clause.slice((m.index ?? 0) + m[0].length)
+        if (!rest.trim() || WEB_OBJECT_RE.test(rest)) lastWebOptOut = i
+      }
+    }
+    // the ask is looked for in what is left once the negated phrases are cut out
+    if (WEB_ASK_RE.test(negs.length ? clause.replace(new RegExp(NEGATED_SRC, 'giu'), ' ') : clause)) lastAsk = i
+  })
+  if (lastAsk >= 0) return !(anyOptOut && lastWebOptOut > lastAsk)
+  if (anyOptOut) return false
+  return LIVE_DATA_RE.test(t)
 }
 
 // The one-line fallback rule of a live-data turn that HAS web search: Python in this app has no reliable internet, so a failed fetch there is not the end of the turn. Said only when
