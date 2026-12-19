@@ -106,7 +106,7 @@ interface ChatViewProps {
   layout: DeckFocusState
   onOpenMenu: () => void
   onOpenVoice: () => void
-  speakText: (text: string) => void
+  speakText: (text: string, id?: string) => void
   routeKey: string
   notify: ToastsState['pushToast']
   projects?: { id: string | number; name: string }[]

@@ -15,7 +15,10 @@ let m: any
 before(async () => {
   const g = globalThis as any
   g.SpeechSynthesisUtterance = class {
-    constructor(public text: string) {}
+    text: string
+    constructor(t: string) {
+      this.text = t
+    }
   }
   g.window = { speechSynthesis: { getVoices: () => [], cancel() {}, speak() {} } }
   dir = mkdtempSync(path.join(tmpdir(), 'message-listen-test-'))
@@ -36,7 +39,7 @@ before(async () => {
     format: 'esm',
     platform: 'node',
     jsx: 'automatic',
-    loader: { '.png': 'dataurl', '.svg': 'dataurl' },
+    loader: { '.png': 'dataurl', '.svg': 'dataurl', '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"' },
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
     logLevel: 'silent',
