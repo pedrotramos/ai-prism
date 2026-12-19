@@ -53,6 +53,8 @@ const SAMPLES: Record<string, object> = {
   artifact_phase: { type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: 'reviewing' },
   run: { type: 'run', runId: 'u', seq: 1 },
   run_end: { type: 'run_end', status: 'succeeded' },
+  replay_end: { type: 'replay_end' },
+  artifact_edit_refused: { type: 'artifact_edit_refused', artifactKind: 'deck', artifactId: 1, reason: 'busy', phase: 'generating', retryAfterMs: 5 },
 }
 
 test('every turn event type has a schema and a passing sample; unknown extra keys pass through', () => {

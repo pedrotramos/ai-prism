@@ -1,14 +1,17 @@
 // The turn event stream (RS-2): every `data: {json}` frame that /api/chat, /api/sessions/:id/continue, /regenerate and GET /api/turns/:id/events write.
-// Inventory verified against the server emitters (server/turn.ts, modelToolLoop.ts, artifactTools.ts, turnLeases.ts, turnRunner.ts, routes/turns.ts,
-// routes/studioAgents.ts, deckReview.ts): the 25 types of the architecture note plus `deck_slide_review` (deckReview.ts reviewEventOf, emitted on every
-// deck turn), which the note missed. Each schema names the fields every emitter sets and is `.passthrough()`, so a field added later never breaks a parser.
+// Inventory verified against the server emitters (server/turn.ts, modelToolLoop.ts, artifactTools.ts, turnLeases.ts, artifactRefusal.ts, turnRunner.ts,
+// routes/turns.ts, routes/studioAgents.ts, deckReview.ts) and the client's own handler (useTurnStream.ts): the 25 types of the architecture note plus
+// `deck_slide_review` (deckReview.ts), `replay_end` (routes/turns.ts) and `artifact_edit_refused` (artifactRefusal.ts), which the note missed. Each schema names the fields every emitter sets and is `.passthrough()`, so a field added later never breaks a parser.
 import { z } from 'zod'
 
 const id = z.union([z.string(), z.number()])
 const obj = z.object
 
 export const turnEventSchema = z.discriminatedUnion('type', [
-  obj({ type: z.literal('token'), value: z.string().optional(), text: z.string().optional() }).passthrough(), // `text` is the studio-agent run's one-shot output
+  // `value` is a streamed delta, `text` the studio-agent run's one-shot output: one of the two is always there
+  obj({ type: z.literal('token'), value: z.string().optional(), text: z.string().optional() })
+    .passthrough()
+    .refine((t) => typeof t.value === 'string' || typeof t.text === 'string', { message: 'token needs value or text', path: ['value'] }),
   obj({ type: z.literal('done') }).passthrough(),
   obj({ type: z.literal('error'), error: z.string(), code: z.string().optional() }).passthrough(),
   obj({ type: z.literal('variant'), messageId: id, variantGroup: id.optional() }).passthrough(),
@@ -34,6 +37,8 @@ export const turnEventSchema = z.discriminatedUnion('type', [
   obj({ type: z.literal('artifact_phase'), artifactKind: z.string().optional(), artifactId: id.nullable().optional(), phase: z.string().optional() }).passthrough(),
   obj({ type: z.literal('run'), runId: z.string(), seq: z.number() }).passthrough(),
   obj({ type: z.literal('run_end'), status: z.string() }).passthrough(),
+  obj({ type: z.literal('replay_end') }).passthrough(), // GET /api/turns/:id/events: the stored frames are replayed, the live ones follow (routes/turns.ts)
+  obj({ type: z.literal('artifact_edit_refused'), artifactKind: z.string(), artifactId: id, reason: z.string(), phase: z.string().optional(), retryAfterMs: z.number().optional() }).passthrough(), // artifactRefusal.ts refusalEvent
 ])
 
 /** The client's event type: always `z.infer` of the schema, never hand-written. */
