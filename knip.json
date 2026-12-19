@@ -3,14 +3,15 @@
   "entry": [
     "server/index.ts",
     "server/appkit.ts",
+    "server/boot.cjs",
     "server/archive/worker.ts",
     "client/src/main.tsx",
     "tests/run.mjs",
-    "**/*.test.{js,mjs,ts,mts}",
+    "**/*.test.{js,mjs,cjs,ts,mts}",
     "client/e2e/*.spec.mjs",
     "client/e2e/fixture-server.mjs",
-    "scripts/*.{mjs,js,ts}",
-    "scripts/{ci,bench,probe,spikes,telemetry}/*.{mjs,js,ts}",
+    "scripts/*.{mjs,cjs,js,ts}",
+    "scripts/{ci,bench,probe,spikes,telemetry}/*.{mjs,cjs,js,ts}",
     "playwright.config.js",
     "vite.config.js",
     "postcss.config.js",
@@ -20,12 +21,12 @@
     "tests/live/*.mjs"
   ],
   "project": [
-    "server/**/*.{js,mjs,ts,mts}",
-    "shared/**/*.{js,mjs,ts,mts}",
+    "server/**/*.{js,mjs,cjs,ts,mts}",
+    "shared/**/*.{js,mjs,cjs,ts,mts}",
     "client/src/**/*.{js,jsx,ts,tsx}",
-    "client/e2e/**/*.{mjs,js}",
-    "scripts/**/*.{mjs,js,ts}",
-    "tests/**/*.{mjs,js,ts}"
+    "client/e2e/**/*.{mjs,cjs,js}",
+    "scripts/**/*.{mjs,cjs,js,ts}",
+    "tests/**/*.{mjs,cjs,js,ts}"
   ],
   "ignore": [
     "**/dist/**",
@@ -43,5 +44,8 @@
   ],
   "ignoreDependencies": [
     "oxlint-tsgolint"
+  ],
+  "ignoreUnresolved": [
+    "^\\./(legacy\\.cjs|appkit\\.mjs)$"
   ]
 }

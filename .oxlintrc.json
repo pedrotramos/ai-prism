@@ -2,6 +2,11 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "react"],
   // Only the rules listed below are enabled.
+  // DELIBERATELY OFF (tracked follow-up, L6 / 2.2): typescript/no-unsafe-{argument,assignment,call,
+  // member-access,return}. They are real correctness checks that `tsc --strict` does NOT replace (an
+  // `any` from JSON.parse flows into a string without a compiler error), but they fire ~50k times
+  // here (untyped JS under allowJs, `any` in tests) and would swamp the count ratchet. Re-enable
+  // them one directory at a time, starting with server/ and shared/ .ts, once those are clean.
   "categories": {
     "correctness": "off"
   },
