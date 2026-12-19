@@ -146,7 +146,7 @@ Yes, in the web fetch (`server/web.ts`): it blocks `localhost`, private IPs (IPv
 
 ### 14. Is the database connection verified?
 
-**Partially, and off by default (G3, open).** TLS is on by default (`PGSSLMODE=require`, set in `app.yaml`); `PGSSLMODE=disable` turns it off and is for a local database only. The server certificate is verified only when you opt in: set `PG_SSL_CA` (a PEM or a file path; it pins the CA and turns verification on) or `PG_SSL_VERIFY=1` (verifies against Node's trust store); an explicit `0` turns it off (`pgSslOptions` in `server/db/pool.ts`, `SECURITY.md`, tests in `server/pgSsl.test.ts`). Without either, the connection is encrypted but the server's identity is not validated, which leaves it exposed to an intermediary who can intercept traffic inside the workspace network. It is not the default because the Lakebase chain has not yet been confirmed against the runtime trust store in a real deployment (G-live-6). Until then, set the variable in your deployment or formally accept the risk.
+**Yes, verified by default since 2.1.0 (G3, C-08).** TLS is on by default (`PGSSLMODE=require`, set in `app.yaml`; `PGSSLMODE=disable` turns it off and is for a local database only) and the server certificate is verified against Node's trust store: Lakebase presents a publicly trusted certificate (Let's Encrypt, checked on a live Autoscaling endpoint and its pooler host). `PG_SSL_CA` pins a CA instead. The only way to turn verification off is the explicit `PGSSL_ALLOW_UNVERIFIED=1` (or the older `PG_SSL_VERIFY=0`), which logs one warning at the first connection (`pgSslOptions` in `server/db/pool.ts`, `SECURITY.md`, tests in `server/pgSsl.test.ts`, including a local fake TLS endpoint with an untrusted certificate).
 
 ---
 

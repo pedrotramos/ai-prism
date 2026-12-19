@@ -150,17 +150,17 @@ By default the Postgres connection is **encrypted, but the certificate chain is 
 
 - **Why it exists**: the code does not record the original reason. The likely reason is operational: the app does not bundle the Lakebase CA, so validation against Node's default trust store would fail without extra configuration. The settings below make the CA configurable without changing the default.
 - **Threat model**: the connection leaves the app's container and goes to the Lakebase endpoint inside the workspace network. Without verification, an attacker who can intercept that path could impersonate the endpoint and receive the service principal's token or the user's credential (which is the OBO token itself, used as the password). The risk is lower than on a public network, but it is not zero.
-- **How to close it**: provide the CA, and verification turns on automatically.
+- **Status**: closed by default since 2.1.0 (C-08). The chain is verified against Node's trust store; Lakebase presents a publicly trusted certificate (Let's Encrypt, checked on an Autoscaling endpoint and its pooler host), so no CA has to be configured. The opt-out below is explicit and logs a warning once per process.
 
 | Variable | Effect |
 |---|---|
-| (none) | Encrypted, chain not verified (default, unchanged) |
-| `PG_SSL_CA` | Inline PEM or file path with the CA. Turns verification on |
-| `PG_SSL_REJECT_UNAUTHORIZED=1` | Verifies the chain (with or without `PG_SSL_CA`; without a CA it uses Node's trust store) |
-| `PG_SSL_REJECT_UNAUTHORIZED=0` | Does not verify, even with `PG_SSL_CA` (for diagnostics) |
+| (none) | Encrypted, chain verified against Node's trust store (default) |
+| `PG_SSL_CA` | Inline PEM or file path with a CA to pin; the chain is verified against it |
+| `PGSSL_ALLOW_UNVERIFIED=1` | The explicit opt-out: encrypted, chain NOT verified, even with `PG_SSL_CA`. Logs one warning at the first connection. For diagnostics or a private CA you cannot pin |
+| `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0` | Older names of the same opt-out |
 | `PGSSLMODE=disable` | No TLS (local database only) |
 
-With `PG_SSL_CA`, the chain is verified by default, because a pinned CA that is not verified protects nothing. Use the CA that your Lakebase endpoint presents. It is listed in the Lakebase documentation for your workspace.
+A pinned CA that is not verified protects nothing, so `PG_SSL_CA` never turns verification off. Use the CA that your Lakebase endpoint presents. It is listed in the Lakebase documentation for your workspace.
 
 ## Out of scope
 

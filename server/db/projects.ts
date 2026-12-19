@@ -12,6 +12,9 @@
 import { withTx, setTxGroupsResolver } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { decide, roleOfRank, canAssignRole, projectGroups } from '../access.ts'
+
+// actions that only read or post: they may use the cached SCIM groups (60 s)
+const CACHE_OK_ACTIONS = new Set(['read', 'post', 'attachSession'])
 import { memberOfProjectSql, sessionAccessSql, liveSessionIdsSql } from '../ownerScopedWrites.ts'
 import { principalTarget, recordAdminAction } from '../audit.ts'
 import { readSharingPolicy } from '../sharingPolicy.ts'
@@ -78,6 +81,8 @@ export async function getProjectRole(userEmail: Ident, userToken: Ident, project
 
 /** Runs fn(c, role) when the caller's role allows `action`, else returns { status }. */
 async function withRole<T>(userEmail: Ident, userToken: Ident, projectId: Id, action: string, fn: (c: DbClient, role: Role) => Promise<T>): Promise<T | Refusal> {
+  // C-10: a privileged mutation revalidates the caller's SCIM groups instead of trusting the cache
+  if (!CACHE_OK_ACTIONS.has(action)) projectGroups.invalidate(userEmail)
   return withTx(userEmail, userToken, async (c) => {
     const role = await rankIn(c, projectId)
     const status = decide(role, action)

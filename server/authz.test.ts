@@ -115,7 +115,7 @@ test('userGroups({ fresh }) bypasses and refreshes the cache; invalidateAdminsCa
   assert.equal((await userGroups('c10@example.com', 'tok')).size, 0)
   invalidateAdminsCache()
   assert.deepEqual([...(await userGroups('c10@example.com', 'tok'))], ['back'])
-  assert.ok(n >= 4)
+  assert.equal(n, 3, "initial read, fresh read, post-invalidate read")
 })
 
 test('isAdmin({ fresh }): a group admin removed from the group loses admin at once on a privileged check', async () => {
