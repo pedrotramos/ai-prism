@@ -102,7 +102,7 @@ import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
 import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
-import { readToolPolicy } from './toolPolicyGuard.ts'
+import { readToolPolicy, TOOL_POLICY_NOTICE } from './toolPolicyGuard.ts'
 import { randomUUID } from 'node:crypto'
 import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
 import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
@@ -397,7 +397,7 @@ const SERVER_MESSAGES: Loose = {
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ A resposta trouxe ${n} ${n === 1 ? 'bloco a mais' : 'blocos a mais'} que o limite de ${max} por mensagem; ${n === 1 ? 'ele foi omitido' : 'eles foram omitidos'}. Peça o que faltou em uma nova mensagem.`,
     imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ O modelo de imagem ${x} não está mais disponível; usei ${y}.` : `ℹ️ O modelo de imagem solicitado não está mais disponível; usei ${y}.`),
-    toolPolicyUnavailable: 'ℹ️ Algumas ferramentas estão temporariamente indisponíveis; respondi sem elas.',
+    toolPolicyUnavailable: TOOL_POLICY_NOTICE.pt,
     imageWriteFailed: 'Falha ao gravar a imagem no Volume',
     imageReadFailed: 'Falha ao ler a imagem do Volume',
     imageEndpointFailed: 'O modelo de imagem retornou um erro',
@@ -427,7 +427,7 @@ const SERVER_MESSAGES: Loose = {
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ The reply had ${n} more ${n === 1 ? 'block' : 'blocks'} than the limit of ${max} per message; ${n === 1 ? 'it was' : 'they were'} left out. Ask for what is missing in a new message.`,
     imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ The image model ${x} is no longer available; I used ${y}.` : `ℹ️ The requested image model is no longer available; I used ${y}.`),
-    toolPolicyUnavailable: 'ℹ️ Some tools are temporarily unavailable; I answered without them.',
+    toolPolicyUnavailable: TOOL_POLICY_NOTICE.en,
     imageWriteFailed: 'Failed to write the image to the Volume',
     imageReadFailed: 'Failed to read the image from the Volume',
     imageEndpointFailed: 'The image model returned an error',
@@ -457,7 +457,7 @@ const SERVER_MESSAGES: Loose = {
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ La respuesta traía ${n} ${n === 1 ? 'bloque' : 'bloques'} más que el límite de ${max} por mensaje; ${n === 1 ? 'se omitió' : 'se omitieron'}. Pide lo que falte en un mensaje nuevo.`,
     imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ El modelo de imagen ${x} ya no está disponible; usé ${y}.` : `ℹ️ El modelo de imagen solicitado ya no está disponible; usé ${y}.`),
-    toolPolicyUnavailable: 'ℹ️ Algunas herramientas no están disponibles temporalmente; respondí sin ellas.',
+    toolPolicyUnavailable: TOOL_POLICY_NOTICE.es,
     imageWriteFailed: 'No se pudo escribir la imagen en el Volume',
     imageReadFailed: 'No se pudo leer la imagen del Volume',
     imageEndpointFailed: 'El modelo de imagen devolvió un error',

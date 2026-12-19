@@ -30,10 +30,21 @@ export function failClosedPolicy(): PolicyMap {
   return Object.fromEntries(FAIL_CLOSED_KEYS.map((k) => [k, false]))
 }
 
-let lkg: { policy: PolicyMap; at: number } | null = null
+// Last-known-good slots, keyed by workspace host (the policy table is org-wide; a slot never answers for another workspace). `seq` is a monotonic
+// number taken when a read STARTS: a slower, older read finishing last cannot replace a newer one.
+const lkgBy = new Map<string, { policy: PolicyMap; at: number; seq: number }>()
+let seqCounter = 0
+const lkgScope = () => process.env.DATABRICKS_HOST || ''
 export function resetToolPolicyCache() {
-  lkg = null
+  lkgBy.clear()
 }
+
+/** The localized notice shown when the policy could not be read and the groups were withheld (chat turns and Studio agent flows). */
+export const TOOL_POLICY_NOTICE = {
+  pt: 'ℹ️ Algumas ferramentas estão temporariamente indisponíveis; respondi sem elas.',
+  en: 'ℹ️ Some tools are temporarily unavailable; I answered without them.',
+  es: 'ℹ️ Algunas herramientas no están disponibles temporalmente; respondí sin ellas.',
+} as const
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>
@@ -49,11 +60,15 @@ export async function readToolPolicy(email: string, token: string, deps: PolicyD
   const now = deps.now ?? Date.now
   const ttl = deps.ttlMs ?? POLICY_LKG_TTL_MS
   const warn = deps.warn ?? ((m: string, meta: Record<string, unknown>) => logger.warn(m, meta))
+  const seq = ++seqCounter
+  const scope = lkgScope()
   try {
     const policy = await withTimeout(Promise.resolve().then(() => get(email, token)), deps.timeoutMs ?? POLICY_READ_TIMEOUT_MS)
-    lkg = { policy: { ...policy }, at: now() }
+    const cur = lkgBy.get(scope)
+    if (!cur || seq > cur.seq) lkgBy.set(scope, { policy: { ...policy }, at: now(), seq })
     return { policy, degraded: false, source: 'db' }
   } catch (e) {
+    const lkg = lkgBy.get(scope)
     const fresh = lkg && now() - lkg.at <= ttl ? lkg : null
     warn(fresh ? 'tool policy read failed, using the last known policy' : 'tool policy read failed, tool groups fail closed', { err: e, ageMs: lkg ? now() - lkg.at : null })
     return fresh ? { policy: { ...fresh.policy }, degraded: false, source: 'last-known-good' } : { policy: failClosedPolicy(), degraded: true, source: 'fail-closed' }

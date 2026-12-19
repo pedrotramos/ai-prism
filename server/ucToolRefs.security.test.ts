@@ -5,6 +5,7 @@
 import test, { beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildToolDefs, invokeTool, quoteIdent, canonicalRefKind } from './tools.ts'
+import { clearUcResolveCache, ucResolveCacheSize, ucResolveCacheGet, ucResolveCachePut, UC_RESOLVE_MAX_ENTRIES, UC_RESOLVE_TTL_MS } from './ucResolveCache.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any
@@ -19,6 +20,7 @@ function respond(rows: (string | null)[][], cols: string[] = ['c']) {
 }
 
 beforeEach(() => {
+  clearUcResolveCache()
   statements = []
   process.env.DATABRICKS_HOST = 'https://ws.example.com'
   process.env.SQL_WAREHOUSE_ID = 'wh1'
@@ -40,7 +42,7 @@ afterEach(() => {
 
 const UC_PARAMS = [{ name: 'x', type: 'INT', comment: '', jsonSchema: { type: 'integer' } }]
 const ucRef = (over: Loose = {}) => ({ kind: 'uc', catalog: 'main', schema: 'tools', name: 'double_it', fullName: 'main.tools.double_it', params: UC_PARAMS, ...over })
-const build = (refs: Loose[], toolPolicy: Loose = {}) => buildToolDefs(refs, 'tok', 'ana@example.com', { includePython: false, toolPolicy })
+const build = (refs: Loose[], toolPolicy: Loose = {}, email = 'ana@example.com') => buildToolDefs(refs, 'tok', email, { includePython: false, toolPolicy })
 const callsOfFunction = () => statements.filter((s) => /^SELECT `/.test(s.statement))
 
 test('C-01: a ref whose name carries a backtick and SQL is dropped and never reaches the warehouse as a function call', async () => {
@@ -122,4 +124,50 @@ test('C-02: canonicalRefKind keeps known kinds, ignores forged ones', () => {
   for (const k of ['python', 'UC', 'x', 1, {}]) assert.equal(canonicalRefKind({ kind: k, catalog: 'a', schema: 'b', name: 'c', params: [] }), null)
   assert.equal(canonicalRefKind(null), null)
   assert.equal(canonicalRefKind({}), null)
+})
+
+test('QA r1: quoteIdent rejects C1, bidi/format controls, separators and lone surrogates', () => {
+  for (const bad of ['a\u0085b', 'a\u0080b', 'a\u009fb', 'a\u200eb', 'a\u200fb', 'a\u202ab', 'a\u202eb', 'a\u2066b', 'a\u2069b', 'a\u200bb', 'a\ufeffb', 'a\u2028b', 'a\u2029b', 'a\ud800b', 'a\udfffb']) {
+    assert.throws(() => quoteIdent(bad), /invalid identifier/, JSON.stringify(bad))
+  }
+  assert.equal(quoteIdent('café_名前'), '`café_名前`')
+})
+
+test('QA r1 cache: statements per turn are N on the first turn and 0 on a repeat (0/1/20 refs -> 0/2/40, then 0)', async () => {
+  const count = async (n: number, email: string) => {
+    for (let i = 0; i < n; i++) CATALOG.add(`main.tools.f${i}`)
+    const refs = Array.from({ length: n }, (_, i) => ucRef({ name: `f${i}` }))
+    const before = statements.length
+    await build(refs, {}, email)
+    return statements.length - before
+  }
+  assert.equal(await count(0, 'u0@example.com'), 0)
+  assert.equal(await count(1, 'u1@example.com'), 2)
+  assert.equal(await count(20, 'u20@example.com'), 40)
+  // repeat turns of the same user: no statement at all
+  assert.equal(await count(1, 'u1@example.com'), 0)
+  assert.equal(await count(20, 'u20@example.com'), 0)
+  for (let i = 0; i < 20; i++) CATALOG.delete(`main.tools.f${i}`)
+})
+
+test('QA r1 cache: never shared across users (another user pays again), an unknown function is never cached', async () => {
+  await build([ucRef()], {}, 'ana@example.com')
+  const n = statements.length
+  await build([ucRef()], {}, 'bia@example.com')
+  assert.equal(statements.length - n, 2)
+  const m = statements.length
+  await build([ucRef({ name: 'gone' })], {}, 'ana@example.com')
+  await build([ucRef({ name: 'gone' })], {}, 'ana@example.com')
+  assert.equal(statements.length - m, 2) // one lookup each time, nothing cached
+  assert.equal(ucResolveCacheGet('ana@example.com', 'main', 'tools', 'gone'), undefined)
+})
+
+test('QA r1 cache: a hit is not re-trusted past the TTL, the cache is bounded, and clearing (policy change) empties it', () => {
+  ucResolveCachePut('a@example.com', 'c', 's', 'n', { ok: 1 }, 1000)
+  assert.deepEqual(ucResolveCacheGet('a@example.com', 'c', 's', 'n', 1000 + UC_RESOLVE_TTL_MS), { ok: 1 })
+  assert.equal(ucResolveCacheGet('a@example.com', 'c', 's', 'n', 1000 + UC_RESOLVE_TTL_MS + 1), undefined)
+  for (let i = 0; i < UC_RESOLVE_MAX_ENTRIES + 25; i++) ucResolveCachePut('a@example.com', 'c', 's', `n${i}`, i)
+  assert.equal(ucResolveCacheSize(), UC_RESOLVE_MAX_ENTRIES)
+  clearUcResolveCache()
+  assert.equal(ucResolveCacheSize(), 0)
 })

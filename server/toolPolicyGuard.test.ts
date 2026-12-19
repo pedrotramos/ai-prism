@@ -75,3 +75,30 @@ test('the user sees a short localized notice only when degraded', () => {
   assert.match(applyToolPolicyNotice(true, '', () => {}, 'pt'), /temporariamente indisponíveis/)
   assert.match(applyToolPolicyNotice(true, '', () => {}, 'es'), /temporalmente/)
 })
+
+test('QA r1: an older overlapping read finishing last never replaces a newer last-known-good', async () => {
+  let older!: (v: Record<string, boolean>) => void
+  let newer!: (v: Record<string, boolean>) => void
+  const a = readToolPolicy('a@example.com', 't', { ...base, get: () => new Promise((r) => (older = r)) })
+  const b = readToolPolicy('a@example.com', 't', { ...base, get: () => new Promise((r) => (newer = r)) })
+  await new Promise((r) => setImmediate(r))
+  newer({ uc: false })
+  await b
+  older({ uc: true })
+  await a
+  assert.equal((await readToolPolicy('a@example.com', 't', { ...base, get: rejects })).policy.uc, false)
+})
+
+test('QA r1: the last-known-good is scoped to the workspace, never answering for another', async () => {
+  const prev = process.env.DATABRICKS_HOST
+  try {
+    process.env.DATABRICKS_HOST = 'https://ws-a.example.com'
+    await readToolPolicy('a@example.com', 't', { ...base, get: async () => ({ python: true }) })
+    process.env.DATABRICKS_HOST = 'https://ws-b.example.com'
+    const r = await readToolPolicy('a@example.com', 't', { ...base, get: rejects })
+    assert.equal(r.source, 'fail-closed')
+  } finally {
+    if (prev === undefined) delete process.env.DATABRICKS_HOST
+    else process.env.DATABRICKS_HOST = prev
+  }
+})

@@ -11,6 +11,7 @@
 // network/filesystem-isolated serverless sandbox, so no extra sandboxing is
 // layered on top here — that isolation is the platform's job, not this app's.
 import { execStatement, warehouseId } from './warehouse.ts'
+import { ucResolveCacheGet, ucResolveCachePut } from './ucResolveCache.ts'
 import { withToolSpan } from './telemetry.ts'
 import { askGenie, askGenieOne } from './genie.ts'
 import { getGenieConversationId, setGenieConversationId } from './db.ts'
@@ -481,11 +482,21 @@ export async function resolveUcFunctionRef(token: string, ref: { catalog?: unkno
   return fn.supported ? fn : null
 }
 
-/** A UC identifier as a backtick-quoted SQL identifier (security C-01): control characters are refused, an embedded backtick is doubled. */
+/** resolveUcFunctionRef behind the per-user short-TTL cache (server/ucResolveCache.ts): repeat turns of a session cost no statement. */
+export async function resolveUcFunctionRefCached(email: string, token: string, ref: Json) {
+  if (typeof ref?.catalog !== 'string' || typeof ref.schema !== 'string' || typeof ref.name !== 'string') return null
+  const hit = ucResolveCacheGet(email, ref.catalog, ref.schema, ref.name)
+  if (hit) return hit as Awaited<ReturnType<typeof resolveUcFunctionRef>>
+  const fn = await resolveUcFunctionRef(token, ref)
+  if (fn) ucResolveCachePut(email, ref.catalog, ref.schema, ref.name, fn)
+  return fn
+}
+
+/** A UC identifier as a backtick-quoted SQL identifier (security C-01): control characters are refused (Unicode Cc incl. C0/C1/DEL, Cf incl. bidi and zero-width, lone surrogates, line/paragraph separators), an embedded backtick is doubled. */
 export function quoteIdent(id: unknown): string {
   if (typeof id !== 'string' || !id.length) throw new Error('invalid identifier')
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(id)) throw new Error('invalid identifier')
+  if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(id)) throw new Error('invalid identifier')
   return `\`${id.replace(/`/g, '``')}\``
 }
 
@@ -657,7 +668,7 @@ export async function buildToolDefs(
     mcpApps,
     agents,
     agentLang = 'pt',
-    ucResolve = resolveUcFunctionRef,
+    ucResolve = (t: string, r: Json) => resolveUcFunctionRefCached(email, t, r),
   }: BuildToolOpts = {}
 ) {
   const tools: ToolDef[] = []

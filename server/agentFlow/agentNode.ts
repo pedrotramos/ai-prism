@@ -12,14 +12,14 @@ import { isOutwardSend } from '../../shared/agentGraph.ts'
 import type { ApprovalSend, RunCtx, RunDeps } from './runner.ts'
 import { runModelToolLoop as realLoop } from '../modelToolLoop.ts'
 import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../tools.ts'
-import { readToolPolicy } from '../toolPolicyGuard.ts'
+import { readToolPolicy, TOOL_POLICY_NOTICE } from '../toolPolicyGuard.ts'
 import { getHiddenMcpNames, getMcpCatalog } from '../externalMcp.ts'
 
 // Loose: the loop and the tool builder speak untyped gateway payloads.
 type Loose = any
 
 export interface AgentNodeDeps {
-  buildToolDefs: (refs: { kind: string }[], token: string, email: string, opts?: Loose) => Promise<{ tools: Loose[]; resolvers: Map<string, Loose> }>
+  buildToolDefs: (refs: { kind: string }[], token: string, email: string, opts?: Loose) => Promise<{ tools: Loose[]; resolvers: Map<string, Loose>; policyDegraded?: boolean }>
   /** the tool invoker the loop runs; a test swaps it */
   invokeTool?: (...args: Loose[]) => Promise<Loose>
   runModelToolLoop: (params: Loose, deps?: Loose) => Promise<{ answer: string; usage: { prompt_tokens: number; completion_tokens: number }; error: Error | null; cancelled: boolean }>
@@ -72,8 +72,11 @@ export async function runAgentNode(
   const refs = (cfg.tools ?? []).filter((t) => t.kind !== 'agent').map(({ readOnly: _ignored, ...ref }: Loose) => ref as { kind: string })
   const built = refs.length ? await deps.buildToolDefs(refs, ctx.token, ctx.email, { includePython: false }) : { tools: [], resolvers: new Map<string, Loose>() }
   const { toolDefs, toolResolvers } = allowed(built, o.sendsApproved)
+  const notice = built.policyDegraded ? TOOL_POLICY_NOTICE[ctx.lang as keyof typeof TOOL_POLICY_NOTICE] ?? TOOL_POLICY_NOTICE.pt : ''
   const system = [cfg.instructions?.trim(), SYSTEM[ctx.lang] ?? SYSTEM.pt].filter(Boolean).join('\n\n')
-  return runLoop(o.nodeId ?? 'agent', system, prompt, toolDefs, toolResolvers, cfg.temperature, ctx, deps, o)
+  const out = await runLoop(o.nodeId ?? 'agent', system, prompt, toolDefs, toolResolvers, cfg.temperature, ctx, deps, o)
+  // the policy could not be read, so the groups were withheld: the user of the flow is told, as in a chat turn (C-03)
+  return notice ? { ...out, text: out.text ? `${out.text}\n\n${notice}` : notice } : out
 }
 
 // Every call of an outward tool is shown to the invoker with its exact arguments and made only if approved: the
@@ -121,11 +124,11 @@ async function runLoop(nodeId: string, system: string, prompt: string, toolDefs:
 export const defaultAgentNodeDeps: AgentNodeDeps = {
   runModelToolLoop: realLoop as AgentNodeDeps['runModelToolLoop'],
   buildToolDefs: async (refs, token, email, opts = {}) => {
-    const { policy: toolPolicy } = await readToolPolicy(email, token)
+    const { policy: toolPolicy, degraded } = await readToolPolicy(email, token)
     const hiddenMcp = await getHiddenMcpNames(email, token).catch(() => new Set<string>())
     const mcpInfo = new Map((await getMcpCatalog(email, token).catch(() => [])).map((e: Loose) => [e.connectionName, e]))
     // the agents group is never offered inside a run
-    return realBuildToolDefs(refs, token, email, { ...opts, toolPolicy: { ...toolPolicy, agents: false }, hiddenMcp, mcpInfo })
+    return { ...(await realBuildToolDefs(refs, token, email, { ...opts, toolPolicy: { ...toolPolicy, agents: false }, hiddenMcp, mcpInfo })), policyDegraded: degraded }
   },
 }
 
