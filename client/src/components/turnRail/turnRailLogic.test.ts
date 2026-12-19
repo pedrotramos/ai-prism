@@ -71,3 +71,12 @@ test('buildTurns counts work: 200 turns touch each message a bounded number of t
   assert.equal(buildTurns(msgs).length, 200)
   assert.ok(reads <= 400 * 3, `content reads: ${reads}`)
 })
+
+test('answerSnippet removes persisted block and tool marker payloads', () => {
+  assert.equal(answerSnippet('Before {{block:0}} middle {{toolcall:callgenie1}} after', 160), 'Before middle after')
+})
+
+test('answerSnippet removes citation chips (live and persisted) and the attachments tail', () => {
+  assert.equal(answerSnippet('Revenue grew [[S1,S3]] this year {{cite:1,3}} and {{unc:u1|0,2 p.p.}} more [[?u1|0,2 p.p.]].', 160), 'Revenue grew this year and more .')
+  assert.equal(answerSnippet('Answer\n\n--- ANEXOS ---\nfile.pdf', 160), 'Answer')
+})

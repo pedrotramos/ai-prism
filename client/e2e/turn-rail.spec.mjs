@@ -113,6 +113,37 @@ test('streaming with the rail visible keeps following the tail; the rail gains t
   await ctx.close()
 })
 
+test('clicking an older turn during a stream releases follow-the-tail', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 4)
+  const sc = scroller(page)
+  await sc.evaluate((e) => (e.scrollTop = e.scrollHeight))
+  await sendPrompt(page, 'A fifth question')
+  await page.waitForFunction(() => !!window.__sse)
+  await page.evaluate((sid) => window.__sse.push({ type: 'meta', sessionId: sid, isNew: false }), ids.s3)
+  await page.evaluate(() => window.__sse.push({ type: 'token', value: 'Initial streaming paragraph with enough content to render.' }))
+  await expect(dashes(page)).toHaveCount(5)
+  await dashes(page).nth(1).click()
+  const target = page.locator('[data-turn]').nth(1)
+  await expect.poll(async () => Math.abs((await target.boundingBox()).y - (await sc.boundingBox()).y)).toBeLessThan(60)
+  for (let i = 0; i < 12; i++) await page.evaluate((i) => window.__sse.push({ type: 'token', value: `More streamed content ${i} with enough words to wrap lines.\n\n` }), i)
+  await expect.poll(() => sc.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeGreaterThan(300)
+  await page.evaluate(() => window.__sse.end())
+  await ctx.close()
+})
+
+test('the hover card carries no inline style', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 6)
+  await dashes(page).nth(2).hover()
+  const card = page.getByRole('tooltip')
+  await expect(card).toBeVisible()
+  expect(await card.evaluate((e) => e.getAttribute('style'))).toBeNull()
+  // it sits beside its own dash
+  const [c, d] = [await card.boundingBox(), await dashes(page).nth(2).boundingBox()]
+  expect(Math.abs(c.y + c.height / 2 - (d.y + d.height / 2))).toBeLessThan(4)
+  expect(c.x).toBeGreaterThan(d.x)
+  await ctx.close()
+})
+
 test('screenshots: rail and card in light and dark', async ({ browser }) => {
   test.skip(!SHOTS, 'evidence only')
   mkdirSync(EVIDENCE, { recursive: true })
