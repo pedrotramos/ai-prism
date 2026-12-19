@@ -96,6 +96,7 @@ serves the static frontend, and installs the final error handler.
 | `server/middleware/{requestId,security}.js` | Extension points that, for now, only pass the request along. |
 | `server/domains/schedules/` | The schedules domain: the engine and the agent scheduler (`index.ts`, also the domain's public surface), grants and key rotation, the schedule tool and directive, `routes/` (owner, proposals, grant, rotate-key, admin) and the identity lints. |
 | `server/domains/agents/` | The agents domain: agent definitions, sources and flow (`agents/`, `agentFlow/`), the A2A client, guard, secrets and OAuth, `routes/` (agents, studio, catalog, shares, admin, A2A OAuth). Another domain imports it only through `index.ts`. |
+| `server/domains/artifacts/` | The artifacts and shares domain: artifact access, headers, lease, persist, refusal, tools and list, share access, audit, expiry and snapshot, the sharing policy, `thumbnails/`, `routes/` (artifacts, versions, thumbnails, shares, share versions, admin shares) and `index.ts`, the domain's public surface. |
 | `server/sse.ts` | `openSse(res)` and `makeSend(res)`: headers and SSE event writing for the turn routes. |
 | `server/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |

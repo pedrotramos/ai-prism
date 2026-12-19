@@ -19,7 +19,7 @@ async function boot() {
     ensureReady: async () => {},
   }
   const { default: obs } = await import('../../server/routes/adminObservability.ts')
-  const { default: shares } = await import('../../server/routes/adminShares.ts')
+  const { default: shares } = await import('../../server/domains/artifacts/routes/adminShares.ts')
   obs(app, { ...deps, observability: { meta: async () => ({}), activityReport: async () => ({}), recordUserView: async () => {} } })
   shares(app, deps)
   const server = await new Promise((resolve) => {

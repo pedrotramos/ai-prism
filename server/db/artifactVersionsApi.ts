@@ -10,8 +10,8 @@
 //   - Every statement repeats the WRITE rule (artifactWriteSql) in its WHERE and the base revision (If-Match): a stranger and a missing artifact are the same
 //     `not_found`; a reader who may not write is `read_only`; a stale base is `conflict` (with the current revision, never the content).
 //   - The history is never rewritten: only INSERTs into artifact_versions by the head trigger, which this module only provokes by bumping `version_no`.
-import { artifactReadSql, artifactWriteSql } from '../artifactAccess.ts'
-import { LEASE_TABLE, readArtifactBusy, withLeaseWrite } from '../artifactLease.ts'
+import { artifactReadSql, artifactWriteSql } from '../domains/artifacts/artifactAccess.ts'
+import { LEASE_TABLE, readArtifactBusy, withLeaseWrite } from '../domains/artifacts/artifactLease.ts'
 import { sessionPostSql } from '../ownerScopedWrites.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'

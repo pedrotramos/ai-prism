@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import registerArtifactVersionRoutes from './artifactVersions.ts'
+import registerArtifactVersionRoutes from '../domains/artifacts/routes/artifactVersions.ts'
 
 const auth = (req: Request, _res: Response, next: NextFunction) => (Object.assign(req, { email: 'qa@example.com', token: 'qa-token' }), next())
 const VERSION = {

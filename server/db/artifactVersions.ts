@@ -4,8 +4,8 @@
 //
 // A LEGACY head (version_no 0, every row that predates migration 0036) has no version row: the history presents it as a synthetic v1 built from the head,
 // and the first versioned write seals it for real (the head trigger).
-import { artifactReadSql } from '../artifactAccess.ts'
-import { LEASE_TABLE } from '../artifactLease.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
+import { LEASE_TABLE } from '../domains/artifacts/artifactLease.ts'
 import type { DbClient } from './pool.ts'
 import { VERSIONS_PAGE_SIZE } from '../../shared/artifactVersions.ts'
 import type { ArtifactPhase, ArtifactState, ArtifactVersion, ArtifactVersionMeta, ArtifactVersionsPage, VersionSource, VersionedKind, VersionReview } from '../../shared/artifactVersions.ts'

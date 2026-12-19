@@ -145,7 +145,7 @@ const shared = () => (sharedDeployment ??= deployment())
 type Settings = Record<string, string>
 
 // One transaction as the SP with the app identity set the way withTx sets it, plus extra transaction-local settings (the lease and version
-// settings server/artifactLease.ts withLeaseWrite sets in production).
+// settings server/domains/artifacts/artifactLease.ts withLeaseWrite sets in production).
 async function asApp<T>(d: Deployment, email: string, fn: (c: pg.Client) => Promise<T>, settings: Settings = {}): Promise<T> {
   return as(d.db, d.sp, async (c) => {
     await c.query('BEGIN')

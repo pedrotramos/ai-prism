@@ -7,15 +7,15 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { actorHash, decodeCursor, encodeCursor, recordAdminAction } from '../audit.ts'
-import { SHARING_KEY, mergeSharing, normalizeSharing, validateSharingPatch } from '../sharingPolicy.ts'
-import type { SharingPolicy } from '../sharingPolicy.ts'
+import { SHARING_KEY, mergeSharing, normalizeSharing, validateSharingPatch } from '../domains/artifacts/sharingPolicy.ts'
+import type { SharingPolicy } from '../domains/artifacts/sharingPolicy.ts'
 
 export const RETENTION_DAYS_MAX = 3650
 export const ORG_INSTRUCTIONS_MAX_CHARS = 8000
 export const AUDIT_PAGE_DEFAULT = 50
 export const AUDIT_PAGE_MAX = 200
 
-// sharing: a PARTIAL policy (the keys sent change, the others keep their value); see server/sharingPolicy.ts
+// sharing: a PARTIAL policy (the keys sent change, the others keep their value); see server/domains/artifacts/sharingPolicy.ts
 type SettingsPatch = { retentionDays?: number; orgInstructions?: string; sharing?: Partial<SharingPolicy> }
 export type AppSettings = { retentionDays: number; orgInstructions: string; retentionLastSweepAt: string | null; sharing: SharingPolicy }
 const KEYS = { retentionDays: 'retention_days', orgInstructions: 'org_instructions' }

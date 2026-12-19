@@ -4,8 +4,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyChartEdit, isChatChartId, knownCharts, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
-import { artifactToolDefs, invokeArtifactTool, knownArtifacts } from './artifactTools.ts'
-import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
+import { artifactToolDefs, invokeArtifactTool, knownArtifacts } from './domains/artifacts/artifactTools.ts'
+import { createArtifactStage, applyStagedArtifacts } from './domains/artifacts/artifactPersist.ts'
 import { extractPrismBlocks } from './blocks.ts'
 import type { ChartSpec } from '../shared/chartSpec.ts'
 

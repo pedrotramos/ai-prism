@@ -1,7 +1,7 @@
 // `propose_schedule` (sched-t6; design-schedules-jobs.md 5.1, 14.3 T6; design-runner.md 4.2): the model proposes a recurring task and the user decides.
 //
 // The tool WRITES NOTHING. It validates the proposal, reads the owner's schedule count once (for the envelope's per-user maximum) and STAGES a
-// `schedule-proposal` block for the answer commit, exactly like the artifact tools (server/artifactPersist.ts): the block is persisted with the message and
+// `schedule-proposal` block for the answer commit, exactly like the artifact tools (server/domains/artifacts/artifactPersist.ts): the block is persisted with the message and
 // rendered as a card whose "Schedule" button is the only write (POST /api/schedules/proposals/accept, server/domains/schedules/routes/scheduleProposals.ts).
 //
 // A proposal the envelope refuses (a cadence below the floor, the owner at her maximum, an invalid zone or time) is still staged, with a `refusal` code, so the

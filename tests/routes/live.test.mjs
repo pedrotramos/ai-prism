@@ -387,7 +387,7 @@ test('GET /api/sessions/:id carries { share } for a recipient (her role and the 
 
 test('sourceRank: the highest live rank over the source (4 for the chat’s creator), for a chat and for an artifact; shareRank stays the share’s', { skip: SKIP }, async () => {
   const { sourceRank } = await import('../../server/sourceAccess.ts')
-  const { shareRank } = await import('../../server/shareAccess.ts')
+  const { shareRank } = await import('../../server/domains/artifacts/shareAccess.ts')
   const w = await world()
   const ranks = async (target) => Object.fromEntries(await Promise.all(IDENTITIES.map(async ([n, e]) => [n, await sourceRank(e, tokenOf(e), target)])))
   assert.deepEqual(await ranks({ sessionId: w.s }), { view: 1, edit: 2, manage: 3, owner: 4, stranger: 0 })
