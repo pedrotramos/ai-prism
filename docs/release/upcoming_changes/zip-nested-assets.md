@@ -1,0 +1,3 @@
+### Fixed
+
+- **Images inside folders of a ZIP are now read**: when a ZIP is attached, `.png`, `.jpg`, `.gif` and `.webp` files at any folder depth reach the model as images, each labeled with its path inside the ZIP (the same path the HTML references); `.svg` is read as text. Limits per ZIP: 10 images, 5 MiB each and 20 MiB in total (`ARCHIVE_MAX_IMAGES`, `ARCHIVE_MAX_IMAGE_BYTES`, `ARCHIVE_MAX_IMAGE_TOTAL_BYTES`); anything left out is listed as not read; the first 50 skipped entries each get their reason in pt/en/es, and any beyond that are summarized by count. When the user picked a model that does not accept images, they are not sent and show up as not read. Every ZIP safety limit still applies.

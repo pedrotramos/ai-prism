@@ -36,6 +36,7 @@ env.RATE_LIMIT_TURNS_PER_MIN = '0'
 env.ARCHIVE_IN_PROCESS = '1'
 env.ARCHIVE_MAX_BYTES = '6000'
 env.ARCHIVE_TEXT_CHARS = '300'
+env.ARCHIVE_MAX_IMAGE_TOTAL_BYTES = '80'
 env.RATE_LIMIT_ARCHIVES_PER_10MIN = '4'
 env.RATE_LIMIT_ARCHIVE_INFLATED_PER_HOUR = String(512 * 1024)
 delete env.DATABRICKS_CLIENT_ID
@@ -161,7 +162,7 @@ const errorEvent = (r) => r.events.find((e) => e.type === 'error')
 
 test('a benign zip: blocks in the user row, the object-form attachment persisted, strings untouched', { skip: SKIP }, async () => {
   const user = who('ok')
-  const zip = await benignZip({ 'proj/a.md': 'alpha text', 'proj/b.py': 'print(1)', 'proj/pic.png': Buffer.from([0x89, 0x50, 0x4e, 0x47]) })
+  const zip = await benignZip({ 'proj/a.md': 'alpha text', 'proj/b.py': 'print(1)', 'proj/data.bin': Buffer.from([0, 1, 2, 3]) })
   const r = await chat(user, { prompt: 'Resuma' }, [zipFile(zip), { name: 'nota.txt', data: Buffer.from('plain note') }])
   assert.equal(r.status, 200, r.text.slice(0, 300))
   assert.ok(!errorEvent(r), JSON.stringify(errorEvent(r)))
@@ -170,9 +171,9 @@ test('a benign zip: blocks in the user row, the object-form attachment persisted
   assert.match(row.content, /### Arquivo: proj\.zip\/proj\/a\.md\nalpha text/)
   assert.match(row.content, /### Arquivo: proj\.zip\/proj\/b\.py\nprint\(1\)/)
   assert.match(row.content, /### Arquivo: nota\.txt\nplain note/)
-  // images inside a ZIP are skipped and named as not read (D16)
+  // a file the policy does not read is skipped and named as not read
   assert.match(row.content, /Não lidos \(1\)/)
-  assert.match(row.content, /proj\/pic\.png \(unsupported_type\)/)
+  assert.match(row.content, /proj\/data\.bin \(Tipo de arquivo sem suporte\)/)
   const att = JSON.parse(row.attachments)
   assert.equal(att.length, 2, 'the zip is ONE attachment')
   assert.equal(att[0].name, 'proj.zip')
@@ -180,7 +181,7 @@ test('a benign zip: blocks in the user row, the object-form attachment persisted
   assert.equal(att[0].read, 2)
   assert.equal(att[0].skipped, 1)
   assert.deepEqual(att[0].members.map((m) => m.path), ['proj/a.md', 'proj/b.py'])
-  assert.deepEqual(att[0].skippedList, [{ path: 'proj/pic.png', reason: 'unsupported_type' }])
+  assert.deepEqual(att[0].skippedList, [{ path: 'proj/data.bin', reason: 'unsupported_type' }])
   assert.equal(att[1], 'nota.txt', 'a plain file is still a string')
 })
 
@@ -213,7 +214,7 @@ test('the text budget: members past it are named as not read in the context and 
   assert.equal(att.skipped, 2)
   assert.ok(att.skippedList.every((s) => s.reason === 'over_text_budget'))
   assert.match(row.content, /Não lidos \(2\)/)
-  assert.match(row.content, /d\/m4\.txt \(over_text_budget\)/)
+  assert.match(row.content, /d\/m4\.txt \(Acima do limite de texto desta mensagem\)/)
 })
 
 test('a zip counts as one of the 10 attachments: zip + 9 files is accepted', { skip: SKIP }, async () => {
@@ -337,4 +338,74 @@ test('/api/models exposes the member policy the UI prefilter mirrors', { skip: S
   assert.equal(p.max_bytes, 6000, 'the compressed cap in force (ARCHIVE_MAX_BYTES)')
   assert.equal(p.max_path_chars, 512)
   assert.equal(p.max_depth, 16)
+})
+
+test('images nested in a zip reach the model as image parts labeled with their zip path; junk is ignored', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('nested-img')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24, 5)])
+  const zip = await benignZip({
+    'site/index.html': '<img src="assets/img/logo.png"><img src="assets/deep/a/b/chart.png">',
+    'site/assets/img/logo.png': PNG,
+    'site/assets/deep/a/b/chart.png': PNG,
+    '__MACOSX/site/._index.html': 'junk',
+    'site/.DS_Store': Buffer.from([0, 0, 0, 1]),
+  })
+  const before = gw.requests.length
+  const r = await chat(user, { prompt: 'Descreva o site' }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const sent = gw.requests.slice(before).map((x) => x.body).filter((b) => b && Array.isArray(b.messages))
+  const parts = sent.flatMap((b) => b.messages).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  assert.equal(parts.filter((p) => p.type === 'image_url').length, 2, 'both nested PNGs reach the model')
+  const labels = parts.filter((p) => p.type === 'text' && /^\[Imagem: /.test(p.text)).map((p) => p.text)
+  assert.deepEqual(labels, ['[Imagem: site.zip/site/assets/deep/a/b/chart.png]', '[Imagem: site.zip/site/assets/img/logo.png]'])
+  const [row] = await userRows(user)
+  assert.match(row.content, /### Imagens de site\.zip/)
+  assert.match(row.content, /### Arquivo: site\.zip\/site\/index\.html/)
+  const att = JSON.parse(row.attachments)
+  assert.equal(att[0].read, 3)
+  assert.deepEqual(att[0].images.map((i) => i.path), ['site/assets/deep/a/b/chart.png', 'site/assets/img/logo.png'])
+  assert.equal(att[0].skipped, 2, 'the junk is named as not read')
+})
+
+test('a renamed non-image does not consume the image budget before a valid image', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('bad-image-before-good')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)])
+  const zip = await benignZip({ 'a-fake.png': Buffer.alloc(80, 3), 'z-real.png': PNG })
+  const before = gw.requests.length
+  const r = await chat(user, { prompt: 'Describe the image' }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const sent = gw.requests.slice(before).map((x) => x.body).filter((b) => b && Array.isArray(b.messages))
+  const parts = sent.flatMap((b) => b.messages).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  assert.equal(parts.filter((p) => p.type === 'image_url').length, 1)
+  assert.ok(parts.some((p) => p.type === 'text' && p.text === '[Imagem: site.zip/z-real.png]'))
+})
+
+test('ZIP image skip reasons in the model context follow the selected UI language', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('localized-image-skip')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)])
+  const zip = await benignZip({ 'one.png': PNG, 'two.png': PNG, 'three.png': PNG })
+  const r = await chat(user, { prompt: 'Describe the images', responseLang: 'en', uiLang: 'en' }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const [row] = await userRows(user)
+  assert.match(row.content, /Over the image size budget of this ZIP/)
+  assert.doesNotMatch(row.content, /image_over_budget/)
+})
+
+test('a ZIP image on an explicitly selected non-vision model is not sent as an image part', async (t) => {
+  if (SKIP) return t.skip(SKIP)
+  const user = who('nonvision-image')
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)])
+  const zip = await benignZip({ 'assets/chart.png': PNG })
+  const before = gw.requests.length
+  const model = 'databricks-glm-5-3'
+  const r = await chat(user, { prompt: 'Describe the image', model }, [zipFile(zip, 'site.zip')])
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const sent = gw.requests.slice(before).map((x) => x.body).filter((b) => b && Array.isArray(b.messages))
+  const request = sent.find((b) => b.model === model)
+  assert.ok(request, `the explicit model request was not observed: ${sent.map((b) => b.model).join(', ')}`)
+  const parts = request.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  assert.equal(parts.filter((p) => p.type === 'image_url').length, 0)
 })
