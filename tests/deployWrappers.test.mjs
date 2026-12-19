@@ -187,12 +187,12 @@ function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_00
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null } = {}) {
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null, fakeSleep = false } = {}) {
   const box = sandbox('deploy.ps1', { npm, node, appYaml })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
-    env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...env }),
+    env: cleanEnv({ PATH: box.bin, FAKE_LOG: box.log, ...(fakeSleep ? { AI_PRISM_TEST_SLEEP_LOG: box.log } : {}), ...env }),
     timeout: timeoutMs,
   })
   return finish(box, r)
@@ -434,39 +434,49 @@ for (const sh of SHELLS) {
     assert.match(res.out, /deployment status|apps get|could not read/i)
   })
 
+  // Timing is counted, not measured (team rule: perf/timing tests count work). deploy.sh runs against a stub `sleep` and deploy.ps1 through its
+  // AI_PRISM_TEST_SLEEP_LOG seam (Invoke-DeploySleep); both record each call and return at once, so the poll loop ends in simulated time. Only a
+  // generous hang detector remains as a real-time guard.
+  const sleepCalls = (res) => res.calls.filter((c) => c.startsWith('sleep '))
+  const HANG_GUARD_MS = 60_000
+
   t('uses the default 5-second poll interval for non-numeric input', () => {
-    const started = Date.now()
     const res = sh.run(['DEV'], {
       env: {
         FAKE_DEPLOY_BUSY: '100000',
         AI_PRISM_DEPLOY_POLL_SECS: 'not-a-number',
         AI_PRISM_DEPLOY_WAIT_SECS: '1',
       },
-      timeoutMs: 15_000,
+      fakeSleep: true,
+      timeoutMs: HANG_GUARD_MS,
     })
-    const elapsedMs = Date.now() - started
+    assert.notEqual(res.error, 'ETIMEDOUT', 'the wrapper hung')
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after 1s/)
-    assert.ok(elapsedMs >= 4_500, `expected the default 5-second poll, elapsed ${elapsedMs}ms`)
-    assert.ok(elapsedMs < 12_000, `poll fallback took unexpectedly long: ${elapsedMs}ms`)
+    // limit 1s, step 5s: exactly one poll sleep, and it is the default 5 seconds
+    assert.deepEqual(sleepCalls(res), ['sleep 5'], res.calls.join('\n'))
     assert.equal(at(res.calls, 'databricks apps deploy'), -1)
   })
 
   t('gives up with a clear message when the deployment never clears', () => {
-    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' } })
+    const res = sh.run(['DEV'], { env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '1', AI_PRISM_DEPLOY_WAIT_SECS: '2' }, fakeSleep: true, timeoutMs: HANG_GUARD_MS })
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after \d+s/)
+    assert.deepEqual(sleepCalls(res), ['sleep 1', 'sleep 1'], res.calls.join('\n'))
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 
   t('the timeout remains bounded when the poll interval is zero', () => {
     const res = sh.run(['DEV'], {
       env: { FAKE_DEPLOY_BUSY: '100000', AI_PRISM_DEPLOY_POLL_SECS: '0', AI_PRISM_DEPLOY_WAIT_SECS: '2' },
-      timeoutMs: 6_000,
+      fakeSleep: true,
+      timeoutMs: HANG_GUARD_MS,
     })
     assert.notEqual(res.error, 'ETIMEDOUT', 'the wrapper hung instead of enforcing its deployment wait limit')
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /still in progress after 2s/)
+    // interval 0 is clamped to 1s, so the 2s limit is reached after exactly two simulated sleeps
+    assert.deepEqual(sleepCalls(res), ['sleep 1', 'sleep 1'], res.calls.join('\n'))
     assert.equal(at(res.calls, 'databricks apps deploy'), -1, 'apps deploy must not run while a deployment is active')
   })
 

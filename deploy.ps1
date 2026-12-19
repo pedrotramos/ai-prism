@@ -138,6 +138,12 @@ function Get-BundleSummary($extra) {
   }
   $r.Out | ConvertFrom-Json
 }
+# Test seam: when AI_PRISM_TEST_SLEEP_LOG names a file, the poll sleep is appended there ("sleep <secs>") instead of sleeping.
+# Unset (every real run): exactly Start-Sleep.
+function Invoke-DeploySleep([int]$Seconds) {
+  if ($env:AI_PRISM_TEST_SLEEP_LOG) { [System.IO.File]::AppendAllText($env:AI_PRISM_TEST_SLEEP_LOG, "sleep $Seconds`n"); return }
+  Start-Sleep -Seconds $Seconds
+}
 # Waits (bounded) until the app has no deployment in progress: `apps start` triggers one,
 # and `apps deploy` fails with "active deployment in progress" while it runs.
 # Fails closed: if the state cannot be read, it stops instead of deploying blind.
@@ -170,7 +176,7 @@ function Wait-IdleDeployment {
         '(or raise AI_PRISM_DEPLOY_WAIT_SECS).')
     }
     if (-not $announced) { Write-Host "==> waiting for the app's deployment in progress to finish (up to ${limit}s)"; $announced = $true }
-    Start-Sleep -Seconds $step; $waited += $step
+    Invoke-DeploySleep $step; $waited += $step
   }
 }
 function Read-Text($path) { [System.IO.File]::ReadAllText($path, $Utf8) }
