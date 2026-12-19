@@ -213,6 +213,10 @@ jobs:
           psql -h 127.0.0.1 -p 55432 -U ai_prism -d ai_prism -v ON_ERROR_STOP=1 -tAc \
             "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'ai_prism_app'"
 
+      - name: Build the client (the static-route and security-header tests serve client/dist)
+        # client/dist is build output, not tracked: without it those tests skip or fail.
+        run: npm run build:client
+
       - name: Unit tests (G-unit, G-iso)
         # tests/run.mjs discovers every *.test.js / *.test.mjs / *.test.ts / *.test.mts
         # under server, shared, scripts, tests and client/src and passes them to

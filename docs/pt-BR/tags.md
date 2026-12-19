@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/tags.md source-hash=a0c1fccc3a1512061352adb9d8a421fa5a2763ce status=current -->
+<!-- i18n: source=docs/tags.md source-hash=12e3b256145c7902e2e675c789369adfdcf065e8 status=current -->
 # Tags de recurso e atribuição de custo
 
 [English](../tags.md) · **Português (Brasil)** · [Español](../es/tags.md)

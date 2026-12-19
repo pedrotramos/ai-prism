@@ -11,6 +11,7 @@ phase.
 ## Deploy and run
 
 - [User guide](user-guide.md): how to find your way around the app (top bar, conversation links, composer, messages, what happens when something fails).
+- [Setup](setup.md): the one setup path, from a clean clone to a running app (prerequisites, Lakebase, catalog, deploy, first admin, verification, troubleshooting).
 - [Onboarding and deployment](onboarding-deployment.md): from an empty workspace to a running app in a few commands (`bundle deploy` + `apps deploy` + `bundle run`).
 - [Costs and positioning](costs-and-positioning.md): which Databricks resources AI Prism consumes and why the model pays off.
 - [Operations](operations.md): health, logs, proposed SLOs and the runbook for deploy, rollback and diagnosis.

@@ -259,6 +259,9 @@ node tests/run.mjs --list                                          # only list t
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # same as CI: fails on any skip except '[infra-skip:' ones (warnings)
 ```
 
+Build the client once first (`npm run build:client`): the static-route and security-header
+tests serve `client/dist`, which the repository does not carry, and skip or fail without it.
+
 Always use `npm test` (or `node tests/run.mjs`), not a bare `node --test`. With no file
 list, Node falls back to its default glob, which also matches `scripts/load-test.mjs`
 (`*-test.mjs`).

@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=9f2040edde5547c6ab9ee6d27df0f47e019422d2 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=0a3f0fc3655d06894df9ef323bd2af1f2c5ec1f6 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -255,6 +255,10 @@ npm test                # descobre e roda tudo; mostra arquivos, totais e pulado
 node tests/run.mjs --list                                          # só lista os arquivos
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # igual à CI: falha em qualquer skip, exceto os '[infra-skip:' (avisos)
 ```
+
+Compile o client uma vez antes (`npm run build:client`): os testes de rota estática e de
+cabeçalhos de segurança servem o `client/dist`, que o repositório não carrega, e sem ele são
+pulados ou falham.
 
 Use sempre `npm test` (ou `node tests/run.mjs`) e não `node --test` sem argumentos.
 Sem lista de arquivos, o Node cai no glob padrão, que também casa com

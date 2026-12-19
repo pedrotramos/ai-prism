@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=93a04fa5ae76b55d7336ab304c126f2d9c814507 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=cf2524a463cc099f2b7b5581eb46399a775af452 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**

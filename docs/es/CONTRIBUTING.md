@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=9f2040edde5547c6ab9ee6d27df0f47e019422d2 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=0a3f0fc3655d06894df9ef323bd2af1f2c5ec1f6 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -260,6 +260,10 @@ npm test                # descubre y ejecuta todo; muestra archivos, totales y o
 node tests/run.mjs --list                                          # solo lista los archivos
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # igual que la CI: falla ante cualquier omisión, salvo las '[infra-skip:' (advertencias)
 ```
+
+Compila el cliente una vez antes (`npm run build:client`): las pruebas de rutas estáticas y de
+cabeceras de seguridad sirven `client/dist`, que el repositorio no incluye, y sin él se omiten
+o fallan.
 
 Usa siempre `npm test` (o `node tests/run.mjs`), no `node --test` sin argumentos. Sin
 lista de archivos, Node usa su glob por defecto, que también coincide con

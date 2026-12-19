@@ -75,6 +75,7 @@ default it uses a catalog named `ai_prism` and a schema named `default`.
 
 ```bash
 databricks catalogs list -p <PROFILE>
+./deploy.sh <PROFILE> <EXISTING-CATALOG>
 ```
 
 ## 5. Deploy
@@ -97,7 +98,7 @@ order, it:
 5. publishes the code and runs the smoke test against the app URL;
 6. applies the least-privilege database grants.
 
-It is safe to run again. The first run takes several minutes. Options (tags, usage
+It is safe to run again. The first run takes 10 to 20 minutes (dependencies, build, Lakebase, app start, smoke). Options (tags, usage
 policy, classic cluster, `--skip-smoke`) are in `./deploy.sh --help` and in
 [onboarding and deployment details](onboarding-deployment.md).
 
@@ -113,9 +114,8 @@ that minimum.** Scheduled agents currently run with it, so any extra table you g
 it is readable through a schedule.
 
 Users reach the app, not the data, through the app permission: give your team
-**CAN_USE** on the app (App permissions in the workspace, or
-`databricks apps update-permissions ai-prism`). Their data access still follows their
-own Unity Catalog permissions.
+**CAN_USE** on the app (workspace, Compute, Apps, `ai-prism`, Permissions). Their data
+access still follows their own Unity Catalog permissions.
 
 ## 7. First login and the first admin
 
@@ -149,12 +149,12 @@ history.
 
 ## 9. Verify
 
-- [ ] `./deploy.sh` ended with `Done:` and exit code 0 (the smoke table has no `FAIL`).
+- [ ] `./deploy.sh` ended with `Done: <app URL>` and exit code 0 (the smoke table says `All 8 checks passed`).
 - [ ] The app URL opens after the workspace sign-in and shows the chat.
 - [ ] `/api/health` answers `200` with `"db":"ok"` (see [operations](operations.md), section 1).
 - [ ] *Settings* shows the admin tabs for the account that deployed.
 - [ ] A model is enabled and a one-line question gets an answer.
-- [ ] `databricks apps get ai-prism -p <PROFILE>` shows the app `RUNNING`.
+- [ ] `databricks apps get ai-prism -p <PROFILE>` shows `app_status` `RUNNING` and `compute_status` `ACTIVE`.
 
 ## 10. Troubleshooting
 
