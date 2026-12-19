@@ -1,4 +1,3 @@
-{"ts":"2026-12-19T08:42:08.697Z","level":"info","request_id":null,"user_hash":null,"route":null,"status":null,"duration_ms":null,"msg":"AI Prism version 2.0.0"}
 0 USE query ^\/?(?=\/|$)
 1 USE expressInit ^\/?(?=\/|$)
 2 USE requestIdMiddleware ^\/?(?=\/|$)

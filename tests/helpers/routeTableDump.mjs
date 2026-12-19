@@ -5,7 +5,10 @@ const name = (fn) => fn?.name || '<anonymous>'
 
 export function dumpRouteTable(app) {
   const lines = []
-  app._router.stack.forEach((layer, i) => {
+  // the static frontend (express.static + the SPA `GET *`) is mounted only when client/dist exists; the
+  // table must not depend on whether the client was built before the test ran
+  const layers = app._router.stack.filter((l) => !(l.route ? l.route.path === '*' : l.handle?.name === 'serveStatic'))
+  layers.forEach((layer, i) => {
     if (layer.route) {
       const chain = layer.route.stack.map((l) => name(l.handle)).join(',')
       const methods = Object.keys(layer.route.methods).map((m) => m.toUpperCase()).join('|')

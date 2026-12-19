@@ -109,7 +109,7 @@ describe('UC skills on the turn routes', { skip: SKIP }, () => {
     } finally {
       await m.end().catch(() => {})
     }
-    const { app } = await import('../index.js')
+    const { app } = await import('../index.ts')
     const { setUcAccessChecker } = await import('./access.ts')
     const { createAccessChecker } = await import('./access.ts')
     setUcAccessChecker(

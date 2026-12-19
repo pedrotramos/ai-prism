@@ -100,7 +100,7 @@ const refsOf = (sid: string) =>
 
 describe('genie result refs on the turn routes', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('./index.js')
+    const { app }: Loose = await import('./index.ts')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

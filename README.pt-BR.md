@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=c0bd09bb70ed9ab78d917dc399ebe74082f27bbd status=current -->
+<!-- i18n: source=README.md source-hash=be70803bb7a129edd27e813b3e702440925303b9 status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -69,7 +69,7 @@ flowchart TB
 
     subgraph runtime["Databricks App runtime"]
         APP["Injects the signed-in user's<br/>OAuth headers<br/>(x-forwarded-email / -access-token)"]
-        SRV["server/index.js · Express<br/>• on-behalf-of auth<br/>• /api/* routes<br/>• SSE streaming"]
+        SRV["server/index.ts · Express<br/>• on-behalf-of auth<br/>• /api/* routes<br/>• SSE streaming"]
         APP --> SRV
     end
 

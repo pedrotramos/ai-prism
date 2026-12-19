@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { app } = await import('../index.js')
+const { app } = await import('../index.ts')
 const { JSON_ROUTE_LIMITS } = await import('../middleware/security.ts')
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'dist')

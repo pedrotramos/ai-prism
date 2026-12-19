@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/fleet-governance.md source-hash=5131b414cb6814a5c872a0bd13e078e4f79757e8 status=current -->
+<!-- i18n: source=docs/fleet-governance.md source-hash=513958201e34d76b305652a92a8e982732687d61 status=current -->
 # Governança de várias instalações do AI Prism
 
 [English](../fleet-governance.md) · **Português (Brasil)** · [Español](../es/fleet-governance.md)
@@ -100,7 +100,7 @@ Ela é a base do decomissionamento (§7). Itens a registrar além da tabela acim
 ### 3.4 Versões
 
 `GET /api/health` (atrás da mesma autenticação do resto de `/api`) responde
-`{ status, db, version, commit, uptime_s }` (`server/routes/health.js`, `server/version.ts`):
+`{ status, db, version, commit, uptime_s }` (`server/routes/health.ts`, `server/version.ts`):
 `version` é a versão do `package.json` gravada no build. Registre também o SHA do commit no
 inventário (§3.3) a cada `apps deploy`, porque `version` só muda em um release.
 

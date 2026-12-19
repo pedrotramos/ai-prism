@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Scope:** `server/scheduler/index.ts`, `server/scheduler/run.ts`, `server/db/agentScheduler.ts`,
-  `server/agents/events.ts`, `server/index.js` (boot), `app.yaml`
+  `server/agents/events.ts`, `server/index.ts` (boot), `app.yaml`
 
 ## Context
 
