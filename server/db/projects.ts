@@ -1,4 +1,4 @@
-// Projects (W2-3, migration 0005): queries for server/routes/projects.js.
+// Projects (W2-3, migration 0005): queries for server/routes/projects.ts.
 //
 // Every function runs in ONE withTx transaction as the caller, so row-level
 // security binds it (ai_prism.aip_project_rank, the aipj_* policies), and it

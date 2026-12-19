@@ -189,7 +189,7 @@ if (!SKIP) {
   await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r))
   env.DATABRICKS_HOST = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
 }
-const { app: expressApp } = await import('./index.js')
+const { app: expressApp } = await import('./index.ts')
 const { logger } = await import('./log.ts')
 if (!SKIP) {
   await new Promise<void>((resolve) => {

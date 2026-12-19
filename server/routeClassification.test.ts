@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { app } = await import('./index.js')
+const { app } = await import('./index.ts')
 const { ROUTE_CLASSES, NOT_REACHING, classify } = await import('./routeClassification.ts')
 
 type Layer = { route?: { path?: string; methods: Record<string, boolean> } }

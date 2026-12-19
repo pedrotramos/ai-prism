@@ -331,7 +331,7 @@ describe('turn routes', { skip: SKIP }, () => {
     delete env.TURN_RUNNER
   })
   before(async () => {
-    const { app } = await import('./index.js')
+    const { app } = await import('./index.ts')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

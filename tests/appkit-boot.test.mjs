@@ -266,7 +266,7 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
   })
 
   test('our app resolved client/dist from its chunk: unknown /api path is its JSON 404', async () => {
-    // registerStaticRoutes (server/routes/static.js) is only mounted when the
+    // registerStaticRoutes (server/routes/static.ts) is only mounted when the
     // DIST path computed inside the bundled index.js exists; AppKit's own static
     // server would serve the SPA either way, so `/` alone cannot prove it.
     const r = await fetch(`${srv.base}/api/does-not-exist`)
@@ -394,7 +394,7 @@ describe('artifacts', () => {
   })
 
   test("app.yaml never sets APPKIT_BOOT to '1'", () => {
-    // '1' is the internal "embedded, do not listen" signal of server/index.js. The
+    // '1' is the internal "embedded, do not listen" signal of server/index.ts. The
     // committed server-dist/index.cjs can be the pre-launcher legacy bundle until a
     // release PR rebuilds it, and with '1' that bundle never listens. Unset boots
     // AppKit in the launcher and listens in the old bundle, so every commit deploys.
@@ -417,18 +417,18 @@ describe('artifacts', () => {
   // AppKit's JSON parser runs before our per-route limits, so it takes the shared
   // constant that server/middleware/security.test.js keeps above every class
   test('AppKit body parser uses the shared APPKIT_BODY_LIMIT', () => {
-    const src = readFileSync(path.join(ROOT, 'server/appkit.js'), 'utf8').replace(/\/\/.*$/gm, '')
+    const src = readFileSync(path.join(ROOT, 'server/appkit.ts'), 'utf8').replace(/\/\/.*$/gm, '')
     assert.match(src, /bodyLimit:\s*APPKIT_BODY_LIMIT\b/)
     assert.match(src, /import\s*\{[^}]*\bAPPKIT_BODY_LIMIT\b[^}]*\}\s*from\s*'\.\/middleware\/security\.ts'/)
   })
 
   test('AppKit internal telemetry stays off', () => {
-    const src = readFileSync(path.join(ROOT, 'server/appkit.js'), 'utf8')
+    const src = readFileSync(path.join(ROOT, 'server/appkit.ts'), 'utf8')
     assert.match(src, /disableInternalTelemetry:\s*true/)
   })
 
   test('the lakebase() plugin is not in the plugin list', () => {
-    const src = readFileSync(path.join(ROOT, 'server/appkit.js'), 'utf8').replace(/\/\/.*$/gm, '')
+    const src = readFileSync(path.join(ROOT, 'server/appkit.ts'), 'utf8').replace(/\/\/.*$/gm, '')
     assert.doesNotMatch(src, /\blakebase\s*\(/)
   })
 })
