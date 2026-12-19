@@ -35,7 +35,7 @@ import { logEgress } from './egressLog.ts'
 import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
-import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
+import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './domains/artifacts/artifactTools.ts'
 import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './domains/schedules/scheduleTool.ts'
 import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './domains/agents/agents/sources.ts'
 import type { AgentRegistry } from './domains/agents/agents/sources.ts'
@@ -600,7 +600,7 @@ export async function buildToolDefs(
     mcpInfo = new Map(),
     suppressDataTools = false,
     // the turn's artifact capabilities ({ deck, spreadsheet, document }): offers
-    // create_/update_ tools for each (server/artifactTools.js, W2-12)
+    // create_/update_ tools for each (server/domains/artifacts/artifactTools.js, W2-12)
     artifacts = null,
     schedule = null,
     // turn-time credential admission of an MCP ref (W2-11d): name → { ok }.

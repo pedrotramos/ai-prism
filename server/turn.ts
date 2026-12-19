@@ -81,11 +81,11 @@ import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
 import { parseSkillModes } from './ucSkills/modes.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createDeckReviewer, reviewLedgerOf, attachReviews, reviewEventOf } from './deckReview.ts'
-import { applyStagedArtifacts } from './artifactPersist.ts'
+import { applyStagedArtifacts } from './domains/artifacts/artifactPersist.ts'
 import { runModelToolLoop } from './modelToolLoop.ts'
 import { toolCallLabel } from './toolLabels.ts'
-import { applyEditRefusals } from './artifactRefusal.ts'
-import { knownArtifacts } from './artifactTools.ts'
+import { applyEditRefusals } from './domains/artifacts/artifactRefusal.ts'
+import { knownArtifacts } from './domains/artifacts/artifactTools.ts'
 import { getMcpCatalog, getHiddenMcpNames } from './externalMcp.ts'
 import { prepareCompactedReplay, compactionContext, compactConversation } from './compaction.ts'
 import { appendHiddenPayloadNotice, appendToolRecap } from './toolRecap.ts'
@@ -521,7 +521,7 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
     // on an artifact-only turn the caps router asks to drop company-data tools
     // (Genie One etc.) so they can't misfire while building an unrelated deck
     suppressDataTools,
-    // the artifact tools of the turn's capabilities (W2-12, server/artifactTools.js)
+    // the artifact tools of the turn's capabilities (W2-12, server/domains/artifacts/artifactTools.js)
     artifacts,
     schedule,
     // the turn's one web search decision (prepareTurn), also behind the blocks directive

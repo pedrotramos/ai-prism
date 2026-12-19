@@ -4,7 +4,7 @@
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/artifactReviewIncomplete.migration.test.ts
+//   node --test server/domains/artifacts/artifactReviewIncomplete.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -12,11 +12,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 const THIS = 53
 const FILE = '0053_artifact_review_incomplete'
 
@@ -85,7 +85,7 @@ async function scratch(max: number) {
   await c.connect()
   const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
   if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-  const { migrateUp } = await import('./db/migrate.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
   await migrateUp(c, { log: quiet, dir: upTo(max) })
   return c
 }
@@ -159,7 +159,7 @@ test(`${FILE}: up records an incomplete review on the version (passed and fixed 
 test(`${FILE}: through the runner, up to ${THIS}, down to 52 and up again; no row is rewritten`, { skip: SKIP }, async () => {
   const c = await scratch(THIS - 1)
   try {
-    const { migrateUp, migrateDown } = await import('./db/migrate.ts')
+    const { migrateUp, migrateDown } = await import('../../db/migrate.ts')
     await c.query(`SET search_path TO ai_prism, public`)
     const sid = (await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ('rvi-r@test.invalid', 't', 'm') RETURNING id`)).rows[0].id
     const id = (await c.query(`INSERT INTO chat_decks (session_id, user_email, title, slides) VALUES ($1, 'rvi-r@test.invalid', 'T', '[]'::jsonb) RETURNING id`, [sid])).rows[0].id

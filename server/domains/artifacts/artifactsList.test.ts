@@ -1,6 +1,6 @@
 // GET /api/artifacts: the pure part (query validation and the keyset cursor). ui-polish-r3 SH3 (design P3).
 //
-//   node --test server/artifactsList.test.ts
+//   node --test server/domains/artifacts/artifactsList.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ARTIFACT_KINDS, decodeArtifactCursor, encodeArtifactCursor, parseArtifactsQuery } from './artifactsList.ts'

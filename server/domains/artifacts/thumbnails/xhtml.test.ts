@@ -1,5 +1,5 @@
 // htmlToXhtml: the slide as XML that is safe inside an SVG foreignObject (design-charts §5.6).
-//   node --test server/thumbnails/xhtml.test.ts
+//   node --test server/domains/artifacts/thumbnails/xhtml.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Parser } from 'htmlparser2'

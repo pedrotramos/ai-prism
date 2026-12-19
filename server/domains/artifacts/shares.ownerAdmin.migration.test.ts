@@ -2,7 +2,7 @@
 // share guard; down removes exactly them (by name) and gives aips_share_guard its 0027 body back; up again is the identity; the body is
 // idempotent. A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/shares.ownerAdmin.migration.test.ts
+//   node --test server/domains/artifacts/shares.ownerAdmin.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -12,15 +12,15 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 const THIS = 29
 // these tests pin the schema AT 0027: they migrate a scratch database up to 0027 only (later migrations have their own test)
 
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -104,7 +104,7 @@ test('0029: up adds two policies and two definer functions and narrows the guard
     await superuser(`CREATE DATABASE ${n}`)
     created.push(n)
   }
-  const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+  const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
   const connect = async (db: string) => {
     const c = new pg.Client(opts(db))
     await c.connect()

@@ -1,7 +1,7 @@
 // GET /api/artifacts and DELETE /api/artifacts/:kind/:id: the HTTP surface, with the db layer faked.
 // ui-polish-r3 SH3 (design P3). The SQL itself is proven in server/isolation.artifacts.test.js.
 //
-//   node --test server/routes/artifacts.test.ts
+//   node --test server/domains/artifacts/routes/artifacts.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
@@ -131,7 +131,7 @@ test('GET /api/artifacts hands the caller\'s design-system key to the listing (i
   await withApp({ getTemplate: async () => tpl }, async (url, calls) => {
     assert.equal((await fetch(`${url}/api/artifacts?scope=mine`)).status, 200)
     const opts = calls.list[0]?.[3] as { templateKey?: string }
-    const { deckTemplateKey } = await import('../../shared/deckTokenStyle.ts')
+    const { deckTemplateKey } = await import('../../../../shared/deckTokenStyle.ts')
     assert.equal(opts.templateKey, deckTemplateKey(tpl))
   })
   await withApp({ getTemplate: async () => { throw new Error('db down') } }, async (url, calls) => {

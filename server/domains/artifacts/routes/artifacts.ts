@@ -19,17 +19,17 @@
 //            400 invalid_kind | invalid_id; 404 artifact_not_found (missing, another user's, or a project he left: one answer);
 //            403 not_owner (he can read it but did not create its chat). `owner` and `readOnly` in the list follow the same rule.
 //          The database enforces it too: aips_session_owner_delete (0026) lets the chat creator delete, and no one else but the author.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import * as artifacts from '../db/artifacts.ts'
-import { deleteImageFiles as realDeleteImageFiles } from '../imageStore.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
+import * as artifacts from '../../../db/artifacts.ts'
+import { deleteImageFiles as realDeleteImageFiles } from '../../../imageStore.ts'
 import { ARTIFACT_KINDS, parseArtifactsQuery } from '../artifactsList.ts'
 import type { ArtifactKind } from '../artifactsList.ts'
-import { logger } from '../log.ts'
-import { getSelectedDeckTemplate as realGetTemplate } from '../db.ts'
-import { deckTemplateKey } from '../../shared/deckTokenStyle.ts'
+import { logger } from '../../../log.ts'
+import { getSelectedDeckTemplate as realGetTemplate } from '../../../db.ts'
+import { deckTemplateKey } from '../../../../shared/deckTokenStyle.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 

@@ -1,15 +1,15 @@
-// The artifact tools (server/artifactTools.js, W2-12): create_/update_ deck,
+// The artifact tools (server/domains/artifacts/artifactTools.js, W2-12): create_/update_ deck,
 // spreadsheet and document through function-calling, over the Prism engines. A
-// tool never writes a row: it STAGES the artifact (server/artifactPersist.js)
+// tool never writes a row: it STAGES the artifact (server/domains/artifacts/artifactPersist.js)
 // and the answer commit persists it. The engine and the owner-scoped reads are
 // injected here, so these run without a gateway or a database.
-//   node --test server/artifactTools.test.js
+//   node --test server/domains/artifacts/artifactTools.test.js
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { artifactToolDefs, invokeArtifactTool, knownArtifacts, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks } from './blocks.ts'
-import { buildToolDefs } from './tools.ts'
+import { extractPrismBlocks } from '../../blocks.ts'
+import { buildToolDefs } from '../../tools.ts'
 
 type Deps = NonNullable<Parameters<typeof invokeArtifactTool>[4]>
 type Ctx = NonNullable<Parameters<typeof invokeArtifactTool>[3]>

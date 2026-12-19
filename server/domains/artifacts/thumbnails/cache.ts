@@ -1,6 +1,6 @@
 // The in-process LRU of composed thumbnails (design-charts §5.6): 300 entries or 32 MB, whichever fills first. It is consulted ONLY after the access query succeeded:
 // the key never stands in for authorization (a cached picture of a deck a caller may no longer read must never be served).
-import type { ThumbKind } from '../../shared/thumbnails.ts'
+import type { ThumbKind } from '../../../../shared/thumbnails.ts'
 
 export const CACHE_MAX_ENTRIES = 300
 export const CACHE_MAX_BYTES = 32 * 1024 * 1024

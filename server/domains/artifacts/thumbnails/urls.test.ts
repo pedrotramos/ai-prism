@@ -1,5 +1,5 @@
 // thumbnailUrl on the artifact listing and on the version metadata (design-charts §5.6): null when ARTIFACT_THUMBNAILS is off or the kind is an image.
-//   node --test server/thumbnails/urls.test.ts
+//   node --test server/domains/artifacts/thumbnails/urls.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attachThumbnailUrls, versionThumbnailUrl } from './urls.ts'

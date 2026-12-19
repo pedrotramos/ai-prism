@@ -1,6 +1,6 @@
 // Small helpers the plain-SVG thumbnails (spreadsheet, document) share: escaping, a character budget, line wrapping and the theme's font stack.
-import { resolveDeckTheme } from '../../shared/deckTheme.ts'
-import type { DeckTemplate } from '../../shared/deckTheme.ts'
+import { resolveDeckTheme } from '../../../../shared/deckTheme.ts'
+import type { DeckTemplate } from '../../../../shared/deckTheme.ts'
 
 // eslint-disable-next-line no-control-regex
 const XML_ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g

@@ -3,7 +3,7 @@
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/shares.migration.test.ts
+//   node --test server/domains/artifacts/shares.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -13,15 +13,15 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 const THIS = 27
 // these tests pin the schema AT 0027: they migrate a scratch database up to 0027 only (later migrations have their own test)
 const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n && v <= THIS).sort((a, b) => a - b)
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -105,7 +105,7 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     await superuser(`CREATE DATABASE ${n}`)
     created.push(n)
   }
-  const { migrateUp } = await import('./db/migrate.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
   const connect = async (db: string) => {
     const c = new pg.Client(opts(db))
     await c.connect()
@@ -137,7 +137,7 @@ test('0027 down drops ONLY what 0027 up created: the schema equals a database at
     await c.query(upSql) // and the up body leaves 0026's policies as they were (it neither drops nor recreates them)
     assert.deepEqual(await level(c), at27, 'up again: the schema of 0027')
     // through the runner as well: down --to 26 reverts only 0027
-    const { migrateDown } = await import('./db/migrate.ts')
+    const { migrateDown } = await import('../../db/migrate.ts')
     const dopts = { to: 26, dir: upTo(THIS), log: quiet }
     const d = await migrateDown(c, dopts)
     assert.deepEqual(d.reverted, MIGRATIONS_ABOVE(26).filter((v) => v <= 27).reverse()) // this database stops at 0027
@@ -157,7 +157,7 @@ test('0027: up creates the share tables, six functions, the guards and the aips_
   try {
     const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
     const upOpts = { dir: upTo(THIS), log: quiet }
     await migrateUp(c, upOpts)
     const up = await state(c)

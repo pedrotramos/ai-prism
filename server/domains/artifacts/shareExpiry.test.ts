@@ -1,7 +1,7 @@
 // Share expiry (w1-share, items 6-7): the request is `expiresIn: { value, unit: 'hours' | 'days' } | null` (null = never) or the legacy
 // `expiresInDays`; it is validated against the admin policy (maxExpiryDays, allowNeverExpire). Pure: no database.
 //
-//   node --test server/shareExpiry.test.ts
+//   node --test server/domains/artifacts/shareExpiry.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveExpiry, expiryLabel } from './shareExpiry.ts'

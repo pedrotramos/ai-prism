@@ -13,16 +13,16 @@
 //   (The transitional DELETE /api/admin/shares/:id was removed by O4: it answers 404 route-not-found.)
 //
 // Admin gate: requireAdmin (the app's admin check) hands the transaction the app.is_admin flag; the database functions read that flag.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import { decodeCursor } from '../audit.ts'
-import * as adminShares from '../db/adminShares.ts'
-import { parseUserFilter } from './adminObservability.ts'
-import { cleanAdminReason } from '../../shared/observability.ts'
-import { logger } from '../log.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
+import { decodeCursor } from '../../../audit.ts'
+import * as adminShares from '../../../db/adminShares.ts'
+import { parseUserFilter } from '../../../routes/adminObservability.ts'
+import { cleanAdminReason } from '../../../../shared/observability.ts'
+import { logger } from '../../../log.ts'
 
 interface AdminShareRouteDeps {
   auth?: RequestHandler

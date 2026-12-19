@@ -1,6 +1,6 @@
 // One entry point to compose a thumbnail for any kind (design-charts §5.6). The input is the slice the routes read from the database (never the whole artifact).
-import type { FrameTemplate } from '../../shared/deckTokenStyle.ts'
-import type { ThumbKind } from '../../shared/thumbnails.ts'
+import type { FrameTemplate } from '../../../../shared/deckTokenStyle.ts'
+import type { ThumbKind } from '../../../../shared/thumbnails.ts'
 import { composeDeckThumbnail, MAX_THUMB_BYTES } from './deck.ts'
 import { composeDocumentThumbnail } from './document.ts'
 import { composeSheetThumbnail } from './sheet.ts'

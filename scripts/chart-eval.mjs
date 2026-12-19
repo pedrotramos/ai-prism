@@ -154,7 +154,7 @@ async function buildTurn(c) {
   const candidates = await candidatesOf(c)
   const system = `${BASE_SYSTEM[c.lang] || BASE_SYSTEM.en}${buildBlocksInstruction(candidates, null, { chart: true, deck: false, spreadsheet: false })}`
   if (!c.edit) return { candidates, messages: [{ role: 'system', content: system }, { role: 'user', content: userText(c) }], tools: undefined }
-  const { artifactToolDefs } = await import('../server/artifactTools.ts')
+  const { artifactToolDefs } = await import('../server/domains/artifacts/artifactTools.ts')
   c.edit.chartId = 'c:1:0'
   const tools = artifactToolDefs({ known: { chart: [{ id: c.edit.chartId, title: c.edit.title, type: c.edit.type }] } }).map((t) => t.def)
   const intro = { pt: 'Gere um gráfico com estes dados.', en: 'Chart this data.', es: 'Haz un gráfico con estos datos.' }[c.lang] || 'Chart this data.'

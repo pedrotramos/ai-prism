@@ -1,5 +1,5 @@
 // The in-process LRU of thumbnails (design-charts §5.6): 300 entries or 32 MB, keyed kind:id:(v<n>|r<rev>):t<tpl>. It is only ever read after the access query.
-//   node --test server/thumbnails/cache.test.ts
+//   node --test server/domains/artifacts/thumbnails/cache.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createThumbnailCache, thumbnailKey } from './cache.ts'

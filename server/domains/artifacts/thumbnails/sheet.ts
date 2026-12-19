@@ -1,7 +1,7 @@
 // A spreadsheet's thumbnail (design-charts §5.6): plain SVG (no foreignObject), the first sheet's first table block, 8 rows by 6 columns, the header in the theme's
 // accent role, text escaped and cut by a character budget. A chart glyph shows when the sheet has charts.
-import type { DeckTemplate } from '../../shared/deckTheme.ts'
-import { THUMB_H, THUMB_W } from '../../shared/thumbnails.ts'
+import type { DeckTemplate } from '../../../../shared/deckTheme.ts'
+import { THUMB_H, THUMB_W } from '../../../../shared/thumbnails.ts'
 import { clip, esc, thumbTheme } from './text.ts'
 
 const ROWS = 8

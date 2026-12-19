@@ -1,11 +1,11 @@
 // The access ranking of scope=all (versioning-v6, QA r1): every pair of accesses has ONE defined winner, and the order is the documented one.
 //
-//   node --test server/artifactsRank.test.ts
+//   node --test server/domains/artifacts/artifactsRank.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ACCESS_RANK, strongerAccess } from './db/artifacts.ts'
-import { ACCESS_LEVELS } from '../client/src/components/artifacts/artifactsLogic.ts'
-import type { ArtifactAccess } from '../shared/artifactVersions.ts'
+import { ACCESS_RANK, strongerAccess } from '../../db/artifacts.ts'
+import { ACCESS_LEVELS } from '../../../client/src/components/artifacts/artifactsLogic.ts'
+import type { ArtifactAccess } from '../../../shared/artifactVersions.ts'
 
 /** Strongest first: an artifact-level grant outranks any chat-level one (design §4.6; QA r1). */
 export const ORDER: ArtifactAccess[] = ['owner', 'project', 'manage', 'edit', 'chat_live_manage', 'chat_live_edit', 'chat_live_view', 'all_versions', 'versions', 'legacy_snapshot']

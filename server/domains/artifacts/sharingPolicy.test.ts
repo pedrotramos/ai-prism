@@ -1,7 +1,7 @@
 // SH1 (D84): app_settings['sharing'], the admin policy of sharing. Keys exactly as in the design (§2, "Admin policy");
 // later PRs only add values. A missing or hand-edited row reads as the defaults, never as "everything on".
 //
-//   node --test server/sharingPolicy.test.ts
+//   node --test server/domains/artifacts/sharingPolicy.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SHARING_DEFAULTS, SHARING_KEY, normalizeSharing, validateSharingPatch, mergeSharing } from './sharingPolicy.ts'

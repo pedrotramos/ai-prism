@@ -2,8 +2,8 @@
 // (headings are bigger). It shows the top of the page in the 16:9 frame.
 import { Lexer } from 'marked'
 import type { Token, Tokens } from 'marked'
-import type { DeckTemplate } from '../../shared/deckTheme.ts'
-import { THUMB_H, THUMB_W } from '../../shared/thumbnails.ts'
+import type { DeckTemplate } from '../../../../shared/deckTheme.ts'
+import { THUMB_H, THUMB_W } from '../../../../shared/thumbnails.ts'
 import { clip, esc, thumbTheme, wrap } from './text.ts'
 
 const BODY_LINES = 8

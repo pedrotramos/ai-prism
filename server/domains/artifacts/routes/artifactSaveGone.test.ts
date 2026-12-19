@@ -2,15 +2,15 @@
 // chat while the Studio was open, or while an AI edit ran) answers 404, never 200.
 // The update helpers report whether a row matched; the routes turn "no" into 404.
 //
-//   node --test server/routes/artifactSaveGone.test.ts
+//   node --test server/domains/artifacts/routes/artifactSaveGone.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import type { Express, NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import registerSpreadsheetRoutes from './spreadsheets.ts'
-import registerDocumentRoutes from './documents.ts'
+import registerSpreadsheetRoutes from '../../../routes/spreadsheets.ts'
+import registerDocumentRoutes from '../../../routes/documents.ts'
 
 const auth = (req: Request, _res: Response, next: NextFunction) => (Object.assign(req, { email: 'a@example.com', token: 'tok' }), next())
 const SHEET = { id: '5', title: 'S', sheets: [{ name: 'A', blocks: [{ kind: 'note', text: 'hi' }] }], read_only: false }

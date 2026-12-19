@@ -10,23 +10,23 @@
 // ONE 404 body ({ error: 'share_not_found' }) for every way of not reading: a malformed token or number, an unlisted version, the head's number, a stranger, a revoked,
 // expired or switched-off share, a share of another shape (a live or legacy-snapshot one). The 400s are about the request alone and come only for a version that was read
 // (a bad ?format= is the exception: it names no version content). A `versions` recipient has no other route: /api/artifacts/* answers her 404 (there is no head policy for her).
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import * as shares from '../db/shares.ts'
-import { getSharedVersion, listSharedVersions } from '../db/shareVersions.ts'
-import { getSelectedDeckTemplate as realGetTemplate } from '../db.ts'
-import { renderXlsx as realRenderXlsx } from '../xlsx-export.ts'
-import { renderDocx as realRenderDocx } from '../docx-export.ts'
-import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
-import { exportFormatOk, sendDeckVersionPptx, sendSheetOrDocExport } from '../lib/versionExport.ts'
-import { sendVersionError } from '../lib/versionErrors.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
+import * as shares from '../../../db/shares.ts'
+import { getSharedVersion, listSharedVersions } from '../../../db/shareVersions.ts'
+import { getSelectedDeckTemplate as realGetTemplate } from '../../../db.ts'
+import { renderXlsx as realRenderXlsx } from '../../../xlsx-export.ts'
+import { renderDocx as realRenderDocx } from '../../../docx-export.ts'
+import { renderPptxFromOps as realRenderPptxFromOps } from '../../../decks.ts'
+import { exportFormatOk, sendDeckVersionPptx, sendSheetOrDocExport } from '../../../lib/versionExport.ts'
+import { sendVersionError } from '../../../lib/versionErrors.ts'
 import { isShareToken } from '../shareAccess.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 import { thumbnailFlag } from '../thumbnails/urls.ts'
-import { sharedThumbnailPath, thumbnailsEnabled } from '../../shared/thumbnails.ts'
-import type { ThumbKind } from '../../shared/thumbnails.ts'
+import { sharedThumbnailPath, thumbnailsEnabled } from '../../../../shared/thumbnails.ts'
+import type { ThumbKind } from '../../../../shared/thumbnails.ts'
 
 const VERSION_RE = /^[1-9]\d{0,8}$/
 

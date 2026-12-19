@@ -1,9 +1,9 @@
 // Composing a thumbnail for each kind (design-charts §5.6): a 640x360 SVG, no script, no external URL, the theme's tokens and never a fixed brand.
-//   node --test server/thumbnails/compose.test.ts
+//   node --test server/domains/artifacts/thumbnails/compose.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { composeThumbnail, MAX_THUMB_BYTES } from './compose.ts'
-import { THUMB_H, THUMB_W } from '../../shared/thumbnails.ts'
+import { THUMB_H, THUMB_W } from '../../../../shared/thumbnails.ts'
 
 const TPL = { primaryColor: '#123456', secondaryColor: '#345678', accentColor: '#c0392b', backgroundColor: '#ffffff', headingFont: 'Fraunces', palette: [{ varName: '--ink', value: '#222222' }], fontAssets: [{ family: 'Fraunces', dataUrl: `data:font/woff2;base64,${'A'.repeat(4000)}`, weight: 400 }] }
 const SLIDE = '<section class="slide" style="background:var(--background);color:var(--ink)"><h1 style="color:var(--primary)">Receita 2026</h1><p>Texto &amp; mais</p></section>'

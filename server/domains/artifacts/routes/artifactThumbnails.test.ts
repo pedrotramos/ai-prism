@@ -3,7 +3,7 @@
 // 404, the cache is read only after the access check, a stale revision is `no-store`, and the work per request is COUNTED (not timed):
 // one access query plus one content query per miss, one access query per hit.
 //
-//   node --test server/routes/artifactThumbnails.test.ts
+//   node --test server/domains/artifacts/routes/artifactThumbnails.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
@@ -11,7 +11,7 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import registerArtifactThumbnailRoutes from './artifactThumbnails.ts'
 import { createThumbnailCache, thumbnailKey } from '../thumbnails/cache.ts'
-import { deckTemplateKey } from '../../shared/deckTokenStyle.ts'
+import { deckTemplateKey } from '../../../../shared/deckTokenStyle.ts'
 
 const auth = (req: Request, _res: Response, next: NextFunction) => (Object.assign(req, { email: 'a@example.com', token: 'tok' }), next())
 const TPL = { id: 1, primaryColor: '#123456', backgroundColor: '#ffffff', palette: [] }

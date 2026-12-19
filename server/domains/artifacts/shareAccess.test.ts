@@ -1,6 +1,6 @@
 // The rank rules of shares (ui-polish-r3 SH5, design §2 "Who is who" and "What each role can do"): pure decisions, no database.
 //
-//   node --test server/shareAccess.test.ts
+//   node --test server/domains/artifacts/shareAccess.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canGrant, newShareToken, requireRank, roleRank, normalizeRoleFor, OWNER_RANK, isShareToken, SHARE_ROLES } from './shareAccess.ts'

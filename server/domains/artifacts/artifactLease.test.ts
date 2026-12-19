@@ -1,4 +1,4 @@
-// v2-scope versioning-v1: server/artifactLease.ts (the lease module item 15 (the visual review) and V2 (the write paths) build on.
+// v2-scope versioning-v1: server/domains/artifacts/artifactLease.ts (the lease module item 15 (the visual review) and V2 (the write paths) build on.
 //
 //   claimArtifact       one conditional UPDATE: a deck, a spreadsheet or a document of the caller, at `baseRevision`, with no live lease.
 //                       A held lease is answered { busy, phase, until } (the phase the UI shows), a missing / stale / not-yours one null.
@@ -11,7 +11,7 @@
 //
 // Scratch database migrated as the owner, db.ts connected as the app role (scripts/ci/pg-roles.sql). No Postgres with pgvector → skipped.
 //
-//   node --test server/artifactLease.test.ts
+//   node --test server/domains/artifacts/artifactLease.test.ts
 import test, { after, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -20,11 +20,11 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
+const REPO = path.join(HERE, '..', '..', '..')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -74,8 +74,8 @@ if (!SKIP) {
   await c.connect()
   const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
   if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-  const { migrateUp } = await import('./db/migrate.ts')
-  const { applyAppGrants } = await import('./db/grants.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../db/grants.ts')
   await migrateUp(c, { log: quiet })
   await applyAppGrants(c, { role: APP_ROLE, log: quiet } as any) // any: the JS option bag is typed only from its destructure defaults
   await c.end()
@@ -86,8 +86,8 @@ if (!SKIP) {
   env.PGUSER = APP_ROLE
 }
 const lease = await import('./artifactLease.ts')
-const dbmod = await import('./db.ts')
-const { withTx } = await import('./db/pool.ts')
+const dbmod = await import('../../db.ts')
+const { withTx } = await import('../../db/pool.ts')
 
 after(async () => {
   await raw?.end().catch(() => {})
@@ -213,8 +213,8 @@ test('withLeaseWrite: the holder\'s write goes through, a manual write under the
 })
 
 test('claimDeckTweak / releaseDeckTweak delegate to artifactLease and keep their contract', { skip: SKIP }, async () => {
-  const src = fs.readFileSync(path.join(HERE, 'db.ts'), 'utf8')
-  assert.match(src, /from '\.\/artifactLease\.ts'/, 'db.ts imports the lease module')
+  const src = fs.readFileSync(path.join(HERE, '..', '..', 'db.ts'), 'utf8')
+  assert.match(src, /from '\.\/domains\/artifacts\/artifactLease\.ts'/, 'db.ts imports the lease module')
   const body = (name: string) => src.slice(src.indexOf(`function ${name}`), src.indexOf(`function ${name}`) + 700)
   assert.match(body('claimDeckTweak'), /claimArtifact\(/, 'claimDeckTweak calls claimArtifact')
   assert.match(body('releaseDeckTweak'), /releaseArtifact\(/, 'releaseDeckTweak calls releaseArtifact')
@@ -244,7 +244,7 @@ test('claimDeckTweak / releaseDeckTweak delegate to artifactLease and keep their
 })
 
 test('read helpers: state, the sealed version list (newest first, paged), one version; an open version and a stranger read as nothing; a legacy head is a synthetic v1', { skip: SKIP }, async () => {
-  const { getArtifactState, listArtifactVersionMetas, getArtifactVersion } = await import('./db/artifactVersions.ts')
+  const { getArtifactState, listArtifactVersionMetas, getArtifactVersion } = await import('../../db/artifactVersions.ts')
   const id = await seed('deck')
   for (let n = 2; n <= 4; n++) await q(`UPDATE chat_decks SET slides = $2::jsonb, version_no = $3 WHERE id = $1`, [id, JSON.stringify([{ n }]), n])
   const read = (email: string, fn: (c: any) => Promise<any>): Promise<any> => withTx(email, 'tok', fn) // any: each helper returns its own shape
@@ -483,6 +483,6 @@ test('keepLease: a renewal already in flight when stop() is called lands AFTER s
 })
 
 test('R8: the renewal interval is at most a third of the lease (a missed tick or two cannot lapse it)', async () => {
-  const shared = await import('../shared/artifactVersions.ts')
+  const shared = await import('../../../shared/artifactVersions.ts')
   assert.ok(lease.LEASE_RENEW_MS * 3 <= shared.ARTIFACT_LEASE_SECONDS * 1000)
 })

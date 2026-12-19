@@ -1,13 +1,13 @@
 // The artifact tools and the visual review (T7): create_deck / update_deck hand the generator a reviewer, forward its events, move the lease to `reviewing` and
 // stage the sealed summary. With the review off nothing of this runs: the tools are what T6 shipped.
-//   node --test server/artifactTools.review.test.ts
+//   node --test server/domains/artifacts/artifactTools.review.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks } from './blocks.ts'
-import { reviewLedgerOf, attachReviews } from './deckReview.ts'
-import { contentOf } from './db/turnCommit.ts'
+import { extractPrismBlocks } from '../../blocks.ts'
+import { reviewLedgerOf, attachReviews } from '../../deckReview.ts'
+import { contentOf } from '../../db/turnCommit.ts'
 
 type Loose = any
 const KNOWN = { deck: [{ id: '9', title: 'Old' }] }

@@ -7,7 +7,7 @@
 // design system exactly as the text-authored deck does.
 //
 // Staging (ADR-W2-2-c): a tool NEVER writes a row. It stages its sanitized block
-// in the turn's stage (server/artifactPersist.js); the answer commit
+// in the turn's stage (server/domains/artifacts/artifactPersist.js); the answer commit
 // (server/db/turnCommit.js) persists it in the answer's one transaction. A
 // cancelled turn persists no artifact from a tool call.
 //
@@ -22,24 +22,24 @@
 // Errors: invalid arguments and not-found are thrown as plain errors, which the
 // turn loop records as tool_result status 'error' without failing the turn; a
 // cancel rejects with the signal's own AbortError and ends the turn.
-import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDocument } from './blocks.ts'
-import { materializeWorkbook } from '../shared/sheetModel.js'
-import { renderDocx } from './docx-export.ts'
-import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
-import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from './deckReview.ts'
-import type { DeckReviewSummary } from './deckReview.ts'
+import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDocument } from '../../blocks.ts'
+import { materializeWorkbook } from '../../../shared/sheetModel.js'
+import { renderDocx } from '../../docx-export.ts'
+import { generateDeckFromOutline } from '../../deckHtmlGenerate.ts'
+import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from '../../deckReview.ts'
+import type { DeckReviewSummary } from '../../deckReview.ts'
 import { setArtifactPhase } from './artifactLease.ts'
 import type { ArtifactLease } from './artifactLease.ts'
-import { deckDocVersion } from '../shared/slideDocument.ts'
+import { deckDocVersion } from '../../../shared/slideDocument.ts'
 import { MAX_STAGED_ARTIFACTS } from './artifactPersist.ts'
 import type { createArtifactStage } from './artifactPersist.ts'
-import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from './db.ts'
-import { canonicalRowId } from './lib/rowId.ts'
-import type { TurnLeases } from './turnLeases.ts'
+import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from '../../db.ts'
+import { canonicalRowId } from '../../lib/rowId.ts'
+import type { TurnLeases } from '../../turnLeases.ts'
 import { refusalToolText } from './artifactRefusal.ts'
-import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, isSheetChartId, parseDeckChartId, parseSheetChartId, applyDeckChartEdit, applySheetChartEdit, ChartNotFound } from './chartTools.ts'
-import type { KnownChart } from './chartTools.ts'
-import { CHART_TYPES } from '../shared/chartSpec.ts'
+import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, isSheetChartId, parseDeckChartId, parseSheetChartId, applyDeckChartEdit, applySheetChartEdit, ChartNotFound } from '../../chartTools.ts'
+import type { KnownChart } from '../../chartTools.ts'
+import { CHART_TYPES } from '../../../shared/chartSpec.ts'
 import type { RefusedEdit } from './artifactRefusal.ts'
 
 export const ARTIFACT_TOOL_KIND = 'artifact'

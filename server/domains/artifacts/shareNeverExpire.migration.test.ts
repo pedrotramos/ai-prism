@@ -4,7 +4,7 @@
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/shareNeverExpire.migration.test.ts
+//   node --test server/domains/artifacts/shareNeverExpire.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 const THIS = 31
 const ups = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4)))
 const ABOVE = (n: number) => ups().filter((v) => v > n).sort((a, b) => a - b)
@@ -23,7 +23,7 @@ const PREV = () => Math.max(...ups().filter((v) => v < THIS))
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -103,7 +103,7 @@ test('0031 up: expires_at accepts NULL and every liveness check treats NULL as n
   const c = await connect(`w1s_db_${stamp}`)
   const r = await connect(`w1s_ref_${stamp}`)
   try {
-    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r)
     assert.equal(before.nullable, 'NO')

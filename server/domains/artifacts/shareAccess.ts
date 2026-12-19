@@ -9,8 +9,8 @@
 //   canGrant(mode, actorRank, role)   may an actor of that rank add (or give) `role` on a share of that mode?
 //   shareRank(email, token, target)   the caller's rank on a share, read through withTx (so row-level security applies)
 import { randomBytes } from 'node:crypto'
-import { withTx } from './db/pool.ts'
-import type { DbClient, Ident } from './db/pool.ts'
+import { withTx } from '../../db/pool.ts'
+import type { DbClient, Ident } from '../../db/pool.ts'
 
 export const SHARE_ROLES = Object.freeze(['view', 'edit', 'manage'] as const)
 export type ShareRole = (typeof SHARE_ROLES)[number]
@@ -72,8 +72,8 @@ export async function shareRank(userEmail: Ident, userToken: Ident, target: Shar
 }
 
 // ---- the access of an artifact share (versioning-v5, design-versioning.md §4.5) -----------------------------------------------------------------------------
-import { SHARE_VERSIONS_MAX } from '../shared/artifactVersions.ts'
-import type { ShareAccess } from '../shared/artifactVersions.ts'
+import { SHARE_VERSIONS_MAX } from '../../../shared/artifactVersions.ts'
+import type { ShareAccess } from '../../../shared/artifactVersions.ts'
 
 export const SHARE_ACCESSES: readonly ShareAccess[] = Object.freeze(['edit', 'manage', 'all_versions', 'versions'])
 

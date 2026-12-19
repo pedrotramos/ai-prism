@@ -1,6 +1,6 @@
 // The per-turn stage of the artifacts a tool creates (W2-12).
 //
-// The staging rule (ADR-W2-2-c): an artifact tool (server/artifactTools.js)
+// The staging rule (ADR-W2-2-c): an artifact tool (server/domains/artifacts/artifactTools.js)
 // never writes a row while it runs. It hands its finished, sanitized block to
 // the turn's stage, which lives in memory only. When the tool loop ends,
 // finishTurn (server/turn.js) writes every staged block into the answer as a
@@ -23,7 +23,7 @@
 //     includes a `deck-outline` plan, fenced or bare, which would otherwise be
 //     materialized into a second deck.
 // This module is pure: no database, no gateway, no SSE.
-import { extractDeckOutline } from './blocks.ts'
+import { extractDeckOutline } from '../../blocks.ts'
 
 export const MAX_STAGED_ARTIFACTS = 6
 
@@ -205,7 +205,7 @@ function suppressDeckOutlines(text: string): string {
 }
 
 // The fence text of a staged block. It carries NO marker: whether a tool made a block is recorded by the stage (stagedFences), not written into JSON a model
-// could also write (an escaped or duplicated key defeated every in-band marker QA tried; server/artifactRefusal.ts reads the record, via blocks.ts).
+// could also write (an escaped or duplicated key defeated every in-band marker QA tried; server/domains/artifacts/artifactRefusal.ts reads the record, via blocks.ts).
 const fenceJson = (block: StagedBlock) => JSON.stringify(block)
 const fenceOf = (json: string) => '```prism-block\n' + json + '\n```'
 

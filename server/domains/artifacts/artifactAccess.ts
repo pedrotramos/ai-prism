@@ -17,7 +17,7 @@
 //
 // `alias` is the table's alias (or its name inside an UPDATE); `emailParam` the placeholder of the caller's e-mail; `kind` the artifact kind.
 // The sets are InitPlans, computed once per statement (ADR 0016).
-import { memberOfProjectSql } from './ownerScopedWrites.ts'
+import { memberOfProjectSql } from '../../ownerScopedWrites.ts'
 
 export type ArtifactKind = 'deck' | 'spreadsheet' | 'document' | 'image'
 export const ARTIFACT_TABLE: Readonly<Record<ArtifactKind, string>> = Object.freeze({ deck: 'chat_decks', spreadsheet: 'chat_spreadsheets', document: 'chat_documents', image: 'chat_images' })

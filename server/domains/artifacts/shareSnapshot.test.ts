@@ -1,7 +1,7 @@
 // The snapshot of a chat or an artifact (ui-polish-r3 SH5, design §2 "Snapshot shape v:1"): pure and bounded, built only from what the
 // sharer may share. Golden shape plus canaries: nothing the design excludes ever reaches it.
 //
-//   node --test server/shareSnapshot.test.ts
+//   node --test server/domains/artifacts/shareSnapshot.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { acknowledgmentKeys, buildSnapshot, publicSnapshot, snapshotImageFile, SHARE_SNAPSHOT_MAX_BYTES, SnapshotTooLargeError } from './shareSnapshot.ts'

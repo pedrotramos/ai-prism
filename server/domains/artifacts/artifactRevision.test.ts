@@ -5,7 +5,7 @@
 // edit is 409 <kind>_busy before any model spend; the lease is 120 s; updated_by = caller.
 //
 // Scratch database on the local test server, db.ts connected as the app role. No Postgres
-// with pgvector -> skipped.   node --test server/artifactRevision.test.ts
+// with pgvector -> skipped.   node --test server/domains/artifacts/artifactRevision.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -17,12 +17,12 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -94,8 +94,8 @@ async function scratch({ to }: { to?: number } = {}) {
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('./db/migrate.ts')
-    const { applyAppGrants } = await import('./db/grants.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../db/grants.ts')
     let dir: string | undefined
     if (to) {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh4-mig-'))
@@ -134,7 +134,7 @@ if (!SKIP) {
   await raw.query(`SET search_path TO ai_prism, public`)
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
-  const { startFakeGateway } = await import('../scripts/fake-gateway.mjs')
+  const { startFakeGateway } = await import('../../../scripts/fake-gateway.mjs')
   gw = await startFakeGateway({ port: 0 })
   // a thin front for the fake gateway: the AI edit prompt ("… <section> novo:") gets a real
   // <section> back, everything else is forwarded untouched
@@ -183,8 +183,8 @@ if (!SKIP) {
   await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r))
   env.DATABRICKS_HOST = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
 }
-const { app: expressApp } = await import('./index.ts')
-const { logger } = await import('./log.ts')
+const { app: expressApp } = await import('../../index.ts')
+const { logger } = await import('../../log.ts')
 if (!SKIP) {
   await new Promise<void>((resolve) => {
     server = expressApp.listen(0, '127.0.0.1', resolve)
@@ -299,7 +299,7 @@ test('0021: revision + lease on spreadsheets and documents, updated_by on the th
     assert.equal(afterDown.filter((r) => r.table_name !== 'chat_decks').length, 0, 'down drops every new column')
     assert.ok(afterDown.some((r) => r.table_name === 'chat_decks' && r.column_name === 'revision'), '0014 columns on decks stay')
     assert.ok(!afterDown.some((r) => r.table_name === 'chat_decks' && r.column_name === 'updated_by'))
-    const { migrateDown, migrateUp, loadMigrations } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp, loadMigrations } = await import('../../db/migrate.ts')
     assert.ok(loadMigrations(MIGRATIONS).map((m) => m.version).includes(21))
     assert.ok((await migrateUp(c, { log: quiet })).applied.includes(21))
     assert.ok((await migrateDown(c, { to: 18, log: quiet } as any)).reverted.includes(21))
@@ -435,7 +435,7 @@ for (const k of KINDS) {
     await q(`UPDATE ${k.table} SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
     const ok = await call('POST', `${k.api}/${id}/tweak`, A, { instruction: 'x', preview: false })
     assert.equal(ok.status, 200)
-    const { SPREADSHEET_TWEAK_LEASE_SECONDS, DOCUMENT_TWEAK_LEASE_SECONDS } = await import('./db.ts') as any
+    const { SPREADSHEET_TWEAK_LEASE_SECONDS, DOCUMENT_TWEAK_LEASE_SECONDS } = await import('../../db.ts') as any
     assert.equal(k.name === 'document' ? DOCUMENT_TWEAK_LEASE_SECONDS : SPREADSHEET_TWEAK_LEASE_SECONDS, 120)
   })
 
@@ -587,7 +587,7 @@ test('updated_by: a deck save records the caller too', { skip: SKIP }, async () 
 // ---- IDOR at the db layer: another user's ids never claim, write or release ------------------
 
 test('IDOR: with another user\'s ids, claim and update match no row and release clears nothing', { skip: SKIP }, async () => {
-  const db = await import('./db.ts')
+  const db = await import('../../db.ts')
   const pairs = [
     { k: KINDS[0]!, claim: db.claimSpreadsheetTweak, release: db.releaseSpreadsheetTweak, update: (u: string, id: string, rev: number | null, c: string | null) => db.updateSpreadsheet(u, 'tok', id, 'x', SHEET_SPEC, rev, c) },
     { k: KINDS[1]!, claim: db.claimDocumentTweak, release: db.releaseDocumentTweak, update: (u: string, id: string, rev: number | null, c: string | null) => db.updateDocument(u, 'tok', id, 'x', '# x', rev, c) },

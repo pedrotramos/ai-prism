@@ -5,7 +5,7 @@
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/artifactVersions.migration.test.ts
+//   node --test server/domains/artifacts/artifactVersions.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 const THIS = 36
 const ups = () => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4)))
 // these tests pin the schema AT 0036: later migrations have their own tests
@@ -26,7 +26,7 @@ const FILE = '0036_artifact_versions'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -111,7 +111,7 @@ test('0036 up: the columns, the two tables, the head triggers and the nine polic
   const c = await connect(`av1m_db_${stamp}`)
   const r = await connect(`av1m_ref_${stamp}`)
   try {
-    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
     await migrateUp(r, { dir: upTo(PREV()), log: quiet })
     const before = await level(r) // the schema WITHOUT 0036
     const up0 = await migrateUp(c, { dir: upTo(THIS), log: quiet })
@@ -185,7 +185,7 @@ test('0036 up: the columns, the two tables, the head triggers and the nine polic
 test('0036 on a database with legacy rows: nothing is rewritten, the rows read as version_no 0, down keeps their content, up again keeps them legacy', { skip: SKIP }, async () => {
   const c = await connect(`av1m_leg_${stamp}`)
   try {
-    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
     await migrateUp(c, { dir: upTo(PREV()), log: quiet })
     // legacy rows: a deck, a spreadsheet and a document created before the migration, one of each with a save already behind it
     const sid = Number((await c.query(`INSERT INTO ai_prism.chat_sessions (user_email, title, model) VALUES ('legacy@test.invalid', 't', 'm') RETURNING id`)).rows[0].id)
@@ -220,7 +220,7 @@ test('0036 on a database with legacy rows: nothing is rewritten, the rows read a
 test('aip_share_access names a share\'s grant (design §4.5): the mapping table, and nothing else', { skip: SKIP }, async () => {
   const c = await connect(`av1m_acc_${stamp}`)
   try {
-    const { migrateUp } = await import('./db/migrate.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
     await migrateUp(c, { dir: upTo(THIS), log: quiet })
     const acc = async (kind: string | null, mode: string | null, snap: unknown, role: string | null) =>
       (await c.query(`SELECT ai_prism.aip_share_access($1, $2, $3::jsonb, $4) AS a`, [kind, mode, snap == null ? null : JSON.stringify(snap), role])).rows[0].a

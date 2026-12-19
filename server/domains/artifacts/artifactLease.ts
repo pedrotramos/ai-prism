@@ -13,11 +13,11 @@
 // app-level too. It must not import server/db.ts (db.ts delegates here).
 import { randomUUID } from 'node:crypto'
 import { artifactReadSql, artifactWriteSql } from './artifactAccess.ts'
-import { withTx } from './db/pool.ts'
-import { logger } from './log.ts'
-import type { DbClient, Ident } from './db/pool.ts'
-import { ARTIFACT_LEASE_SECONDS } from '../shared/artifactVersions.ts'
-import type { ArtifactPhase, VersionSource, VersionedKind } from '../shared/artifactVersions.ts'
+import { withTx } from '../../db/pool.ts'
+import { logger } from '../../log.ts'
+import type { DbClient, Ident } from '../../db/pool.ts'
+import { ARTIFACT_LEASE_SECONDS } from '../../../shared/artifactVersions.ts'
+import type { ArtifactPhase, VersionSource, VersionedKind } from '../../../shared/artifactVersions.ts'
 
 export const LEASE_TABLE: Record<VersionedKind, string> = Object.freeze({ deck: 'chat_decks', spreadsheet: 'chat_spreadsheets', document: 'chat_documents' })
 

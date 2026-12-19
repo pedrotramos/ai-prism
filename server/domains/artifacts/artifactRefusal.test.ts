@@ -3,7 +3,7 @@
 // (pt, en, es), the `artifact_edit_refused` event, the text the tool hands back to the model, and the dropping of the fences that name a refused artifact
 // (with the {{block:N}} placeholders renumbered). No database, no gateway.
 //
-//   node --test server/artifactRefusal.test.ts
+//   node --test server/domains/artifacts/artifactRefusal.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyEditRefusals, refusalEvent, refusalNotice, refusalNotices, refusalToolText, REFUSAL_REASONS } from './artifactRefusal.ts'

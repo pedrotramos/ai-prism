@@ -3,7 +3,7 @@
 // carries content, the messages exist in pt, en and es, a 409 busy goes through the same helper as the save routes, and a version's export renders THAT
 // version (never the head).
 //
-//   node --test server/routes/artifactVersions.test.ts
+//   node --test server/domains/artifacts/routes/artifactVersions.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'

@@ -3,9 +3,9 @@
 // and for an item whose head the caller cannot read and which no `versions` share lists.
 import { artifactReadSql } from '../artifactAccess.ts'
 import { LEASE_TABLE } from '../artifactLease.ts'
-import type { DbClient } from '../db/pool.ts'
-import { THUMB_KINDS, sharedThumbnailPath, thumbnailPath, thumbnailsEnabled } from '../../shared/thumbnails.ts'
-import type { ThumbKind } from '../../shared/thumbnails.ts'
+import type { DbClient } from '../../../db/pool.ts'
+import { THUMB_KINDS, sharedThumbnailPath, thumbnailPath, thumbnailsEnabled } from '../../../../shared/thumbnails.ts'
+import type { ThumbKind } from '../../../../shared/thumbnails.ts'
 
 /** The ARTIFACT_THUMBNAILS switch as the environment holds it (read per call, so a flip needs no restart). */
 export const thumbnailFlag = (): string | undefined => process.env.ARTIFACT_THUMBNAILS

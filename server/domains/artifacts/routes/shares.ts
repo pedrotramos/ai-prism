@@ -20,7 +20,7 @@
 //   PATCH  /api/shares/:token/recipients/:kind/:principal   { role }   live only (a snapshot answers 400 invalid_role)
 //   DELETE /api/shares/:token/recipients/:kind/:principal   the owner, a live manager, or the recipient herself (leave) → 204
 //   POST   /api/shares/:token/fork             rank >= 1, policy allowCopy: a chat or artifact of the caller's own → 201 ({ versionNo } for a `versions` share: 400 version_required)
-//   GET    /api/shares/:token/versions[/:n[/export]] and POST …/versions/:n/export   a `versions` share's listed versions (server/routes/shareVersions.ts)
+//   GET    /api/shares/:token/versions[/:n[/export]] and POST …/versions/:n/export   a `versions` share's listed versions (server/domains/artifacts/routes/shareVersions.ts)
 //   GET    /api/shares/:token/images/:imageId  an image of the snapshot, by its id only
 //
 // Errors: 400 sources_changed | invalid_recipient | invalid_role | expiry_out_of_range | never_expire_disabled | snapshot_too_large (and the malformed-request
@@ -28,25 +28,25 @@
 // share_not_found (every failure to read a share: missing, malformed, expired, revoked, not a recipient, mode switched off: the same body),
 // 409 use_project_membership | ephemeral_chat | too_many_recipients | <kind>_busy | <kind>_conflict, 503 scim_unavailable.
 // Recipients are resolved through SCIM with the CALLER's token (fail closed, server/principal.ts). Counts and kinds only reach admin_audit.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
-import { auth } from '../middleware/auth.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { decodeCursor } from '../audit.ts'
-import { normalizePrincipal } from '../access.ts'
-import { ScimUnavailableError, validatePrincipal as realValidatePrincipal } from '../principal.ts'
-import { getImageBytes as realGetImageBytes, putImageDataUrl } from '../imageStore.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { decodeCursor } from '../../../audit.ts'
+import { normalizePrincipal } from '../../../access.ts'
+import { ScimUnavailableError, validatePrincipal as realValidatePrincipal } from '../../../principal.ts'
+import { getImageBytes as realGetImageBytes, putImageDataUrl } from '../../../imageStore.ts'
 import { setArtifactHeaders } from '../artifactHeaders.ts'
-import { previewSession } from '../db/sharePreview.ts'
-import * as shares from '../db/shares.ts'
+import { previewSession } from '../../../db/sharePreview.ts'
+import * as shares from '../../../db/shares.ts'
 import { resolveExpiry } from '../shareExpiry.ts'
 import { accessGrant, isShareToken, parseShareAccess, roleRank, SHARE_ROLES } from '../shareAccess.ts'
 import registerShareVersionRoutes from './shareVersions.ts'
 import type { ShareRole } from '../shareAccess.ts'
 import { snapshotImageFile, SHARE_SNAPSHOT_MAX_BYTES } from '../shareSnapshot.ts'
 import { auditDenied, auditView } from '../shareAudit.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 const MAX_RECIPIENTS_AT_CREATE = 50

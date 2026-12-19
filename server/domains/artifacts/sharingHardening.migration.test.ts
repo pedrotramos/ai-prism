@@ -9,7 +9,7 @@
 //   - up and down are idempotent.
 // Scratch databases on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/sharingHardening.migration.test.ts
+//   node --test server/domains/artifacts/sharingHardening.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -19,12 +19,12 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -91,8 +91,8 @@ async function open(dir?: string) {
   try {
     const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-    const { migrateUp } = await import('./db/migrate.ts')
-    const { applyAppGrants } = await import('./db/grants.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../db/grants.ts')
     const upOpts = { dir, log: quiet }
     await migrateUp(c, upOpts)
     const grantOpts = { role: APP_ROLE, log: quiet }
@@ -126,7 +126,7 @@ after(async () => {
 })
 
 async function snapshot(c: pg.Client) {
-  const { readSchemaCatalog } = await import('./db/migrate.ts')
+  const { readSchemaCatalog } = await import('../../db/migrate.ts')
   const catalog = await readSchemaCatalog(c)
   const policies = (await c.query(`SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'ai_prism' ORDER BY 1, 2`)).rows
   const indexes = (await c.query(`SELECT indexname FROM pg_indexes WHERE schemaname = 'ai_prism' ORDER BY 1`)).rows
@@ -150,7 +150,7 @@ test('0020 exists, up adds the Genie user key, the seed columns and the Artifact
   assert.ok(fs.existsSync(path.join(MIGRATIONS, `${FILE}.up.sql`)) && fs.existsSync(path.join(MIGRATIONS, `${FILE}.down.sql`)))
   const h = await open()
   try {
-    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
     const up = await snapshot(h.raw)
     for (const col of ['chat_genie_conversations.user_email', 'chat_genie_conversations.seed_chars', 'chat_genie_conversations.seed_source', 'chat_compactions.payload_free']) {
       assert.ok(up.catalog.columns.some((c: string) => c.startsWith(col)), col)
@@ -231,8 +231,8 @@ test('Genie conversations are per (session, space, user): two users coexist, one
 test('down refuses while a chat holds several users\' Genie rows, naming the owner command; the command dedupes (creator first), down runs, up runs again', { skip: SKIP }, async () => {
   const h = await open()
   try {
-    const { migrateDown, migrateUp } = await import('./db/migrate.ts')
-    const { dedupeGenieConversations } = await import('./db/dedupeGenie.ts')
+    const { migrateDown, migrateUp } = await import('../../db/migrate.ts')
+    const { dedupeGenieConversations } = await import('../../db/dedupeGenie.ts')
     const s = (await h.raw.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [ANA])).rows[0].id
     const s2 = (await h.raw.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 't', 'm') RETURNING id`, [ANA])).rows[0].id
     // chat 1: the creator's row is the OLDER one; chat 2: nobody is the creator's, the newest wins

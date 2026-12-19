@@ -8,10 +8,10 @@
 //                  person per DENIED_WINDOW_MS, so a probing script cannot flood the trail with its own attempts
 // Counts and kinds only: the target is `share:<id>` (or `share:none` when the caller has no share to name) and the details a reason.
 // Never an address, a token or any content. A failure to write is logged and never reaches the response.
-import { withTx } from './db/pool.ts'
-import type { Ident } from './db/pool.ts'
-import { recordAdminAction } from './audit.ts'
-import { logger } from './log.ts'
+import { withTx } from '../../db/pool.ts'
+import type { Ident } from '../../db/pool.ts'
+import { recordAdminAction } from '../../audit.ts'
+import { logger } from '../../log.ts'
 
 export const DENIED_PER_WINDOW = 5
 export const DENIED_WINDOW_MS = 10 * 60 * 1000

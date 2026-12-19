@@ -12,7 +12,7 @@
 //                     {{block:N}} placeholders are renumbered
 //
 // No database, no gateway: the classification of a refusal (which reason) reads the row and lives in server/db/artifactRevise.ts.
-import type { ArtifactPhase, VersionedKind } from '../shared/artifactVersions.ts'
+import type { ArtifactPhase, VersionedKind } from '../../../shared/artifactVersions.ts'
 
 export const REFUSAL_REASONS = Object.freeze(['busy', 'read_only', 'gone', 'other_chat'] as const)
 export type RefusalReason = (typeof REFUSAL_REASONS)[number]

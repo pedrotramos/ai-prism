@@ -1,5 +1,5 @@
 // The Artifacts tab, the pure part (ui-polish-r3 SH3, design P3): validation of GET /api/artifacts' query and the keyset cursor.
-// The SQL is in server/db/artifacts.ts; the routes in server/routes/artifacts.ts.
+// The SQL is in server/db/artifacts.ts; the routes in server/domains/artifacts/routes/artifacts.ts.
 
 export const ARTIFACT_KINDS = ['deck', 'spreadsheet', 'document', 'image'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
