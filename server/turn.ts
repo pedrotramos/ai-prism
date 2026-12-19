@@ -57,6 +57,7 @@ import {
   buildBlocksInstruction,
   detectCapabilities,
   wantsLiveData,
+  webFallbackDirective,
   shouldClassifyIntent,
   activeSystemSkills,
   extractPrismBlocks,
@@ -1476,6 +1477,10 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // whether/how to call a tool
   // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
+  // a live-data ask on a turn that offers web search: the fallback rule (never "no web access", try the other tools before giving up)
+  const webFallbackLine = webFallbackDirective({ hasWebSearch: webSearch.registered && !!toolDefs?.some((t: Loose) => t?.function?.name === 'web_search'), liveData: wantsLiveData(userText), lang })
+  // evidence: none
+  if (webFallbackLine) apiMessages.push({ role: 'system', content: webFallbackLine })
   // the scheduling capability, said once on a turn that asks for a recurring task (never on a plain one: no growth for trivial chat)
   const scheduleLine = scheduleDirective(scheduleState, lang, { wanted: !!caps.schedule })
   // evidence: none

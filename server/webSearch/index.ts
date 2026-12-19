@@ -201,7 +201,8 @@ export function webSearchForTurn({ token, email, toolPolicy = {}, modelTools = t
     // a configured keyed backend is up until a call fails; an implicit
     // candidate (managed under auto) counts only when up (invariant 8)
     // sched-intent: a live-data ask (price, news) does not wait for the first probe of the implicit managed candidate: the call-time walk handles a miss, a missing tool cannot
-    const counts = st.state === 'up' || (st.state === 'unknown' && (!cand.implicit || liveData))
+    // intent-tool-fallback: a live ask also offers a candidate whose cached probe is down (a stale or fresh negative): the model must get to try, and the call-time walk reports the failure
+    const counts = st.state === 'up' || (st.state === 'unknown' && (!cand.implicit || liveData)) || (st.state === 'down' && liveData)
     if (counts) registered = true
   }
   if (!registered) {
