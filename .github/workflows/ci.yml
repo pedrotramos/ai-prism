@@ -72,6 +72,21 @@ jobs:
         # `|| true`: the checker's exit code is the step's exit code.
         run: node scripts/check-docs-i18n.mjs --ci
 
+      - name: Lint (oxlint, report-only)
+        # RS-4: AppKit's correctness rule set (.oxlintrc.json). Reports, never gates:
+        # the count ratchet below is the gate. `npm run lint` already exits 0.
+        run: npm run lint
+        continue-on-error: true
+
+      - name: Dead code (knip, report-only)
+        run: npm run knip
+        continue-on-error: true
+
+      - name: Lint and dead-code ratchet
+        # Fails only if an oxlint or knip count GREW past tests/ci/lintBaseline.json.
+        # After a cleanup lowers a count: node scripts/lint-ratchet.mjs --update.
+        run: node scripts/lint-ratchet.mjs
+
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
 

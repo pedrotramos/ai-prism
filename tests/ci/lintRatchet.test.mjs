@@ -52,9 +52,11 @@ test('baseline file is well-formed integers for every tracked count', () => {
 test('configs and scripts exist; tool versions are exact pins', () => {
   assert.ok(existsSync(path.join(root, 'knip.json')))
   assert.ok(existsSync(path.join(root, '.oxlintrc.json')))
-  assert.equal(pkg.scripts.lint, 'oxlint')
-  assert.equal(pkg.scripts.knip, 'knip')
-  for (const d of ['knip', 'oxlint', 'oxlint-tsgolint', 'eslint-plugin-react-hooks']) {
+  // report-only locally too: the findings must not turn `npm run lint` / `npm run knip` red
+  assert.match(pkg.scripts.lint, /^oxlint( \|\| exit 0)?$/)
+  assert.match(pkg.scripts.knip, /^knip --no-exit-code$/)
+  assert.equal(pkg.scripts['lint:ratchet'], 'node scripts/lint-ratchet.mjs')
+  for (const d of ['knip', 'oxlint', 'oxlint-tsgolint']) {
     assert.match(pkg.devDependencies[d] ?? '', /^\d+\.\d+\.\d+$/, `${d} pinned exactly`)
   }
 })
