@@ -12,7 +12,7 @@ import { isOutwardSend } from '../../shared/agentGraph.ts'
 import type { ApprovalSend, RunCtx, RunDeps } from './runner.ts'
 import { runModelToolLoop as realLoop } from '../modelToolLoop.ts'
 import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../tools.ts'
-import { getToolPolicy } from '../db.ts'
+import { readToolPolicy } from '../toolPolicyGuard.ts'
 import { getHiddenMcpNames, getMcpCatalog } from '../externalMcp.ts'
 
 // Loose: the loop and the tool builder speak untyped gateway payloads.
@@ -121,7 +121,7 @@ async function runLoop(nodeId: string, system: string, prompt: string, toolDefs:
 export const defaultAgentNodeDeps: AgentNodeDeps = {
   runModelToolLoop: realLoop as AgentNodeDeps['runModelToolLoop'],
   buildToolDefs: async (refs, token, email, opts = {}) => {
-    const toolPolicy = await getToolPolicy(email, token).catch(() => ({}))
+    const { policy: toolPolicy } = await readToolPolicy(email, token)
     const hiddenMcp = await getHiddenMcpNames(email, token).catch(() => new Set<string>())
     const mcpInfo = new Map((await getMcpCatalog(email, token).catch(() => [])).map((e: Loose) => [e.connectionName, e]))
     // the agents group is never offered inside a run

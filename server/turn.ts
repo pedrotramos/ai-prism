@@ -20,7 +20,6 @@ import {
   listUserMcpConnections,
   getSelectedImageModel,
   listModelOverrides,
-  getToolPolicy,
   insertCompaction,
   setMessageModelRoute,
   deleteSession,
@@ -103,6 +102,7 @@ import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
 import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
+import { readToolPolicy } from './toolPolicyGuard.ts'
 import { randomUUID } from 'node:crypto'
 import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
 import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
@@ -397,6 +397,7 @@ const SERVER_MESSAGES: Loose = {
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ A resposta trouxe ${n} ${n === 1 ? 'bloco a mais' : 'blocos a mais'} que o limite de ${max} por mensagem; ${n === 1 ? 'ele foi omitido' : 'eles foram omitidos'}. Peça o que faltou em uma nova mensagem.`,
     imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ O modelo de imagem ${x} não está mais disponível; usei ${y}.` : `ℹ️ O modelo de imagem solicitado não está mais disponível; usei ${y}.`),
+    toolPolicyUnavailable: 'ℹ️ Algumas ferramentas estão temporariamente indisponíveis; respondi sem elas.',
     imageWriteFailed: 'Falha ao gravar a imagem no Volume',
     imageReadFailed: 'Falha ao ler a imagem do Volume',
     imageEndpointFailed: 'O modelo de imagem retornou um erro',
@@ -426,6 +427,7 @@ const SERVER_MESSAGES: Loose = {
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ The reply had ${n} more ${n === 1 ? 'block' : 'blocks'} than the limit of ${max} per message; ${n === 1 ? 'it was' : 'they were'} left out. Ask for what is missing in a new message.`,
     imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ The image model ${x} is no longer available; I used ${y}.` : `ℹ️ The requested image model is no longer available; I used ${y}.`),
+    toolPolicyUnavailable: 'ℹ️ Some tools are temporarily unavailable; I answered without them.',
     imageWriteFailed: 'Failed to write the image to the Volume',
     imageReadFailed: 'Failed to read the image from the Volume',
     imageEndpointFailed: 'The image model returned an error',
@@ -455,6 +457,7 @@ const SERVER_MESSAGES: Loose = {
     blocksDropped: (n: Loose, max: Loose) =>
       `ℹ️ La respuesta traía ${n} ${n === 1 ? 'bloque' : 'bloques'} más que el límite de ${max} por mensaje; ${n === 1 ? 'se omitió' : 'se omitieron'}. Pide lo que falte en un mensaje nuevo.`,
     imageFallback: (x: Loose, y: Loose) => (x ? `ℹ️ El modelo de imagen ${x} ya no está disponible; usé ${y}.` : `ℹ️ El modelo de imagen solicitado ya no está disponible; usé ${y}.`),
+    toolPolicyUnavailable: 'ℹ️ Algunas herramientas no están disponibles temporalmente; respondí sin ellas.',
     imageWriteFailed: 'No se pudo escribir la imagen en el Volume',
     imageReadFailed: 'No se pudo leer la imagen del Volume',
     imageEndpointFailed: 'El modelo de imagen devolvió un error',
@@ -492,9 +495,9 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
   // an unattended run offers only what its agent lists: the built-in Python tool is not an agent tool
   const ts = headless ? { ready: false } : await ensureTools(req)
   // org tool policy: an admin can disable a whole tool group for everyone.
-  // Best-effort — a lookup failure degrades to "all enabled" (never blocks chat).
+  // A lookup failure fails CLOSED (last-known-good for 5 min, else every group off; server/toolPolicyGuard.ts, C-03): chat itself is never blocked.
   // prepareTurn already read it for the web search decision (passed in).
-  const toolPolicy = policy || (await getToolPolicy(req.email, req.token).catch(() => ({})))
+  const toolPolicy = policy || (await readToolPolicy(req.email, req.token)).policy
   // MCP Services an admin hid from the catalog are blocked here too, so a stale
   // session ref (adopted before the hide) can never reach the model
   const hiddenMcp = await getHiddenMcpNames(req.email, req.token).catch(() => new Set<string>())
@@ -649,6 +652,14 @@ export function applyImageFallbackNotice(fallback: ImageFallback | null | undefi
   const message = serverMsg(lang, 'imageFallback')(fallback.requestedName, fallback.usedName)
   // names are already sanitized (serving.safeModelName); the line is one paragraph so it stays the trailing notice card
   send({ type: 'notice', code: 'image_model_fallback', message, requested: { id: fallback.requestedId, name: fallback.requestedName }, used: { id: fallback.usedId, name: fallback.usedName } })
+  return content ? `${content}\n\n${message}` : message
+}
+
+/** The org tool policy could not be read, so every admin-disableable group was withheld for the turn (C-03): a `notice` event + one short line. No detail leaves the server. */
+export function applyToolPolicyNotice(degraded: boolean | undefined, content: Loose, send: Loose, lang = 'pt') {
+  if (!degraded) return content
+  const message = serverMsg(lang, 'toolPolicyUnavailable')
+  send({ type: 'notice', code: 'tool_policy_unavailable', message })
   return content ? `${content}\n\n${message}` : message
 }
 
@@ -1333,7 +1344,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // org tool policy, read once per turn: it feeds the web search decision
   // (before the blocks instruction) and the tool assembly. Started now so the
   // lookup overlaps the intent classifier instead of adding a round trip.
-  const toolPolicyP = getToolPolicy(req.email, req.token).catch(() => ({}))
+  const toolPolicyP = readToolPolicy(req.email, req.token)
   // ephemeral, per-turn instruction — never persisted, only sent to the model.
   // Progressive disclosure: only include the heavy deck/spreadsheet policies
   // when the turn is plausibly about them (see detectCapabilities) — a trivial
@@ -1382,7 +1393,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // probe — server/webSearch). The same object names the tool in the grounding
   // directive and registers it in buildToolDefs, so the directive mentions
   // web_search iff the tool is offered in this turn.
-  const toolPolicy = await toolPolicyP
+  const { policy: toolPolicy, degraded: toolPolicyDegraded } = await toolPolicyP
   // ONE reading of the message per turn: the web search decision and the fallback directive below must agree
   const liveDataAsk = wantsLiveData(userText)
   const webSearch = headless && !headless.webSearch
@@ -1535,6 +1546,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
     chartState,
     imageModel,
     imageFallback: imageChoice.fallback,
+    toolPolicyDegraded,
     offline,
     baseImages: imageAttachments,
     lang,
@@ -1635,7 +1647,7 @@ async function finishTurn(ctx: Loose, result: Loose, opts: Loose = {}) {
 }
 
 async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksEvent = {}, cancel = NEVER_CANCELLED }: Loose = {}) {
-  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, offline, routing } = ctx
+  const { req, res, send, model, sessionId, caps, chartState, selectedTemplate, intentResult, lang, sourceRegistry, userEvidence, ucSkills, imageFallback, toolPolicyDegraded, offline, routing } = ctx
   const { reasoning, usage, hadUsage, toolTrace, imageRefs, truncated, stoppedEarly } = result
   const nothing: Loose = { assistantMsg: null, finalContent: '', blocks: [] }
   // generate_image only wrote files (N7-14): its rows are written at the commit, so a
@@ -1707,6 +1719,7 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   finalContent = applyStoppedEarlyNotice(stoppedEarly, finalContent, send, lang)
   finalContent = applyBlocksDroppedNotice(droppedBlocks, finalContent, send, lang)
   finalContent = applyImageFallbackNotice(imageFallback, finalContent, send, lang)
+  finalContent = applyToolPolicyNotice(toolPolicyDegraded, finalContent, send, lang)
   finalContent = applyStoppedByRunnerNotice(cancel.stopped, finalContent, lang)
   ;({ content: finalContent, blocks } = applyOfflineNotice(offline, finalContent, blocks, send, lang))
   // a router that has answered by now is recorded with the answer (and its ledger row buffered with the turn); one still pending
