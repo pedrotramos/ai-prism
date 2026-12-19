@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
 import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
+import { useCssVars } from '../../lib/cssVars.ts'
 import { isLiveReady, readyNonceOf, trimIncompleteTag } from './liveSlide.ts'
 
 // The slide being written, painted part by part (live build). ONE persistent iframe: the document is built once
@@ -50,9 +51,12 @@ interface LiveSlideFrameProps {
 }
 
 export default function LiveSlideFrame({ html, template, title = 'slide', className = '', background = '#0e1a1f' }: LiveSlideFrameProps) {
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const frameRef = useRef<HTMLIFrameElement>(null)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
   const [scale, setScale] = useState(0.5)
+  // runtime values ride as custom properties; the classes below read them (no inline style prop)
+  const wrapVars = useCssVars({ '--live-bg': background })
+  const frameVars = useCssVars({ '--live-w': `${STAGE_W}px`, '--live-h': `${STAGE_H}px`, '--live-scale': String(scale) })
   // the document is built once per template: a new partial never rebuilds it (the template arriving mid-build does)
   const { srcDoc, docNonce } = useMemo(() => {
     const n = nonce()
@@ -111,22 +115,26 @@ export default function LiveSlideFrame({ html, template, title = 'slide', classN
 
   return (
     <div
-      ref={wrapRef}
+      ref={(el) => {
+        wrapRef.current = el
+        wrapVars(el)
+      }}
       role="group"
       aria-label={title}
       aria-busy="true"
       data-live-slide=""
-      className={`w-full overflow-hidden ${className}`}
-      /* data */ style={{ aspectRatio: '16/9', background }}
+      className={`w-full overflow-hidden aspect-video bg-[var(--live-bg)] ${className}`}
     >
       <iframe
-        ref={frameRef}
+        ref={(el) => {
+          frameRef.current = el
+          frameVars(el)
+        }}
         title={title}
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         tabIndex={-1}
-        className="border-0 origin-top-left"
-        /* data */ style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})`, pointerEvents: 'none' }}
+        className="border-0 origin-top-left pointer-events-none w-[var(--live-w)] h-[var(--live-h)] [transform:scale(var(--live-scale))]"
       />
     </div>
   )

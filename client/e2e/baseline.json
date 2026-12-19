@@ -34,13 +34,13 @@
         "history": 100
       },
       "oneOff": {
-        "total": 159,
+        "total": 137,
         "byKind": {
-          "style_props_any": 45,
-          "hex_literals_jsx": 36,
-          "rgba_jsx": 20,
-          "tw_raw_palette_colors": 7,
-          "tw_arbitrary_px_rem": 51
+          "style_props_any": 44,
+          "hex_literals_jsx": 26,
+          "rgba_jsx": 14,
+          "tw_raw_palette_colors": 4,
+          "tw_arbitrary_px_rem": 49
         }
       }
     },
@@ -64,13 +64,13 @@
         "history": 62
       },
       "oneOff": {
-        "total": 538,
+        "total": 137,
         "byKind": {
-          "style_props_any": 69,
-          "hex_literals_jsx": 112,
-          "rgba_jsx": 23,
-          "tw_raw_palette_colors": 108,
-          "tw_arbitrary_px_rem": 226
+          "style_props_any": 44,
+          "hex_literals_jsx": 26,
+          "rgba_jsx": 14,
+          "tw_raw_palette_colors": 4,
+          "tw_arbitrary_px_rem": 49
         }
       }
     }
