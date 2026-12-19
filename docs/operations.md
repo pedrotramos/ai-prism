@@ -565,7 +565,7 @@ for the roles and the manual commands.
 
 **From the command line.** `scripts/migrate.mjs` uses the standard Postgres variables
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) and the app's
-`PG_SSL_CA`/`PG_SSL_VERIFY` (`PG_SSL_REJECT_UNAUTHORIZED` is its old name). On Lakebase,
+`PG_SSL_CA` and `PGSSL_ALLOW_UNVERIFIED` (the chain is verified by default; `PG_SSL_VERIFY=0` and `PG_SSL_REJECT_UNAUTHORIZED=0` are older names of the opt-out). On Lakebase,
 use a database credential of the table owner as `PGPASSWORD`
 (`databricks postgres generate-database-credential <endpoint>`). The CLI
 token is not accepted. Every command first prints its target

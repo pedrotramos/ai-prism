@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=18f0f25e43d27d80aaafee200dac8b01d846af37 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=67ff62dcfdb10e415cc8752af143349b8608953e status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -72,13 +72,15 @@ Defínelo en el `env` de `app.yaml` (el `config.env` de `databricks.yml` no lleg
 | **Ids numéricos** | `app.param(['id','messageId'])` | Un id fuera de `^\d{1,18}$` omite la ruta y termina en 404. Sin esta comprobación llegaría a Postgres y volvería como 500 con el mensaje del driver |
 | **Error final** | `finalErrorHandler` (último middleware) | Un error que ninguna ruta manejó (JSON mal formado, cuerpo o upload demasiado grande, una excepción) se convierte en una respuesta JSON genérica (`bad_request` 400, `payload_too_large` 413, `internal_error` 500). El detalle solo va al log. Las rutas que ya manejan sus propios errores no cambiaron |
 
-**Qué restringe la CSP en los scripts y qué no puede.** Los iframes `srcdoc` heredan la CSP de la página. El editor de slides inyecta un `<script>` en línea en el iframe y el design system importado trae scripts en línea, por eso `script-src` es `'self' 'unsafe-inline'`: el script en línea sigue funcionando, pero un script **remoto** (`<script src=https://host/x.js?d=<datos>>`, ya sea que lo inyecte una tarjeta del design system o que un slide lo cuele por el sanitizador) se bloquea y se reporta. Ni `default-src` ni `script-src` aceptan nunca un origen de la lista permitida, `blob:`, `'unsafe-eval'` ni `*`: un CDN de scripts sirve código que cualquiera puede publicar, así que un design system que necesite una biblioteca debe incluirla en el zip. Navegar un frame con sandbox hacia un host externo lo bloquea el `frame-src 'self' blob:` aplicado (sondeado en Chromium: ninguna solicitud llegó al listener). Lo que sigue abierto mientras corre script en línea en un frame con sandbox es WebRTC: en la misma sonda, un paquete STUN del frame llegó a un listener de loopback. Cerrarlo exige servir esos iframes desde un origen propio, con una política propia. HSTS y TLS quedan a cargo del proxy de Apps.
+**Qué restringe la CSP en los scripts y qué no puede.** Los iframes `srcdoc` heredan la CSP de la página. El editor de slides inyecta un `<script>` en línea en el iframe y el design system importado trae scripts en línea, por eso `script-src` es `'self' 'unsafe-inline'`: el script en línea sigue funcionando, pero un script **remoto** (`<script src=https://host/x.js?d=<datos>>`, ya sea que lo inyecte una tarjeta del design system o que un slide lo cuele por el sanitizador) se bloquea y se reporta. Ni `default-src` ni `script-src` aceptan nunca un origen de la lista permitida, `blob:`, `'unsafe-eval'` ni `*`: un CDN de scripts sirve código que cualquiera puede publicar, así que un design system que necesite una biblioteca debe incluirla en el zip. Navegar un frame con sandbox hacia un host externo lo bloquea el `frame-src 'self' blob:` aplicado (sondeado en Chromium: ninguna solicitud llegó al listener). Lo que sigue abierto mientras corre script en línea en un frame con sandbox es WebRTC: en la misma sonda, un paquete STUN del frame llegó a un listener de loopback. Cerrarlo exige servir esos iframes desde un origen propio, con una política propia. El TLS queda a cargo del proxy de Apps; el HSTS lo envía la app (`Strict-Transport-Security: max-age=31536000`, sin `includeSubDomains` ni `preload`), porque el proxy no envía ninguno.
 
 **Depende del proxy:** no verificamos el `SameSite` de la cookie de sesión de Apps, ni si el proxy agrega sus propios headers de seguridad. El guard de CSRF no depende de esto: rechaza la solicitud cross-site aunque la cookie viaje con ella.
 
 ## Aislamiento entre usuarios
 
 Todas las conexiones a Postgres usan la misma identidad (el service principal de la app, o el usuario local en desarrollo). Por eso, cada lectura **y cada escritura** debe filtrar por dueño en su propio SQL: `chat_sessions.user_email` y, para todo lo que pertenece a una sesión (mensajes, llamadas a tools, embeddings, artefactos, la conversación de Genie), un `EXISTS` sobre la sesión de quien llama. Un id numérico enumerable (BIGSERIAL) no puede bastar por sí solo.
+
+**Pertenencia a grupos y revocación (C-10).** Los grupos SCIM se guardan en caché 60 s. Las lecturas y los envíos comunes en un chat de proyecto pueden usar esa caché, así que un miembro de grupo revocado conserva lectura/envío como máximo 60 s. Toda mutación privilegiada (adjuntar o desadjuntar un chat, miembros, archivos, editar o eliminar un proyecto, toda mutación de uso compartido, rutas de admin que cambian datos) descarta la caché y revalida al instante, y cambiar admins desde la app la limpia.
 
 Lo que esta versión reforzó:
 
@@ -153,17 +155,17 @@ Por defecto, la conexión a Postgres está **cifrada, pero la cadena del certifi
 
 - **Por qué existe**: el código no registra la razón original. La razón probable es operativa: la app no incluye la CA de Lakebase, así que la validación con el trust store por defecto de Node fallaría sin configuración adicional. Las opciones de abajo hacen que la CA sea configurable sin cambiar el valor por defecto.
 - **Modelo de amenaza**: la conexión sale del contenedor de la app hacia el endpoint de Lakebase, dentro de la red del workspace. Sin verificación, un atacante capaz de interceptar ese camino podría hacerse pasar por el endpoint y recibir el token del service principal o la credencial del usuario (que es el propio token OBO, usado como contraseña). El riesgo es menor que en una red pública, pero no es cero.
-- **Cómo cerrarlo**: proporciona la CA, y la verificación se activa automáticamente.
+- **Estado**: cerrado por defecto desde la 2.1.0 (C-08). La cadena se verifica contra el trust store de Node; Lakebase presenta un certificado públicamente confiable (Let's Encrypt, comprobado en un endpoint Autoscaling y en el host del pooler), así que no hace falta configurar ninguna CA. La excepción de abajo es explícita y registra una advertencia una vez por proceso, al arrancar.
 
 | Variable | Efecto |
 |---|---|
-| (ninguna) | Cifrado, cadena no verificada (valor por defecto, sin cambios) |
-| `PG_SSL_CA` | PEM en línea o ruta de archivo con la CA. Activa la verificación |
-| `PG_SSL_REJECT_UNAUTHORIZED=1` | Verifica la cadena (con o sin `PG_SSL_CA`; sin CA usa el trust store de Node) |
-| `PG_SSL_REJECT_UNAUTHORIZED=0` | No verifica, incluso con `PG_SSL_CA` (para diagnóstico) |
+| (ninguna) | Cifrado, cadena verificada contra el trust store de Node (valor por defecto) |
+| `PG_SSL_CA` | PEM en línea o ruta de archivo con una CA que fijar; la cadena se verifica contra ella |
+| `PGSSL_ALLOW_UNVERIFIED=1` | La excepción explícita: cifrado, cadena SIN verificar, incluso con `PG_SSL_CA`. Registra una advertencia al arrancar. Para diagnóstico o una CA privada que no se puede fijar |
+| `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0` | Nombres antiguos de la misma excepción |
 | `PGSSLMODE=disable` | Sin TLS (solo para una base local) |
 
-Con `PG_SSL_CA`, la cadena se verifica por defecto, porque una CA fijada que no se verifica no protege nada. Usa la CA que presenta tu endpoint de Lakebase. Aparece en la documentación de Lakebase de tu workspace.
+Una CA fijada que no se verifica no protege nada, así que `PG_SSL_CA` nunca desactiva la verificación. Usa la CA que presenta tu endpoint de Lakebase. Aparece en la documentación de Lakebase de tu workspace.
 
 ## Fuera de alcance
 

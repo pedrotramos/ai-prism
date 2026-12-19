@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=c179d40c56812b62be5c3a5e2e0bbe47dce3c8d7 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=9aa02d179ca5c1f763221240341863bf2e4d409c status=current -->
 # FAQ de segurança do AI Prism
 
 [English](../security-faq.md) · **Português (Brasil)** · [Español](../es/security-faq.md)
@@ -113,7 +113,7 @@ bundle, não no `app.yaml`: o `bundle deploy` não aplica os escopos do `app.yam
   essa variável.
 - **Admins:** tabela `app_admins`, por e-mail ou por grupo do workspace (a lista de
   grupos vem do SCIM com o token do próprio usuário; se o SCIM falhar, grupos não
-  dão acesso).
+  dão acesso). A associação a grupos fica em cache por 60 s: depois de revogar um grupo, um membro ainda pode ler ou postar num chat de projeto por até 60 s, enquanto as mudanças privilegiadas (anexar/desanexar, membros, arquivos, compartilhamentos, mudanças de admin) revalidam na hora.
 - **Bootstrap:** o job de auto-config (`bundle/auto_config.py`) grava quem fez o deploy
   como primeiro admin.
 
@@ -249,21 +249,13 @@ instâncias multiplicam o teto, e um limite de requisições não é um teto de 
 
 ### 14. A conexão com o banco é verificada?
 
-**Parcialmente, e desligado por padrão (G3, aberta).** O TLS vem ligado por padrão (`PGSSLMODE=require`, definido no `app.yaml`); `PGSSLMODE=disable` o desliga e serve só para um banco local. O certificado do servidor só é verificado se você optar: defina
-`PG_SSL_CA` (um PEM ou um caminho de arquivo; ancora a CA e liga a verificação) ou
-`PG_SSL_VERIFY=1` (verifica contra o repositório de confiança do Node); um `0` explícito a
-desliga (`pgSslOptions` em `server/db/pool.ts`, `SECURITY.md`, testes em
-`server/pgSsl.test.ts`). Sem nenhuma das duas, a conexão é criptografada, mas a identidade
-do servidor não é validada, o que a deixa exposta a um intermediário que consiga
-interceptar a rede dentro do workspace. Não é o padrão porque a cadeia do Lakebase ainda
-não foi confirmada contra o repositório de confiança do runtime em um deploy real
-(G-live-6). Até lá, defina a variável no seu deploy ou aceite o risco formalmente.
+**Sim, verificado por padrão desde a 2.1.0 (G3, C-08).** O TLS vem ligado por padrão (`PGSSLMODE=require`, definido no `app.yaml`; `PGSSLMODE=disable` o desliga e serve só para um banco local) e o certificado do servidor é verificado contra o trust store do Node: o Lakebase apresenta um certificado publicamente confiável (Let's Encrypt, verificado num endpoint Autoscaling real e no host do pooler). `PG_SSL_CA` fixa uma CA no lugar. A verificação só é desligada por uma exceção explícita: `PGSSL_ALLOW_UNVERIFIED=1`, ou os antigos `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Cada uma registra um aviso na subida (`pgSslOptions` em `server/db/pool.ts`, `SECURITY.md`, testes em `server/pgSsl.test.ts`, inclusive um endpoint TLS falso local com certificado não confiável).
 
 ---
 
 ### 15. A aplicação tem cabeçalhos de segurança (CSP, HSTS)?
 
-**Sim para os cabeçalhos (G6); HSTS e TLS ficam com o proxy do Apps.** Em toda resposta o app define `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` e `Permissions-Policy: microphone=(self), camera=()` (o microfone só para o ditado do próprio app), remove `X-Powered-By` e envia duas CSPs:
+**Sim para os cabeçalhos (G6); o TLS fica com o proxy do Apps e o HSTS é enviado pelo app (S-02).** Em toda resposta o app define `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` e `Permissions-Policy: microphone=(self), camera=()` (o microfone só para o ditado do próprio app), `Strict-Transport-Security: max-age=31536000` (sem `includeSubDomains` nem `preload`; o proxy do Apps não envia nenhum, verificado ao vivo), remove `X-Powered-By` e envia duas CSPs:
 
 - **Aplicada** (`server/securityHeaders.ts`): `frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; default-src 'self'; script-src 'self' 'unsafe-inline'` mais as diretivas de saída `img-src`, `font-src`, `style-src`, `media-src`, `connect-src` e `frame-src` (o próprio app, `data:`, `blob:` e as origens que um admin permitiu para imagens, fontes e estilos). Vale desde a 2.0.0. `CSP_EGRESS=report` remove as diretivas de saída e de script (veja a [pergunta 21](#21-o-modelo-pode-vazar-dados-por-uma-imagem-ou-um-link-em-uma-resposta)).
 - **Report-only**, a política alvo mais estrita: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'` (`server/middleware/security.ts`). O navegador não bloqueia nada com ela; só reporta para `/api/csp-report`, que grava `csp_violation` com a diretiva e a origem bloqueada, nunca caminho nem query.

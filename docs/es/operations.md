@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=cf2524a463cc099f2b7b5581eb46399a775af452 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=bca91e23b97134a947c7d2033cd99fabc73144cb status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -576,7 +576,7 @@ threat model; la mitad de aislamiento (row-level security) es la W2-1. Sin `prep
 
 **Por línea de comandos.** `scripts/migrate.mjs` usa las variables estándar de Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) y los mismos
-`PG_SSL_CA`/`PG_SSL_VERIFY` del app (`PG_SSL_REJECT_UNAUTHORIZED` es el nombre antiguo). En
+`PG_SSL_CA` y `PGSSL_ALLOW_UNVERIFIED` del app (la cadena se verifica por defecto; `PG_SSL_VERIFY=0` y `PG_SSL_REJECT_UNAUTHORIZED=0` son nombres antiguos de la excepción). En
 el Lakebase, use como `PGPASSWORD` una credencial de base del dueño de las tablas
 (`databricks postgres generate-database-credential <endpoint>`).
 El token de la CLI no se acepta. Cada comando imprime primero el destino

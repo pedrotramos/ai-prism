@@ -12,6 +12,15 @@
 import { withTx, setTxGroupsResolver } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { decide, roleOfRank, canAssignRole, projectGroups } from '../access.ts'
+
+// actions that only read or post: they may use the cached SCIM groups (60 s).
+// Everything else (attach/detach a chat, members, files, edit, delete) revalidates (C-10).
+const CACHE_OK_ACTIONS = new Set(['read', 'post'])
+
+/** C-10: drops the caller's cached SCIM groups so the next transaction reads them fresh. Call before a privileged mutation. */
+export function revalidateGroups(userEmail: Ident): void {
+  projectGroups.invalidate(userEmail)
+}
 import { memberOfProjectSql, sessionAccessSql, liveSessionIdsSql } from '../ownerScopedWrites.ts'
 import { principalTarget, recordAdminAction } from '../audit.ts'
 import { readSharingPolicy } from '../sharingPolicy.ts'
@@ -78,6 +87,8 @@ export async function getProjectRole(userEmail: Ident, userToken: Ident, project
 
 /** Runs fn(c, role) when the caller's role allows `action`, else returns { status }. */
 async function withRole<T>(userEmail: Ident, userToken: Ident, projectId: Id, action: string, fn: (c: DbClient, role: Role) => Promise<T>): Promise<T | Refusal> {
+  // C-10: a privileged mutation revalidates the caller's SCIM groups instead of trusting the cache
+  if (!CACHE_OK_ACTIONS.has(action)) revalidateGroups(userEmail)
   return withTx(userEmail, userToken, async (c) => {
     const role = await rankIn(c, projectId)
     const status = decide(role, action)
@@ -244,6 +255,7 @@ export async function updateMemberRole(userEmail: Ident, userToken: Ident, proje
 export async function removeMember(userEmail: Ident, userToken: Ident, projectId: Id, { kind, principal }: { kind: string; principal: string }) {
   const me = String(userEmail || '').trim().toLowerCase()
   const self = kind === 'user' && principal === me
+  revalidateGroups(userEmail)
   return withTx(userEmail, userToken, async (c) => {
     const actor = await rankIn(c, projectId)
     // anyone may leave; removing someone else needs manage (owner rows: owner)
@@ -398,6 +410,7 @@ export async function deleteFile(userEmail: Ident, userToken: Ident, projectId: 
  * (historyWriteSql, server/ownerScopedWrites.js).
  */
 export async function historyRewriteAccess(userEmail: Ident, userToken: Ident, sessionId: Id): Promise<{ personal: true; allowed: boolean; live: boolean } | { personal: false; allowed: boolean; role: Role } | null> {
+  revalidateGroups(userEmail) // gates a history rewrite: a mutation (C-10)
   return withTx(userEmail, userToken, async (c) => {
     // SH7: a personal chat is also reachable through a LIVE share; rewriting its history needs manage there (rank 3), the creator always may
     const r = await c.query(
