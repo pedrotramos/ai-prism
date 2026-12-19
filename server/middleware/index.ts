@@ -45,6 +45,8 @@ export function installMiddleware(app: Express): void {
   app.use(jsonBodyParser())
 }
 
+// The chat and project uploads go through guardUpload (uploadGuard.ts): a per-request byte cap, a per-user
+// parsing cap and a process-wide in-flight byte budget, on top of multer's per-file limits (C-04).
 export const upload = multer({
   storage: multer.memoryStorage(),
   // Brand .pptx decks are routinely large (embedded imagery/fonts); the real
@@ -79,3 +81,5 @@ export function fixFilename(name: string): string {
     return name
   }
 }
+
+export { guardUpload, uploadBudget } from './uploadGuard.ts'

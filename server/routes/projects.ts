@@ -43,7 +43,7 @@ import { ScimUnavailableError, validatePrincipal } from '../principal.ts'
 import { auth } from '../middleware/auth.ts'
 import { deleteImageFiles } from '../imageStore.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
-import { projectFileUpload, fixFilename, PROJECT_FILE_LIMITS } from '../middleware/index.ts'
+import { projectFileUpload, fixFilename, PROJECT_FILE_LIMITS, guardUpload, uploadBudget } from '../middleware/index.ts'
 import { extractText, SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } from '../files.ts'
 import { memoryTokens } from '../memory.ts'
 import { PROJECT_CONTEXT_LIMITS, installProjectContext, projectContextDeps } from '../projectContext.ts'
@@ -131,7 +131,9 @@ function member(req: Request) {
 // multer errors (size / count) are 413 here: nothing is read past the limit
 function receiveFiles(req: Request, res: Response): Promise<boolean> {
   return new Promise((resolve) => {
-    projectFileUpload.array('files')(req, res, (err: { name?: string; code?: string } | null | undefined) => {
+    res.once('close', () => resolve(false)) // the upload guard answered 413/503 itself and never calls back
+    guardUpload(projectFileUpload.array('files'), uploadBudget)(req, res, (e?: unknown) => {
+      const err = e as { name?: string; code?: string } | null | undefined
       if (!err) return resolve(true)
       const tooBig = err?.name === 'MulterError' && ['LIMIT_FILE_SIZE', 'LIMIT_FILE_COUNT'].includes(err.code as string)
       res.status(tooBig ? 413 : 400).json({ error: tooBig ? 'payload_too_large' : 'invalid_upload' })
