@@ -154,3 +154,45 @@ test('webSearchForTurn: a live-data ask registers the managed search even before
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-c@x.test', toolPolicy: { 'web-search': false }, modelTools: true, env, liveData: true }).registered, false)
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-d@x.test', toolPolicy: {}, modelTools: true, env: { WEB_SEARCH_DISABLED: '1' }, liveData: true }).registered, false)
 })
+
+// ---- intent-tool-fallback: an explicit web request must reach the web search -----------------------------------------------------------------------------------
+
+const EXPLICIT_WEB = [
+  'Busque na web o preço atual do Bitcoin (BTC) em USD e em BRL. Informe: o preço em cada moeda.',
+  'Pesquise na internet quem é o CEO da Acme',
+  'procure online a data do próximo feriado',
+  'Search the web for the current Bitcoin price in USD and BRL',
+  'look up online who won last night',
+  'google the release date of the new iPhone',
+  'Busca en la web el precio actual del Bitcoin',
+  'Investiga en internet la población de Chile',
+]
+
+test('wantsLiveData: an explicit "search the web" request in pt/en/es counts, even without a price noun', () => {
+  for (const t of EXPLICIT_WEB) assert.equal(wantsLiveData(t), true, t)
+  for (const t of ['quanto é 2+2?', 'escreva um poema sobre a web', 'explain what the web is']) assert.equal(wantsLiveData(t), false, t)
+})
+
+test('webSearchForTurn: a live ask still registers the search when the cached probe is down (stale or fresh); a plain turn does not', async () => {
+  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const env = { WEB_SEARCH_BACKEND: 'auto' }
+  const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
+  const email = 'down-a@x.test'
+  markCandidate(email, cand, 'down', { code: 'timeout' })
+  assert.equal(webSearchForTurn({ token: undefined, email, toolPolicy: {}, modelTools: true, env }).registered, false, 'plain turn: unchanged')
+  assert.equal(webSearchForTurn({ token: undefined, email, toolPolicy: {}, modelTools: true, env, liveData: true }).registered, true, 'live ask: offered, the call-time walk reports the failure')
+  assert.equal(webSearchForTurn({ token: undefined, email, toolPolicy: { 'web-search': false }, modelTools: true, env, liveData: true }).registered, false, 'policy still wins')
+})
+
+test('webFallbackDirective: names web_search, forbids "no web access", only when the tool is offered on a live ask', async () => {
+  const { webFallbackDirective } = (await import('./blocks.ts')) as Loose
+  assert.equal(webFallbackDirective({ hasWebSearch: false, liveData: true, lang: 'pt' }), null)
+  assert.equal(webFallbackDirective({ hasWebSearch: true, liveData: false, lang: 'pt' }), null, 'trivial turns stay small')
+  for (const lang of ['pt', 'en', 'es']) {
+    const d = webFallbackDirective({ hasWebSearch: true, liveData: true, lang })
+    assert.match(d, /web_search/, lang)
+    assert.match(d, /python/i, lang)
+  }
+  assert.match(webFallbackDirective({ hasWebSearch: true, liveData: true, lang: 'pt' }), /NUNCA/)
+})
