@@ -78,7 +78,9 @@ test('click jumps to the turn and leaves it there; the active dash follows the s
   await expect.poll(async () => Math.abs((await target.boundingBox()).y - (await sc.boundingBox()).y)).toBeLessThan(60)
   await expect(dashes(page).nth(2)).toHaveAttribute('aria-current', 'true')
   // the jump let go of the tail: it stays there
-  await page.waitForTimeout(400)
+  // the animation has ended (the position stops changing) and the tail is still let go
+  let last = -1
+  await expect.poll(async () => { const t = await sc.evaluate((e) => e.scrollTop); const same = t === last; last = t; return same }).toBe(true)
   expect(await sc.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeGreaterThan(300)
   await sc.evaluate((e) => (e.scrollTop = 0))
   await expect(dashes(page).nth(0)).toHaveAttribute('aria-current', 'true')

@@ -4,6 +4,10 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { answerSnippet, activeTurn, buildTurns, stepIndex, turnTimestamp, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
 import type { RailMessage, RailStep } from './turnRailLogic.ts'
 
+// a jump's hold is released when the animation ends, or the user takes the scroll back, or after this long
+const JUMP_MAX_MS = 1500
+const STICK_THRESHOLD = 120
+const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
 const SNIPPET_MAX = 160
 const PROMPT_MAX = 90
 // the observed band runs from far above the scroller down to the reading line (a third of its height): a row
@@ -17,6 +21,8 @@ interface Props {
   messages: readonly RailMessage[]
   /** ChatView's follow-the-tail flag: jumping to a turn lets go of it */
   stickToBottomRef: MutableRefObject<boolean>
+  /** set while a jump animates; ChatView's scroll listener then never re-arms following the tail */
+  jumpingRef: MutableRefObject<boolean>
 }
 
 /**
@@ -25,7 +31,7 @@ interface Props {
  * click/Enter scrolls there. Hidden under three turns and on narrow screens. Rows are found by the data-turn
  * attribute ChatView puts on each user turn.
  */
-export default function TurnRail({ scrollRef, messages, stickToBottomRef }: Props) {
+export default function TurnRail({ scrollRef, messages, stickToBottomRef, jumpingRef }: Props) {
   const { t, locale } = useI18n()
   const turns = useMemo(() => buildTurns(messages), [messages])
   const turnsRef = useRef(turns)
@@ -34,9 +40,7 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef }: Prop
   const [active, setActive] = useState(0)
   const [shown, setShown] = useState(-1)
   const [focusIdx, setFocusIdx] = useState(-1)
-  const wrapRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const cardRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const visible = turns.length >= TURN_RAIL_MIN_TURNS
 
@@ -78,25 +82,25 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef }: Prop
     else if (el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight
   }, [active])
 
-  // the card sits beside the dash it describes (imperative: the offset is measured, and tokens-only markup carries no inline style)
-  useEffect(() => {
-    const card = cardRef.current
-    const btn = itemRefs.current[shown]
-    const wrap = wrapRef.current
-    if (!card || !btn || !wrap) return
-    const b = btn.getBoundingClientRect()
-    const w = wrap.getBoundingClientRect()
-    const h = card.offsetHeight
-    const top = Math.max(0, Math.min(b.top - w.top + b.height / 2 - h / 2, w.height - h))
-    card.style.top = `${top}px`
-  }, [shown])
-
   const jump = (i: number) => {
     const sc = scrollRef.current
     const row = rowOf(turnsRef.current[i]!.key)
     if (!sc || !row) return
-    // let go of the follow-the-tail flag first: the effect that follows streaming would otherwise pull the view back down
+    // let go of the follow-the-tail flag BEFORE the animation starts and hold it off while it runs: its first
+    // frames are still within reach of the tail, and a streaming update would otherwise pin the view back down
     stickToBottomRef.current = false
+    jumpingRef.current = true
+    const release = () => {
+      clearTimeout(timer)
+      sc.removeEventListener('scrollend', release)
+      for (const ev of USER_SCROLL_EVENTS) sc.removeEventListener(ev, release)
+      jumpingRef.current = false
+      // from here the scroll listener decides again: back at the bottom, following resumes
+      stickToBottomRef.current = sc.scrollHeight - sc.scrollTop - sc.clientHeight <= STICK_THRESHOLD
+    }
+    const timer = setTimeout(release, JUMP_MAX_MS)
+    sc.addEventListener('scrollend', release, { once: true })
+    for (const ev of USER_SCROLL_EVENTS) sc.addEventListener(ev, release, { once: true, passive: true })
     const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     const top = row.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop
     sc.scrollTo({ top: Math.max(0, top - 16), behavior: reduce ? 'auto' : 'smooth' })
@@ -112,51 +116,51 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef }: Prop
   }
 
   if (!visible) return null
-  const card = shown >= 0 ? turns[shown] : undefined
-  const stamp = card ? turnTimestamp(card.createdAt, locale) : ''
+  const stamp = shown >= 0 ? turnTimestamp(turns[shown]!.createdAt, locale) : ''
   const roving = focusIdx >= 0 ? focusIdx : active
 
   return (
-    <div ref={wrapRef} className="hidden md:block absolute inset-y-0 left-0 w-6 z-raised pointer-events-none">
+    <div className="hidden md:block absolute inset-y-0 left-0 w-6 z-raised pointer-events-none">
       <nav aria-label={t('turnRail.label')} className="h-full flex items-center">
         <div ref={listRef} className="pointer-events-auto max-h-full overflow-y-auto py-8 flex flex-col">
           {turns.map((turn, i) => (
-            <button
-              key={turn.key}
-              ref={(el) => (itemRefs.current[i] = el)}
-              type="button"
-              tabIndex={i === roving ? 0 : -1}
-              aria-current={i === active ? 'true' : undefined}
-              aria-describedby={i === shown ? 'turn-rail-card' : undefined}
-              aria-label={t('turnRail.goTo', { n: i + 1, total: turns.length, prompt: answerSnippet(turn.prompt, PROMPT_MAX) })}
-              onClick={() => jump(i)}
-              onKeyDown={(e) => onKeyDown(e, i)}
-              onMouseEnter={() => setShown(i)}
-              onMouseLeave={() => setShown(-1)}
-              onFocus={() => (setFocusIdx(i), setShown(i))}
-              onBlur={() => (setFocusIdx(-1), setShown(-1))}
-              className="group flex h-3 w-6 shrink-0 items-center pl-1 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
-            >
-              <span
-                aria-hidden="true"
-                className={`h-0.5 rounded-pill transition-all duration-fast ${i === active ? 'w-4 bg-fg' : 'w-2 bg-faint group-hover:bg-fg group-focus-visible:bg-fg'}`}
-              />
-            </button>
+            <div key={turn.key} className="shrink-0">
+              <button
+                ref={(el) => (itemRefs.current[i] = el)}
+                type="button"
+                tabIndex={i === roving ? 0 : -1}
+                aria-current={i === active ? 'true' : undefined}
+                aria-describedby={i === shown ? 'turn-rail-card' : undefined}
+                aria-label={t('turnRail.goTo', { n: i + 1, total: turns.length, prompt: answerSnippet(turn.prompt, PROMPT_MAX) })}
+                onClick={() => jump(i)}
+                onKeyDown={(e) => onKeyDown(e, i)}
+                onMouseEnter={() => setShown(i)}
+                onMouseLeave={() => setShown(-1)}
+                onFocus={() => (setFocusIdx(i), setShown(i))}
+                onBlur={() => (setFocusIdx(-1), setShown(-1))}
+                className="group flex h-3 w-6 items-center pl-1 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-0.5 rounded-pill transition-all duration-fast ${i === active ? 'w-4 bg-fg' : 'w-2 bg-faint group-hover:bg-fg group-focus-visible:bg-fg'}`}
+                />
+              </button>
+              {/* fixed with no offsets stays at its in-flow spot (just below this dash, lifted to its middle by the margin) yet is never clipped by the rail's own scroll: placed with classes, not a style */}
+              {i === shown && (
+                <div
+                  id="turn-rail-card"
+                  role="tooltip"
+                  className="fixed ml-8 -mt-1.5 -translate-y-1/2 w-72 rounded-card border border-[var(--border)] bg-raised shadow-overlay px-4 py-3 space-y-1 pointer-events-none"
+                >
+                  <p className="text-body font-semibold text-fg line-clamp-2">{answerSnippet(turn.prompt, PROMPT_MAX) || '…'}</p>
+                  <p className="text-body text-muted line-clamp-3">{answerSnippet(turn.answer, SNIPPET_MAX) || t('turnRail.noAnswer')}</p>
+                  {stamp && <p className="text-caption text-faint pt-1">{stamp}</p>}
+                </div>
+              )}
+            </div>
           ))}
         </div>
       </nav>
-      {card && (
-        <div
-          ref={cardRef}
-          id="turn-rail-card"
-          role="tooltip"
-          className="absolute left-full ml-2 w-72 rounded-card border border-[var(--border)] bg-raised shadow-overlay px-4 py-3 space-y-1 pointer-events-none animate-fade-in"
-        >
-          <p className="text-body font-semibold text-fg line-clamp-2">{answerSnippet(card.prompt, PROMPT_MAX) || '…'}</p>
-          <p className="text-body text-muted line-clamp-3">{answerSnippet(card.answer, SNIPPET_MAX) || t('turnRail.noAnswer')}</p>
-          {stamp && <p className="text-caption text-faint pt-1">{stamp}</p>}
-        </div>
-      )}
     </div>
   )
 }

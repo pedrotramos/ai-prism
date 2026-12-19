@@ -126,6 +126,8 @@ interface ChatViewProps {
 export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false, shareVersion = 0, seedAgent = null, onSeedAgentTaken }: ChatViewProps) {
   const { t, locale } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
+  // true while a turn-rail jump animates: the scroll events of its first frames are still near the tail and must not re-arm following it
+  const railJumpRef = useRef(false)
   const { messages, streaming, stickToBottomRef } = s
   // the released Unity Catalog skills of this chat (SK2): the "/" menu, the per-chat picker and what travels with a send
   const uc = useUcSkills(s.currentId)
@@ -159,7 +161,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     const el = scrollRef.current
     if (!el) return
     const onScroll = () => {
-      stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_TO_BOTTOM_THRESHOLD
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_TO_BOTTOM_THRESHOLD
+      stickToBottomRef.current = railJumpRef.current ? false : near
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
@@ -508,7 +511,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           </ErrorBoundary>
         )}
       </div>
-      {!home && !missing && !s.loadingSession && <TurnRail scrollRef={scrollRef} messages={messages} stickToBottomRef={stickToBottomRef} />}
+      {!home && !missing && !s.loadingSession && <TurnRail scrollRef={scrollRef} messages={messages} stickToBottomRef={stickToBottomRef} jumpingRef={railJumpRef} />}
       </div>
       </TableExportTitleContext.Provider>
 

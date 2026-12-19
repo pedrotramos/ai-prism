@@ -3,6 +3,8 @@
 
 export const TURN_RAIL_MIN_TURNS = 3
 
+const ATTACHMENTS_MARKER = '\n\n--- ANEXOS ---'
+
 export interface RailMessage {
   id?: string | number | null
   role: string
@@ -43,8 +45,13 @@ export function buildTurns(messages: readonly RailMessage[]): RailTurn[] {
  */
 export function answerSnippet(raw: string | null | undefined, max: number): string {
   if (!raw) return ''
-  let s = raw.slice(0, max * 12)
+  // the attachments tail, then every structural marker the thread stores or streams: {{block:N}}, {{toolcall:ID}},
+  // {{cite:..}}, {{unc:..}} and the live [[S1]] / [[?u1|..]] chips (same families Message.tsx and citationMarks.ts read)
+  const body = raw.indexOf(ATTACHMENTS_MARKER) >= 0 ? raw.slice(0, raw.indexOf(ATTACHMENTS_MARKER)) : raw
+  let s = body.slice(0, max * 12)
   s = s
+    .replace(/\{\{[^{}]*\}\}/g, ' ')
+    .replace(/\[\[[^[\]]*\]\]/g, ' ')
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/<[a-z_][^>]*>[\s\S]*?<\/[a-z_]+>/gi, ' ')
     .replace(/<\/?[a-z_][^>]*>/gi, ' ')
