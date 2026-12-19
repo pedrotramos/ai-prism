@@ -15,7 +15,7 @@ test('importing the zodJitless module turns zod jitless on', async () => {
 test('the client entry imports zodJitless before anything that can pull in a schema', () => {
   const main = read('../main.tsx')
   const imports = [...main.matchAll(/^import .*$/gm)].map((m) => m[0])
-  assert.match(imports[0], /zodJitless/, 'zodJitless is the first import of main.tsx')
+  assert.match(imports[0] ?? '', /zodJitless/, 'zodJitless is the first import of main.tsx')
 })
 
 test('the turn-event parser (browser) imports zodJitless before the contract schemas', () => {

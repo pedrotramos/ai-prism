@@ -1,3 +1,4 @@
+import './zodJitless.ts' // before the schemas: no `new Function` probe under the enforced CSP
 import { turnEventSchema, type TurnEvent } from '../../../shared/contracts/turnEvents.ts'
 
 // Strict under the test runner (a frame off the contract fails the test); log-and-pass in the browser, so a server newer than the client never drops a frame.
