@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
+import { useCssVars } from '../../lib/cssVars.ts'
 import { nextIndex } from '../../lib/slashCommands.ts'
 
 // The "+" button and its menu: everything that adds to a message (files,
@@ -49,6 +50,7 @@ export default function PlusMenu({ groups, buttonClassName }: PlusMenuProps) {
   // The menu opens upward; with one more entry (folder) it can be taller than the room above the button (a welcome screen
   // with the composer high on the page), and its first items would sit under the top bar. Cap it to that room and scroll.
   const [maxH, setMaxH] = useState<number | undefined>(undefined)
+  const menuVars = useCssVars(maxH ? { '--plus-max-h': `${maxH}px` } : {})
   useLayoutEffect(() => {
     if (!open) return
     const top = btnRef.current?.getBoundingClientRect().top ?? 0
@@ -121,12 +123,12 @@ export default function PlusMenu({ groups, buttonClassName }: PlusMenuProps) {
       </button>
       {open && (
         <div
+          ref={menuVars}
           id={menuId}
           role="menu"
           aria-label={t('composer.plusMenu')}
           onKeyDown={onMenuKey}
-          style={maxH ? { maxHeight: maxH, overflowY: 'auto' } : undefined}
-          className="absolute bottom-full left-0 mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-card border border-border bg-raised shadow-overlay p-1 z-dropdown animate-fade-in"
+          className="absolute bottom-full left-0 mb-2 max-h-[var(--plus-max-h,none)] overflow-y-auto w-72 max-w-[calc(100vw-2rem)] rounded-card border border-border bg-raised shadow-overlay p-1 z-dropdown animate-fade-in"
         >
           {groups.map((g, gi) => (
             <div key={g.id} role="group" aria-label={g.label} className={gi > 0 ? 'mt-1 pt-1 border-t border-border-soft' : ''}>

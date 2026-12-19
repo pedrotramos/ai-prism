@@ -54,6 +54,8 @@ export default {
         heading: ['var(--font-size-heading)', { lineHeight: 'var(--line-height-heading)' }],
         display: ['var(--font-size-display)', { lineHeight: 'var(--line-height-display)' }],
       },
+      // reading measure for helper paragraphs (a line of ~62 characters)
+      maxWidth: { measure: '62ch' },
       spacing: {
         'in-group': 'var(--space-in-group)',
         'between-groups': 'var(--space-between-groups)',

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
 import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
 import { isLiveReady, readyNonceOf, trimIncompleteTag } from './liveSlide.ts'
@@ -14,6 +14,10 @@ import { isLiveReady, readyNonceOf, trimIncompleteTag } from './liveSlide.ts'
 // replaces this frame through the normal path (HtmlSlideFrame), sanitized as always.
 
 const THROTTLE_MS = 200
+
+const DEFAULT_BG = '#0e1a1f'
+// The background comes from a prop and lands in a stylesheet: keep only colour-looking text, never a brace or a semicolon.
+const safeColor = (c: string) => (/^[#a-zA-Z0-9(),.%\s-]{1,64}$/.test(c) ? c : DEFAULT_BG)
 
 // per-frame nonce: the CSP below lets only this script run
 const nonce = () => Math.random().toString(36).slice(2) + Date.now().toString(36)
@@ -49,10 +53,14 @@ interface LiveSlideFrameProps {
   background?: string
 }
 
-export default function LiveSlideFrame({ html, template, title = 'slide', className = '', background = '#0e1a1f' }: LiveSlideFrameProps) {
+export default function LiveSlideFrame({ html, template, title = 'slide', className = '', background = DEFAULT_BG }: LiveSlideFrameProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0.5)
+  // Runtime values ride as custom properties declared in a <style> scoped by a generated class (no inline style prop, and unlike
+  // a ref they are part of server-rendered markup); the classes below read them.
+  const scope = `lsf${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+  const vars = `.${scope}{--live-bg:${safeColor(background)};--live-w:${STAGE_W}px;--live-h:${STAGE_H}px;--live-scale:${scale}}`
   // the document is built once per template: a new partial never rebuilds it (the template arriving mid-build does)
   const { srcDoc, docNonce } = useMemo(() => {
     const n = nonce()
@@ -116,17 +124,16 @@ export default function LiveSlideFrame({ html, template, title = 'slide', classN
       aria-label={title}
       aria-busy="true"
       data-live-slide=""
-      className={`w-full overflow-hidden ${className}`}
-      /* data */ style={{ aspectRatio: '16/9', background }}
+      className={`w-full overflow-hidden aspect-video bg-[var(--live-bg)] ${scope} ${className}`}
     >
+      <style>{vars}</style>
       <iframe
         ref={frameRef}
         title={title}
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         tabIndex={-1}
-        className="border-0 origin-top-left"
-        /* data */ style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})`, pointerEvents: 'none' }}
+        className="border-0 origin-top-left pointer-events-none w-[var(--live-w)] h-[var(--live-h)] [transform:scale(var(--live-scale))]"
       />
     </div>
   )
