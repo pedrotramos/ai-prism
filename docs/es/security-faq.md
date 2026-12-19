@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=c179d40c56812b62be5c3a5e2e0bbe47dce3c8d7 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=07294c4137b07ceb699c400cc56e404b59619fb4 status=current -->
 # Preguntas frecuentes de seguridad de AI Prism
 
 [English](../security-faq.md) · [Português (Brasil)](../pt-BR/security-faq.md) · **Español**
@@ -149,13 +149,13 @@ Sí, en el fetch web (`server/web.ts`): bloquea `localhost`, IPs privadas (IPv4 
 
 ### 14. ¿Se verifica la conexión con la base de datos?
 
-**Parcialmente, y desactivado por defecto (G3, abierta).** TLS está activado por defecto (`PGSSLMODE=require`, definido en `app.yaml`); `PGSSLMODE=disable` lo desactiva y es solo para una base de datos local. El certificado del servidor se verifica solo si lo activas: define `PG_SSL_CA` (un PEM o una ruta de archivo; fija la CA y activa la verificación) o `PG_SSL_VERIFY=1` (verifica contra el almacén de confianza de Node); un `0` explícito lo desactiva (`pgSslOptions` en `server/db/pool.ts`, `SECURITY.md`, pruebas en `server/pgSsl.test.ts`). Sin ninguna de las dos, la conexión está cifrada pero la identidad del servidor no se valida, lo que la deja expuesta a un intermediario que pueda interceptar el tráfico dentro de la red del workspace. No es el valor por defecto porque la cadena de Lakebase todavía no se confirmó contra el almacén de confianza del runtime en un despliegue real (G-live-6). Hasta entonces, define la variable en tu despliegue o acepta formalmente el riesgo.
+**Sí, verificado por defecto desde la 2.1.0 (G3, C-08).** TLS está activado por defecto (`PGSSLMODE=require`, definido en `app.yaml`; `PGSSLMODE=disable` lo desactiva y es solo para una base de datos local) y el certificado del servidor se verifica contra el almacén de confianza de Node: Lakebase presenta un certificado públicamente confiable (Let's Encrypt, comprobado en un endpoint Autoscaling real y en el host del pooler). `PG_SSL_CA` fija una CA en su lugar. La única forma de desactivar la verificación es el explícito `PGSSL_ALLOW_UNVERIFIED=1` (o el antiguo `PG_SSL_VERIFY=0`), que registra una advertencia al arrancar (`pgSslOptions` en `server/db/pool.ts`, `SECURITY.md`, pruebas en `server/pgSsl.test.ts`, incluido un endpoint TLS falso local con un certificado no confiable).
 
 ---
 
 ### 15. ¿La aplicación tiene headers de seguridad (CSP, HSTS)?
 
-**Sí para los headers (G6); HSTS y TLS quedan con el proxy de Apps.** En cada respuesta la app define `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` y `Permissions-Policy: microphone=(self), camera=()` (el micrófono solo para el dictado de la propia app), quita `X-Powered-By` y envía dos CSP:
+**Sí para los headers (G6); el TLS queda con el proxy de Apps y el HSTS lo envía la app (S-02).** En cada respuesta la app define `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` y `Permissions-Policy: microphone=(self), camera=()` (el micrófono solo para el dictado de la propia app), `Strict-Transport-Security: max-age=31536000` (sin `includeSubDomains` ni `preload`; el proxy de Apps no envía ninguno, comprobado en vivo), quita `X-Powered-By` y envía dos CSP:
 
 - **Aplicada** (`server/securityHeaders.ts`): `frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; default-src 'self'; script-src 'self' 'unsafe-inline'` más las directivas de salida `img-src`, `font-src`, `style-src`, `media-src`, `connect-src` y `frame-src` (la propia app, `data:`, `blob:` y los orígenes que un admin permitió para imágenes, fuentes y estilos). Vale desde la 2.0.0. `CSP_EGRESS=report` quita las directivas de salida y de script (vea la [pregunta 21](#21-puede-el-modelo-filtrar-datos-por-una-imagen-o-un-enlace-en-una-respuesta)).
 - **Report-only**, la política objetivo más estricta: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'` (`server/middleware/security.ts`). El navegador no bloquea nada con ella; solo reporta a `/api/csp-report`, que registra `csp_violation` con la directiva y el origen bloqueado, nunca ruta ni query.

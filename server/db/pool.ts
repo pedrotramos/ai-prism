@@ -171,6 +171,14 @@ export function warnIfUnverifiedTls(env: Env = process.env, log: { warn(msg: str
   return true
 }
 
+// At boot (module load, before any connection), like the audit-key warning. A bad
+// PG_SSL_CA path is not this warning's business: it fails on the first connection as before.
+try {
+  warnIfUnverifiedTls()
+} catch {
+  /* surfaced by pgSslOptions() when connecting */
+}
+
 // ---- schema ------------------------------------------------------------------
 // The app's tables live in the dedicated `ai_prism` schema (migration 0002);
 // pgvector stays in `public`, so the path is `ai_prism, public`. Set ONCE per
@@ -196,7 +204,6 @@ function withAppSearchPath(pool: pg.Pool, label: string): pg.Pool {
 }
 
 async function connInfo(user: Ident, password: string | (() => string | Promise<string>) | undefined) {
-  warnIfUnverifiedTls() // once per process, on the first connection
   return {
     host: await lakebaseHost(),
     port: parseInt(process.env.PGPORT || '5432', 10),

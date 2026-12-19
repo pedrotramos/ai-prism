@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=18f0f25e43d27d80aaafee200dac8b01d846af37 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=cdbfb9ab006acaa4c1e1a7e6ddf67fd2364619d1 status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -118,7 +118,7 @@ outra pessoa ainda age como ela; isso é o modelo de qualquer bearer token.
 | **Ids numéricos** | `app.param(['id','messageId'])` | Id fora de `^\d{1,18}$` pula a rota e termina em 404, em vez de chegar ao Postgres e voltar como 500 com a mensagem do driver |
 | **Erro final** | `finalErrorHandler` (último middleware) | Erro que nenhuma rota tratou (JSON malformado, corpo ou upload grande demais, exceção) vira JSON genérico (`bad_request` 400, `payload_too_large` 413, `internal_error` 500); o detalhe vai só para o log. As rotas que já tratam o próprio erro não mudaram |
 
-**O que a CSP restringe nos scripts e o que ela não consegue.** Iframes `srcdoc` herdam a CSP da página. O editor de slide injeta um `<script>` inline no iframe e o design system importado traz scripts inline, então `script-src` é `'self' 'unsafe-inline'`: script inline continua funcionando, mas um script **remoto** (`<script src=https://host/x.js?d=<dados>>`, seja um card do design system que o injeta ou um slide que o passa pelo sanitizador) é bloqueado e reportado. Nem `default-src` nem `script-src` aceitam jamais uma origem da lista permitida, `blob:`, `'unsafe-eval'` ou `*`: um CDN de scripts serve código que qualquer um publica, então um design system que precise de uma biblioteca deve embuti-la no zip. Navegar um frame com sandbox para um host externo é bloqueado pelo `frame-src 'self' blob:` aplicado (sondado no Chromium: nenhuma requisição chegou ao listener). O que continua aberto enquanto script inline roda num frame com sandbox é o WebRTC: na mesma sonda, um pacote STUN do frame chegou a um listener de loopback. Fechá-lo exige servir esses iframes de uma origem própria, com política própria. HSTS e TLS ficam com o proxy do Apps.
+**O que a CSP restringe nos scripts e o que ela não consegue.** Iframes `srcdoc` herdam a CSP da página. O editor de slide injeta um `<script>` inline no iframe e o design system importado traz scripts inline, então `script-src` é `'self' 'unsafe-inline'`: script inline continua funcionando, mas um script **remoto** (`<script src=https://host/x.js?d=<dados>>`, seja um card do design system que o injeta ou um slide que o passa pelo sanitizador) é bloqueado e reportado. Nem `default-src` nem `script-src` aceitam jamais uma origem da lista permitida, `blob:`, `'unsafe-eval'` ou `*`: um CDN de scripts serve código que qualquer um publica, então um design system que precise de uma biblioteca deve embuti-la no zip. Navegar um frame com sandbox para um host externo é bloqueado pelo `frame-src 'self' blob:` aplicado (sondado no Chromium: nenhuma requisição chegou ao listener). O que continua aberto enquanto script inline roda num frame com sandbox é o WebRTC: na mesma sonda, um pacote STUN do frame chegou a um listener de loopback. Fechá-lo exige servir esses iframes de uma origem própria, com política própria. O TLS fica com o proxy do Apps; o HSTS é enviado pelo app (`Strict-Transport-Security: max-age=31536000`, sem `includeSubDomains` nem `preload`), porque o proxy não envia nenhum.
 
 **Depende do proxy:** o `SameSite` do cookie de sessão do Apps e se o proxy acrescenta
 os próprios cabeçalhos de segurança não foram verificados. O guard de CSRF não depende
@@ -300,18 +300,18 @@ conhecer:
   caminho poderia se passar pelo endpoint e receber o token do service principal ou a
   credencial do usuário (que é o próprio token OBO, usado como senha). O risco é menor que
   em uma rede pública, mas não é zero.
-- **Como fechar**: forneça a CA e a verificação é ligada automaticamente.
+- **Situação**: fechado por padrão desde a 2.1.0 (C-08). A cadeia é verificada contra o trust store do Node; o Lakebase apresenta um certificado publicamente confiável (Let's Encrypt, verificado num endpoint Autoscaling e no host do pooler), então não é preciso configurar nenhuma CA. A exceção abaixo é explícita e registra um aviso uma vez por processo, na subida.
 
 | Variável | Efeito |
 |---|---|
-| (nenhuma) | Criptografado, cadeia não verificada (padrão, sem mudança) |
-| `PG_SSL_CA` | PEM inline ou caminho de arquivo com a CA. Liga a verificação |
-| `PG_SSL_REJECT_UNAUTHORIZED=1` | Verifica a cadeia (com ou sem `PG_SSL_CA`; sem CA usa o trust store do Node) |
-| `PG_SSL_REJECT_UNAUTHORIZED=0` | Não verifica, mesmo com `PG_SSL_CA` (para diagnóstico) |
+| (nenhuma) | Criptografado, cadeia verificada contra o trust store do Node (padrão) |
+| `PG_SSL_CA` | PEM inline ou caminho de arquivo com uma CA a fixar; a cadeia é verificada contra ela |
+| `PGSSL_ALLOW_UNVERIFIED=1` | A exceção explícita: criptografado, cadeia NÃO verificada, mesmo com `PG_SSL_CA`. Registra um aviso na subida. Para diagnóstico ou uma CA privada que não dá para fixar |
+| `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0` | Nomes antigos da mesma exceção |
 | `PGSSLMODE=disable` | Sem TLS (só para banco local) |
 
-Com `PG_SSL_CA` a cadeia é verificada por padrão, porque uma CA fixada que não é
-verificada não protege nada. Use a CA que o endpoint do seu Lakebase apresenta (ela está
+Uma CA fixada que não é verificada não protege nada, então `PG_SSL_CA` nunca desliga a
+verificação. Use a CA que o endpoint do seu Lakebase apresenta (ela está
 na documentação do Lakebase do seu workspace).
 
 ## Fora de escopo
