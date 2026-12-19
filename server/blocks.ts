@@ -1210,7 +1210,16 @@ const WEB_ASK_RE = new RegExp(
   `${L}(?:(?:busc\\w*|pesquis\\w*|procur\\w*|consult\\w*|investig\\w*)\\s+(?:\\S+\\s+){0,3}?(?:na|en\\s+la|en|pela|pel[ao]|on\\s+the)?\\s*(?:web|internet|google|online|on-?line|l[ií]nea)|(?:search|look\\s*(?:up|for)?|find|check|browse)\\s+(?:\\S+\\s+){0,3}?(?:the\\s+)?(?:web|internet|online|google)|google\\s+(?:it|this|that|the|for)|pesquisa\\s+(?:na|em)\\s+(?:web|internet)|b[uú]squeda\\s+(?:en|web)\\s*(?:la\\s+)?(?:web|internet)?)${R}`,
   'iu'
 )
-export const wantsLiveData = (text: string) => LIVE_DATA_RE.test(String(text || '')) || WEB_ASK_RE.test(String(text || ''))
+// An explicit opt-out of looking things up ("não busque na web", "don't search", "sem pesquisar", "no busques", "sin buscar"): it beats every live-data signal in the same message.
+const WEB_NEGATED_RE = new RegExp(
+  `${L}(?:(?:n[ãa]o|nunca|sem|evite|dispensa|n[ãa]o\\s+precisa(?:\\s+de)?)\\s+(?:\\S+\\s+){0,2}?(?:busc|busqu|pesquis|procur|consult)\\w*|(?:don'?t|do\\s+not|never|without|avoid|no\\s+need\\s+to|not\\s+to)\\s+(?:\\S+\\s+){0,2}?(?:search|look(?:ing)?\\s*(?:up|for)?|brows|googl)\\w*|no\\s+(?:web\\s+)?search(?:es|ing)?|(?:no|nunca|sin|evita)\\s+(?:\\S+\\s+){0,2}?(?:busqu|busc|investig|consult)\\w*)${R}`,
+  'iu'
+)
+export const wantsLiveData = (text: string) => {
+  const t = String(text || '')
+  if (WEB_NEGATED_RE.test(t)) return false
+  return LIVE_DATA_RE.test(t) || WEB_ASK_RE.test(t)
+}
 
 // The one-line fallback rule of a live-data turn that HAS web search: Python in this app has no reliable internet, so a failed fetch there is not the end of the turn. Said only when
 // the tool is offered and the user asked for live data, so a plain chat turn does not grow.
