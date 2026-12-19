@@ -168,7 +168,7 @@ const MAX_PREVIEW_SLIDES = 16
 const MAX_PREVIEW_BULLETS = 6
 // Per-asset caps, tighter for icons (which are small by definition) than for
 // logos/photos — keeps a rich template's whole payload comfortably under the
-// server's 15mb JSON body limit (server/index.js) even at MAX_ICON_ASSETS +
+// server's 15mb JSON body limit (server/index.ts) even at MAX_ICON_ASSETS +
 // MAX_OTHER_IMAGES.
 const ICON_MAX_BASE64_CHARS = 500_000
 const IMAGE_MAX_BASE64_CHARS = 2_000_000
