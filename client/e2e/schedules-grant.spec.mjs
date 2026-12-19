@@ -1,7 +1,7 @@
 // The offline grant in the browser (sched-g-t5, design-schedules-jobs.md §15.5, §15.8, §15.15): the first "Schedule" authorizes in one click through a small window that
 // closes itself, a blocked or closed window is explained, the banners (expired, expiring, turned off) say what to do, "Turn off" deletes the grant, and nobody reads
 // "job", "workspace", "token" or "OAuth". The server's routes are stubbed with page.route; the window's page is the stub that a real callback replaces
-// (it posts {tabId, ok, code} on BroadcastChannel('aiprism-grant'), then closes). The routes' own behavior is proven in server/routes/schedulesGrant*.test.ts.
+// (it posts {tabId, ok, code} on BroadcastChannel('aiprism-grant'), then closes). The routes' own behavior is proven in server/domains/schedules/routes/schedulesGrant*.test.ts.
 //
 //   E2E_PORT=<free port, never 4173> CI=1 npx playwright test client/e2e/schedules-grant.spec.mjs
 import { test, expect } from '@playwright/test'
