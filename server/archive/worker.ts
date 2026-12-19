@@ -6,12 +6,12 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { ArchiveError, extractZip } from './zipGuard.ts'
 import type { ArchiveLimits } from './limits.ts'
 
-interface WorkerJob { buf: ArrayBuffer; maxMembers: number; textChars: number }
+interface WorkerJob { buf: ArrayBuffer; maxMembers: number; textChars: number; withImages?: boolean }
 
 async function main(): Promise<void> {
   const { job, limits } = workerData as { job: WorkerJob; limits: ArchiveLimits }
   try {
-    const result = await extractZip(Buffer.from(job.buf), { limits, maxMembers: job.maxMembers, textChars: job.textChars })
+    const result = await extractZip(Buffer.from(job.buf), { limits, maxMembers: job.maxMembers, textChars: job.textChars, withImages: job.withImages })
     parentPort!.postMessage({ ok: true, result })
   } catch (e) {
     if (e instanceof ArchiveError) parentPort!.postMessage({ ok: false, code: e.code, message: e.message, skipped: e.skipped, inflatedBytes: e.inflatedBytes })

@@ -13,7 +13,7 @@ import * as yauzl from 'yauzl'
 import zlib from 'node:zlib'
 import { ARCHIVE_LIMITS, MiB, OOXML_LIMITS } from './limits.ts'
 import type { ArchiveLimits, OoxmlLimits } from './limits.ts'
-import { DOCUMENT_EXTENSIONS, classifyPath, looksBinary, magicMatches, normalizePath, extOf, UNSAFE_NAME_CHARS } from './memberPolicy.ts'
+import { DOCUMENT_EXTENSIONS, classifyPath, imageMimeOf, looksBinary, magicMatches, normalizePath, extOf, UNSAFE_NAME_CHARS } from './memberPolicy.ts'
 
 export type ArchiveRefusal =
   | 'zip_invalid'
@@ -34,6 +34,7 @@ export type ArchiveRefusal =
 export type SkipReason =
   | 'hidden' | 'ignored_dir' | 'symlink' | 'not_regular' | 'nested_archive' | 'unsupported_type'
   | 'type_mismatch' | 'binary' | 'too_large' | 'bad_path' | 'duplicate' | 'over_count' | 'over_text_budget' | 'secret_like'
+  | 'image_over_count' | 'image_too_large' | 'image_over_budget'
 
 export interface SkippedMember { path: string; reason: SkipReason }
 
@@ -61,7 +62,9 @@ export class ArchiveError extends Error {
 }
 
 export interface ExtractedMember { path: string; ext: string; bytes: number; text: string; truncated: boolean }
-export interface ExtractResult { members: ExtractedMember[]; skipped: SkippedMember[]; inflatedBytes: number; entries: number }
+/** An image member (chat only): the bytes go to the model as vision input, labeled with `path`. */
+export interface ExtractedImage { path: string; mime: string; bytes: number; data: Uint8Array }
+export interface ExtractResult { members: ExtractedMember[]; skipped: SkippedMember[]; inflatedBytes: number; entries: number; images?: ExtractedImage[] }
 
 type ScanLimits = Pick<ArchiveLimits | OoxmlLimits, 'maxEntries' | 'maxEntryBytes' | 'maxTotalBytes' | 'maxRatio' | 'methods'>
 
@@ -279,6 +282,8 @@ export interface ExtractOpts {
   maxMembers: number
   textChars: number
   signal?: AbortSignal
+  /** Chat: raster images (png/jpg/gif/webp) at any depth are returned in `images`; off (projects) they stay `unsupported_type`. */
+  withImages?: boolean
 }
 
 type ExtractText = (filename: string, buffer: Buffer, opts?: { guarded?: boolean }) => Promise<string>
@@ -288,7 +293,7 @@ type ExtractText = (filename: string, buffer: Buffer, opts?: { guarded?: boolean
  * produced here, so inflated bytes never leave the worker.
  */
 export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: ExtractText }): Promise<ExtractResult> {
-  const { limits, maxMembers, textChars, signal } = opts
+  const { limits, maxMembers, textChars, signal, withImages } = opts
   if (buf.length > limits.maxCompressedBytes) throw new ArchiveError('zip_too_large')
   const files = opts.extract ? null : await import('../files.ts')
   const extract: ExtractText = opts.extract ?? files!.extractText
@@ -296,7 +301,9 @@ export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: Ex
 
   const members: ExtractedMember[] = []
   const skipped: SkippedMember[] = []
+  const images: ExtractedImage[] = []
   const seen = new Set<string>()
+  let imageBytes = 0 // declared bytes of the images accepted so far
   let chars = 0
   const skip = (path: string, reason: SkipReason) => { skipped.push({ path, reason }) }
   const drop = (path: string, reason: SkipReason): null => { skip(path, reason); return null }
@@ -304,10 +311,26 @@ export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: Ex
     const visit: Visit = (info) => {
       const { path } = info
       const reason = classifyPath(path, limits)
-      if (reason) return drop(path, reason)
+      const mime = withImages && reason === 'unsupported_type' ? imageMimeOf(path) : null
+      if (reason && !mime) return drop(path, reason)
       const key = path.toLowerCase()
       if (seen.has(key)) return drop(path, 'duplicate')
       seen.add(key)
+      if (mime) {
+        if (info.declaredSize > limits.maxImageBytes) return drop(path, 'image_too_large')
+        if (images.length >= limits.maxImages) return drop(path, 'image_over_count')
+        if (imageBytes + info.declaredSize > limits.maxImageTotalBytes) return drop(path, 'image_over_budget')
+        imageBytes += info.declaredSize
+        const iparts: Buffer[] = []
+        return {
+          chunk: (c) => { iparts.push(c) },
+          done: (n) => {
+            const data = n === 0 ? Buffer.alloc(0) : toBuffer(iparts)
+            if (!magicMatches(extOf(path), data.subarray(0, 12))) return skip(path, 'type_mismatch')
+            images.push({ path, mime, bytes: n, data: new Uint8Array(data) })
+          },
+        }
+      }
       if (members.length >= maxMembers) return drop(path, 'over_count')
       if (chars >= textChars) return drop(path, 'over_text_budget')
       if (info.declaredSize > limits.maxEntryBytes) return drop(path, 'too_large')
@@ -317,7 +340,7 @@ export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: Ex
         done: async (n) => {
           const data = n === 0 ? Buffer.alloc(0) : toBuffer(parts)
           const ext = extOf(path)
-          if (!magicMatches(ext, data.subarray(0, 8))) return skip(path, 'type_mismatch')
+          if (!magicMatches(ext, data.subarray(0, 12))) return skip(path, 'type_mismatch')
           const isDoc = DOCUMENT_EXTENSIONS.includes(ext)
           if (!isDoc && looksBinary(data)) return skip(path, 'binary')
           if (ext === 'docx' || ext === 'pptx' || ext === 'xlsx') await assertSafeOoxml(data, path)
@@ -331,8 +354,8 @@ export async function extractZip(buf: Buffer, opts: ExtractOpts & { extract?: Ex
       }
     }
     const { entries, inflatedBytes } = await scan(buf, limits, visit, signal, (info, reason) => skip(info.path, reason))
-    if (members.length === 0) throw new ArchiveError('zip_empty', undefined, { skipped, inflatedBytes })
-    return { members, skipped, inflatedBytes, entries }
+    if (members.length === 0 && images.length === 0) throw new ArchiveError('zip_empty', undefined, { skipped, inflatedBytes })
+    return { members, skipped, inflatedBytes, entries, ...(withImages ? { images } : {}) }
   }
 }
 

@@ -229,7 +229,10 @@ export function attachImagesToLastUserTurn(apiMessages: Loose, images: Loose) {
       role: 'user',
       content: [
         ...(text ? [{ type: 'text', text }] : []),
-        ...images.map((im: Loose) => ({ type: 'image_url', image_url: { url: im.dataUrl } })),
+        ...images.flatMap((im: Loose) => [
+          ...(im.label ? [{ type: 'text', text: `[Imagem: ${im.label}]` }] : []),
+          { type: 'image_url', image_url: { url: im.dataUrl } },
+        ]),
       ],
     }
     return
@@ -2166,7 +2169,7 @@ export default function registerTurnRoutes(app: Loose) {
           const started = Date.now()
           let extracted
           try {
-            extracted = await turnDeps.runExtraction({ buf: f.buffer, maxMembers: ARCHIVE_LIMITS.maxMembersRead, textChars: ARCHIVE_LIMITS.bundleTextChars, email: req.email }, cancel.signal)
+            extracted = await turnDeps.runExtraction({ buf: f.buffer, maxMembers: ARCHIVE_LIMITS.maxMembersRead, textChars: ARCHIVE_LIMITS.bundleTextChars, withImages: true, email: req.email }, cancel.signal)
             slot.finish(extracted.inflatedBytes)
           } catch (e: Loose) {
             if (!(e instanceof ArchiveError)) {
@@ -2182,8 +2185,10 @@ export default function registerTurnRoutes(app: Loose) {
             archiveRefusal = e.code
             break
           }
-          const { text: bundleText, manifest } = buildBundle(name, extracted, { origin, textChars: ARCHIVE_LIMITS.bundleTextChars })
+          const { text: bundleText, manifest, images: bundleImages } = buildBundle(name, extracted, { origin, textChars: ARCHIVE_LIMITS.bundleTextChars })
           logger.info(`archive_ingest route=chat outcome=ok entries=${extracted.entries} read=${manifest.read} skipped=${manifest.skipped} inflated_bytes=${extracted.inflatedBytes} ms=${Date.now() - started} worker=fresh`)
+          // images at any depth of the archive are vision input, each preceded by its zip path (attachImagesToLastUserTurn)
+          for (const im of bundleImages) imageAttachments.push({ name: im.label, label: im.label, dataUrl: `data:${im.mime};base64,${Buffer.from(im.data).toString('base64')}` })
           bundleManifests.set(attachNames.length, manifest)
           attachNames.push(name)
           attachBlocks.push(bundleText)
