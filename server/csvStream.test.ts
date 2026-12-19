@@ -1,5 +1,5 @@
 // The CSV pass-through of the full Genie export: RFC 4180 state machine, one BOM, formula guard on STRING columns only, byte cap at a
-// row boundary, back-pressure (the 300 MB memory test counts RSS growth, never wall time).
+// row boundary, back-pressure (the 24 MB memory test counts bytes in flight, never wall time or RSS: RSS moves with the V8 heap, not with buffering).
 //
 //   node --test server/csvStream.test.ts
 import test from 'node:test'
@@ -131,10 +131,10 @@ test('a row larger than the row cap fails the stream instead of buffering withou
   )
 })
 
-test('memory: 300 MB through the guard with a slow consumer keeps RSS growth under 64 MB (counts chunk reads, never time)', async () => {
+test('memory: 24 MB through the guard with a slow consumer stays within a few buffers of the consumer (counts bytes and chunk reads, never time)', async () => {
   const row = Buffer.from('=hyperlink,1,some ordinary text to make the row a little longer\n')
   const chunk = Buffer.concat([...Array(2048)].map(() => row)) // ~128 KiB
-  const total = 300 * 1024 * 1024
+  const total = 24 * 1024 * 1024 // 12x the 2 MiB peak-gap bound: a guard that buffered the stream would trip it
   let produced = 0
   let reads = 0
   const src = new Readable({
@@ -158,12 +158,8 @@ test('memory: 300 MB through the guard with a slow consumer keeps RSS growth und
       setImmediate(cb)
     },
   })
-  if (global.gc) global.gc()
-  const before = process.memoryUsage().rss
   await pipeline(src, guard, sink)
-  const growth = process.memoryUsage().rss - before
   assert.ok(consumed >= total, 'every byte went through')
-  assert.ok(peakGap < 16 * 1024 * 1024, `producer ran ahead of the consumer by ${peakGap} bytes: no back-pressure`)
-  assert.ok(growth < 64 * 1024 * 1024, `RSS grew ${(growth / 1048576).toFixed(1)} MB`)
-  assert.ok(reads > 1000, 'many chunk reads, not one buffer')
+  assert.ok(peakGap < 2 * 1024 * 1024, `producer ran ahead of the consumer by ${peakGap} bytes: no back-pressure`)
+  assert.ok(reads > 150, 'many chunk reads, not one buffer')
 })
