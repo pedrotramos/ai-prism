@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTurns, answerSnippet, activeTurn, stepIndex, turnTimestamp, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
+import { buildTurns, answerSnippet, activeTurn, stepIndex, turnTimestamp, railCardPlacement, TURN_RAIL_MIN_TURNS } from './turnRailLogic.ts'
 
 const u = (id: number, content: string, created_at = '2026-12-10T23:12:00Z') => ({ id, role: 'user', content, created_at })
 const a = (id: number, content: string, extra = {}) => ({ id, role: 'assistant', content, ...extra })
@@ -79,4 +79,31 @@ test('answerSnippet removes persisted block and tool marker payloads', () => {
 test('answerSnippet removes citation chips (live and persisted) and the attachments tail', () => {
   assert.equal(answerSnippet('Revenue grew [[S1,S3]] this year {{cite:1,3}} and {{unc:u1|0,2 p.p.}} more [[?u1|0,2 p.p.]].', 160), 'Revenue grew this year and more .')
   assert.equal(answerSnippet('Answer\n\n--- ANEXOS ---\nfile.pdf', 160), 'Answer')
+})
+
+// railCardPlacement: the card is centered on its dash, then clamped into [boundTop, boundBottom] with a margin
+const P = { dashTop: 300, dashBottom: 312, dashRight: 30, cardH: 100, boundTop: 50, boundBottom: 850, margin: 8, gap: 8 }
+
+test('railCardPlacement: a middle dash gets a centered card, to the right of the dash', () => {
+  const { x, y } = railCardPlacement(P)
+  assert.ok(Math.abs(y + P.cardH / 2 - (P.dashTop + P.dashBottom) / 2) <= 1)
+  assert.equal(x, P.dashRight + 8)
+})
+
+test('railCardPlacement: near the top it stops at boundTop + margin', () => {
+  assert.equal(railCardPlacement({ ...P, dashTop: 60, dashBottom: 72 }).y, P.boundTop + 8)
+})
+
+test('railCardPlacement: near the bottom the card ends at boundBottom - margin', () => {
+  const { y } = railCardPlacement({ ...P, dashTop: 840, dashBottom: 852 })
+  assert.equal(y + P.cardH, P.boundBottom - 8)
+})
+
+test('railCardPlacement: a card taller than the bounds is top-aligned', () => {
+  assert.equal(railCardPlacement({ ...P, cardH: 900 }).y, P.boundTop + 8)
+})
+
+test('railCardPlacement: bounds are clipped to the viewport height', () => {
+  const { y } = railCardPlacement({ ...P, dashTop: 2500, dashBottom: 2512, boundBottom: 2600, viewportH: 900 })
+  assert.equal(y + P.cardH, 900 - 8)
 })

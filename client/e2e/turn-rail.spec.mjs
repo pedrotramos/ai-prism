@@ -133,16 +133,110 @@ test('clicking an older turn during a stream releases follow-the-tail', async ({
   await ctx.close()
 })
 
-test('the hover card carries no inline style', async ({ browser }) => {
+const railList = (page) => page.getByRole('navigation', { name: 'Conversation turns' }).locator('div.overflow-y-auto')
+const inViewport = (page, box) => {
+  const vp = page.viewportSize()
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(vp.height)
+}
+
+// QA r2's red test, verbatim: the last dash of a 200-turn thread, rail scrolled to its end
+test('a 200-turn hover card stays beside its dash and inside the viewport', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 200)
+  try {
+    const nav = page.getByRole('navigation', { name: 'Conversation turns' })
+    const list = nav.locator('div.overflow-y-auto')
+    await list.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    const dash = dashes(page).last()
+    await expect(dash).toBeVisible()
+    await dash.hover()
+    const card = page.getByRole('tooltip')
+    await expect(card).toBeVisible()
+    const [cardBox, dashBox] = [await card.boundingBox(), await dash.boundingBox()]
+    const viewport = page.viewportSize()
+    expect(cardBox.y).toBeGreaterThanOrEqual(0)
+    expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(viewport.height)
+    expect(cardBox.y).toBeLessThan(dashBox.y + dashBox.height)
+    expect(cardBox.y + cardBox.height).toBeGreaterThan(dashBox.y)
+    expect(cardBox.x).toBeGreaterThan(dashBox.x)
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('200 turns, rail at the top: the first dash card does not rise above the chat scroller', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 200)
+  await dashes(page).first().hover()
+  const card = page.getByRole('tooltip')
+  await expect(card).toBeVisible()
+  const [c, sc] = [await card.boundingBox(), await scroller(page).boundingBox()]
+  expect(c.y).toBeGreaterThanOrEqual(sc.y)
+  inViewport(page, c)
+  await ctx.close()
+})
+
+test('5 turns: the card is centered on a middle dash', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 5)
+  await dashes(page).nth(2).hover()
+  const card = page.getByRole('tooltip')
+  await expect(card).toBeVisible()
+  const [c, d] = [await card.boundingBox(), await dashes(page).nth(2).boundingBox()]
+  expect(Math.abs(c.y + c.height / 2 - (d.y + d.height / 2))).toBeLessThanOrEqual(2)
+  expect(c.x).toBeGreaterThan(d.x)
+  await ctx.close()
+})
+
+test('200 turns: focusing a dash and pressing End shows the card of the last one inside the viewport', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 200)
+  await dashes(page).first().focus()
+  await page.keyboard.press('End')
+  await expect(dashes(page).last()).toBeFocused()
+  const card = page.getByRole('tooltip')
+  await expect(card).toBeVisible()
+  await expect(card).toContainText('Question number 200?')
+  inViewport(page, await card.boundingBox())
+  await ctx.close()
+})
+
+test('the card follows its dash when the rail list scrolls under a focused dash', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 200)
+  const list = railList(page)
+  await dashes(page).nth(40).focus()
+  const card = page.getByRole('tooltip')
+  await expect(card).toBeVisible()
+  const before = await card.boundingBox()
+  await list.evaluate((e) => { e.scrollTop += 36 })
+  const dash = dashes(page).nth(40)
+  await expect.poll(async () => {
+    const [c, d] = [await card.boundingBox(), await dash.boundingBox()]
+    return Math.abs(c.y + c.height / 2 - (d.y + d.height / 2))
+  }).toBeLessThanOrEqual(2)
+  expect(Math.abs((await card.boundingBox()).y - before.y)).toBeGreaterThan(20)
+  await ctx.close()
+})
+
+test('the card is fixed and its style attribute holds only the two --turn-card-* properties', async ({ browser }) => {
   const { ctx, page } = await open(browser, 6)
   await dashes(page).nth(2).hover()
   const card = page.getByRole('tooltip')
   await expect(card).toBeVisible()
-  expect(await card.evaluate((e) => e.getAttribute('style'))).toBeNull()
-  // it sits beside its own dash
-  const [c, d] = [await card.boundingBox(), await dashes(page).nth(2).boundingBox()]
-  expect(Math.abs(c.y + c.height / 2 - (d.y + d.height / 2))).toBeLessThan(4)
-  expect(c.x).toBeGreaterThan(d.x)
+  expect(await card.evaluate((e) => getComputedStyle(e).position)).toBe('fixed')
+  const decls = await card.evaluate((e) => (e.getAttribute('style') || '').split(';').map((x) => x.trim()).filter(Boolean))
+  expect(decls.length).toBe(2)
+  for (const d of decls) expect(d).toMatch(/^--turn-card-[xy]:/)
+  await ctx.close()
+})
+
+test('resizing the window while the card is shown keeps it inside', async ({ browser }) => {
+  const { ctx, page } = await open(browser, 200)
+  await railList(page).evaluate((e) => { e.scrollTop = e.scrollHeight })
+  await dashes(page).last().focus()
+  const card = page.getByRole('tooltip')
+  await expect(card).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await expect.poll(async () => { const b = await card.boundingBox(); return b.y + b.height }).toBeLessThanOrEqual(600)
+  expect((await card.boundingBox()).y).toBeGreaterThanOrEqual(0)
   await ctx.close()
 })
 
