@@ -34,7 +34,7 @@ creates the PUBLIC OAuth app integration (no client secret, nothing to rotate), 
 principal the one-time UC grants to own its key ring in Unity Catalog secrets, and sets the client id in
 app.yaml. Idempotent; if the grant cannot be made the deploy still succeeds and the schedules stay
 disabled, with the reason. -RecreateIntegration is for incidents only (every user authorizes again).
--SchedulesOauthOnly runs only that step plus the publish. Without -AccountProfile the deploy completes, schedules stay `not_configured`
+-SchedulesOauthOnly runs only that step plus the publish (it builds first). Without -AccountProfile the deploy completes, schedules stay `not_configured`
 and the one command for the account admin is printed.
 
 Build and smoke (on by default): the repository does not commit client/dist or server-dist, so
@@ -186,7 +186,7 @@ if ($SchedulesOauthOnly -and -not $AccountProfile) { throw '-SchedulesOauthOnly 
 if ($RecreateIntegration -and -not $AccountProfile) { throw '-RecreateIntegration needs -AccountProfile <account admin profile>' }
 if ($KeyStore -notin @('', 'uc', 'secret_scope')) { throw "-KeyStore must be uc or secret_scope (got: $KeyStore)" }
 if ($KeyStore -and -not $AccountProfile) { throw '-KeyStore needs -AccountProfile <account admin profile>' }
-if (-not $SchedulesOauthOnly) {
+if ($true) {
   # The build always runs here (client/dist and server-dist are not committed) and needs Node 22 + npm.
   if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     throw ('npm not found: install Node 22 (https://nodejs.org) so the deploy can build the app. ' +
@@ -247,19 +247,16 @@ if (-not $SchedulesOauthOnly) {
 # Build: client/dist + server-dist are what the App runs. The repository does not commit
 # them, so every deploy builds them here, before anything is deployed. .npmrc has
 # omit=dev, so the devDependencies the build needs are asked for explicitly.
-if ($SchedulesOauthOnly) {
-  # nothing to build
-} else {
-  Write-Host '==> npm ci --include=dev'
-  & npm ci --include=dev
-  if ($LASTEXITCODE -ne 0) {
-    throw 'npm ci failed: nothing was deployed. Registry unreachable (ETIMEDOUT) or a proxy in the way? See docs/setup.md, troubleshooting.'
-  }
-  Write-Host '==> npm run bundle (client/dist + server-dist)'
-  & npm run bundle
-  if ($LASTEXITCODE -ne 0) {
-    throw 'npm run bundle failed: nothing was deployed. Fix the build error above; see docs/setup.md, troubleshooting.'
-  }
+# Every path that runs `bundle deploy` builds first, -SchedulesOauthOnly included: it deploys too.
+Write-Host '==> npm ci --include=dev'
+& npm ci --include=dev
+if ($LASTEXITCODE -ne 0) {
+  throw 'npm ci failed: nothing was deployed. Registry unreachable (ETIMEDOUT) or a proxy in the way? See docs/setup.md, troubleshooting.'
+}
+Write-Host '==> npm run bundle (client/dist + server-dist)'
+& npm run bundle
+if ($LASTEXITCODE -ne 0) {
+  throw 'npm run bundle failed: nothing was deployed. Fix the build error above; see docs/setup.md, troubleshooting.'
 }
 
 Write-Host "==> catalog: $Catalogo  ·  profile: $Perfil  ·  target: $Target"

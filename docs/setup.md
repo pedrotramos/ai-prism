@@ -71,14 +71,33 @@ default it uses a catalog named `ai_prism` and a schema named `default`.
   default works.
 - **You cannot** (a shared metastore, most enterprise accounts): pick a catalog that
   already exists and where you have `USE CATALOG` and `CREATE SCHEMA`, and pass it as
-  the second argument in step 5. The app creates its schema and Volume inside it.
+  the second argument in step 6. The app creates its schema and Volume inside it.
 
 ```bash
 databricks catalogs list -p <PROFILE>
-./deploy.sh <PROFILE> <EXISTING-CATALOG>
 ```
 
-## 5. Deploy
+## 5. Audit hash key (recommended)
+
+Without a key, the admin audit trail stores unsalted hashes of e-mails, and the app logs
+`APP_AUDIT_HASH_KEY is not set` at boot. With a key the hashes are keyed and cannot be
+reversed with a dictionary of e-mails. Set it once, before the first deploy:
+
+```bash
+databricks secrets create-scope ai-prism-audit -p <PROFILE>
+printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
+cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
+export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
+```
+
+Then uncomment the `APP_AUDIT_HASH_KEY` entry (`valueFrom: 'audit-hash-key'`) in
+`app.yaml`, and deploy in the next step from this same shell (the exported variables
+must be present). Doing it now means the very first audit event, the one that makes you
+admin, is already keyed. Keep the same key on every later deploy: a new key changes
+every new hash, and hashes written earlier are never re-keyed. Never pass the value with `--string-value`; it would show in your shell
+history.
+
+## 6. Deploy
 
 ```bash
 ./deploy.sh <PROFILE> [CATALOG]
@@ -105,7 +124,7 @@ policy, classic cluster, `--skip-smoke`) are in `./deploy.sh --help` and in
 If you prefer the manual commands, see Option B in that page; the build step there is
 the same two commands.
 
-## 6. Grants for the app's service principal
+## 7. Grants for the app's service principal
 
 The deploy already gives the service principal what it needs in Lakebase (role,
 least-privilege grants, row-level security) and in Unity Catalog (the catalog, schema
@@ -117,7 +136,7 @@ Users reach the app, not the data, through the app permission: give your team
 **CAN_USE** on the app (workspace, Compute, Apps, `ai-prism`, Permissions). Their data
 access still follows their own Unity Catalog permissions.
 
-## 7. First login and the first admin
+## 8. First login and the first admin
 
 Open the app URL (`databricks apps get ai-prism -p <PROFILE>` prints it) and sign in
 with the same account that ran the deploy. The auto-config job already added that
@@ -127,25 +146,6 @@ run `databricks bundle run ai_prism_auto_config -p <PROFILE>` again.
 
 Then, as admin: enable the models your team should see (*Settings, Models*) and
 publish the "AI Prism, Operations" dashboard in the workspace if you want it.
-
-## 8. Audit hash key (recommended)
-
-Without a key, the admin audit trail stores unsalted hashes of e-mails, and the app logs
-`APP_AUDIT_HASH_KEY is not set` at boot. With a key the hashes are keyed and cannot be
-reversed with a dictionary of e-mails. Set it once, before the first deploy:
-
-```bash
-databricks secrets create-scope ai-prism-audit -p <PROFILE>
-printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
-cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
-export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
-```
-
-Then uncomment the `APP_AUDIT_HASH_KEY` entry (`valueFrom: 'audit-hash-key'`) in
-`app.yaml` and run `./deploy.sh <PROFILE> [CATALOG]` from the same shell (the exported
-variables must be present). Keep the same key on every later deploy: a new key changes
-every new hash. Never pass the value with `--string-value`; it would show in your shell
-history.
 
 ## 9. Verify
 

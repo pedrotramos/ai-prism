@@ -36,7 +36,7 @@
 #                                the deploy still succeeds and the schedules stay disabled, with the reason.
 #                                Without it the deploy completes, schedules stay `not_configured`, and it prints
 #                                the command an account admin runs later.
-#   --schedules-oauth-only       run only that account step plus the publish (no build, auto-config, database or
+#   --schedules-oauth-only       run only that account step plus the publish (builds first; no auto-config, database or
 #                                smoke). Needs --account-profile. Add --recreate-integration only for an incident
 #                                (the integration was deleted): every user then authorizes again.
 #   --key-store uc|secret_scope  where the app keeps its token keys (needs --account-profile). Normally you pass nothing: the
@@ -158,7 +158,7 @@ if [ "$CLI_MAJOR" -lt 1 ] || { [ "$CLI_MAJOR" -eq 1 ] && [ "$CLI_MINOR" -lt 20 ]
 fi
 # The build always runs here (client/dist and server-dist are not committed) and needs Node 22 + npm.
 # Fail now, not after the deploy.
-if [ "$OAUTH_ONLY" = 0 ]; then
+{
   if ! command -v npm >/dev/null 2>&1; then
     echo "npm not found: install Node 22 (https://nodejs.org) so the deploy can build the app." >&2
     echo "Step by step, from zero to a running app: docs/setup.md" >&2
@@ -176,7 +176,7 @@ if [ "$OAUTH_ONLY" = 0 ]; then
     echo "Step by step, from zero to a running app: docs/setup.md" >&2
     exit 1
   fi
-fi
+}
 
 # --- Lakebase: project soft-deleted by an earlier destroy? ---
 # get-project + list-projects without --show-deleted (get-project has no such flag).
@@ -236,20 +236,17 @@ fi
 # They are not committed (the repository carries no build output), so every deploy builds
 # them here, before anything is deployed. `.npmrc` has omit=dev, so the devDependencies the
 # build needs (vite, esbuild, typescript) are asked for explicitly. A failed step stops the run.
-if [ "$OAUTH_ONLY" = 1 ]; then
-  :
-else
-  echo "==> npm ci --include=dev"
-  npm ci --include=dev || {
-    echo "npm ci failed: nothing was deployed. Registry unreachable (ETIMEDOUT) or a proxy in the way? See docs/setup.md, troubleshooting." >&2
-    exit 1
-  }
-  echo "==> npm run bundle (client/dist + server-dist)"
-  npm run bundle || {
-    echo "npm run bundle failed: nothing was deployed. Fix the build error above; see docs/setup.md, troubleshooting." >&2
-    exit 1
-  }
-fi
+# Every path that runs `bundle deploy` builds first, --schedules-oauth-only included: it deploys too.
+echo "==> npm ci --include=dev"
+npm ci --include=dev || {
+  echo "npm ci failed: nothing was deployed. Registry unreachable (ETIMEDOUT) or a proxy in the way? See docs/setup.md, troubleshooting." >&2
+  exit 1
+}
+echo "==> npm run bundle (client/dist + server-dist)"
+npm run bundle || {
+  echo "npm run bundle failed: nothing was deployed. Fix the build error above; see docs/setup.md, troubleshooting." >&2
+  exit 1
+}
 
 echo "==> catalog: $CATALOG  ·  profile: $PROFILE  ·  target: $TARGET"
 # The App runtime reads env ONLY from app.yaml (not from the bundle variables), so the

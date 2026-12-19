@@ -299,7 +299,7 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('databricks account custom-app-integration list')).length, 1)
   })
 
-  t('--schedules-oauth-only publishes the client id too (the same re-sync, no build, auto-config, database or smoke)', () => {
+  t('--schedules-oauth-only publishes the client id too (the same re-sync, no auto-config, database or smoke)', () => {
     const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1', FAKE_REQUIRE_SCHEDULES_CLIENT_ID: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.ok(res.calls.includes('WS_APP_YAML_CLIENT_ID=yes'), res.calls.join('\n'))
@@ -379,12 +379,14 @@ for (const sh of SHELLS) {
     assert.equal(at(res.calls, 'databricks grants update schema ai_prism.ai_prism_keys'), -1)
   })
 
-  t('--schedules-oauth-only runs just the account setup and the publish: no build, auto-config, database or smoke', () => {
+  t('--schedules-oauth-only runs just the account setup and the publish: it builds first, no auto-config, database or smoke', () => {
     const res = sh.run([...sh.account, 'ACCT', ...sh.only, 'DEV'], { env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' } })
     assert.equal(res.code, 0, res.out)
     assert.ok(at(res.calls, 'databricks account custom-app-integration list') >= 0)
     assert.ok(at(res.calls, 'databricks apps deploy') > at(res.calls, 'databricks account custom-app-integration list'))
-    for (const never of ['npm ci', 'npm run bundle', 'npm run smoke', 'databricks bundle run', 'node scripts/migrate.mjs']) assert.equal(at(res.calls, never), -1, never)
+    const install = at(res.calls, 'npm ci --include=dev'), build = at(res.calls, 'npm run bundle'), deploy = at(res.calls, 'databricks bundle deploy')
+    assert.ok(install >= 0 && install < build && build < deploy, `build must precede every bundle deploy:\n${res.calls.join('\n')}`)
+    for (const never of ['npm run smoke', 'databricks bundle run', 'node scripts/migrate.mjs']) assert.equal(at(res.calls, never), -1, never)
   })
 
   t('--schedules-oauth-only without an account profile is a usage error', () => {

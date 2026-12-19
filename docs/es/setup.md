@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/setup.md source-hash=dfedb4195b722a5b7fb711961de352cd7e16197c status=machine -->
+<!-- i18n: source=docs/setup.md source-hash=32dcdc9e28fa7c16ccb7c25b6077bfecb5214450 status=machine -->
 # Setup: de un clon limpio a una app funcionando
 
 [English](../setup.md) · [Português (Brasil)](../pt-BR/setup.md) · **Español**
@@ -74,14 +74,35 @@ defecto usa un catálogo llamado `ai_prism` y un schema llamado `default`.
   por defecto funciona.
 - **No puedes** (metastore compartido, la mayoría de las cuentas corporativas): elige un
   catálogo que ya exista y donde tengas `USE CATALOG` y `CREATE SCHEMA`, y pásalo como
-  segundo argumento en el paso 5. La app crea su schema y su Volume dentro de él.
+  segundo argumento en el paso 6. La app crea su schema y su Volume dentro de él.
 
 ```bash
 databricks catalogs list -p <PROFILE>
-./deploy.sh <PROFILE> <EXISTING-CATALOG>
 ```
 
-## 5. Desplegar
+## 5. Clave del hash de auditoría (recomendado)
+
+Sin clave, el registro de auditoría de admin guarda hashes de correos sin sal, y la app
+registra `APP_AUDIT_HASH_KEY is not set` al arrancar. Con clave, los hashes llevan clave y
+no se revierten con un diccionario de correos. Defínela una vez, antes del primer
+despliegue:
+
+```bash
+databricks secrets create-scope ai-prism-audit -p <PROFILE>
+printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
+cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
+export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
+```
+
+Después descomenta la entrada `APP_AUDIT_HASH_KEY` (`valueFrom: 'audit-hash-key'`) en
+`app.yaml` y despliega en el paso siguiente, desde este mismo shell (las variables
+exportadas deben estar presentes). Hacerlo ahora garantiza que el primer evento de
+auditoría, el que te hace admin, ya salga con clave. Mantén la misma clave en cada
+despliegue posterior: una clave nueva cambia todo hash nuevo, y los hashes escritos antes
+nunca se vuelven a firmar. Nunca pases el valor con `--string-value`; aparecería
+en el historial de tu shell.
+
+## 6. Desplegar
 
 ```bash
 ./deploy.sh <PROFILE> [CATALOG]
@@ -108,7 +129,7 @@ despliegue](onboarding-deployment.md).
 Si prefieres los comandos manuales, mira la Opción B de esa página; el paso de build allí
 son los mismos dos comandos.
 
-## 6. Grants del service principal de la app
+## 7. Grants del service principal de la app
 
 El despliegue ya le da al service principal lo que necesita en Lakebase (rol, grants de
 mínimo privilegio, row-level security) y en Unity Catalog (el catálogo, el schema y el
@@ -120,7 +141,7 @@ Los usuarios llegan a la app, no a los datos, mediante el permiso de la app: dal
 equipo **CAN_USE** en la app (workspace, Compute, Apps, `ai-prism`, Permissions). Su acceso
 a los datos sigue dependiendo de sus propios permisos de Unity Catalog.
 
-## 7. Primer inicio de sesión y el primer admin
+## 8. Primer inicio de sesión y el primer admin
 
 Abre la URL de la app (`databricks apps get ai-prism -p <PROFILE>` la imprime) e inicia
 sesión con la misma cuenta que ejecutó el despliegue. El job de auto-config ya añadió esa
@@ -130,26 +151,6 @@ pestañas de admin, ejecuta de nuevo `databricks bundle run ai_prism_auto_config
 
 Después, como admin: habilita los modelos que tu equipo debe ver (*Settings, Models*) y
 publica el dashboard "AI Prism, Operations" en el workspace si lo quieres.
-
-## 8. Clave del hash de auditoría (recomendado)
-
-Sin clave, el registro de auditoría de admin guarda hashes de correos sin sal, y la app
-registra `APP_AUDIT_HASH_KEY is not set` al arrancar. Con clave, los hashes llevan clave y
-no se revierten con un diccionario de correos. Defínela una vez, antes del primer
-despliegue:
-
-```bash
-databricks secrets create-scope ai-prism-audit -p <PROFILE>
-printf %s "$(openssl rand -base64 48)" | databricks secrets put-secret ai-prism-audit audit-hash-key -p <PROFILE>
-cp bundle/optional/audit-hash-key-secret.yml.example bundle/optional/audit-hash-key-secret.yml
-export BUNDLE_VAR_audit_hash_key_scope=ai-prism-audit BUNDLE_VAR_audit_hash_key_name=audit-hash-key
-```
-
-Después descomenta la entrada `APP_AUDIT_HASH_KEY` (`valueFrom: 'audit-hash-key'`) en
-`app.yaml` y ejecuta `./deploy.sh <PROFILE> [CATALOG]` en el mismo shell (las variables
-exportadas deben estar presentes). Mantén la misma clave en cada despliegue posterior: una
-clave nueva cambia todo hash nuevo. Nunca pases el valor con `--string-value`; aparecería
-en el historial de tu shell.
 
 ## 9. Verificar
 
