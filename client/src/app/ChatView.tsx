@@ -19,6 +19,7 @@ import type { CatalogAgent } from '../lib/agentCatalog.ts'
 import Message from '../components/Message.tsx'
 import Welcome from '../components/Welcome.tsx'
 import SessionSkeleton from '../components/SessionSkeleton.tsx'
+import TurnRail from '../components/turnRail/TurnRail.tsx'
 import CompactionDivider from '../components/CompactionDivider.tsx'
 import * as Icon from '../components/Icons.tsx'
 import { COMPACTION_ROLE } from '../lib/compaction.ts'
@@ -125,6 +126,8 @@ interface ChatViewProps {
 export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, onOpenVoice, speakText, routeKey, notify, projects = [], sharedSessions = null, onShare, sharePending = false, shareVersion = 0, seedAgent = null, onSeedAgentTaken }: ChatViewProps) {
   const { t, locale } = useI18n()
   const scrollRef = useRef<HTMLDivElement>(null)
+  // true while a turn-rail jump animates: the scroll events of its first frames are still near the tail and must not re-arm following it
+  const railJumpRef = useRef(false)
   const { messages, streaming, stickToBottomRef } = s
   // the released Unity Catalog skills of this chat (SK2): the "/" menu, the per-chat picker and what travels with a send
   const uc = useUcSkills(s.currentId)
@@ -158,7 +161,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     const el = scrollRef.current
     if (!el) return
     const onScroll = () => {
-      stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_TO_BOTTOM_THRESHOLD
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_TO_BOTTOM_THRESHOLD
+      stickToBottomRef.current = railJumpRef.current ? false : near
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
@@ -406,6 +410,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       {costSummary && <CostDialog summary={costSummary} onClose={() => setCostSummary(null)} />}
 
       <TableExportTitleContext.Provider value={currentSession?.title || ''}>
+      <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {s.loadingSession ? (
           <SessionSkeleton />
@@ -437,7 +442,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
                 const bare = failed && !(m.content || '').trim() && !m.blocks?.length
                 const prompt = failed ? [...messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.content : ''
                 return (
-                  <div key={key} className="space-y-3">
+                  <div key={key} data-turn={m.role === 'user' ? key : undefined} className="space-y-3">
                     {!bare && (
                       <ErrorBoundary variant="message" resetKey={`${m.id}:${m.content?.length || 0}`}>
                         <Message
@@ -505,6 +510,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
             </div>
           </ErrorBoundary>
         )}
+      </div>
+      {!home && !missing && !s.loadingSession && <TurnRail scrollRef={scrollRef} messages={messages} stickToBottomRef={stickToBottomRef} jumpingRef={railJumpRef} />}
       </div>
       </TableExportTitleContext.Provider>
 
