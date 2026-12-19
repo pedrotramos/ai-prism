@@ -34,7 +34,7 @@ test('answerSnippet truncates on a word boundary with an ellipsis, never beyond 
   assert.equal(answerSnippet(undefined, 40), '')
 })
 
-test('answerSnippet is linear: a huge answer is cut before sanitizing', () => {
+test('answerSnippet is linear: a huge answer is sanitized in one pass', () => {
   const t0 = answerSnippet('x '.repeat(500_000), 100)
   assert.ok(t0.length <= 101)
 })

@@ -40,23 +40,27 @@ export function buildTurns(messages: readonly RailMessage[]): RailTurn[] {
 }
 
 /**
- * The answer as one plain line for the hover card: fenced blocks (charts, tables, code), tool/block tags and
- * markdown syntax removed. The raw text is cut first, so a huge answer costs the same as a short one.
+ * The answer as one plain line for the hover card: fenced blocks (charts, tables, code), tool/block tags, structural
+ * markers and markdown syntax removed. The WHOLE answer is sanitized first and only the clean text is cut (on a word
+ * boundary, with an ellipsis): cutting first could split a marker and leave its payload in view. Every pattern is
+ * bounded or stops at the next delimiter, so the work stays linear even on hostile text.
  */
 export function answerSnippet(raw: string | null | undefined, max: number): string {
   if (!raw) return ''
   // the attachments tail, then every structural marker the thread stores or streams: {{block:N}}, {{toolcall:ID}},
   // {{cite:..}}, {{unc:..}} and the live [[S1]] / [[?u1|..]] chips (same families Message.tsx and citationMarks.ts read)
-  const body = raw.indexOf(ATTACHMENTS_MARKER) >= 0 ? raw.slice(0, raw.indexOf(ATTACHMENTS_MARKER)) : raw
-  let s = body.slice(0, max * 12)
-  s = s
+  const at = raw.indexOf(ATTACHMENTS_MARKER)
+  const s = (at >= 0 ? raw.slice(0, at) : raw)
     .replace(/\{\{[^{}]*\}\}/g, ' ')
     .replace(/\[\[[^[\]]*\]\]/g, ' ')
+    // a half marker with nothing after it to close it (a streaming tail): its payload is not text
+    .replace(/\{\{[^{}]*$/, ' ')
+    .replace(/\[\[[^[\]]*$/, ' ')
     .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/<[a-z_][^>]*>[\s\S]*?<\/[a-z_]+>/gi, ' ')
-    .replace(/<\/?[a-z_][^>]*>/gi, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[a-z_][^<>]*>[\s\S]{0,2000}?<\/[a-z_]+>/gi, ' ')
+    .replace(/<\/?[a-z_][^<>]*>/gi, ' ')
+    .replace(/!\[[^\]]{0,300}\]\([^)]{0,500}\)/g, ' ')
+    .replace(/\[([^\]]{0,300})\]\([^)]{0,500}\)/g, '$1')
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
     .replace(/[`*_~#>|{}[\]]/g, '')
     .replace(/\s+/g, ' ')
