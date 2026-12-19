@@ -196,3 +196,29 @@ test('webFallbackDirective: names web_search, forbids "no web access", only when
   }
   assert.match(webFallbackDirective({ hasWebSearch: true, liveData: true, lang: 'pt' }), /NUNCA/)
 })
+
+test('negated web-search requests do not make a down backend available', async (t) => {
+  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const prompts = [
+    'Não pesquise na web; explique o que é HTML sem buscar fontes.',
+    'Do not search the web; explain HTML without sources.',
+    'No investigues en la web; explica HTML sin fuentes.',
+    // the explicit opt-out also wins over a live-data noun
+    'Explique o que é o Bitcoin, sem pesquisar.',
+    'não busque na web o preço do bitcoin',
+    "don't search the web for the bitcoin price",
+    'no busques en internet el precio del bitcoin',
+    'Explain bitcoin without searching, please',
+  ]
+  const email = 'negative-web-ask@x.test'
+  const candidate = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
+  markCandidate(email, candidate, 'down', { code: 'timeout' })
+  for (const prompt of prompts) {
+    await t.test(prompt, () => {
+      assert.equal(wantsLiveData(prompt), false)
+      const decision = webSearchForTurn({ email, toolPolicy: {}, modelTools: true, env: { WEB_SEARCH_BACKEND: 'auto' }, liveData: wantsLiveData(prompt) })
+      assert.equal(decision.registered, false)
+    })
+  }
+})
