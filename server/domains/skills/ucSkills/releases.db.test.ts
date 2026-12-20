@@ -17,7 +17,7 @@ import { authed } from '../../../routes/authed.ts'
 import { sha256Hex } from './source.ts'
 import type { UcSkillsSource } from './source.ts'
 
-const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
 import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'

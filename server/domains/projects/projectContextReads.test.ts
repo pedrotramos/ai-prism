@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
+const REPO = path.join(HERE, '..', '..', '..')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'

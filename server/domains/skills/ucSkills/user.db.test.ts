@@ -19,7 +19,7 @@ import { authed } from '../../../routes/authed.ts'
 import { createAccessChecker } from './access.ts'
 import type { AccessChecker } from './access.ts'
 
-const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
 import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'

@@ -32,8 +32,8 @@ import pg from 'pg'
 type Loose = any // the fakes and the HTTP/SSE replies here are untyped JSON that the assertions probe field by field
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
@@ -543,7 +543,7 @@ test('wiring: the kill-switch is the app_tool_policy key "memory"; the turn modu
 })
 
 test('PII: server/domains/memory/memory.ts and server/db/memory.ts never log memory content above debug', () => {
-  for (const f of ['memory.ts', path.join('db', 'memory.ts'), path.join('routes', 'memory.ts')]) {
+  for (const f of ['memory.ts', path.join('..', '..', 'db', 'memory.ts'), path.join('routes', 'memory.ts')]) {
     const src = fs.readFileSync(path.join(HERE, f), 'utf8')
     for (const m of src.matchAll(/logger\.(info|warn|error)\(([^)]*)\)/g)) {
       assert.doesNotMatch(m[2]!, /content|userText|items|text\b/, `${f}: ${m[0]}`)
@@ -555,8 +555,8 @@ test('PII: server/domains/memory/memory.ts and server/db/memory.ts never log mem
 
 // A second module instance models a separate app process: each has an isolated
 // process-local forget-generation map, but both share the same PostgreSQL rows.
-const instanceA = SKIP ? null : await import('../../memory.ts?qa-instance=a' as string) // a query string loads a fresh module instance; TS cannot resolve it
-const instanceB = SKIP ? null : await import('../../memory.ts?qa-instance=b' as string)
+const instanceA = SKIP ? null : await import('./memory.ts?qa-instance=a' as string) // a query string loads a fresh module instance; TS cannot resolve it
+const instanceB = SKIP ? null : await import('./memory.ts?qa-instance=b' as string)
 
 test('forget-all on another instance prevents a pending extraction from restoring the row', { skip: SKIP }, async () => {
   let release
@@ -639,8 +639,8 @@ test('a forget that commits while a save waits on the row lock wins (serialised 
 
 // ---- from QA (round 2): app-clock lead between instances ----------------------
 
-const skewA = SKIP ? null : await import('../../memory.ts?qa-clock-skew=a' as string) // fresh instance, as above
-const skewB = SKIP ? null : await import('../../memory.ts?qa-clock-skew=b' as string)
+const skewA = SKIP ? null : await import('./memory.ts?qa-clock-skew=a' as string) // fresh instance, as above
+const skewB = SKIP ? null : await import('./memory.ts?qa-clock-skew=b' as string)
 
 // RED-only probe: a >5 s app-clock lead can make a pending extraction appear
 // newer than the durable forget marker, despite the row lock.
