@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildSlideDocument, SLIDE_STAGE_W as STAGE_W, SLIDE_STAGE_H as STAGE_H } from '../../../../shared/slideDocument.ts'
 import type { FrameTemplate } from '../../../../shared/slideDocument.ts'
+import { DEFAULT_BG, safeColor } from './liveSlideColor.ts'
 import { isLiveReady, readyNonceOf, trimIncompleteTag } from './liveSlide.ts'
 
 // The slide being written, painted part by part (live build). ONE persistent iframe: the document is built once
@@ -14,31 +15,6 @@ import { isLiveReady, readyNonceOf, trimIncompleteTag } from './liveSlide.ts'
 // replaces this frame through the normal path (HtmlSlideFrame), sanitized as always.
 
 const THROTTLE_MS = 200
-
-const DEFAULT_BG = '#0e1a1f'
-// The background comes from a prop and lands inside a stylesheet rule, next to the sizing variables: a value that is not a
-// well-formed colour (an unbalanced `expression(`, a brace, a semicolon, `</style>`) would swallow or end that rule. So it is
-// matched against a strict allowlist, whole-string and case-insensitive, and anything else falls back to the default:
-// hex (3/4/6/8 digits), the RGB and HSL colour functions with 3-4 numeric args and balanced parens, CSS named colours, and var(--token).
-const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)(?:%|deg|grad|rad|turn)?`
-const COLOR_FN = new RegExp(String.raw`^(?:rgba?|hsla?)\(\s*${NUM}(?:\s*[,/]?\s*${NUM}){2,3}\s*\)$`, 'i')
-const COLOR_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
-const COLOR_VAR = /^var\(\s*--[a-z0-9_-]+\s*\)$/i
-const COLOR_NAMES = new Set(
-  (
-    'transparent currentcolor aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan ' +
-    'darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet ' +
-    'deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush ' +
-    'lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen ' +
-    'linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace ' +
-    'olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen ' +
-    'seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'
-  ).split(' '),
-)
-export const safeColor = (c: unknown): string => {
-  const v = typeof c === 'string' ? c.trim() : ''
-  return v.length <= 64 && (COLOR_HEX.test(v) || COLOR_FN.test(v) || COLOR_VAR.test(v) || COLOR_NAMES.has(v.toLowerCase())) ? v : DEFAULT_BG
-}
 
 // per-frame nonce: the CSP below lets only this script run
 const nonce = () => Math.random().toString(36).slice(2) + Date.now().toString(36)
