@@ -8,20 +8,20 @@ import type { AddressInfo } from 'node:net'
 import express from 'express'
 // @ts-expect-error multer ships no types
 import multer from 'multer'
-import { createUploadBudget, guardUpload, uploadLimits } from './uploadGuard.ts'
+import { createUploadBudget, guardUpload, uploadLimits, requestCapFor } from './uploadGuard.ts'
 
 const MiB = 1024 * 1024
 const limits = { maxRequestBytes: 10 * MiB, maxInflightBytes: 25 * MiB, maxParsingPerUser: 2 }
 
 test('uploadLimits: defaults and env overrides (garbage keeps the default)', () => {
-  assert.deepEqual(uploadLimits({}), { maxRequestBytes: 200 * MiB, maxInflightBytes: 640 * MiB, maxParsingPerUser: 3 })
+  assert.deepEqual(uploadLimits({}), { maxRequestBytes: Infinity, maxInflightBytes: 640 * MiB, maxParsingPerUser: 3 })
   assert.equal(uploadLimits({ UPLOAD_MAX_REQUEST_MB: '5' }).maxRequestBytes, 5 * MiB)
-  assert.equal(uploadLimits({ UPLOAD_MAX_REQUEST_MB: 'abc', UPLOAD_MAX_INFLIGHT_MB: '-1' }).maxRequestBytes, 200 * MiB)
+  assert.equal(uploadLimits({ UPLOAD_MAX_REQUEST_MB: 'abc', UPLOAD_MAX_INFLIGHT_MB: '-1' }).maxRequestBytes, Infinity)
 })
 
 test('budget: a declared length above the request cap is refused before anything is reserved', () => {
   const b = createUploadBudget(limits)
-  assert.deepEqual(b.admit('u', 10 * MiB + 1), { ok: false, status: 413, code: 'upload_too_large' })
+  assert.deepEqual(b.admit('u', 10 * MiB + 1), { ok: false, status: 413, code: 'request_too_large' })
   assert.equal(b.inflightBytes(), 0)
   assert.equal(b.parsing('u'), 0)
 })
@@ -68,7 +68,7 @@ test('budget: an undeclared body reserves the cap; a body that understates its l
   assert.equal(b.inflightBytes(), limits.maxRequestBytes)
   if (!u.ok) return
   assert.deepEqual(u.ticket.receive(10 * MiB), { ok: true })
-  assert.deepEqual(u.ticket.receive(1), { ok: false, status: 413, code: 'upload_too_large' })
+  assert.deepEqual(u.ticket.receive(1), { ok: false, status: 413, code: 'request_too_large' })
   u.ticket.release()
   assert.equal(b.inflightBytes(), 0)
   const liar = b.admit('v', 100)
@@ -186,4 +186,29 @@ test('http: a non-multipart request passes straight through', async () => {
   assert.notEqual(r, 503)
   assert.equal(s.budget.inflightBytes(), 0)
   await s.close()
+})
+
+// QA r1: each route's request cap comes from its own multer limits; the process budget never refuses an idle server
+test('requestCapFor: files x fileSize plus multipart overhead, per route', () => {
+  assert.equal(requestCapFor({ fileSize: 25 * MiB, files: 10 }) > 250 * MiB, true)
+  assert.equal(requestCapFor({ fileSize: 25 * MiB, files: 10 }) < 252 * MiB, true)
+  assert.equal(requestCapFor({ fileSize: 80 * MiB, files: 10 }) > 800 * MiB, true)
+})
+
+test('budget: a max-size chat request (10 x 80 MiB) is admitted on an idle server even though it alone exceeds the process budget', () => {
+  const b = createUploadBudget({ maxRequestBytes: Infinity, maxInflightBytes: 640 * MiB, maxParsingPerUser: 3 })
+  const chat = b.admit('u', requestCapFor({ fileSize: 80 * MiB, files: 10 }) - 1024)
+  assert.ok(chat.ok)
+  if (!chat.ok) return
+  // while it runs, nobody else is admitted (the budget is spent) ...
+  assert.deepEqual(b.admit('v', 1 * MiB), { ok: false, status: 503, code: 'upload_busy' })
+  // ... and its own growth (a body longer than declared) is not refused for the budget
+  assert.deepEqual(chat.ticket.receive(900 * MiB), { ok: true })
+  chat.ticket.release()
+  assert.ok(b.admit('v', 1 * MiB).ok)
+})
+
+test('budget: the aggregate refusal has its own code, distinct from a per-file refusal', () => {
+  const b = createUploadBudget({ maxRequestBytes: 10 * MiB, maxInflightBytes: 640 * MiB, maxParsingPerUser: 3 })
+  assert.deepEqual(b.admit('u', 11 * MiB), { ok: false, status: 413, code: 'request_too_large' })
 })
