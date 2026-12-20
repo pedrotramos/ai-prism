@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const FILES = ['client/e2e/journey-stack.mjs', 'client/e2e/fixture-server.mjs']
 
-test('relative import() specifiers in the e2e stack files resolve to existing files', () => {
+void test('relative import() specifiers in the e2e stack files resolve to existing files', () => {
   for (const rel of FILES) {
     const src = readFileSync(path.join(root, rel), 'utf8')
     for (const m of src.matchAll(/import\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {

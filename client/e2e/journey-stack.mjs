@@ -215,7 +215,7 @@ Object.assign(env, {
   DATABRICKS_CLIENT_ID: SP_ID, // the app connects as its own role, with the SP's token as the password (trust auth locally), as deployed
   DATABRICKS_CLIENT_SECRET: SP_SECRET,
   AGENTS_ENABLED: '0',
-  NODE_TEST_CONTEXT: 'journey', // server/index.js then starts neither scheduler: this file starts the engine, on the fake clock
+  NODE_TEST_CONTEXT: 'journey', // server/index.ts then starts neither scheduler: this file starts the engine, on the fake clock
   PGDATABASE: DB,
   PGUSER: SP_ID,
   PGPASSWORD: 'ai_prism',
@@ -245,7 +245,7 @@ http.Server.prototype.emit = function (ev, ...a) {
   if (ev === 'request' && this.address?.()?.port === APP_PORT) appRequests++
   return emit.call(this, ev, ...a)
 }
-const { app } = await import('../../server/index.js')
+const { app } = await import('../../server/index.ts')
 void app
 const { wireScheduleFire, onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation } = await import('../../server/scheduler/fireWiring.ts')
 const { startScheduleEngine } = await import('../../server/scheduler/index.ts')
