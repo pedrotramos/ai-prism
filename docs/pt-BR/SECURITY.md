@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=18f0f25e43d27d80aaafee200dac8b01d846af37 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=d62234f9ba3817f99a1f2e812ffc72ab20eaab16 status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -163,7 +163,7 @@ ainda pode ser influenciado por texto que não casa com os padrões. Por isso o 
 ferramenta não deve ser tratado como instrução confiável.
 
 Documentos Markdown são gravados sem HTML cru e sem links com esquema perigoso
-(`shared/markdownSafety.js`): o editor WYSIWYG renderiza com `innerHTML`, então isso
+(`shared/markdownSafety.ts`): o editor WYSIWYG renderiza com `innerHTML`, então isso
 impede que um membro de projeto execute código no editor de outro.
 
 ### HTML de design system (miniaturas de template)

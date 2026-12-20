@@ -12,8 +12,8 @@
 // emits (SUM, SUMIF, SUMIFS, COUNTIF, COUNTIFS, AVERAGE, IF, ROUND, MIN, MAX,
 // ABS) plus arithmetic/comparisons. Anything it can't evaluate returns '' — a
 // blank preview, never a wrong number (Excel still computes it on export).
-import { materializeWorkbook as buildModel, resolveFormula, colLetter, colIndex, norm, isFormula } from '../../../shared/sheetModel.js'
-import type { ColumnIndex, FormulaContext, MaterializedSheet, MaterializedWorkbook, NamedCells, WorkbookSpec } from '../../../shared/sheetModel.js'
+import { materializeWorkbook as buildModel, resolveFormula, colLetter, colIndex, norm, isFormula } from '../../../shared/sheetModel.ts'
+import type { ColumnIndex, FormulaContext, MaterializedSheet, MaterializedWorkbook, NamedCells, WorkbookSpec } from '../../../shared/sheetModel.ts'
 
 type Scalar = string | number | boolean | null | undefined
 // A range value is a FLAT column-major array carrying non-enumerable 2D metadata.

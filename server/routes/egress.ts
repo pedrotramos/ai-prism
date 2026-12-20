@@ -19,7 +19,7 @@ import { readExternalAssetOrigins, writeExternalAssetOrigins } from '../db/egres
 import { withTx } from '../db/pool.ts'
 import { createEgressSetting, hostsFromEnv, invalidateExternalAssetOrigins, mergeOrigins, refreshExternalAssetOrigins, currentExternalAssetOrigins } from '../egressSetting.ts'
 import { egressModeOf } from '../securityHeaders.ts'
-import { parseAllowedOrigins } from '../../shared/urlEgressPolicy.js'
+import { parseAllowedOrigins } from '../../shared/urlEgressPolicy.ts'
 import { logger } from '../log.ts'
 
 type Env = Record<string, string | undefined>

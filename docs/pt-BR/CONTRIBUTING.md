@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=fce2914fbdc4e597b397751e792fb744aa26677e status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=e76206a35fbd0fabc596a5f3bfff60fb77b5f48c status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -145,7 +145,7 @@ relevante vira `.ts` no mesmo PR. A decisão e o porquê estão no
   4. Atualize cada importador para a extensão real (`./foo.ts`, `../foo.ts` e o
      `import('./foo.ts')` dinâmico). Mantenha um shim `foo.js` de uma linha
      (`export * from './foo.ts'`, mais `export { default } from './foo.ts'` se houver default)
-     só quando algum importador não consegue importar `.ts`. `shared/**` mantém seus shims.
+     só quando algum importador não consegue importar `.ts`. `shared/**` não tem mais shims (removidos no RS-3).
   5. Confira os três consumidores: `npm run typecheck`, `node tests/run.mjs --list` (o
      `foo.test.ts` aparece) e `npm run bundle` (o esbuild compila o `.ts` para o `server-dist`;
      nunca commite `client/dist` nem `server-dist`).

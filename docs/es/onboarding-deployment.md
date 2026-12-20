@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=54b7b90356c044998e7b4964664056d2414d7648 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=baa787c771efa00fde909cb71e450db6fda1fabd status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -308,7 +308,7 @@ AI Prism trae su propia UDF (`ai_prism_python_exec`) en lugar de usar
 `system.ai.python_exec`. La nuestra respeta una variable `result`, captura `stdout`
 **y** maneja las excepciones devolviendo `"ERROR: ..."` sin fallar la consulta. La función
 de la plataforma hace fallar toda la sentencia ante cualquier error. La definición vive en
-`shared/pythonUdf.js` (la única fuente de verdad). El job de despliegue usa la versión
+`shared/pythonUdf.ts` (la única fuente de verdad). El job de despliegue usa la versión
 generada en `bundle/python_udf_ddl.py` (con `node scripts/gen-python-udf-ddl.mjs`), y la
 app también la aprovisiona en tiempo de ejecución. Las dos son idénticas, byte por byte.
 

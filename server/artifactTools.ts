@@ -23,7 +23,7 @@
 // turn loop records as tool_result status 'error' without failing the turn; a
 // cancel rejects with the signal's own AbortError and ends the turn.
 import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDocument } from './blocks.ts'
-import { materializeWorkbook } from '../shared/sheetModel.js'
+import { materializeWorkbook } from '../shared/sheetModel.ts'
 import { renderDocx } from './docx-export.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createDeckReviewer, leaseOutcomeOf, reviewLedgerOf, reviewEventOf } from './deckReview.ts'

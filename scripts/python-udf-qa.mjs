@@ -16,7 +16,7 @@
 // `run(code)` function and invokes it several times inside ONE python3 process
 // (a stand-in for a reused worker). If state leaks between calls, it leaks here.
 import { spawnSync } from 'node:child_process'
-import { PYTHON_UDF_BODY } from '../shared/pythonUdf.js'
+import { PYTHON_UDF_BODY } from '../shared/pythonUdf.ts'
 
 let failures = 0
 const assert = (cond, msg) => {

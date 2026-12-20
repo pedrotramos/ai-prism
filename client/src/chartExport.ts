@@ -1,5 +1,5 @@
 import { chartToCsv } from '../../shared/chart/describe.ts'
-import type { ChartSpec } from '../../shared/chartSpec.js'
+import type { ChartSpec } from '../../shared/chartSpec.ts'
 
 // Rasterizes a live chart <svg> into a downloadable PNG. The ECharts surface
 // paints resolved colours (no var()), so it serialises as is; the legacy Recharts

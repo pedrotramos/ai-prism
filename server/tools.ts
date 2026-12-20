@@ -26,7 +26,7 @@ import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch
 import { workspaceHostOf, type SourceSeed } from './citations.ts'
 import { parseGenieAssets, type GenieAssetRefs } from './genieProvenance.ts'
 import { verifyAssets } from './assetVerify.ts'
-import { pythonUdfDDL } from '../shared/pythonUdf.js'
+import { pythonUdfDDL } from '../shared/pythonUdf.ts'
 import { randomUUID } from 'node:crypto'
 import { generateImage } from './llm.ts'
 import { putImageDataUrl, deleteImageFile } from './imageStore.ts'

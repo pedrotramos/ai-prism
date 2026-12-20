@@ -5,7 +5,7 @@
 // a browsing aid for the Design System inspector, not a pixel-perfect clone
 // of the source file.
 import { DS_FALLBACK } from '../lib/dsDefaults.ts'
-import { contrastOn } from '../../../shared/deckTheme.js'
+import { contrastOn } from '../../../shared/deckTheme.ts'
 
 const SIZE_SCALE = {
   thumb: { heading: '0.55rem', body: '0.4rem', maxBullets: 2 },

@@ -1,4 +1,4 @@
-import { stripUnsafeMarkdownHtml } from '../../../../shared/markdownSafety.js'
+import { stripUnsafeMarkdownHtml } from '../../../../shared/markdownSafety.ts'
 
 // Every markdown string the chat renders (answer prose, tool questions, tool
 // results) passes through here before ReactMarkdown. Outside code, the shared

@@ -35,7 +35,7 @@ import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
-import type { DeckTemplate } from '../shared/deckTheme.js'
+import type { DeckTemplate } from '../shared/deckTheme.ts'
 import { legacyLogosFromMarks } from '../shared/logoMarks.ts'
 import type { LogoMark, LogoMarkInput } from '../shared/logoMarks.ts'
 

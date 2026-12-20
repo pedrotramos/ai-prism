@@ -7,7 +7,7 @@
 // Every stored entry is re-validated on read (parseAllowedOrigins), so a hand-edited row cannot widen the policy.
 import { withTx } from './db/pool.ts'
 import { readExternalAssetOrigins } from './db/egressSettings.ts'
-import { parseAllowedOrigins } from '../shared/urlEgressPolicy.js'
+import { parseAllowedOrigins } from '../shared/urlEgressPolicy.ts'
 import { logger } from './log.ts'
 
 export const EGRESS_SETTING_TTL_MS = 15_000

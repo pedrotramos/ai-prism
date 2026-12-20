@@ -5,7 +5,7 @@ import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
 import * as Icon from './Icons.tsx'
 import { useT } from '../lib/i18n.tsx'
-import { stripUnsafeMarkdownHtml } from '../../../shared/markdownSafety.js'
+import { stripUnsafeMarkdownHtml } from '../../../shared/markdownSafety.ts'
 import { blockedImageHtml, getEgressPolicy, imageVerdict } from '../lib/egressPolicy.ts'
 
 // WYSIWYG editor for a document's markdown. Business users (the document

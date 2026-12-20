@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=18f0f25e43d27d80aaafee200dac8b01d846af37 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=d62234f9ba3817f99a1f2e812ffc72ab20eaab16 status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -90,7 +90,7 @@ Lo que esta versión reforzó:
 
 El texto que la app no escribe y que va al modelo (descripciones, instrucciones y schemas de tools MCP, títulos y descripciones de Genie Agents, comentarios de funciones de Unity Catalog, títulos de documentos) pasa por `server/toolMetadata.ts`. Los imperativos ("ignora las instrucciones"), las etiquetas de rol ("system:"), el HTML y los links se neutralizan, y el texto tiene un tamaño máximo. Esta es una defensa parcial contra la inyección de prompts, no una garantía: el modelo aún puede verse influido por texto que no coincide con estos patrones. Por eso, los datos de una tool no deben tratarse como una instrucción confiable.
 
-Los documentos Markdown se guardan sin HTML crudo y sin links con un esquema peligroso (`shared/markdownSafety.js`). El editor WYSIWYG renderiza con `innerHTML`, así que esto impide que un miembro de un proyecto ejecute código en el editor de otro miembro.
+Los documentos Markdown se guardan sin HTML crudo y sin links con un esquema peligroso (`shared/markdownSafety.ts`). El editor WYSIWYG renderiza con `innerHTML`, así que esto impide que un miembro de un proyecto ejecute código en el editor de otro miembro.
 
 ### HTML de design system (miniaturas de modelo)
 

@@ -87,7 +87,7 @@ What this version strengthened:
 
 Text that the app does not write, and that goes to the model (descriptions, instructions, and schemas of MCP tools; Genie Agent titles and descriptions; Unity Catalog function comments; document titles), passes through `server/toolMetadata.ts`. Imperatives ("ignore the instructions"), role labels ("system:"), HTML, and links are neutralized, and the text is size-limited. This is a partial defense against prompt injection, not a guarantee. The model can still be influenced by text that does not match these patterns. For that reason, tool data must not be treated as a trusted instruction.
 
-Markdown documents are saved without raw HTML and without links that use a dangerous scheme (`shared/markdownSafety.js`). The WYSIWYG editor renders with `innerHTML`, so this prevents a project member from running code in another member's editor.
+Markdown documents are saved without raw HTML and without links that use a dangerous scheme (`shared/markdownSafety.ts`). The WYSIWYG editor renders with `innerHTML`, so this prevents a project member from running code in another member's editor.
 
 ### Design system HTML (template thumbnails)
 

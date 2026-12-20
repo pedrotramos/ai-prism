@@ -8,7 +8,7 @@ import {
   PYTHON_UDF_BODY,
   PYTHON_UDF_PARAM_COMMENT,
   PYTHON_UDF_COMMENT,
-} from '../shared/pythonUdf.js'
+} from '../shared/pythonUdf.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const out = path.join(here, '..', 'bundle', 'python_udf_ddl.py')

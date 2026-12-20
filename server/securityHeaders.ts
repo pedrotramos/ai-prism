@@ -42,8 +42,8 @@
 //   detail goes to the server log only. Express's default page carries the stack
 //   trace whenever NODE_ENV isn't "production".
 import { logger } from './log.ts'
-import { EMPTY_EGRESS_POLICY, parseAllowedOrigins } from '../shared/urlEgressPolicy.js'
-import type { EgressPolicy } from '../shared/urlEgressPolicy.js'
+import { EMPTY_EGRESS_POLICY, parseAllowedOrigins } from '../shared/urlEgressPolicy.ts'
+import type { EgressPolicy } from '../shared/urlEgressPolicy.ts'
 import { currentExternalAssetOrigins } from './egressSetting.ts'
 
 export type CspEgressMode = 'enforce' | 'report'
