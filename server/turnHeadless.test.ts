@@ -343,7 +343,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
         maxRunCostUsd: 10,
         timeoutMs: 5_000,
         deps: {
-          mintOwner: async () => ({ ok: true, token: SP, expiresAt: Date.now() + 3_600_000 }),
+          mintOwner: async () => ({ ok: true as const, token: SP, expiresAt: Date.now() + 3_600_000 }),
           readAgent: async () => ({
             status: 'approved',
             approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -418,7 +418,7 @@ describe('admission reads fail closed (default dependencies, real database)', { 
     const def = { instructions: 'x', prompt: `Pesquise (${RUN}-failclosed)`, model: MODEL, reasoningEffort: null, tools: ['web_search' as const], schedule: null, lang: 'en' as const }
     const hash = approvalHash(def)
     const run = { runId: '1', agentId: '1', agentName: 'A', ownerEmail: OWNER, trigger: 'manual' as const, slotAt: new Date().toISOString(), approvalHash: hash, definition: def, instanceId: 'i' }
-    const deps = { mintOwner: async () => ({ ok: true, token: SP, expiresAt: Date.now() + 3_600_000 }), readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), definition: def }) }
+    const deps = { mintOwner: async () => ({ ok: true as const, token: SP, expiresAt: Date.now() + 3_600_000 }), readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), definition: def }) }
     const go = () => executeAgentRun(run, { signal: new AbortController().signal, maxRunCostUsd: 1, timeoutMs: 20_000, deps })
     const sessionsBefore = (await query(`SELECT count(*)::int AS n FROM chat_sessions WHERE user_email = $1`, [OWNER]))[0]!.n
     const callsBefore = gw.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions').length

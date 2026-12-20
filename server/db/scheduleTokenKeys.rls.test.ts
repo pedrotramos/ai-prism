@@ -20,6 +20,8 @@ import { createFakeUcSecrets } from '../../tests/helpers/ucSecretsFake.mjs'
 import { createFakeSecretScopes } from '../../tests/helpers/secretScopesFake.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+// every migration number at or above `from`, newest first: what a `migrateDown({ to: from - 1 })` reverts (derived, so a new migration above never breaks this test)
+const REVERTS_FROM = (from: number): number[] => fs.readdirSync(path.join(HERE, '..', 'migrations')).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v >= from).sort((a, b) => b - a)
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
@@ -341,7 +343,7 @@ test('the down migration round-trips: 0056 down drops schedule_token_keys and le
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n
   assert.deepEqual([await has('schedule_token_keys'), await policies()], [1, 4])
   const down = await migrateDown(raw, { log: quiet, to: 55 })
-  assert.deepEqual(down.reverted, [61, 60, 59, 58, 57, 56])
+  assert.deepEqual(down.reverted, REVERTS_FROM(56))
   assert.deepEqual([await has('schedule_token_keys'), await has('schedule_grants'), await has('schedules')], [0, 1, 1])
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })

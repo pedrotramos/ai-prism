@@ -91,7 +91,7 @@ async function recoverIn(c: DbClient, now: string | null, failureThreshold: numb
 async function applyOutcome(
   c: DbClient,
   agentId: string,
-  out: Pick<RunOutcome, 'status' | 'errorCode'>,
+  out: Pick<RunOutcome, 'status' | 'errorCode' | 'grantCode'>,
   o: { disable: boolean; failureThreshold: number; runId?: string; trigger?: string },
   now: string | null
 ): Promise<boolean> {
@@ -114,7 +114,8 @@ async function applyOutcome(
   await recordAdminAction(c, SYSTEM_ACTOR, {
     action: 'agent.run.finish',
     target: `agent:${agentId}`,
-    details: { runId: o.runId ?? null, trigger: o.trigger ?? null, status: out.status, errorCode: out.errorCode, disabled: !r.rows[0].enabled },
+    // run_as: the identity of the run's data plane (C-09). Every run is the owner's now; a grant code (never a message) says why a mint failed
+    details: { runId: o.runId ?? null, trigger: o.trigger ?? null, status: out.status, errorCode: out.errorCode, disabled: !r.rows[0].enabled, run_as: 'user', grantCode: out.grantCode ?? null },
   })
   return true
 }
@@ -758,14 +759,18 @@ export async function readLastRunErrors(scheduleIds: string[]): Promise<Map<stri
 
 
 /**
- * The owners the keep-alive asks (sched-g-t4, §15.15.4): those with at least one ACTIVE schedule, each once, ONE page after the cursor `after` (null = from the start; a page shorter than `limit` means the end, and the caller wraps). Read as the scheduler identity (a grant is
+ * The owners the keep-alive asks (sched-g-t4, §15.15.4): those with at least one ACTIVE schedule or one ENABLED approved scheduled agent (C-09), each once, ONE page after the cursor `after` (null = from the start; a page shorter than `limit` means the end, and the caller wraps). Read as the scheduler identity (a grant is
  * owner-only: the app cannot see which grants are stale without being each owner, so the engine asks the owners and each owner's own read answers). Bounded.
  */
 export async function listKeepAliveOwners(limit = 500, after: string | null = null): Promise<string[]> {
   const n = Math.max(1, Math.min(10_000, Math.floor(limit)))
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
-    const r = await c.query(`SELECT DISTINCT owner_email FROM schedules WHERE status = 'active' AND ($2::text IS NULL OR owner_email > $2::text) ORDER BY owner_email LIMIT $1`, [n, after])
+    const r = await c.query(`SELECT owner_email FROM (
+         SELECT owner_email FROM schedules WHERE status = 'active'
+         UNION
+         SELECT owner_email FROM agents WHERE enabled AND status = 'approved'
+       ) o WHERE ($2::text IS NULL OR owner_email > $2::text) ORDER BY owner_email LIMIT $1`, [n, after])
     return (r.rows as Raw[]).map((x) => String(x.owner_email))
   })
 }

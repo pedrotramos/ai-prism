@@ -16,7 +16,7 @@ reserved and no ADR will be backfilled under them.
 | [0015](./0015-admin-ledger-read.md) | Admin aggregate read of the usage ledger through a flag-keyed SELECT policy | Accepted | 2026-11-19 | Migration `0010_admin_usage_read`, `server/db/adminUsage.ts`, `server/routes/adminUsage.ts` |
 | [0016](./0016-project-membership-set.md) | Project membership as a per-statement set | Accepted | 2026-11-20 | Migration `0008_project_member_set`, the `aipj_*` policies, `server/ownerScopedWrites.ts`, `server/db/projects.ts` |
 | [0017](./0017-agent-definitions-approval.md) | Agent definitions with database-enforced admin approval | Accepted | 2026-11-21 | Migration `0015_agents`, `server/agents/**`, `server/db/agents.ts`, `server/db/rls.ts` |
-| [0018](./0018-unattended-agent-runs.md) | Unattended agent runs: SP identity, leaderless claim with per-run leases | Accepted | 2026-11-22 | `server/scheduler/**`, `server/db/agentScheduler.ts`, `server/index.ts` |
+| [0018](./0018-unattended-agent-runs.md) | Unattended agent runs: SP identity, leaderless claim with per-run leases | Superseded by 0031 | 2026-11-22 | `server/scheduler/**`, `server/db/agentScheduler.ts`, `server/index.ts` |
 | [0019](./0019-mcp-apps-host.md) | MCP Apps host: an opaque-origin View route with a header CSP; ext-apps pinned at 1.7.5 | Accepted | 2026-11-22 | Migration `0016_tool_call_ui_resource`, `server/mcpApps.ts`, `server/routes/mcpApps.ts`, `client/src/lib/mcpAppHost.ts`, `@modelcontextprotocol/ext-apps` |
 | [0020](./0020-agents-unified-catalog.md) | One agent catalog, three sources, one tool kind | Accepted | 2026-12-10 | `server/agents/**`, `server/routes/agentCatalog.ts`, `shared/agents.ts`, `client/src/components/agentsHub/**` |
 | [0021](./0021-agent-studio-versioned-graphs-shared-by-role.md) | Studio agents are versioned graphs, shared by role | Accepted | 2026-12-10 | Migrations `0043_studio_agents`, `0044_agent_sharing`, `shared/agentGraph.ts`, `server/routes/studioAgents.ts`, `server/routes/adminAgentShares.ts` |
@@ -26,6 +26,7 @@ reserved and no ADR will be backfilled under them.
 | [0025](./0025-agent-run-clock.md) | One run clock for Studio agents: active and waiting time | Accepted | 2026-12-10 | `server/agentFlow/runClock.ts`, `server/agentFlow/runner.ts` |
 | [0026](./0026-offline-grant-for-schedules.md) | Offline schedules use a per-user refresh token, with an exact scope allowlist | Accepted | 2026-12-16 | `shared/schedulesOauth.ts`, `server/scheduler/offlineGrant.ts`, `server/routes/schedulesGrant.ts`, `scripts/schedules-oauth.sh` |
 | [0027](./0027-public-client-and-uc-key-ring.md) | A public OAuth client, and a token key ring rotated by the app (Unity Catalog secrets by default) | Accepted | 2026-12-16 | `server/tokenKeyStore.ts`, `server/ucSecrets.ts`, `server/scheduler/keyRotation.ts` |
+| [0031](./0031-scheduled-agents-act-as-their-owner.md) | Scheduled agents act as their owner through the offline grant | Accepted | 2026-12-20 | Migration `0065_agent_run_identity`, `server/domains/schedules/run.ts`, `server/turn.ts` |
 
 Status values: **Proposed** (under review), **Accepted** (in force), **Superseded** (replaced by
 a later ADR, named in the file). To add one, copy the structure of the latest ADR and use the

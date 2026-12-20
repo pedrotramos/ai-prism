@@ -456,7 +456,7 @@ function runnerWith(turn: (signal: AbortSignal) => Promise<import('./turn.ts').H
     runMod.executeAgentRun(run, {
       ...o,
       deps: {
-        spToken: async () => 'sp-token',
+        mintOwner: async () => ({ ok: true as const, token: 'owner-token', expiresAt: Date.now() + 3_600_000 }),
         readAgent: async () => ({ status: 'approved', approvalExpiresAt: future, definition: run.definition }),
         admissionContext: async () => ({ toolPolicy: {}, catalog: new Map() }),
         resolveModel: async (_o, _t, m) => m,

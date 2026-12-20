@@ -9,6 +9,7 @@ import {
   FIXED_TOOLS,
   selectableTools,
   errorKey,
+  needsAuthorization,
   defaultTimeZone,
   emptyForm,
   formFromRow,
@@ -223,4 +224,12 @@ test('W1-8 an unknown status uses the unknown chip and is in no status bucket', 
   for (const f of AGENT_FILTERS.filter((x) => x !== 'all')) assert.deepEqual(filterAgents([unknown], '', f), [])
   assert.equal(filterAgents([unknown], '', 'all').length, 1)
   for (const s of ['draft', 'pending', 'approved', 'rejected', 'revoked'] as const) assert.equal(chipKey(mk({ status: s })), `agents.chip.${s}`)
+})
+
+test('C-09: a paused agent whose grant is gone needs authorization; no other state does; the grant codes have catalog keys', () => {
+  assert.equal(needsAuthorization({ enabled: false, disabledReason: 'grant_required' }), true)
+  assert.equal(needsAuthorization({ enabled: true, disabledReason: 'grant_required' }), false)
+  assert.equal(needsAuthorization({ enabled: false, disabledReason: 'approval_expired' }), false)
+  assert.equal(needsAuthorization({ enabled: false, disabledReason: null }), false)
+  for (const c of ['grant_required', 'grant_unavailable', 'grant_held']) assert.equal(errorKey(c), `agents.errors.${c}`)
 })

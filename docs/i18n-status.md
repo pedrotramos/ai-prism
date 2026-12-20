@@ -17,7 +17,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `SECURITY.md` | `dce9766` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `8f3732c` | [current](pt-BR/README.md) | [current](es/README.md) |  |
-| `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [machine](es/agents.md) (English changed) |  |
+| `docs/agents.md` | `d311cff` | [current](pt-BR/agents.md) | [current](es/agents.md) |  |
 | `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
 | `docs/cost-reconciliation.md` | `5f2e78f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
 | `docs/costs-and-positioning.md` | `ace6ffc` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
@@ -30,7 +30,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/operations.md` | `6554fb3` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
-| `docs/schedules.md` | `c5ccfbc` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
+| `docs/schedules.md` | `406cc25` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
 | `docs/security-threat-model.md` | `052c0f4` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `32dcdc9` | [current](pt-BR/setup.md) | [machine](es/setup.md) |  |

@@ -509,7 +509,7 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
   // an OFFLINE (scheduled) turn admits only what the offline grant can reach (shared/schedulesOffline.ts): the user's adopted connections and any ref that is
   // interactive_only are withheld, and named so the turn can say so
   // (an offline run takes ONLY the recorded refs: the user's other adopted connections are never added, so it offers exactly what the card disclosed)
-  const adopted = offline ? (Array.isArray(enabledToolRefs) ? enabledToolRefs : []).filter((r: Loose) => !(r?.kind === 'mcp-external' && r.off)) : await withAdoptedMcp(req, enabledToolRefs)
+  const adopted = offline || headless ? (Array.isArray(enabledToolRefs) ? enabledToolRefs : []).filter((r: Loose) => !(r?.kind === 'mcp-external' && r.off)) : await withAdoptedMcp(req, enabledToolRefs)
   const offlineSplit = offline ? splitOfflineTools(adopted, offlineGatewayStatus()) : null
   const refs = offlineSplit ? offlineSplit.kept : adopted
   const offlineDropped: DroppedTool[] = offlineSplit ? offlineSplit.dropped : []
@@ -528,6 +528,8 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
     // the artifact tools of the turn's capabilities (W2-12, server/artifactTools.js)
     artifacts,
     schedule,
+    // an unattended run has nobody to click a View: MCP Apps stay off (it was the app_sp gate; the run is the owner's now, C-09)
+    mcpApps: headless ? false : undefined,
     // the turn's one web search decision (prepareTurn), also behind the blocks directive
     webSearch,
     // the language of an agent call's own texts (errors, the declined approval)
@@ -546,7 +548,7 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
 // dropped before buildToolDefs. Best-effort: a DB failure keeps the refs as sent.
 async function withAdoptedMcp(req: Loose, enabledToolRefs: Loose) {
   const refs = Array.isArray(enabledToolRefs) ? enabledToolRefs : []
-  // an unattended run (app_sp) never takes the owner's personal connections: it only has the refs its agent lists
+  // an unattended run (app_sp) never takes the owner's personal connections: it only has the refs its agent lists (the headless agent turn skips this function: resolveToolDefs)
   if (currentRunAs() === 'app_sp') return refs.filter((r) => !(r?.kind === 'mcp-external' && r.off))
   const mentioned = new Set(refs.filter((r) => r?.kind === 'mcp-external').map((r) => r.connectionName))
   const adopted = await listUserMcpConnections(req.email, req.token).catch(() => [])
@@ -1815,8 +1817,8 @@ function failTurn(res: Loose, send: Loose, e: Loose, t: Loose) {
 // ---- the headless turn (scheduled agents, W4-4b) ----
 //
 // The same prepareTurn → runAssistantTurn → finishTurn the three routes run, driven by a synthetic request and
-// response (server/domains/schedules/headlessResponse.ts) instead of an Express one. It acts as the app's service principal
-// (`req.token` is the SP's token; the caller opened withRunIdentity({ runAs: 'app_sp' }) around the whole run) on
+// response (server/domains/schedules/headlessResponse.ts) instead of an Express one. It acts as the agent's OWNER (C-09, ADR-0031:
+// `req.token` is the owner's offline-grant token; the caller opened withRunIdentity({ runAs: 'user' }) around the whole run), on
 // the owner's rows (`req.email`, the RLS identity). Differences from a route, each deliberate:
 //   - the model's tools are exactly the agent's admitted refs (no Python, no adopted connections, no web search
 //     unless listed), the capabilities are the granted ones whatever the prompt says, and no intent classifier,
@@ -1871,7 +1873,7 @@ function headlessErrorCode(e: Loose): string {
 }
 
 export async function runTurnHeadless(input: HeadlessTurnInput): Promise<HeadlessTurnResult> {
-  if (currentRunAs() !== 'app_sp') throw new Error('runTurnHeadless runs only as the app service principal (withRunIdentity({ runAs: "app_sp" }))')
+  if (currentRunAs() !== 'user') throw new Error('runTurnHeadless runs only as the agent\'s owner (withRunIdentity({ runAs: "user" }) with the owner\'s offline-grant token); there is no app-SP run')
   // the ledger rows go through a usage scope; open one when the caller (executeAgentRun) did not
   if (!currentUsageScope()) return runWithUsageScope({ email: input.email, token: input.token, kind: 'scheduled', sessionId: input.sessionId }, () => runTurnHeadless(input))
   const { email, token, requestId, sessionId, userText, opts, signal, onEvent } = input

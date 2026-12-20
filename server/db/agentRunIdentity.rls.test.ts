@@ -81,6 +81,7 @@ const colInfo = async () => (await q(`SELECT data_type, is_nullable, column_defa
 const ANA = 'ana-c09@test.invalid'
 
 async function seedAgentRun(owner: string, slot: string): Promise<string> {
+  await raw.query(`SELECT set_config('app.is_admin', 'on', false)`) // the agents guard: an approved row is written by the approval path
   const a = await q(`INSERT INTO ai_prism.agents (owner_email, name, definition, status, approval_hash, approved_snapshot, approved_by_hash, approved_at, approval_expires_at, enabled)
      VALUES ($1, 'c09', '{}'::jsonb, 'approved', 'h', '{}'::jsonb, 'b', now(), now() + interval '30 days', true) RETURNING id::text`, [owner])
   const r = await q(`INSERT INTO ai_prism.agent_runs (agent_id, owner_email, trigger, slot_at, approval_hash, status) VALUES ($1::bigint, $2, 'schedule', $3, 'h', 'succeeded') RETURNING id::text`, [a[0].id, owner, slot])

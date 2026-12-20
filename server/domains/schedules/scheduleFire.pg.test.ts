@@ -278,6 +278,7 @@ test('listKeepAliveOwners: the owners with an ACTIVE schedule, each once, as the
 })
 
 test('C-09: listKeepAliveOwners also lists the owners of ENABLED approved scheduled agents (each once); a disabled or unapproved agent adds none', { skip }, async () => {
+  await q(`SELECT set_config('app.is_admin', 'on', false)`)
   const mk = (o: string, st: string, en: boolean) =>
     q(
       `INSERT INTO agents (owner_email, name, definition, status, approval_hash, approved_snapshot, approved_by_hash, approved_at, approval_expires_at, enabled)
