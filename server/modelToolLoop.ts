@@ -6,6 +6,10 @@
 import { streamChat as defaultStreamChat } from './llm.ts'
 import { logger } from './log.ts'
 import { invokeTool as defaultInvokeTool } from './tools.ts'
+import { askMcpWriteApproval, DECLINED_MESSAGE, HEADLESS_MESSAGE, McpWriteRefused } from './mcpApproval.ts'
+import type { ApprovalStore } from './mcpApproval.ts'
+import { dbApprovalStore } from './db/mcpApprovals.ts'
+import { currentRunAs } from './runIdentity.ts'
 import { toolCallLabel } from './toolLabels.ts'
 import { buildNewCandidatesHint } from './blocks.ts'
 import { allocateCandidateIds } from './chartCandidateIds.ts'
@@ -22,6 +26,8 @@ type Loose = any
 export interface ModelToolLoopDeps {
   invokeTool?: (...args: Loose[]) => Promise<Loose>
   streamChat?: (...args: Loose[]) => AsyncIterable<Loose>
+  /** C-06: where the approvals of write MCP calls live (Postgres in production); a test swaps it */
+  approvals?: ApprovalStore
 }
 
 // Per-turn budget for tool time (server/toolRouting.js); 0 = off.
@@ -54,7 +60,11 @@ export async function runModelToolLoop({
   signal,
   sourceRegistry = null,
   toolChoice = null,
+  // C-06: 'ask' (default) = a write MCP call waits for the owner's approval; 'delegated' = the caller gates outward calls itself (an agent graph's
+  // approval node, server/agentFlow/agentNode.ts), so they are not asked twice
+  mcpWriteGate = 'ask',
 }: Loose, deps: ModelToolLoopDeps = {}) {
+  let approvalStore: ApprovalStore | null = deps.approvals ?? null
   const invokeTool = deps.invokeTool ?? defaultInvokeTool
   const streamChat = deps.streamChat ?? defaultStreamChat
   let answer = ''
@@ -243,8 +253,23 @@ export async function runModelToolLoop({
         let seeds: Loose[] = []
         let agentMeta: Loose = null // an agent call's { source, key, version, runId }: shown on the chip
         let traceArgs: Loose = args
+        let uncertain: Loose = null // C-07: a write MCP call whose outcome is unknown
         try {
           if (!resolver) throw new Error('Tool não reconhecida pelo servidor.')
+          // C-06: a WRITE external MCP call (anything not proven read-only, decided on the server) needs the owner's approval first. Headless: refused.
+          // Nothing the model or a tool result says takes part: the answer is a separate authenticated request carrying a one-time nonce.
+          if (resolver.kind === 'mcp-external' && resolver.toolClass !== 'read' && mcpWriteGate === 'ask') {
+            if (currentRunAs() === 'app_sp') throw new McpWriteRefused('mcp_write_headless', HEADLESS_MESSAGE)
+            approvalStore ??= dbApprovalStore()
+            const waitStarted = Date.now()
+            const outcome = await askMcpWriteApproval({
+              store: approvalStore, owner: req.email, token: req.token, send, signal,
+              call: { server: String(resolver.ref?.connectionName ?? resolver.label ?? ''), tool: String(resolver.mcpToolName ?? ''), args, toolCallId: String(tc.id), sessionId },
+            })
+            // the wait is the user's time, not the tools': it does not eat the turn's tool budget
+            if (toolStartedAt !== null) toolStartedAt += Date.now() - waitStarted
+            if (outcome !== 'approved') throw new McpWriteRefused('mcp_write_declined', DECLINED_MESSAGE)
+          }
           // long-blocking tools (Genie polls up to 90s) report elapsed progress
           // so the chip shows "8s" ticking instead of a silent spinner
           const onProgress = ({ elapsedMs, meta, steps }: Loose) =>
@@ -267,14 +292,25 @@ export async function runModelToolLoop({
             hadUsage = true
           }
         } catch (e: Loose) {
-          // a cancelled turn ends here: no result is recorded, no round follows
-          if (signal?.aborted) throw e
-          status = 'error'
-          resultText = `ERROR: ${e.message}`
+          if (e?.uncertain === true) {
+            // C-07: a write that was sent and may have taken effect is RECORDED as uncertain even when the turn was stopped, never dropped
+            status = 'uncertain'
+            resultText = `ERROR: ${e.message}`
+            uncertain = e
+          } else {
+            // a cancelled turn ends here: no result is recorded, no round follows
+            if (signal?.aborted) throw e
+            status = 'error'
+            resultText = `ERROR: ${e.message}`
+          }
         }
         const durationMs = Date.now() - startedAt
         toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource, resultRefs, agentMeta })
         send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(agentMeta ? { meta: agentMeta } : {}), ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
+        if (uncertain) {
+          send({ type: 'notice', code: 'mcp_call_uncertain', message: resultText, toolCallId: tc.id, tool: uncertain.tool })
+          if (signal?.aborted) throw uncertain // stopped: the turn ends here, with the call on record
+        }
         // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order
         const added = sourceRegistry && status === 'ok' && seeds.length ? registerToolSources(sourceRegistry, tc.id, seeds) : []
         if (added.length) send({ type: 'source', toolCallId: tc.id, sources: added })

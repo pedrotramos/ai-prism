@@ -2575,10 +2575,48 @@ export async function setToolPolicy(userEmail: Ident, userToken: Ident, toolKey:
 }
 
 // ---- admin-managed MCP catalog (see app_mcp_catalog) ------------------------
+/** The stored per-tool class overrides, as a plain { tool: 'read' | 'write' } (anything else in the column is dropped). */
+function cleanToolClasses(v: unknown): Record<string, 'read' | 'write'> {
+  const out: Record<string, 'read' | 'write'> = {}
+  if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, c] of Object.entries(v)) if (c === 'read' || c === 'write') out[k] = c
+  return out
+}
+
+/**
+ * C-06: an admin sets (or, with null, clears) the class of ONE tool of a catalog service. The row is created when the service has none yet (a curated
+ * entry the admin never touched); the change and the previous value go to admin_audit in the same transaction.
+ */
+export async function setMcpToolClass(
+  userEmail: Ident,
+  userToken: Ident,
+  serviceName: string,
+  tool: string,
+  toolClass: 'read' | 'write' | null,
+  { admin = false }: { admin?: boolean } = {}
+) {
+  await withTx(userEmail, userToken, async (c: DbClient) => {
+    const prev = await c.query(`SELECT tool_classes FROM app_mcp_catalog WHERE service_name = $1 FOR UPDATE`, [serviceName])
+    const before = cleanToolClasses(prev.rows[0]?.tool_classes)
+    const next = { ...before }
+    if (toolClass) next[tool] = toolClass
+    else delete next[tool]
+    await c.query(
+      `INSERT INTO app_mcp_catalog (service_name, hidden, added_by, tool_classes, updated_at) VALUES ($1, false, $2, $3::jsonb, NOW())
+       ON CONFLICT (service_name) DO UPDATE SET tool_classes = EXCLUDED.tool_classes, updated_at = NOW()`,
+      [serviceName, userEmail, JSON.stringify(next)]
+    )
+    await recordAdminAction(c, userEmail, {
+      action: 'mcp_catalog.tool_class',
+      target: serviceName,
+      details: { tool, class: toolClass, previous: before[tool] ?? null },
+    })
+  }, { admin })
+}
+
 export async function listMcpCatalogRows(userEmail: Ident, userToken: Ident) {
   return withTx(userEmail, userToken, async (c: DbClient) => {
     const r = await c.query(
-      `SELECT service_name, display_name, description, hidden, credential_class, added_by, created_at, updated_at
+      `SELECT service_name, display_name, description, hidden, credential_class, tool_classes, added_by, created_at, updated_at
          FROM app_mcp_catalog ORDER BY created_at ASC`
     )
     return r.rows.map((x: Row) => ({
@@ -2587,6 +2625,7 @@ export async function listMcpCatalogRows(userEmail: Ident, userToken: Ident) {
       description: x.description || '',
       hidden: !!x.hidden,
       credentialClass: x.credential_class || null,
+      toolClasses: cleanToolClasses(x.tool_classes),
       addedBy: x.added_by || '',
       createdAt: x.created_at,
       updatedAt: x.updated_at,

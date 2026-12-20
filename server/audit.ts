@@ -211,6 +211,7 @@ export const ADMIN_MUTATION_ROUTES = Object.freeze({
   'DELETE /api/admins/:principal': 'admins.remove',
   'PUT /api/admin/mcp-catalog/:name': 'mcp_catalog.upsert',
   'DELETE /api/admin/mcp-catalog/:name': 'mcp_catalog.delete',
+  'PUT /api/admin/mcp-catalog/:name/tool-classes/:tool': 'mcp_catalog.tool_class',
   'POST /api/admin/mcp-catalog/inspect': null, // read-only probe of a service
   'PUT /api/admin/oauth-connection': 'oauth_connection.update',
   'POST /api/admin/oauth-connection/verify': null, // probe: one token-endpoint call with an invalid code; records only the endpoint's health, no setting

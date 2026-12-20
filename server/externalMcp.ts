@@ -36,6 +36,8 @@ interface CatalogRow {
   description?: string
   hidden?: boolean
   credentialClass?: string | null
+  /** C-06: the admin's per-tool class overrides ({ tool: 'read' | 'write' }) */
+  toolClasses?: Record<string, 'read' | 'write'>
 }
 // One catalog entry as buildMcpCatalog returns it.
 interface CatalogEntry {
@@ -46,6 +48,7 @@ interface CatalogEntry {
   hidden?: boolean
   overridden?: boolean
   credentialClass?: string | null
+  toolClasses?: Record<string, 'read' | 'write'>
 }
 // `catalog` given to the admission helpers: entries, or a thunk producing them.
 type CatalogInput = CatalogEntry[] | (() => CatalogEntry[] | Promise<CatalogEntry[]>) | null | undefined
@@ -256,6 +259,7 @@ export function buildMcpCatalog(rows: CatalogRow[] | null | undefined, { include
       hidden: !!r?.hidden,
       overridden: !!r,
       credentialClass: MANAGED_MCP_CLASSES.get(s.name) || null,
+      toolClasses: r?.toolClasses || {},
     }
   })
   // credentialClass comes from the admin's verification when the catalog row
@@ -269,6 +273,7 @@ export function buildMcpCatalog(rows: CatalogRow[] | null | undefined, { include
       source: 'custom',
       hidden: !!r.hidden,
       credentialClass: r.credentialClass || null,
+      toolClasses: r.toolClasses || {},
     }))
   // Shared-credential services are refused by policy: never offered in the catalog.
   // The managed web search is the native engine's own backend (webSearch/): never an MCP of its own, not even as a custom row.

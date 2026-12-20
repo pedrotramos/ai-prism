@@ -207,6 +207,8 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/admin/uc-skills/:id', 'default'),
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
+  route('PUT', '/api/admin/mcp-catalog/:name/tool-classes/:tool', 'default'), // { class: 'read' | 'write' | null }
+  route('POST', '/api/tool-approvals/:id/decision', 'default'), // { nonce, decision }: ~100 bytes
   route('PUT', '/api/admin/settings', 'default'),
   // scheduled tasks, the admin side (sched-t7): the envelope, and a pause or resume by schedule or by owner
   route('PUT', '/api/admin/schedules/settings', 'default'),

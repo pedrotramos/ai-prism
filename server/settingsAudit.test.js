@@ -510,6 +510,7 @@ test('every admin mutation writes admin_audit in its own transaction, with a has
     ['admins.add', () => db.addAppAdmin(OWNER, T, B, 'user', ADM)],
     ['admins.remove', () => db.removeAppAdmin(OWNER, T, B, ADM)],
     ['mcp_catalog.upsert', () => db.upsertMcpCatalogEntry(OWNER, T, `svc-${stamp}`, { displayName: 'S', hidden: false }, ADM)],
+    ['mcp_catalog.tool_class', () => db.setMcpToolClass(OWNER, T, `svc-${stamp}`, 'create_issue', 'write', ADM)],
     ['mcp_catalog.delete', () => db.deleteMcpCatalogEntry(OWNER, T, `svc-${stamp}`, ADM)],
     ['tool_policy.set', () => db.setToolPolicy(OWNER, T, 'web', false, ADM)],
     ['template.scope', () => db.setDeckTemplateScope(OWNER, T, userTpl.id, 'global', ADM)],

@@ -31,7 +31,7 @@ function model(calls: unknown[]) {
   }
 }
 
-function run(fake: FakeMcp, calls: unknown[], over: { signal?: AbortSignal; approvals?: ApprovalStore; onEvent?: (e: Ev) => void } = {}) {
+function run(fake: FakeMcp, calls: unknown[], over: { signal?: AbortSignal; approvals?: ApprovalStore; onEvent?: (e: Ev) => void; headless?: boolean } = {}) {
   const events: Ev[] = []
   const approvals = over.approvals ?? memoryApprovalStore({ timeoutMs: 400 })
   const p = {
@@ -42,7 +42,8 @@ function run(fake: FakeMcp, calls: unknown[], over: { signal?: AbortSignal; appr
     toolDefs: [...resolvers(fake.url).keys()].map((name) => ({ type: 'function', function: { name } })),
     toolResolvers: resolvers(fake.url), sessionId: null, chartState: null, lang: 'pt', signal: over.signal,
   }
-  const out = runModelToolLoop(p, { streamChat: model(calls), approvals } as never)
+  const go = () => runModelToolLoop(p, { streamChat: model(calls), approvals } as never)
+  const out = over.headless ? withRunIdentity({ runAs: 'app_sp' }, go) : go()
   return { out, events, approvals }
 }
 const resultOf = (events: Ev[], id: string) => events.find((e) => e.type === 'tool_result' && e.id === id)
@@ -144,8 +145,8 @@ test('C-06: text in the model output or a tool result is never an approval', asy
 test('C-06: a headless turn (no user present) refuses a write call with a clear code and never asks', async () => {
   const fake = await startFakeMcp()
   try {
-    const h = run(fake, [call('w1', 'mcp_x__create_issue', { title: 'x' }), call('r1', 'mcp_x__read_page', {})])
-    const out = await withRunIdentity({ runAs: 'app_sp' }, () => h.out)
+    const h = run(fake, [call('w1', 'mcp_x__create_issue', { title: 'x' }), call('r1', 'mcp_x__read_page', {})], { headless: true })
+    const out = await h.out
     assert.ok(!out.error)
     assert.ok(!h.events.some((e) => e.type === 'tool_approval'))
     assert.deepEqual(fake.commits, [])

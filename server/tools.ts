@@ -17,7 +17,9 @@ import { askGenie, askGenieOne } from './genie.ts'
 import { getGenieConversationId, setGenieConversationId } from './db.ts'
 import { askGenieSeeded } from './genieSeed.ts'
 import { chartCandidatesFromRows } from './analysis.ts'
-import { listMcpServerCached, callMcpTool } from './mcpClient.ts'
+import { listMcpServerCached, callMcpTool, McpToolError } from './mcpClient.ts'
+import { classifyMcpTool } from './mcpToolClass.ts'
+import type { McpToolClass } from './mcpToolClass.ts'
 import { fetchUiResource, isModelVisible, toolUiMeta, uiHostsFromEnv, MCP_APPS_LIMITS } from './mcpApps.ts'
 import { mcpAppsOn } from './mcpAppsSetting.ts'
 import { logger } from './log.ts'
@@ -64,6 +66,10 @@ interface ToolResolver {
   offline?: { interactiveOnly?: string[] }
   // MCP Apps: the UI resource this tool declared (set only when the feature was on for the turn)
   ui?: { resourceUri: string } | null
+  // C-06: read | write, decided on the server (annotations + the admin's override, fail closed). Absent on an external MCP tool = write.
+  toolClass?: McpToolClass
+  // agent graphs (shared/agentGraph.ts isOutwardSend): true only for a `read` tool
+  readOnly?: boolean
   // agents (T5): the catalog key an `agent` tool calls, and the registry it was resolved through
   key?: AgentKey
   registry?: AgentRegistry
@@ -852,7 +858,9 @@ export async function buildToolDefs(
             parameters: mt.inputSchema || { type: 'object', properties: {} },
           },
         })
-        resolvers.set(toolName, { kind: 'mcp-external', ref, label, mcpToolName: mt.name, url, ui: uiOn ? toolUiMeta(mt) : null })
+        // C-06: what the server declares (annotations), over which the admin's per-tool override wins; no annotation = write
+        const toolClass = classifyMcpTool(mt.annotations, info?.toolClasses?.[mt.name])
+        resolvers.set(toolName, { kind: 'mcp-external', ref, label, mcpToolName: mt.name, url, ui: uiOn ? toolUiMeta(mt) : null, toolClass, readOnly: toolClass === 'read' })
       }
       mcpServers.push({
         name: ref.connectionName,
@@ -943,7 +951,33 @@ export async function buildToolDefs(
  */
 export function invokeTool(token: string, resolver: ToolResolver, args: Json, ctx: ToolCtx = {}) {
   // tool.call span: name, kind, duration, status; never the arguments
+  // a WRITE MCP call handles the turn signal itself (C-07): `abortable` would stop waiting at once and leave the call running unrecorded
+  if (resolver.kind === 'mcp-external' && resolver.toolClass !== 'read') return withToolSpan(resolver, () => invokeToolRaw(token, resolver, args, ctx))
   return withToolSpan(resolver, () => abortable(ctx.signal, () => invokeToolRaw(token, resolver, args, ctx)))
+}
+
+/**
+ * C-07: a write MCP call that was dispatched and whose outcome is unknown (the turn was stopped, or the call timed out, before a reply): the remote
+ * may or may not have committed. It carries `uncertain: true` so the turn records the call as `uncertain` and tells the user, instead of a silent
+ * success or failure.
+ */
+export class McpCallUncertain extends Error {
+  readonly uncertain = true
+  readonly code = 'mcp_call_uncertain'
+  readonly tool: string
+  readonly reason: 'aborted' | 'timeout'
+  constructor(tool: string, reason: 'aborted' | 'timeout') {
+    super(`[mcp_call_uncertain] The call to ${tool} was sent, but ${reason === 'aborted' ? 'the turn was stopped' : 'it timed out'} before a reply: whether it took effect is UNKNOWN. Do not repeat it; check the result with a read-only tool or ask the user.`)
+    this.name = 'McpCallUncertain'
+    this.tool = tool
+    this.reason = reason
+  }
+}
+
+/** How long one MCP tool call may take (the SDK's own default is 60 s too); MCP_CALL_TIMEOUT_MS. */
+const mcpCallTimeoutMs = () => {
+  const n = Number(process.env.MCP_CALL_TIMEOUT_MS)
+  return Number.isFinite(n) && n >= 1000 ? Math.min(Math.floor(n), 600_000) : 60_000
 }
 
 // `ctx.signal` is the turn's AbortSignal. A cancelled turn stops waiting for its
@@ -1337,7 +1371,23 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
   }
 
   if (resolver.kind === 'mcp-external') {
-    const { text, structuredContent } = await callMcpTool(resolver.url as string, token, resolver.mcpToolName as string, args) // set by buildToolDefs for this kind
+    // C-07: the turn signal goes into the transport (the SDK sends notifications/cancelled and drops the request). A WRITE call that was
+    // dispatched and then stopped or timed out is `uncertain`, never a quiet success or failure.
+    const signal = ctx.signal
+    if (signal?.aborted) throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+    const isWrite = resolver.toolClass !== 'read'
+    let called: { text: string; structuredContent: Record<string, unknown> | null }
+    try {
+      called = await callMcpTool(resolver.url as string, token, resolver.mcpToolName as string, args, { signal: signal ?? null, timeoutMs: mcpCallTimeoutMs(), throwOnError: true }) // set by buildToolDefs for this kind
+    } catch (e) {
+      if (isWrite && (e as { name?: string })?.name === 'AbortError') throw new McpCallUncertain(String(resolver.mcpToolName), 'aborted')
+      if (!(e instanceof McpToolError) && (e as { name?: string })?.name === 'AbortError') throw e
+      if (isWrite && e instanceof McpToolError && e.code === 'timeout') throw new McpCallUncertain(String(resolver.mcpToolName), 'timeout')
+      // any other failure is the tool's own text, as before (an MCP error, a login link, a refused connection)
+      const isToolError = e instanceof McpToolError && e.code === 'tool_error' // the tool answered isError: its own text, unprefixed, as before
+      called = { text: isToolError ? (e as Error).message : `ERROR: ${(e as Error)?.message ?? e}`, structuredContent: null }
+    }
+    const { text, structuredContent } = called
     const uiResource = await captureUiResource(token, resolver, ctx, text, structuredContent)
     const sources = mcpSourceSeeds(resolver)
     return uiResource ? { resultText: text, chartCandidates: [], sources, uiResource } : { resultText: text, chartCandidates: [], sources }

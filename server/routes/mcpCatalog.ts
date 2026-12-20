@@ -1,6 +1,7 @@
 import { authed } from './authed.ts'
 import type { Express } from 'express'
-import { upsertMcpCatalogEntry, deleteMcpCatalogEntry } from '../db.ts'
+import { upsertMcpCatalogEntry, deleteMcpCatalogEntry, setMcpToolClass } from '../db.ts'
+import { mcpToolClassBody } from '../../shared/contracts/toolApprovals.ts'
 import {
   inspectMcpService,
   normalizeServiceName,
@@ -100,6 +101,24 @@ export default function registerMcpCatalogRoutes(app: Express) {
       await deleteMcpCatalogEntry(authed(req).email, authed(req).token, serviceName, { admin: authed(req).isAdmin === true })
       invalidateMcpCatalog()
       res.json({ ok: true })
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message })
+    }
+  })
+
+  // C-06: the class (read / write) of one tool of a service, over what the MCP server declares. Null clears it. Audited (mcp_catalog.tool_class).
+  app.put('/api/admin/mcp-catalog/:name/tool-classes/:tool', auth, requireAdmin, async (req, res) => {
+    try {
+      await ensureReady(authed(req))
+      const serviceName = normalizeServiceName(decodeURIComponent(req.params.name as string))
+      const tool = decodeURIComponent(req.params.tool as string)
+      if (!serviceName) return res.status(400).json({ error: 'invalid_service_name' })
+      if (!tool || tool.length > 200) return res.status(400).json({ error: 'invalid_tool_name' })
+      const parsed = mcpToolClassBody.safeParse(req.body)
+      if (!parsed.success) return res.status(400).json({ error: 'invalid_body' })
+      await setMcpToolClass(authed(req).email, authed(req).token, serviceName, tool, parsed.data.class, { admin: authed(req).isAdmin === true })
+      invalidateMcpCatalog()
+      res.json({ ok: true, serviceName, tool, class: parsed.data.class })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })
     }
