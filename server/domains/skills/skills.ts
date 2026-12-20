@@ -12,10 +12,10 @@
 //      as the MCP search). Only runs for skills the lexical pass didn't already
 //      pick, and only when there ARE authored skills, so the common case (no
 //      user skills) costs nothing.
-import { embed, cosineSim } from './llm.ts'
-import { listSkills, setSkillEmbedding } from './db.ts'
-import { logger } from './log.ts'
-import { isAdmin } from './authz.ts'
+import { embed, cosineSim } from '../../llm.ts'
+import { listSkills, setSkillEmbedding } from '../../db.ts'
+import { logger } from '../../log.ts'
+import { isAdmin } from '../../authz.ts'
 
 // The skill row fields this module reads (db.js listSkills). `embedding` is
 // filled in lazily by ensureEmbeddings.

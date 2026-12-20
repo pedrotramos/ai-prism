@@ -7,7 +7,7 @@
 //
 // Cached per (user, release): at most 5 minutes for a definite answer (a UC revoke takes effect within it), a few seconds for
 // "unknown" (a flaky Files API is retried soon, not on every turn). Concurrent checks of one key share one request. Bounded.
-import { workspaceHost } from '../authz.ts'
+import { workspaceHost } from '../../../authz.ts'
 import { readSkillMdStatus } from './source.ts'
 
 export type Access = 'ok' | 'denied' | 'unknown'

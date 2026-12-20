@@ -1,6 +1,6 @@
 // The two backends of the token key ring behind ONE interface (sched-k-secret-scope, design-schedules-jobs.md §15.20.3 to §15.20.5).
 //
-//   uc            Unity Catalog secrets: ONE fixed name per key id, `<catalog>.<schema>.schedules_token_key_k<N>`. The UC 409 makes a create write-once (server/ucSecrets.ts).
+//   uc            Unity Catalog secrets: ONE fixed name per key id, `<catalog>.<schema>.schedules_token_key_k<N>`. The UC 409 makes a create write-once (server/domains/skills/ucSecrets.ts).
 //   secret_scope  a workspace secret scope the app SP created itself: a NEW unique name per create, `<scope>/schedules_token_key_k<N>_<12 hex>`, because `secrets/put`
 //                 OVERWRITES. The row of schedule_token_keys records which name is the key (store_ref); two leaders that race on k<N> leave two names, the row names one, the other
 //                 was never live and the next tick deletes it (server/scheduler/keyRotation.ts).
@@ -11,8 +11,8 @@
 // Nothing here logs. Errors keep the fixed codes of the two REST clients; no value, body, token or URL is ever in one.
 import { randomBytes } from 'node:crypto'
 
-import { createUcSecretsApi, UcSecretsError } from './ucSecrets.ts'
-import type { UcSecretsApi } from './ucSecrets.ts'
+import { createUcSecretsApi, UcSecretsError } from './domains/skills/ucSecrets.ts'
+import type { UcSecretsApi } from './domains/skills/ucSecrets.ts'
 import { createSecretScopesApi, SecretScopesError } from './secretScopes.ts'
 import type { SecretScopesApi } from './secretScopes.ts'
 

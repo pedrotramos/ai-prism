@@ -34,23 +34,23 @@
 // input. The rules live in server/access.js; server/db/projects.js applies them
 // inside the write's own transaction, and row-level security (migration 0005)
 // enforces them again in the database.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, Response } from 'express'
 import path from 'node:path'
-import * as projects from '../db/projects.ts'
-import { decide, normalizePrincipal, PROJECT_ROLES } from '../access.ts'
-import { ScimUnavailableError, validatePrincipal } from '../principal.ts'
-import { auth } from '../middleware/auth.ts'
-import { deleteImageFiles } from '../imageStore.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { projectFileUpload, fixFilename, PROJECT_FILE_LIMITS } from '../middleware/index.ts'
-import { extractText, SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } from '../files.ts'
-import { memoryTokens } from '../memory.ts'
+import * as projects from '../../../db/projects.ts'
+import { decide, normalizePrincipal, PROJECT_ROLES } from '../../../access.ts'
+import { ScimUnavailableError, validatePrincipal } from '../../../principal.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { deleteImageFiles } from '../../../imageStore.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { projectFileUpload, fixFilename, PROJECT_FILE_LIMITS } from '../../../middleware/index.ts'
+import { extractText, SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } from '../../../files.ts'
+import { memoryTokens } from '../../memory/memory.ts'
 import { PROJECT_CONTEXT_LIMITS, installProjectContext, projectContextDeps } from '../projectContext.ts'
-import { logger } from '../log.ts'
-import { runExtraction } from '../archive/pool.ts'
-import { ArchiveError } from '../archive/zipGuard.ts'
-import type { SkippedMember } from '../archive/zipGuard.ts'
+import { logger } from '../../../log.ts'
+import { runExtraction } from '../../../archive/pool.ts'
+import { ArchiveError } from '../../../archive/zipGuard.ts'
+import type { SkippedMember } from '../../../archive/zipGuard.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 const LIMITS: Record<string, number> = { name: 200, description: 2000, instructions: 20000 }

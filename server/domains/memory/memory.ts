@@ -1,5 +1,5 @@
 // Editable cross-conversation memory (W2-4): extraction after a turn, injection
-// into the next ones. Data layer: server/db/memory.js; routes: server/routes/memory.ts.
+// into the next ones. Data layer: server/db/memory.js; routes: server/domains/memory/routes/memory.ts.
 //
 // Injection — one system message per turn through the context-provider registry
 // (registerTurnContextProvider, server/turn.js), on all three turn routes. The
@@ -28,9 +28,9 @@
 // answers 403. Read in the same statement/transaction as the rows: no cache.
 //
 // Memory content is personal data: it is never logged (not even at debug).
-import { completeWithUsage, INTENT_MODEL } from './llm.ts'
-import { isEphemeralSession } from './db/ephemeral.ts'
-import { registerTurnCompletionHook, registerTurnContextProvider } from './turn.ts'
+import { completeWithUsage, INTENT_MODEL } from '../../llm.ts'
+import { isEphemeralSession } from '../../db/ephemeral.ts'
+import { registerTurnCompletionHook, registerTurnContextProvider } from '../../turn.ts'
 import {
   MEMORY_CATEGORIES,
   MEMORY_PER_USER_MAX,
@@ -40,8 +40,8 @@ import {
   loadInjectableMemories,
   memoryEnabled,
   saveExtractedMemories,
-} from './db/memory.ts'
-import { logger } from './log.ts'
+} from '../../db/memory.ts'
+import { logger } from '../../log.ts'
 
 export { MEMORY_CATEGORIES, MEMORY_POLICY_KEY, SENSITIVE_CATEGORIES }
 

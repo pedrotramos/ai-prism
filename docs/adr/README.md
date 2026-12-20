@@ -11,7 +11,7 @@ reserved and no ADR will be backfilled under them.
 | [0006](./0006-typescript.md) | TypeScript by ownership, strict for `.ts` only | Accepted | 2026-11-17 | `tsconfig.json`, `shared/**`, the rule for later conversions |
 | [0007](./0007-web-search-backend.md) | Web search backend, MCP-first | Accepted | 2026-11-18 | `server/webSearch/**`, `web_search` / `web_fetch` |
 | [0008](./0008-fixed-cost-ledger-rows.md) | Fixed-cost usage ledger rows | Accepted | 2026-11-18 | `server/usage.ts`, `usage_ledger` |
-| [0013](./0013-project-context.md) | Project context through the turn context-provider registry, inline under a token budget | Accepted | 2026-11-20 | `server/projectContext.ts`, `server/db/projects.ts`, migration `0009_project_context` |
+| [0013](./0013-project-context.md) | Project context through the turn context-provider registry, inline under a token budget | Accepted | 2026-11-20 | `server/domains/projects/projectContext.ts`, `server/db/projects.ts`, migration `0009_project_context` |
 | [0014](./0014-message-authorship.md) | Message authorship stamped by the database | Accepted | 2026-11-20 | Migration `0009_project_context` (`chat_messages.sent_by`), `server/db.ts` |
 | [0015](./0015-admin-ledger-read.md) | Admin aggregate read of the usage ledger through a flag-keyed SELECT policy | Accepted | 2026-11-19 | Migration `0010_admin_usage_read`, `server/db/adminUsage.ts`, `server/routes/adminUsage.ts` |
 | [0016](./0016-project-membership-set.md) | Project membership as a per-statement set | Accepted | 2026-11-20 | Migration `0008_project_member_set`, the `aipj_*` policies, `server/ownerScopedWrites.ts`, `server/db/projects.ts` |
@@ -25,7 +25,7 @@ reserved and no ADR will be backfilled under them.
 | [0024](./0024-unity-gateway-agents.md) | Unity Gateway agents: Model Serving OBO, agent services behind a probe | Accepted | 2026-12-10 | `server/agents/unitySource.ts` |
 | [0025](./0025-agent-run-clock.md) | One run clock for Studio agents: active and waiting time | Accepted | 2026-12-10 | `server/agentFlow/runClock.ts`, `server/agentFlow/runner.ts` |
 | [0026](./0026-offline-grant-for-schedules.md) | Offline schedules use a per-user refresh token, with an exact scope allowlist | Accepted | 2026-12-16 | `shared/schedulesOauth.ts`, `server/scheduler/offlineGrant.ts`, `server/routes/schedulesGrant.ts`, `scripts/schedules-oauth.sh` |
-| [0027](./0027-public-client-and-uc-key-ring.md) | A public OAuth client, and a token key ring rotated by the app (Unity Catalog secrets by default) | Accepted | 2026-12-16 | `server/tokenKeyStore.ts`, `server/ucSecrets.ts`, `server/scheduler/keyRotation.ts` |
+| [0027](./0027-public-client-and-uc-key-ring.md) | A public OAuth client, and a token key ring rotated by the app (Unity Catalog secrets by default) | Accepted | 2026-12-16 | `server/tokenKeyStore.ts`, `server/domains/skills/ucSecrets.ts`, `server/scheduler/keyRotation.ts` |
 
 Status values: **Proposed** (under review), **Accepted** (in force), **Superseded** (replaced by
 a later ADR, named in the file). To add one, copy the structure of the latest ADR and use the

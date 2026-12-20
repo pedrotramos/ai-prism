@@ -1,4 +1,4 @@
-// Projects (W2-3, migration 0005): queries for server/routes/projects.ts.
+// Projects (W2-3, migration 0005): queries for server/domains/projects/routes/projects.ts.
 //
 // Every function runs in ONE withTx transaction as the caller, so row-level
 // security binds it (ai_prism.aip_project_rank, the aipj_* policies), and it
@@ -26,7 +26,7 @@ type Row = Record<string, any>
 // `extra`: more fields for the body of the refusal (the data sources of acknowledgment_required)
 type Refusal = { status: number; error: string; extra?: Record<string, unknown> }
 type Member = { kind: string; principal: string; role: string }
-/** The budget machinery of server/projectContext.ts (projectContextDeps()); typed there, structural here. */
+/** The budget machinery of server/domains/projects/projectContext.ts (projectContextDeps()); typed there, structural here. */
 type ContextDeps = {
   select: (
     files: any[], // any: the ProjectFile shape is typed in projectContext.ts
@@ -284,7 +284,7 @@ function shapeFile(x: Row, withContent = false) {
 
 /**
  * Members: the files, each with what a chat reads of it (N1a). `deps` is the
- * budget machinery of server/projectContext.js (projectContextDeps()), so the list
+ * budget machinery of server/domains/projects/projectContext.ts (projectContextDeps()), so the list
  * is decided by the SAME selection the turn uses: per file `context`
  * 'full' | 'partial' | 'excluded', `context_tokens` (counted on read for a file
  * uploaded before migration 0009), `extracted_chars` and `truncated_at_upload`,
@@ -319,9 +319,9 @@ export async function listFiles(userEmail: Ident, userToken: Ident, projectId: I
  * never travels to the app just to be counted. It is not written back: project_files has
  * no UPDATE policy on purpose (a stored file is immutable; projectPolicyEquivalence.test.js
  * asserts it), and only files from before 0009 pay for it. It mirrors memoryTokens
- * (server/memory.js): half a token per ASCII character, one per 0x80-0x7ff, two per
+ * (server/domains/memory/memory.ts): half a token per ASCII character, one per 0x80-0x7ff, two per
  * 0x800-0xffff, four above (ceil of the half-token sum). Equality with memoryTokens
- * is a test (server/projectContextReads.test.js).
+ * is a test (server/domains/projects/projectContextReads.test.ts).
  */
 const LEGACY_TOKENS_SQL = String.raw`ceil((char_length(content_text)
     + (char_length(content_text) - char_length(regexp_replace(content_text, '[\u0080-߿]', '', 'g')))
@@ -504,7 +504,7 @@ const SETTLE_SLACK_MS = 50
  * caller (RLS): null for a personal chat or a project the caller is not a member of
  * (app admins included), else { projectId, name, instructions, files: [{ id, name,
  * mode, text }] (read, upload order), excluded: [name], usedTokens }. `deps` =
- * projectContextDeps() of server/projectContext.js. Only the files the selection
+ * projectContextDeps() of server/domains/projects/projectContext.ts. Only the files the selection
  * reads have their text fetched: a turn never moves a project's whole text.
  */
 export async function getProjectTurnContext(userEmail: Ident, userToken: Ident, sessionId: Id, deps: ContextDeps) {
