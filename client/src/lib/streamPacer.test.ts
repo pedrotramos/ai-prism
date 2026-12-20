@@ -192,3 +192,68 @@ test('the fallback without Intl.Segmenter cuts on grapheme boundaries too (every
     assert.ok(ok.has(cut), `cut ${cut} (wanted ${want}) is inside a grapheme`)
   }
 })
+
+test('a hidden tab shows the text at once (no frames run there) and the pace estimate is not polluted', () => {
+  let t = 0
+  let text = ''
+  const paints: number[] = []
+  let hidden = true
+  const pacer = createPacer({ getText: () => text, paint: (n) => paints.push(n), now: () => t, raf: () => 1, caf: () => {}, paced: true, hidden: () => hidden })
+  text = 'abcdef'
+  pacer.push()
+  assert.deepEqual(paints, [6])
+  hidden = false
+  text += 'gh'
+  t = 50
+  pacer.push()
+  assert.deepEqual(paints, [6]) // visible again: paced, shown by the next frame
+})
+
+test('a tab hidden AFTER the push: the pending frame shows everything at once (QA r1 repro)', () => {
+  let now = 0
+  const text = 'A queued answer waiting for the next animation frame.'
+  let shown = 0
+  let hidden = false
+  let next = 0
+  const frames = new Map<number, (t: number) => void>()
+  const pacer = createPacer({
+    getText: () => text,
+    paint: (n) => { shown = n },
+    now: () => now,
+    raf: (cb) => (frames.set(++next, cb), next),
+    caf: (h) => void frames.delete(h),
+    paced: true,
+    hidden: () => hidden,
+  })
+  pacer.push()
+  assert.equal(shown, 0)
+  hidden = true
+  now = FRAME_MS
+  const cb = frames.values().next().value!
+  frames.clear()
+  cb(now)
+  assert.equal(shown, text.length)
+})
+
+test('visibilitychange to hidden flushes the queued text without waiting for a frame, and unsubscribes when done', () => {
+  let shown = 0
+  const text = 'abcdefghij'.repeat(5)
+  let hidden = false
+  const subs = new Set<() => void>()
+  const pacer = createPacer({
+    getText: () => text,
+    paint: (n) => { shown = n },
+    now: () => 0,
+    raf: () => 1,
+    caf: () => {},
+    paced: true,
+    hidden: () => hidden,
+    onVisibility: (cb) => (subs.add(cb), () => void subs.delete(cb)),
+  })
+  pacer.push()
+  assert.equal(subs.size, 1)
+  hidden = true
+  subs.forEach((f) => f())
+  assert.equal(shown, text.length)
+  assert.equal(subs.size, 0)
+})

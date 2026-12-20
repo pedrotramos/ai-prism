@@ -4,6 +4,8 @@ import { ProviderMark } from './ProviderMark.tsx'
 import { useI18n } from '../lib/i18n.tsx'
 import { ttsSupported, speak, stopSpeaking } from '../lib/speech.ts'
 import { VOICE_RATES, readVoiceRate, writeVoiceRate } from '../lib/voicePrefs.ts'
+import { Switch } from './SettingsControls.tsx'
+import { readStreamMotion, writeStreamMotion } from '../lib/streamPrefs.ts'
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 
@@ -30,6 +32,8 @@ export default function PreferencesDefaults({ models, model, onModelChange, rout
   const modelId = useId()
   const rateId = useId()
   const [rate, setRate] = useState(readVoiceRate)
+  const motionId = useId()
+  const [motion, setMotion] = useState(readStreamMotion)
   const isAuto = routingAvailable && model === 'auto'
   const selected = isAuto ? undefined : models.find((m) => m.id === model)
   const names: Record<string, string> = { 'genie-one': 'Genie One', 'image-gen': t('tools.imageGen') }
@@ -79,6 +83,26 @@ export default function PreferencesDefaults({ models, model, onModelChange, rout
           </div>
           <p className="text-label text-[var(--muted)] mt-0.5" data-defaults-tools>
             {active.length > 0 ? t('personal.defaults.tools.summary', { list: active.join(', ') }) : t('personal.defaults.tools.none')}
+          </p>
+        </div>
+        <div className="py-3">
+          <div className="flex items-center gap-2 text-body font-medium">
+            <Icon.Sparkle size={16} className="text-[var(--muted)] shrink-0" aria-hidden />
+            <span id={`${motionId}-label`}>{t('personal.stream.title')}</span>
+            <span className="ml-auto">
+              <Switch
+                checked={motion}
+                labelledBy={`${motionId}-label`}
+                describedBy={`${motionId}-hint`}
+                onChange={(next) => {
+                  setMotion(next)
+                  writeStreamMotion(next)
+                }}
+              />
+            </span>
+          </div>
+          <p id={`${motionId}-hint`} className="text-label text-[var(--muted)] mt-0.5">
+            {t('personal.stream.hint')}
           </p>
         </div>
         {ttsSupported && (

@@ -1,11 +1,10 @@
 import { sseData, sseId } from '../../shared/sse.ts'
+import type { TurnEvent } from '../../shared/contracts/turnEvents.ts'
+import { checkTurnEvent } from './lib/turnEventParse.ts'
 import type { OnFrame } from './lib/turnFollow.ts'
 
-/** One `data: {...}` frame of an SSE stream (the server always sets `type`). */
-interface SseEvent {
-  type?: string
-  [key: string]: unknown
-}
+/** One `data: {...}` frame of a turn stream: the contract's own type (shared/contracts/turnEvents.ts). */
+type SseEvent = TurnEvent
 
 // Response bodies are parsed JSON whose shape the caller owns: `T` defaults to
 // unknown so a typed caller must say what it expects (r.json() itself is `any`).
@@ -92,8 +91,15 @@ async function consumeSSE(res: Response, onEvent: (event: SseEvent, id: number |
       const data = sseData(raw)
       if (data === null) continue
       const id = sseId(raw)
+      let event: SseEvent
       try {
-        onEvent(JSON.parse(data), id !== null && /^\d+$/.test(id) ? Number(id) : null)
+        event = checkTurnEvent(JSON.parse(data))
+      } catch (e) {
+        if (e instanceof SyntaxError) continue // a block that is not JSON costs only itself
+        throw e // strict mode (tests): a frame off the contract
+      }
+      try {
+        onEvent(event, id !== null && /^\d+$/.test(id) ? Number(id) : null)
       } catch {}
     }
   }

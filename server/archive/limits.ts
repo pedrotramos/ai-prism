@@ -20,6 +20,12 @@ export interface ArchiveLimits {
   readonly methods: readonly number[]
   readonly maxPathChars: number
   readonly maxDepth: number
+  /** Images read per archive (chat): the rest is named as not read. */
+  readonly maxImages: number
+  /** Bytes per image; a larger one is skipped `image_too_large`. */
+  readonly maxImageBytes: number
+  /** Bytes of all images sent to the model per archive; the rest is skipped `image_over_budget`. */
+  readonly maxImageTotalBytes: number
   /** Chat: total extracted text characters per archive; the rest is named as not read. */
   readonly bundleTextChars: number
   readonly timeoutMs: number
@@ -57,6 +63,9 @@ export function archiveLimits(env: Env = process.env): ArchiveLimits {
     methods: [0, 8],
     maxPathChars: 512,
     maxDepth: 16,
+    maxImages: posInt(env, 'ARCHIVE_MAX_IMAGES', 10),
+    maxImageBytes: posInt(env, 'ARCHIVE_MAX_IMAGE_BYTES', 5 * MiB),
+    maxImageTotalBytes: posInt(env, 'ARCHIVE_MAX_IMAGE_TOTAL_BYTES', 20 * MiB),
     bundleTextChars: posInt(env, 'ARCHIVE_TEXT_CHARS', 200_000),
     timeoutMs: posInt(env, 'ARCHIVE_TIMEOUT_MS', 30_000),
     workers: posInt(env, 'ARCHIVE_WORKERS', 2),

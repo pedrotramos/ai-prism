@@ -43,12 +43,11 @@ test('prefilter: a mixed folder keeps the readable files and names every skip wi
     ].map((p) => fake(p)),
     policy
   )
-  assert.deepEqual(r.keep.map((e) => e.path).sort(), ['a.md', 'sheet.xlsx', 'src/b.ts'])
+  assert.deepEqual(r.keep.map((e) => e.path).sort(), ['a.md', 'logo.png', 'sheet.xlsx', 'src/b.ts'])
   assert.deepEqual(reasons(r), {
     '.env': 'secret_like',
     '.git/config': 'hidden',
     'node_modules/x/y.js': 'ignored_dir',
-    'logo.png': 'image',
     'data.bin': 'unsupported_type',
     'docs/.hidden.md': 'hidden',
     id_rsa: 'secret_like',
@@ -58,7 +57,7 @@ test('prefilter: a mixed folder keeps the readable files and names every skip wi
     '__MACOSX/a.md': 'hidden',
   })
   assert.equal(r.refusal, null)
-  assert.equal(r.keepBytes, 30)
+  assert.equal(r.keepBytes, 40)
 })
 
 test('prefilter agrees with the server classifyPath on a corpus (drift guard)', () => {
@@ -105,7 +104,7 @@ test('prefilter caps the raw size: a file that no longer fits is skipped too_lar
 
 test('prefilter: case-only duplicates keep the first; nothing readable refuses with a reason; a huge walk refuses', () => {
   assert.deepEqual(reasons(prefilter([fake('A.md'), fake('a.md')], policy)), { 'a.md': 'duplicate' })
-  const none = prefilter([fake('logo.png'), fake('.env')], policy)
+  const none = prefilter([fake('logo.bmp'), fake('.env')], policy)
   assert.equal(none.refusal, 'nothing_to_read')
   assert.equal(none.keep.length, 0)
   const many = prefilter(Array.from({ length: 2001 }, (_, i) => fake(`d/${i}.md`)), policy)
@@ -255,4 +254,21 @@ test('archiveSupport: on only when the server published both the extensions and 
 test('isRefusalCode: only the archive codes (SSE refusals and the 429/503 codes before the stream)', () => {
   for (const c of ['zip_invalid', 'zip_encrypted', 'zip_unsafe_path', 'zip_too_many_entries', 'zip_bomb', 'zip_unsupported', 'zip_too_large', 'zip_timeout', 'zip_empty', 'zip_unavailable', 'zip_busy', 'zip_rate_limited']) assert.equal(isRefusalCode(c), true, c)
   for (const c of ['unsupported_file', 'HTTP 500', 'zip_nope', '']) assert.equal(isRefusalCode(c), false, c)
+})
+
+test('prefilter keeps raster images at any depth within the image caps and names the rest', () => {
+  const MB = 1024 * 1024
+  const imgs = Array.from({ length: policy.maxImages + 2 }, (_, i) => fake(`assets/deep/i${String(i).padStart(2, '0')}.png`))
+  const r = prefilter([fake('index.html'), fake('big.jpg', policy.maxImageBytes + 1), fake('a.bmp'), fake('v.svg'), ...imgs], policy)
+  assert.equal(r.keep.filter((e) => e.path.endsWith('.png')).length, policy.maxImages)
+  assert.ok(r.keep.some((e) => e.path === 'index.html') && r.keep.some((e) => e.path === 'v.svg'))
+  assert.equal(reasons(r)['big.jpg'], 'image_too_large')
+  assert.equal(reasons(r)['a.bmp'], 'image')
+  assert.equal(reasons(r)[`assets/deep/i${String(policy.maxImages).padStart(2, '0')}.png`], 'image_over_count')
+  assert.ok(MB > 0)
+})
+
+test('a server that publishes no image rules keeps images unread, as before', () => {
+  const old = parseArchivePolicy({ ...archivePolicy(), image_extensions: undefined, max_images: undefined, max_image_bytes: undefined })!
+  assert.equal(reasons(prefilter([fake('a.md'), fake('logo.png')], old))['logo.png'], 'image')
 })

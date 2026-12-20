@@ -6,7 +6,7 @@ on:
   pull_request:
     # dev is the integration branch: its PRs are gated by this
     # workflow too (docs/operations.md "Fast iteration loop").
-    branches: [main, dev]
+    branches: [main, dev, 'kilobrain/**']
     # labeled/unlabeled: adding the "skip-changelog"
     # label re-runs the checks that depend on it
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -228,9 +228,12 @@ jobs:
           psql -h 127.0.0.1 -p 55432 -U ai_prism -d ai_prism -v ON_ERROR_STOP=1 -tAc \
             "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'ai_prism_app'"
 
-      - name: Build the client (the static-route and security-header tests serve client/dist)
-        # client/dist is build output, not tracked: without it those tests skip or fail.
-        run: npm run build:client
+      - name: Build client and server (tests serve client/dist and scan server-dist)
+        # client/dist and server-dist are build output, not tracked: without them the
+        # static-route and security-header tests fail and tests/privacyEmails.test.mjs
+        # skips, which --fail-on-skip turns into a failure. Building here keeps the
+        # privacy scan of the bundle running on every PR (the build job runs it too).
+        run: npm run bundle
 
       - name: Unit tests (G-unit, G-iso)
         # tests/run.mjs discovers every *.test.js / *.test.mjs / *.test.ts / *.test.mts
