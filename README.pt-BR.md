@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=dd6c3e87ffc833a1f282f0f3bddc142ec1f7c749 status=current -->
+<!-- i18n: source=README.md source-hash=c0bd09bb70ed9ab78d917dc399ebe74082f27bbd status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -443,6 +443,8 @@ disponível via `.env.example` + `npm run dev`.
 
 ## Build e deploy
 
+> **De um clone limpo a um app rodando:** siga o [docs/pt-BR/setup.md](docs/pt-BR/setup.md). É o caminho único de setup.
+
 ```bash
 npm run bundle      # build:client (Vite) + build:server (esbuild -> server-dist/index.cjs)
 npm start           # roda o bundle de produção (node server-dist/index.cjs)
@@ -465,15 +467,16 @@ provisiona a UDF de Python e o Volume de imagens (no catálogo `ai_prism`) e **s
 deployer como admin bootstrap** (tabela `app_admins`). Nenhum passo manual de infra — o
 host do workspace vem do `-p <PROFILE>`, então o mesmo bundle roda em AWS/Azure/GCP.
 
-> **Importante:** a App roda os artefatos pré-compilados (`client/dist` +
-> `server-dist/index.cjs`), não o código-fonte — **sempre rode `npm run bundle`
-> antes de `bundle deploy` / `apps deploy`**.
+> **Importante:** a App roda os artefatos compilados (`client/dist` +
+> `server-dist/index.cjs`), não o código-fonte, e o repositório não os commita — **sempre rode
+> `npm ci --include=dev && npm run bundle` antes de `bundle deploy` / `apps deploy`**; o
+> `deploy.sh` / `deploy.ps1` fazem isso por você.
 
 **Atalho:** `./deploy.sh <PROFILE>` (Linux/macOS) ou `.\deploy.ps1 <PERFIL>` (Windows) faz os três
 comandos acima na ordem certa, com `--tag`, `--lakebase-suspend-minutes` e `--usage-policy-id`
-(ver [docs/tags.md](docs/tags.md)). Sem terminal, o notebook `Install AI Prism.py` faz o mesmo.
+(ver [docs/tags.md](docs/tags.md)).
 
-O passo a passo completo (pré-requisitos, primeiro acesso, customização, convite
+O guia de setup é o [docs/pt-BR/setup.md](docs/pt-BR/setup.md); o passo a passo completo de referência (pré-requisitos, primeiro acesso, customização, convite
 do time e troubleshooting) está em **[docs/pt-BR/onboarding-deployment.md](docs/pt-BR/onboarding-deployment.md)**.
 
 ### QA

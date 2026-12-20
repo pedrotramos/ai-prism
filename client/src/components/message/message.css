@@ -222,6 +222,14 @@
   color: transparent;
   animation: reason-sweep 1.8s linear infinite;
 }
+.reason-icon-running {
+  animation: reason-pulse 1.4s ease-in-out infinite;
+}
+@keyframes reason-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
 .reason-tools {
   display: flex;
   gap: var(--space-1);

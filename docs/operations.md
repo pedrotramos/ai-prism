@@ -408,7 +408,7 @@ against the app URL and finally runs `migrate.mjs up --role <app SP>` as the dat
 (migrations, least-privilege grants, closes the hand-off). The target comes from
 `AI_PRISM_TARGET` (`dev` by default; `prod` for the official deploy). A failed smoke does not
 roll back: the new version is already live, so read the smoke table before you give users
-access. The full description and the options (`--skip-build`, `--skip-smoke`, tags, usage policy)
+access. The full description and the options (`--skip-smoke`, tags, usage policy)
 are in [onboarding-deployment.md](onboarding-deployment.md).
 
 ```bash

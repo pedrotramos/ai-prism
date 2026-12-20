@@ -5,7 +5,7 @@ import {
   dictationSupported,
   speak,
   stopSpeaking,
-  plainForSpeech,
+  speechText,
 } from '../lib/speech.ts'
 import { useT } from '../lib/i18n.tsx'
 import { ProviderMark } from './ProviderMark.tsx'
@@ -126,7 +126,7 @@ export default function VoiceOverlay({ open, onClose, onSend, model }: VoiceOver
     try {
       const ans = await onSend(text)
       if (!activeRef.current) return
-      const prose = plainForSpeech(ans)
+      const prose = speechText(ans)
       setSpoken(prose)
       setCharIndex(0)
       boundaryRef.current = false

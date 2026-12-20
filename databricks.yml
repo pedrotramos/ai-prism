@@ -14,11 +14,19 @@
 #     the resolved config (deployer email, warehouse id, Lakebase host/db).
 #
 # Everything is scoped per workspace: each customer deploys their own copy. The
-# app runs the prebuilt artifacts (client/dist + server-dist), which feature
-# branches do not commit: deploy.sh / deploy.ps1 run `npm run bundle` first (and
-# `npm run smoke` after); a bare `databricks bundle deploy` needs it run by hand.
+# app runs the built artifacts (client/dist + server-dist). The repository does not
+# commit them: deploy.sh / deploy.ps1 run `npm ci --include=dev && npm run bundle`
+# first (and `npm run smoke` after); a bare `databricks bundle deploy` needs the build
+# run by hand. Setup from zero: docs/setup.md.
 bundle:
   name: ai-prism
+
+# Both build folders are in .gitignore, and `bundle deploy` skips gitignored files unless
+# they are listed here. Without this the app would deploy with no client and no server.
+sync:
+  include:
+    - client/dist/**
+    - server-dist/**
 
 # Optional pieces an operator turns on by copying a `.example` file in
 # bundle/optional/ to `.yml` (a glob with no match includes nothing). Today:

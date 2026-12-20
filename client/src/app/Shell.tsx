@@ -111,7 +111,7 @@ interface ShellProps {
   voice: { open: boolean; setOpen: Dispatch<SetStateAction<boolean>> }
   personal: ShellPersonal
   onCreateSkill: () => void
-  speakText: (text: string) => void
+  speakText: (text: string, id?: string) => void
 }
 
 type StudioFocusMap = ReturnType<typeof createStudioFocusMap<HTMLElement>>

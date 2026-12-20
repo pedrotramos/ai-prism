@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/README.md source-hash=97c24fd06ef18fa2282f2359785a491a73b623a6 status=current -->
+<!-- i18n: source=docs/README.md source-hash=8f3732ce6728d869f7490930568aab7368d1e958 status=current -->
 # Documentação
 
 [English](../README.md) · **Português (Brasil)** · [Español](../es/README.md)
@@ -11,6 +11,7 @@ caminho da versão inglesa; elas ganham o texto em inglês numa fase seguinte.
 ## Deploy e operação
 
 - [Guia do usuário](user-guide.md): como se localizar no app (barra superior, links de conversa, compositor, mensagens, o que acontece quando algo falha).
+- [Setup](setup.md): o caminho único de setup, de um clone limpo a um app rodando (pré-requisitos, Lakebase, catálogo, deploy, primeiro admin, verificação, problemas).
 - [Onboarding e deploy](onboarding-deployment.md): do workspace vazio ao app rodando, em poucos comandos (`bundle deploy` + `apps deploy` + `bundle run`).
 - [Custos e posicionamento](costs-and-positioning.md): quais recursos Databricks o AI Prism consome e por que o modelo compensa.
 - [Operação](operations.md): saúde, logs, SLOs propostos e o runbook de deploy, rollback e diagnóstico.
