@@ -289,6 +289,22 @@ body {
   font-weight: bold;
 }
 
+/* smooth-stream: the text the pacer reveals this frame fades in (message/streamFade.ts wraps each frame's text in one span; a span animates once,
+   when it mounts). Opacity plus a hair of blur, kept short so a fast model still feels immediate. Reduced motion is switched off globally below. */
+.sf {
+  animation: sf-in 220ms ease-out both;
+}
+@keyframes sf-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
 /* blinking cursor for streaming */
 .stream-cursor::after {
   content: '▋';
