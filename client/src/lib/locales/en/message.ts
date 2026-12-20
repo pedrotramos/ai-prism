@@ -25,6 +25,7 @@ export default {
   'message.previousVersion': 'Previous version',
   'message.nextVersion': 'Next version',
   'message.listenResponse': 'Listen to response',
+  'message.stopListening': 'Stop reading',
   'message.pdfTitle': 'Response — {name}',
   'message.exportPdf': 'Export as PDF',
   'message.regenerate': 'Regenerate',
