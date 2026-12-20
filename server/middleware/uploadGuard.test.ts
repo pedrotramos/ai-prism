@@ -78,7 +78,30 @@ test('budget: an undeclared body reserves the cap; a body that understates its l
   assert.equal(b.inflightBytes(), 5 * MiB)
 })
 
-async function serve(budget = createUploadBudget(limits), hold: Promise<void> = Promise.resolve()) {
+// the guard's own events, not wall time: every admit() call is counted, and release() of each ticket is awaitable
+function observe(budget: ReturnType<typeof createUploadBudget>, onAdmitCall: (n: number) => void = () => {}) {
+  const ev = { admitCalls: 0, released: 0, waiters: [] as { n: number; resolve: () => void }[] }
+  const admit = budget.admit.bind(budget)
+  budget.admit = (key, declared, routeCap) => {
+    const r = admit(key, declared, routeCap)
+    if (r.ok) {
+      const release = r.ticket.release.bind(r.ticket)
+      let done = false
+      r.ticket.release = () => {
+        release()
+        if (done) return
+        done = true
+        ev.released++
+        for (const w of ev.waiters.filter((x) => ev.released >= x.n)) w.resolve()
+      }
+    }
+    onAdmitCall(++ev.admitCalls)
+    return r
+  }
+  return { releasedAtLeast: (n: number) => new Promise<void>((resolve) => (ev.released >= n ? resolve() : ev.waiters.push({ n, resolve }))) }
+}
+
+async function serve(budget = createUploadBudget(limits), hold: Promise<void> = Promise.resolve(), watch?: ReturnType<typeof observe>) {
   const seen = { handlerRuns: 0, bytes: 0 }
   const app = express()
   const up = multer({ storage: multer.memoryStorage(), limits: { fileSize: 80 * MiB, files: 10 } })
@@ -91,7 +114,7 @@ async function serve(budget = createUploadBudget(limits), hold: Promise<void> = 
   const server = http.createServer(app)
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const port = (server.address() as AddressInfo).port
-  return { budget, seen, port, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r) }) }
+  return { budget, seen, port, watch, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r) }) }
 }
 
 function multipartBody(size: number, boundary = 'XBOUNDARYX') {
@@ -127,11 +150,13 @@ function post(port: number, size: number, { declare = true, user = 'user-a' } = 
 }
 
 test('http: a normal upload passes and releases its bytes when the response closes', async () => {
-  const s = await serve()
+  const budget = createUploadBudget(limits)
+  const watch = observe(budget)
+  const s = await serve(budget, undefined, watch)
   const r = await post(s.port, 2 * MiB)
   assert.equal(r.status, 200)
   assert.equal(s.seen.bytes, 2 * MiB)
-  await new Promise((r2) => setTimeout(r2, 50))
+  await watch.releasedAtLeast(1)
   assert.equal(s.budget.inflightBytes(), 0)
   assert.equal(s.budget.parsing('user:user-a'), 0)
   await s.close()
@@ -146,11 +171,13 @@ test('http: a declared oversized body is refused 413 without ever reaching the h
 })
 
 test('http: a chunked (undeclared) oversized body is cut at the cap: the handler never runs and the bytes never exceed the cap', async () => {
-  const s = await serve()
+  const budget = createUploadBudget(limits)
+  const watch = observe(budget)
+  const s = await serve(budget, undefined, watch)
   const r = await post(s.port, 30 * MiB, { declare: false })
   assert.ok(r.status === 413 || r.status === 'reset')
   assert.equal(s.seen.handlerRuns, 0)
-  await new Promise((r2) => setTimeout(r2, 50))
+  await watch.releasedAtLeast(1)
   assert.equal(s.budget.inflightBytes(), 0)
   await s.close()
 })
@@ -158,10 +185,11 @@ test('http: a chunked (undeclared) oversized body is cut at the cap: the handler
 test('http: concurrent near-limit uploads from several users: accepted reservations never exceed the process budget; the rest get 503 + Retry-After', async () => {
   const budget = createUploadBudget({ maxRequestBytes: 10 * MiB, maxInflightBytes: 25 * MiB, maxParsingPerUser: 5 })
   let open!: () => void
+  // the admitted turns end once all 8 requests have been admitted or refused (counted by the guard, not by a timer)
+  observe(budget, (n) => n === 8 && open())
   const s = await serve(budget, new Promise<void>((r) => (open = r)))
   let peak = 0
   const poll = setInterval(() => (peak = Math.max(peak, budget.inflightBytes())), 1)
-  setTimeout(open, 1500) // the admitted turns end after every request has been admitted or refused
   const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => post(s.port, 9 * MiB, { user: `user-${i}` })))
   clearInterval(poll)
   await s.close()

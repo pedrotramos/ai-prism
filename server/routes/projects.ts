@@ -132,7 +132,7 @@ function member(req: Request) {
 function receiveFiles(req: Request, res: Response): Promise<boolean> {
   return new Promise((resolve) => {
     res.once('close', () => resolve(false)) // the upload guard answered 413/503 itself and never calls back
-    guardUpload(projectFileUpload.array('files'), uploadBudget)(req, res, (e?: unknown) => {
+    guardUpload(projectFileUpload.array('files'), uploadBudget, PROJECT_FILE_LIMITS)(req, res, (e?: unknown) => {
       const err = e as { name?: string; code?: string } | null | undefined
       if (!err) return resolve(true)
       const tooBig = err?.name === 'MulterError' && ['LIMIT_FILE_SIZE', 'LIMIT_FILE_COUNT'].includes(err.code as string)
