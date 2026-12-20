@@ -155,6 +155,10 @@ export const RLS_0055_TABLES = Object.freeze(['schedule_grants'])
 // material, which lives in UC secrets). The scheduler identity reads and writes it (the rotation leader), an admin reads it (the admin card). ENABLE + FORCE.
 export const RLS_0056_TABLES = Object.freeze(['schedule_token_keys'])
 
+// created with their policies by 0062_user_events (F5, design-2-1 §4.6): the per-user event outbox of GET /api/events (events + the per-user seq counter). Owner rows; the
+// scheduler identity inserts (agent-run producers); the maintenance identity reads and deletes (the retention sweep); a definer function reads the heads. ENABLE + FORCE.
+export const RLS_0062_TABLES = Object.freeze(['user_events', 'user_event_heads'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -178,4 +182,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0054_TABLES,
   ...RLS_0055_TABLES,
   ...RLS_0056_TABLES,
+  ...RLS_0062_TABLES,
 ])

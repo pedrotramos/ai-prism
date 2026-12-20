@@ -1268,6 +1268,36 @@ last access date and an admin **pause** is **not shipped**: it comes in 2.x. Tod
 
 Of what the request asked for, shares are the part the center both lists and acts on today: an admin can cancel a share there.
 
+### 6.23 Realtime events (2.1.0): `EVENTS_PUSH`, `EVENTS_POLL_MS`
+
+Every open, visible tab learns without a reload that a scheduled task run, a scheduled agent run or a backgrounded chat turn of its user
+finished: the unread dot, the chat list and a toast. The stream is `GET /api/events` (server-sent events, behind the same proxy identity as the rest of
+`/api`).
+
+- **How it works.** The run's outcome and a small event row (ids and a status; never chat text or titles) commit in the same transaction
+  (`user_events`, migration 0062). The instance that produced it tells its own tabs within a second. Every instance with at least one connected tab also asks
+  the database, once every `EVENTS_POLL_MS` (default 3000 ms), which of its users have a newer event, so a tab connected to instance 1 learns what instance 2
+  produced (ADR-0032). With nobody connected, nothing runs and the database is never touched, so Lakebase can still scale to zero.
+- **Reconnects lose nothing.** Each event has a per-user sequence number, sent as the SSE `id:`. The browser reconnects with `Last-Event-ID`, to any
+  instance, and the missed events are replayed from the table. Rows are kept 7 days and at most the newest 500 per user (lazy sweep). A reader that
+  fell behind that gets `resync` and reloads its lists.
+- **Settings.**
+
+  | Variable | Default | Meaning |
+  | --- | --- | --- |
+  | `EVENTS_PUSH` | on | `0` removes the route (it answers 404), stops writing events and the client keeps its focus reloads. Today's behaviour. |
+  | `EVENTS_POLL_MS` | `3000` | The cross-instance poll. `0` is single-instance mode: no poll, only the instance that produced the event tells its own tabs. With horizontal scaling, leave it at its default. |
+  | `EVENTS_MAX_CONN` | `2000` | Streams per instance. Past it the route answers `503 events_busy`. |
+  | `RATE_LIMIT_EVENTS_PER_MIN` | `30` | Connects per user per minute, per instance (`429` with `Retry-After`). |
+
+- **Costs to know.** One small query per instance per poll while someone is connected. A stream is rotated every 10 minutes (±20%) so connections
+  rebalance across instances; a user has at most 4 streams (the oldest is told `superseded`). The tab closes its stream when hidden or idle for 10 minutes
+  (the same rule as the keep-alive).
+- **Logs.** Every 5 minutes while streams are open the hub logs `events hub stats` (subscribers, users, polls, delivered, resyncs). Logs carry the
+  user hash, never an e-mail.
+- **Rollback.** `EVENTS_PUSH=0` and redeploy, or `EVENTS_POLL_MS=0`. The migration is additive; its down file (`0062_user_events.down.sql`) drops the two tables
+  and the heads function.
+
 ---
 
 ## 7. Scale and known limits
@@ -1290,5 +1320,5 @@ Of what the request asked for, shares are the part the center both lists and act
   [security-threat-model.md C11](security-threat-model.md#5-controls-in-place)).
 - **Rate limits:** per user and per process, 120 `/api` requests/min and 12 turns/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` disables). With several app
-  instances the ceiling multiplies, and it is not a spending cap (G4).
+  instances the ceiling multiplies, and it is not a spending cap (G4). The event stream has its own bucket (`RATE_LIMIT_EVENTS_PER_MIN`, [§6.23](#623-realtime-events-210-events_push-events_poll_ms)).
 - **Retention sweep:** at most 100,000 chats per run, in statements of 500 ([§6.8](#68-retention-org-instructions-and-the-admin-audit-trail)).

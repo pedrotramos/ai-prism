@@ -182,8 +182,8 @@ test('readUserEventsTx: ordered after the cursor, with head and oldest; a user w
   assert.deepEqual(r.events.map((e) => e.seq), [3, 4])
   assert.equal(r.head, 5)
   assert.equal(r.oldest, 1)
-  assert.deepEqual(r.events[0].payload, PAY)
-  assert.equal(r.events[0].kind, 'schedule_run_finished')
+  assert.deepEqual(r.events[0]!.payload, PAY)
+  assert.equal(r.events[0]!.kind, 'schedule_run_finished')
   const none = await asApp(d, BIA, (c) => readUserEventsTx(c, BIA, 0, 10))
   assert.deepEqual([none.events.length, none.head, none.oldest], [0, 0, null])
   // defence in depth: asking for another user's e-mail under my identity returns nothing

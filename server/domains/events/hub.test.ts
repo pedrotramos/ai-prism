@@ -19,7 +19,7 @@ function fakeStore() {
       if (fail) throw new Error('db down')
       const all = rows.get(email) ?? []
       const events = all.filter((r) => r.seq > after).slice(0, limit)
-      return { events, head: all.length ? all[all.length - 1].seq : 0, oldest: all.length ? all[0].seq : null }
+      return { events, head: all.at(-1)?.seq ?? 0, oldest: all[0]?.seq ?? null }
     },
     async heads(emails) {
       calls.heads++
@@ -91,8 +91,8 @@ test('replay after the cursor, then ready{head}; a later publish reaches the sub
   const k = sink()
   const off = await hub.subscribe('a@x', 't', 1, k.s)
   assert.deepEqual(k.sent.map((x) => x.seq), [2, 3])
-  assert.equal(k.sent[0].ev.type, 'schedule_run_finished')
-  assert.equal(k.sent[0].ev.seq, 2)
+  assert.equal(k.sent[0]!.ev.type, 'schedule_run_finished')
+  assert.equal(k.sent[0]!.ev.seq, 2)
   assert.deepEqual(k.ctl, [{ type: 'ready', v: 1, head: 3 }])
   fs.publish('a@x')
   await clock.advance(3000)
@@ -155,8 +155,8 @@ test('maxPerUser: the 5th tab supersedes the oldest (bye superseded, ended); the
   const { hub } = make({ maxPerUser: 4 })
   const ks = [sink(), sink(), sink(), sink(), sink()]
   for (const k of ks) await hub.subscribe('a@x', 't', 0, k.s)
-  assert.deepEqual(ks[0].ctl.at(-1), { type: 'bye', reason: 'superseded' })
-  assert.equal(ks[0].ended(), true)
+  assert.deepEqual(ks[0]!.ctl.at(-1), { type: 'bye', reason: 'superseded' })
+  assert.equal(ks[0]!.ended(), true)
   for (const k of ks.slice(1)) assert.equal(k.ended(), false)
   assert.equal(hub.stats().subscribers, 4)
 })
@@ -297,5 +297,5 @@ test('events carry ids and statuses only: the frame is {type, seq, at, ...payloa
   fs.publish('a@x', 'turn_finished', { runId: 'r1', sessionId: '9', status: 'succeeded' })
   const k = sink()
   await hub.subscribe('a@x', 't', 0, k.s)
-  assert.deepEqual(k.sent[0].ev, { type: 'turn_finished', seq: 1, at: '2026-01-01T00:00:00.000Z', runId: 'r1', sessionId: '9', status: 'succeeded' })
+  assert.deepEqual(k.sent[0]!.ev, { type: 'turn_finished', seq: 1, at: '2026-01-01T00:00:00.000Z', runId: 'r1', sessionId: '9', status: 'succeeded' })
 })

@@ -341,7 +341,7 @@ test('the down migration round-trips: 0056 down drops schedule_token_keys and le
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n
   assert.deepEqual([await has('schedule_token_keys'), await policies()], [1, 4])
   const down = await migrateDown(raw, { log: quiet, to: 55 })
-  assert.deepEqual(down.reverted, [61, 60, 59, 58, 57, 56])
+  assert.deepEqual(down.reverted, [62, 61, 60, 59, 58, 57, 56])
   assert.deepEqual([await has('schedule_token_keys'), await has('schedule_grants'), await has('schedules')], [0, 1, 1])
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })

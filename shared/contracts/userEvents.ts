@@ -1,6 +1,10 @@
 // The per-user event stream (design-2-1 §4.5, v1): GET /api/events. Stored events carry an SSE `id:` equal to `seq`; control frames carry none.
 import { z } from 'zod'
 
+/** The kinds of the stored (SSE `id:`) events: the `kind` column of user_events and the `type` of the frame. */
+export const USER_EVENT_KINDS = ['schedule_run_finished', 'agent_run_finished', 'turn_finished'] as const
+export type UserEventKind = (typeof USER_EVENT_KINDS)[number]
+
 const runStatus = z.enum(['succeeded', 'failed', 'cancelled'])
 const stored = { seq: z.number().int().nonnegative(), at: z.string() }
 
@@ -14,3 +18,6 @@ export const userEventSchema = z.discriminatedUnion('type', [
 ])
 
 export type UserEvent = z.infer<typeof userEventSchema>
+
+export type StoredUserEvent = Extract<UserEvent, { type: UserEventKind }>
+export type ControlEvent = Exclude<UserEvent, StoredUserEvent>

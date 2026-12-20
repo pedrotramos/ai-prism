@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=6554fb3db2135df39680c29a10bc3923dde3f571 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=e4816e2b78658a7a3291086e255b672aa9c378d0 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1300,6 +1300,37 @@ Hoy las programaciones se gestionan en otros lugares:
 De lo que pedía la solicitud, los recursos compartidos son la parte que el centro lista y en la que además se puede actuar hoy: el admin
 puede cancelar un recurso compartido allí.
 
+### 6.23 Eventos en tiempo real (2.1.0): `EVENTS_PUSH`, `EVENTS_POLL_MS`
+
+Cada pestaña abierta y visible se entera, sin recargar, de que terminó una ejecución de tarea programada, de agente programado o un turno de chat en segundo
+plano de su usuario: el punto de no leído, la lista de chats y un toast. El flujo es `GET /api/events` (server-sent events, detrás de la misma identidad del
+proxy que el resto de `/api`).
+
+- **Cómo funciona.** El resultado de la ejecución y una fila de evento pequeña (ids y un estado; nunca texto ni títulos de chat) se confirman en la misma
+  transacción (`user_events`, migración 0062). La instancia que lo produjo avisa a sus propias pestañas en menos de un segundo. Cada instancia con al menos
+  una pestaña conectada también pregunta a la base, cada `EVENTS_POLL_MS` (por defecto 3000 ms), cuáles de sus usuarios tienen un evento más nuevo; así una
+  pestaña conectada a la instancia 1 se entera de lo que produjo la instancia 2 (ADR-0032). Sin nadie conectado no corre nada y la base nunca se toca, así que
+  Lakebase todavía escala a cero.
+- **Reconectar no pierde nada.** Cada evento tiene un número de secuencia por usuario, enviado como el `id:` de SSE. El navegador reconecta con `Last-Event-ID`,
+  a cualquier instancia, y los eventos perdidos se reenvían desde la tabla. Las filas se guardan 7 días y como máximo las 500 más nuevas por usuario (barrido
+  perezoso). Quien quedó atrás de eso recibe `resync` y recarga sus listas.
+- **Ajustes.**
+
+  | Variable | Por defecto | Significado |
+  | --- | --- | --- |
+  | `EVENTS_PUSH` | activo | `0` quita la ruta (responde 404), deja de escribir eventos y el cliente conserva las recargas al enfocar. Es el comportamiento de hoy. |
+  | `EVENTS_POLL_MS` | `3000` | La consulta entre instancias. `0` es el modo de instancia única: sin consulta, solo la instancia que produjo el evento avisa a sus pestañas. Con escalado horizontal, deja el valor por defecto. |
+  | `EVENTS_MAX_CONN` | `2000` | Flujos por instancia. Superado, la ruta responde `503 events_busy`. |
+  | `RATE_LIMIT_EVENTS_PER_MIN` | `30` | Conexiones por usuario por minuto, por instancia (`429` con `Retry-After`). |
+
+- **Costos a conocer.** Una consulta pequeña por instancia en cada ciclo mientras alguien está conectado. Un flujo se rota cada 10 minutos (±20%) para
+  reequilibrar las conexiones entre instancias; un usuario tiene como máximo 4 flujos (al más antiguo se le avisa `superseded`). La pestaña cierra su flujo
+  cuando está oculta o inactiva 10 minutos (la misma regla del keep-alive).
+- **Logs.** Cada 5 minutos, mientras hay flujos abiertos, el hub registra `events hub stats` (suscriptores, usuarios, consultas, entregados, resyncs). Los logs
+  llevan el hash del usuario, nunca un e-mail.
+- **Reversión.** `EVENTS_PUSH=0` y nuevo deploy, o `EVENTS_POLL_MS=0`. La migración es aditiva; su archivo down (`0062_user_events.down.sql`) borra las dos tablas
+  y la función de heads.
+
 ---
 
 ## 7. Escala y límites conocidos
@@ -1323,5 +1354,5 @@ puede cancelar un recurso compartido allí.
   [security-threat-model.md C11](security-threat-model.md#5-controles-presentes)).
 - **Rate limits:** por usuario y por proceso, 120 solicitudes `/api`/min y 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` los desactiva). Con varias instancias
-  de la app el techo se multiplica, y no es un tope de gasto (G4).
+  de la app el techo se multiplica, y no es un tope de gasto (G4). El flujo de eventos tiene su propio balde (`RATE_LIMIT_EVENTS_PER_MIN`, [§6.23](#623-eventos-en-tiempo-real-210-events_push-events_poll_ms)).
 - **Barrido de retención:** como máximo 100.000 conversaciones por ejecución, en sentencias de 500 ([§6.8](#68-retención-instrucciones-de-la-organización-y-registro-de-auditoría-de-admin)).

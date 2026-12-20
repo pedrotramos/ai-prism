@@ -10,6 +10,7 @@
 // Each function comes twice: `fooTx(c, owner, ...)` runs on a client already inside an identity transaction (the unit the tests use, and how a
 // caller composes several steps atomically) and `foo(owner, token, ...)` opens that transaction with withTx.
 import { withTx } from './pool.ts'
+import { publishUserEventSafe, userEventCommitted } from './userEvents.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { turnAdmissionLockName } from '../lockKeys.ts'
 
@@ -245,13 +246,21 @@ export async function finishTurnRunTx(c: DbClient, ownerEmail: string, runId: st
   if (!isUuid(runId)) return false
   const r = await c.query(
     `UPDATE turn_runs SET status = $4, error_code = $5, message_id = $6::bigint, finished_at = COALESCE($7::timestamptz, now())
-      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'`,
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'
+      RETURNING session_id::text AS session_id, (backgrounded_at IS NOT NULL AND opened_at IS NULL) AS unseen`,
     [runId, ownerEmail, instanceId, f.status, f.errorCode, f.messageId ?? null, nowParam(f.now)]
   )
-  return (r.rowCount ?? 0) === 1
+  if ((r.rowCount ?? 0) !== 1) return false
+  // F5: only a run the user left (backgrounded) and has not opened is news for her other tabs; a run she watched needs no push (ids and status only)
+  if (r.rows[0].unseen === true) {
+    await publishUserEventSafe(c, ownerEmail, { kind: 'turn_finished', payload: { runId, sessionId: r.rows[0].session_id, status: f.status === 'interrupted' ? 'failed' : f.status } })
+  }
+  return true
 }
-export function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, f: FinishTurnRunInput): Promise<boolean> {
-  return withTx(ownerEmail, token, (c) => finishTurnRunTx(c, String(ownerEmail), runId, instanceId, f)) as Promise<boolean>
+export async function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, f: FinishTurnRunInput): Promise<boolean> {
+  const done = (await withTx(ownerEmail, token, (c) => finishTurnRunTx(c, String(ownerEmail), runId, instanceId, f))) as boolean
+  if (done) userEventCommitted(String(ownerEmail))
+  return done
 }
 
 // ---- requestCancel ---------------------------------------------------------------------------------------------------

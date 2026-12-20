@@ -27,6 +27,7 @@ import type { AgentDefinition, AgentSchedule } from '../domains/agents/agents/de
 import { NEUTRAL_RUN_ERRORS } from '../domains/schedules/run.ts'
 import type { ClaimedRun, RunOutcome } from '../domains/schedules/run.ts'
 import { logger } from '../log.ts'
+import { publishUserEventSafe, userEventCommitted } from './userEvents.ts'
 import { groupRuns, MAX_RUNS_PER_DISPATCH } from './schedules.ts'
 
 // The advisory-lock key of the claim lives in server/lockKeys.ts (0x41505234, "APR4"), re-exported here.
@@ -350,14 +351,16 @@ export async function finishRun(
 ): Promise<boolean> {
   if (!isId(runId)) return false
   const now = nowParam(o)
-  return withTx(ownerEmail, null, async (c: DbClient) => {
+  const done = await withTx(ownerEmail, null, async (c: DbClient) => {
     const r = await c.query(
       `UPDATE agent_runs SET status = $4, error_code = $5, finished_at = ${NOW(11)}, lease_expires_at = NULL,
               session_id = $6::bigint, message_id = $7::bigint, cost_usd = $8::numeric, unpriced = $9, tool_names = $10::text[]
-        WHERE id = $1::bigint AND owner_email = $2 AND lease_owner = $3 AND status = 'running'`,
+        WHERE id = $1::bigint AND owner_email = $2 AND lease_owner = $3 AND status = 'running' RETURNING agent_id::text AS agent_id`,
       [runId, ownerEmail, instanceId, out.status, out.errorCode, out.sessionId, out.messageId, out.costUsd, out.unpriced === true, out.toolNames ?? [], now]
     )
     if ((r.rowCount ?? 0) === 0) return false
+    // F5: the owner's tabs learn it (same transaction as the outcome; ids and status only)
+    await publishUserEventSafe(c, ownerEmail, { kind: 'agent_run_finished', payload: { agentId: r.rows[0].agent_id, runId, sessionId: out.sessionId ?? null, status: out.status } })
     const b = o.bookkeeping
     if (b && isId(b.agentId)) {
       await c.query(`SELECT set_config('app.user_email', '', true)`)
@@ -366,6 +369,8 @@ export async function finishRun(
     }
     return true
   })
+  if (done) userEventCommitted(ownerEmail)
+  return done
 }
 
 /**
@@ -597,13 +602,17 @@ export async function finishScheduleRun(
 ): Promise<boolean> {
   if (typeof runId !== 'string' || !/^[0-9a-f-]{36}$/i.test(runId)) return false
   const now = nowParam(o)
-  return withTx(ownerEmail, null, async (c: DbClient) => {
+  const done = await withTx(ownerEmail, null, async (c: DbClient) => {
     const r = await c.query(
       `UPDATE schedule_runs SET status = $3, error_code = $4, finished_at = ${NOW(9)}, session_id = $5::bigint, turn_run_id = $6::uuid, cost_usd = $7::numeric, unpriced = $8
         WHERE id = $1::uuid AND owner_email = $2 AND status IN ${ACTIVE_RUN} RETURNING schedule_id::text`,
       [runId, ownerEmail, out.status, out.errorCode, out.sessionId ?? null, out.turnRunId ?? null, out.costUsd ?? null, out.unpriced === true, now]
     )
     if (!r.rows[0]) return false
+    // F5: the owner's tabs learn it (published as the owner, before the identity switch; same transaction as the outcome; ids and status only; a skipped slot is no news)
+    if (out.status !== 'skipped') {
+      await publishUserEventSafe(c, ownerEmail, { kind: 'schedule_run_finished', payload: { scheduleId: r.rows[0].schedule_id, runId, sessionId: out.sessionId ?? null, status: out.status } })
+    }
     await c.query(`SELECT set_config('app.user_email', '', true)`)
     await asScheduler(c)
     // a run is never terminal without its counters: if the schedule's row cannot be updated the whole transaction rolls back, the run stays active and the
@@ -613,6 +622,8 @@ export async function finishScheduleRun(
     }
     return true
   })
+  if (done) userEventCommitted(ownerEmail)
+  return done
 }
 
 /**

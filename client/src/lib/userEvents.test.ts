@@ -11,11 +11,16 @@ class FakeES {
   onmessage: ((e: { data: string }) => void) | null = null
   onerror: (() => void) | null = null
   closed = false
-  constructor(public url: string) { FakeES.all.push(this) }
+  url: string
+  constructor(url: string) {
+    this.url = url
+    FakeES.all.push(this)
+  }
   close() { this.closed = true }
   push(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }) }
   fail() { this.onerror?.() }
 }
+const first = () => FakeES.all[0]!
 function env(o: { visible?: boolean } = {}) {
   FakeES.all = []
   let now = 1_000_000
@@ -60,13 +65,13 @@ test('a stored event reaches its subscribers, typed; an invalid frame is dropped
   const off = onUserEvent('schedule_run_finished', (e) => got.push(e.seq))
   const other: unknown[] = []
   const off2 = onUserEvent('turn_finished', (e) => other.push(e))
-  FakeES.all[0].push(sched(1))
-  FakeES.all[0].push({ type: 'schedule_run_finished', seq: 'nope' })
-  FakeES.all[0].onmessage?.({ data: 'not json' })
+  first().push(sched(1))
+  first().push({ type: 'schedule_run_finished', seq: 'nope' })
+  first().onmessage?.({ data: 'not json' })
   assert.deepEqual(got, [1])
   assert.deepEqual(other, [])
   off(); off2()
-  FakeES.all[0].push(sched(2))
+  first().push(sched(2))
   assert.deepEqual(got, [1])
   h.stop()
 })
@@ -75,7 +80,7 @@ test('hidden closes the stream; visible reopens with ?after=<lastSeq> and runs O
   const h = env()
   let catchups = 0
   const off = onCatchUp(() => void catchups++)
-  FakeES.all[0].push(sched(7))
+  first().push(sched(7))
   h.setVisible(false)
   assert.equal(h.live().length, 0)
   h.setVisible(true)
@@ -86,9 +91,9 @@ test('hidden closes the stream; visible reopens with ?after=<lastSeq> and runs O
 
 test('ready{head} moves the cursor (a reset continues from head, not from the old seq)', () => {
   const h = env()
-  FakeES.all[0].push(sched(40))
-  FakeES.all[0].push({ type: 'resync', reason: 'reset' })
-  FakeES.all[0].push({ type: 'ready', v: 1, head: 3 })
+  first().push(sched(40))
+  first().push({ type: 'resync', reason: 'reset' })
+  first().push({ type: 'ready', v: 1, head: 3 })
   h.setVisible(false); h.setVisible(true)
   assert.equal(FakeES.all.at(-1)!.url, '/api/events?after=3')
   h.stop()
@@ -98,14 +103,14 @@ test('resync reaches its subscribers (the page reloads its lists once)', () => {
   const h = env()
   const reasons: string[] = []
   const off = onUserEvent('resync', (e) => reasons.push(e.reason))
-  FakeES.all[0].push({ type: 'resync', reason: 'gap' })
+  first().push({ type: 'resync', reason: 'gap' })
   assert.deepEqual(reasons, ['gap'])
   off(); h.stop()
 })
 
 test('no input for idleMs closes the stream; the next input reopens it with the cursor', () => {
   const h = env()
-  FakeES.all[0].push(sched(2))
+  first().push(sched(2))
   h.advance(600_001)
   assert.equal(h.live().length, 0)
   h.fire('pointerdown')
@@ -124,7 +129,7 @@ test('input while open keeps it open past idleMs (activity extends the window)',
 
 test('3 errors within 60 s back off to 60 s: the native retry is closed and one reopen comes after 60 s', () => {
   const h = env()
-  FakeES.all[0].fail(); FakeES.all[0].fail(); FakeES.all[0].fail()
+  first().fail(); first().fail(); first().fail()
   assert.equal(h.live().length, 0, 'closed: the browser does not hammer')
   h.advance(59_000)
   assert.equal(h.live().length, 0)
@@ -135,14 +140,14 @@ test('3 errors within 60 s back off to 60 s: the native retry is closed and one 
 
 test('a 404 (EVENTS_PUSH=0) or one error alone leaves the native reconnect alone', () => {
   const h = env()
-  FakeES.all[0].fail()
+  first().fail()
   assert.equal(h.live().length, 1)
   h.stop()
 })
 
 test('bye superseded closes and does NOT reopen by itself (two tabs would ping-pong); a visibility change reopens', () => {
   const h = env()
-  FakeES.all[0].push({ type: 'bye', reason: 'superseded' })
+  first().push({ type: 'bye', reason: 'superseded' })
   assert.equal(h.live().length, 0)
   h.advance(120_000)
   assert.equal(h.live().length, 0)
@@ -153,7 +158,7 @@ test('bye superseded closes and does NOT reopen by itself (two tabs would ping-p
 
 test('bye rotate and shutdown are left to the native reconnect (Last-Event-ID); stop() closes and clears every listener', () => {
   const h = env()
-  FakeES.all[0].push({ type: 'bye', reason: 'rotate' })
+  first().push({ type: 'bye', reason: 'rotate' })
   assert.equal(h.live().length, 1)
   h.stop()
   assert.equal(h.live().length, 0)
