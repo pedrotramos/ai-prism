@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 export const ARCHIVE_POLICY = {
-  member_extensions: ['pdf', 'docx', 'pptx', 'xlsx', 'xls', 'txt', 'md', 'csv', 'tsv', 'json', 'log', 'xml', 'html', 'yaml', 'yml', 'py', 'ipynb', 'sql', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'java', 'scala', 'kt', 'go', 'rs', 'c', 'h', 'cpp', 'hpp', 'cs', 'rb', 'php', 'sh', 'r', 'swift', 'toml', 'ini', 'cfg'],
+  member_extensions: ['pdf', 'docx', 'pptx', 'xlsx', 'xls', 'txt', 'md', 'csv', 'tsv', 'json', 'log', 'xml', 'html', 'svg', 'yaml', 'yml', 'py', 'ipynb', 'sql', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'java', 'scala', 'kt', 'go', 'rs', 'c', 'h', 'cpp', 'hpp', 'cs', 'rb', 'php', 'sh', 'r', 'swift', 'toml', 'ini', 'cfg'],
   nested_archive_extensions: ['zip', 'jar', 'war', 'apk', '7z', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst'],
   ignored_dirs: ['node_modules', '.git', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target'],
   hidden_names: ['__macosx', 'thumbs.db', 'desktop.ini'],
   secret_like: { extensions: ['pem', 'key', 'p12', 'pfx', 'jks', 'kdbx'], prefixes: ['id_rsa', '.env.'], names: ['.env', '.npmrc', '.netrc'], patterns: ['credentials*.json'] },
+  image_extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'],
+  max_images: 10,
+  max_image_bytes: 5 * 1024 * 1024,
   max_files: 50,
   max_entries: 1000,
   max_bytes: 50 * 1024 * 1024,
