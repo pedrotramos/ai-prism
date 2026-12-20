@@ -92,6 +92,8 @@ test('well-formed colours (hex, rgb/hsl functions, named, var token) pass throug
 
 test('anything that is not a well-formed colour falls back to the default', () => {
   const bad = [
+    // r3: grammatically invalid colours (Chromium drops them, the background would turn transparent instead of falling back)
+    'rgb(1deg, 2, 3)', 'rgb(1%, 2deg, 3turn)', 'hsl(1 20deg 30%)', 'rgb(1 2 3 .5)',
     'expression(', 'expression(1', 'rgb(', 'rgb(1,2,3', 'rgb(1,2,3))', 'rgb(1,2)', 'rgb(a,b,c)', 'rgb(1,2,3,4,5)', '#abcde', '#12', '#ggg', 'notacolor', 'url(x)', 'var(--a, red)', 'var(--a);--b:1', 'red;', 'red}', '{', '/*', 'red /* x */',
     'red}body{display:none', '</style><script>alert(1)</script>', ';}*{', 'url(javascript:alert(1))', '', ' ', 'a'.repeat(200), 42, null, { a: 1 },
   ]
