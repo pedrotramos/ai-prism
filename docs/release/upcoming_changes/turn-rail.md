@@ -1,0 +1,2 @@
+### Added
+- Chat sessions have a turn navigator: a thin rail of dashes at the left edge of the thread, one per user turn, with the turn being read highlighted. Hovering or focusing a dash shows a preview card (the prompt, the start of the answer and when it was sent); clicking it, or pressing Enter, scrolls to that turn, and the arrow keys, Home and End move between dashes. The rail appears from three turns on and is hidden on narrow screens.

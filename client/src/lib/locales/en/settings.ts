@@ -288,6 +288,8 @@ export default {
   'personal.defaults.tools.title': 'Tools',
   'personal.defaults.tools.summary': 'New chats start with: {list}. Change them per chat in the message box.',
   'personal.defaults.tools.none': 'New chats start with no tools turned on. Your organization may have turned some off.',
+  'personal.stream.title': 'Smooth answer streaming',
+  'personal.stream.hint': 'Shows the answer flowing in with a soft fade instead of in bursts. Off when your system asks for reduced motion.',
   'personal.voice.title': 'Read aloud',
   'personal.voice.hint': 'Speed of the voice that reads answers aloud.',
   'personal.voice.rate': '{rate}× speed',

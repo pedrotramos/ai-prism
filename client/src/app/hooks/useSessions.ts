@@ -45,6 +45,8 @@ export interface ChatMessage {
   content: string
   model?: string
   streaming?: boolean
+  /** the user pressed Stop on this live turn: its last tool-steps card reads stopped at once, before the stored thread comes back */
+  stopRequested?: boolean
   local?: boolean
   attachments?: string | null
   blocks?: unknown[] | null

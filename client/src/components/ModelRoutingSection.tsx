@@ -108,7 +108,7 @@ export default function ModelRoutingSection({ open, endpoints, onChanged }: { op
         <h4 id={headingId} className="text-body font-semibold">
           {t('models.routing.title')}
         </h4>
-        <p className="text-label text-[var(--muted)] mt-1 max-w-[62ch]">{t('models.routing.subtitle')}</p>
+        <p className="text-label text-[var(--muted)] mt-1 max-w-measure">{t('models.routing.subtitle')}</p>
       </div>
 
       {loadFailed && (
