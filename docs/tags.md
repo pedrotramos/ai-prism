@@ -45,7 +45,6 @@ You can pass the tags in four ways. All of them go through the same validation.
 | `deploy.sh` (Linux/macOS) | `--tag cost_center=1234 --tag area=Finanças` (repeatable) |
 | `deploy.sh` (environment) | `TAGS="cost_center=1234,area=Finanças" ./deploy.sh DEV` |
 | `deploy.ps1` (Windows) | `-Tag 'cost_center=1234','area=Finanças'` or `-Tag "cost_center=1234,area=Finanças"` |
-| Installer notebook | field **8. Tags de recurso** (the notebook label is in Portuguese): `cost_center=1234,area=Finanças` |
 
 Example:
 
@@ -59,7 +58,7 @@ Example:
   (accented letters included), **numbers**, spaces, and the symbols `_ + - = . : / @`.
 - No quotes, commas, semicolons, backslashes, parentheses, and the like.
 - **At most 24 operator tags**, plus the built-in one, for a total of 25. This is the Jobs
-  API limit, which receives the tags of the auto-config job. `deploy.sh` and the notebook
+  API limit, which receives the tags of the auto-config job. `deploy.sh` and `deploy.ps1`
   reject a longer list before they touch any resource.
 - Keys that differ only in case (`Area` and `area`) are rejected, because PowerShell treats
   them as the same key.
@@ -67,7 +66,7 @@ Example:
   room for the built-in tag and drops (with a log warning) the operator tags that exceed
   this limit.
 
-The validations are the same in `deploy.sh`, `deploy.ps1`, the notebook, and the runtime
+The validations are the same in `deploy.sh`, `deploy.ps1`, and the runtime
 (`server/resourceTags.ts`). They are covered by the tests in `tests/resourceTags.test.mjs`.
 
 ## Where each tag goes
@@ -215,12 +214,11 @@ across workspaces, so an admin creates it once and AI Prism only receives the ID
 1. An account admin creates the policy in **Settings → Compute → Serverless usage
    policies → Manage** (in the workspace, or in the account console), with the cost tags you
    want.
-2. Pass the ID to the installer:
+2. Pass the ID to the deploy script:
    ```bash
    ./deploy.sh --usage-policy-id <id> DEV ai_prism
    ```
-   (on Windows, `-UsagePolicyId <id>`; in the notebook, field **7. Serverless usage policy id**,
-   label in Portuguese).
+   (on Windows, `-UsagePolicyId <id>`).
 3. Without the ID, nothing is assigned. An invalid ID shows up in `bundle deploy`.
 
 The policy covers the **App** and the **auto-config job**. The SQL Warehouse and Lakebase
@@ -228,7 +226,7 @@ receive their tags through their own fields, described above.
 
 ## Native bundle path (without the deploy script)
 
-`databricks bundle deploy` alone, without `deploy.sh`, `deploy.ps1` or the notebook, works,
+`databricks bundle deploy` alone, without `deploy.sh` or `deploy.ps1`, works,
 with one difference:
 
 - the **resource tags** (warehouse, Lakebase, job, UC objects) are applied as usual, because

@@ -7,6 +7,10 @@
 > customize as you like. Your data stays in your Databricks account and is not
 > used to train third-party models.
 
+> **First time here?** Follow [Setup: from a clean clone to a running app](setup.md).
+> It is the one setup path (prerequisites, Lakebase, catalog, deploy, first admin,
+> verification). This page is the detailed reference for the same steps.
+
 This guide takes you from "empty workspace" to "app running for the team" with
 **a single command**. All the infrastructure (Lakebase, SQL Warehouse, App,
 dashboards, UDF) is provisioned by a **Databricks Asset Bundle**. You don't create
@@ -77,9 +81,9 @@ and seeds the person who deployed as the **bootstrap admin**.
   leaves schedules disabled, with the reason. Read the line `key store: <backend> (<ref>), reason: <reason>` the step prints.
   There is no client secret and no key to rotate afterwards: the app rotates its own key ring. The first key is created by itself after the first request, with no restart; as a sanity check after the first deploy, look for `key rotation: created k1` in the app log. No job, notebook or serverless network
   access is needed.
-- **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+), with
-  `npm ci --include=dev` done: `deploy.sh` / `deploy.ps1` build the artifacts before the deploy
-  and run the smoke after it (see step 3).
+- **Node.js 22.18+** and **npm** (`package.json` `engines`; the end-to-end tests need 22.19+):
+  `deploy.sh` / `deploy.ps1` run `npm ci --include=dev` and the build before the deploy, and the
+  smoke after it (see step 3). They stop at the start on an older Node.
 
 **Check:** `databricks current-user me -p <PROFILE>` returns your e-mail.
 
@@ -93,11 +97,12 @@ and seeds the person who deployed as the **bootstrap admin**.
 
 ## 2. Build the artifacts (2 min)
 
-The App runs pre-built artifacts (`client/dist` + `server-dist/index.cjs`), not
-the source code. Feature pull requests do not commit those artifacts, so the copy
-on disk can be older than the code. `deploy.sh` / `deploy.ps1` (Option A below) run
-`npm run bundle` on their own before the deploy and stop if the build fails. With
-the manual commands (Option B), **always** rebuild before you deploy:
+The App runs built artifacts (`client/dist` + `server-dist/index.cjs`), not the
+source code. The repository does not commit them (they are in `.gitignore`), and
+`databricks.yml` ships both folders to the workspace through `sync.include`.
+`deploy.sh` / `deploy.ps1` (Option A below) run `npm ci --include=dev` and
+`npm run bundle` on their own before every deploy and stop if either fails. With
+the manual commands (Option B), **always** build before you deploy:
 
 ```bash
 npm ci --include=dev   # first time only (see the devDeps note below)
@@ -123,12 +128,12 @@ they are idempotent:
 ./deploy.sh <PROFILE> <EXISTING-CATALOG>        # no CREATE CATALOG (shared metastore): an existing catalog
 ./deploy.sh --tag cost_center=1234 --tag area=Finanças <PROFILE>
 ./deploy.sh --lakebase-suspend-minutes 30 --usage-policy-id <id> <PROFILE>
-./deploy.sh --skip-build --skip-smoke <PROFILE>   # artifacts as on disk, no smoke
+./deploy.sh --skip-smoke <PROFILE>   # no smoke test
 ```
 
 ```powershell
 .\deploy.ps1 <PERFIL> [CATALOGO] -Tag 'cost_center=1234','area=Finanças' -LakebaseSuspendMinutes 30 -UsagePolicyId <id>
-.\deploy.ps1 <PERFIL> -SkipBuild -SkipSmoke
+.\deploy.ps1 <PERFIL> -SkipSmoke
 ```
 
 Options: `--tag key=value` (repeatable, up to 24; see [docs/tags.md](tags.md)),
@@ -136,13 +141,11 @@ Options: `--tag key=value` (repeatable, up to 24; see [docs/tags.md](tags.md)),
 10080), `--usage-policy-id ID` (a serverless usage policy that an admin already
 created in the account), and `--classic-cluster-id ID` (for a workspace without
 serverless: the ID of a classic Dedicated or Single user cluster. The warehouse
-becomes classic Pro, and the auto-config runs on that cluster), `--skip-build`
-(does not run `npm run bundle`: deploys `client/dist` + `server-dist` as they are on
-disk, for example from a release zip or on a machine without Node), and
-`--skip-smoke` (does not run the smoke at the end). In PowerShell they are
-`-SkipBuild` and `-SkipSmoke`. Each option has an equivalent environment variable
+becomes classic Pro, and the auto-config runs on that cluster), and
+`--skip-smoke` (does not run the smoke at the end; in PowerShell, `-SkipSmoke`).
+The build cannot be skipped. Each option has an equivalent environment variable
 (`TAGS`, `LAKEBASE_SUSPEND_MINUTES`, `SERVERLESS_USAGE_POLICY_ID`,
-`CLASSIC_CLUSTER_ID`, `AI_PRISM_SKIP_BUILD=1`, `AI_PRISM_SKIP_SMOKE=1`). See
+`CLASSIC_CLUSTER_ID`, `AI_PRISM_SKIP_SMOKE=1`). See
 `./deploy.sh --help`. The scripts print their messages in English.
 
 The script runs these steps, in this order:
@@ -151,8 +154,8 @@ The script runs these steps, in this order:
    a previous `bundle destroy` (see *Troubleshooting common problems*). If it
    was, the script stops before changing anything and shows the commands to
    restore or purge it. It never purges on its own.
-2. It runs `npm run bundle` (`client/dist` + `server-dist`). If the build fails, it
-   stops before deploying anything.
+2. It runs `npm ci --include=dev` and `npm run bundle` (`client/dist` +
+   `server-dist`). If either fails, it stops before deploying anything.
 3. It writes the catalog and tags to `app.yaml` (`AI_PRISM_RESOURCE_TAGS`) and to
    `.databricks/bundle/<alvo>/variable-overrides.json`.
 4. It runs `bundle deploy` and starts the app.
@@ -174,19 +177,8 @@ The script runs these steps, in this order:
 
 The script exits non-zero if any step fails, the smoke included. A failed smoke
 does **not** roll the deploy back: the new version is already live, so read the
-smoke table before you give users access. Without `npm` on the PATH, the script
-stops at the start and points to `--skip-build --skip-smoke`.
-
-The notebook **`Install AI Prism.py`** (in the project root, generated by
-`scripts/build-installer-notebook.py`) does the same from inside the workspace,
-without a terminal. Its fields mirror the options above (catalog, serverless,
-Lakebase minutes, usage policy, and tags). Start with `action = check`, which
-creates nothing. The notebook UI is in English; the widgets are `catalog`, `action`
-(`check` or `install`), `source`, `cli_zip`, `serverless` (`yes` or `no`),
-`lakebase_minutes_until_sleep`, `usage_policy_id`, and `tags`. It runs the same `deploy.sh` on a cluster, which usually has no
-Node: there the deploy uses the pre-built artifacts from the release zip and needs
-`AI_PRISM_SKIP_BUILD=1` and `AI_PRISM_SKIP_SMOKE=1` (run the smoke afterwards from a
-machine with Node, as in Option B).
+smoke table before you give users access. Without Node 22 or `npm` on the PATH,
+the script stops at the start and points to [the setup guide](setup.md).
 
 > **Catalog default.** Without the second argument the deploy uses `ai_prism` and the
 > auto-config job tries to create it. That needs `CREATE CATALOG` on the metastore. On a
@@ -268,7 +260,7 @@ The bundle (`databricks.yml`) manages these resources:
 | **Auto-config job** (`jobs`) | creates the **Postgres role of the app's SP** in Lakebase (`databricks_create_role`) and the **owner hand-off** (`ai_prism_owner`), the UDF `ai_prism_python_exec`, and the images Volume (all in the `ai_prism` catalog), and **seeds the bootstrap admin** (the person who deployed) in the `app_admins` table |
 
 > **Resource tags and advanced options** (`--tag`, usage policy, Lakebase
-> minutes) exist only in `deploy.sh`, `deploy.ps1`, and the notebook. With the
+> minutes) exist only in `deploy.sh` and `deploy.ps1`. With the
 > manual commands, tags apply to the bundle's resources. The app uses them in AI
 > Gateway and SQL only after `AI_PRISM_RESOURCE_TAGS` in `app.yaml` is updated.
 > See [docs/tags.md](tags.md), "Caminho nativo do bundle".
@@ -451,9 +443,9 @@ turns verification on). `PG_SSL_VERIFY=0` turns it off for diagnostics.
 | Symptom | Likely cause | Action |
 |---|---|---|
 | `bundle deploy` fails on Lakebase / endpoint | serverless Postgres resource unavailable in the region or account | confirm Lakebase serverless availability; adjust `databricks.yml` |
-| Deploy stops with "The Lakebase project ... is soft-deleted" (or the API error mentions `delete ... purge`) | a previous `databricks bundle destroy` deleted the `ai-prism` project **reversibly**, and it still holds the name | `deploy.sh`, `deploy.ps1`, and the notebook show both commands. To **recover the data**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. To **delete it for good** (destructive, data lost): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. No script purges on its own |
+| Deploy stops with "The Lakebase project ... is soft-deleted" (or the API error mentions `delete ... purge`) | a previous `databricks bundle destroy` deleted the `ai-prism` project **reversibly**, and it still holds the name | `deploy.sh` and `deploy.ps1` show both commands. To **recover the data**: `databricks postgres undelete-project projects/ai-prism -p <PROFILE>`. To **delete it for good** (destructive, data lost): `databricks postgres delete-project projects/ai-prism -p <PROFILE> --purge`. No script purges on its own |
 | Re-install over an earlier install: deploy fails because a SQL warehouse with the same name already exists (in `dev` mode the name is `[dev <user>] ai-prism`) | the earlier install left the warehouse behind, and the new bundle state does not own it | **keep it:** `databricks warehouses list -p <PROFILE>` to get its id, then `databricks bundle deployment bind ai_prism_wh <WAREHOUSE_ID> -p <PROFILE>` and deploy again. **Or delete it** (anything using it stops working): `databricks warehouses delete <WAREHOUSE_ID> -p <PROFILE>`, then deploy again. For a soft-deleted Lakebase project from the same re-install, use the row above (purge) |
-| Deploy stops at "npm run bundle failed" (or "npm not found") | broken build, `npm ci` not done, or a machine without Node | run `npm ci --include=dev` and `npm run bundle` to see the error; to deploy the artifacts already on disk, use `--skip-build` (`-SkipBuild`) |
+| Deploy stops at "npm ci failed", "npm run bundle failed", "npm not found" or "Node ... is too old" | registry unreachable, broken build, or a machine without Node 22 | run `npm ci --include=dev` and `npm run bundle` to see the error; install Node 22; see the troubleshooting table in [Setup](setup.md) |
 | Deploy ends with "smoke FAILED" | the new version is live, but a user path is broken (identity, models, chat, Lakebase, or artifact) | read the smoke table (the **FAIL** row names the step and the error) and the app logs; "could not get an OAuth token" asks for `databricks auth login -p <PROFILE>`. `--skip-smoke` deploys without this check |
 | Deploy stops at `bundle summary` with "workspace_id … does not match the connected workspace" (Databricks CLI 1.28) | the profile in `~/.databrickscfg` has a stale `workspace_id` (for example the profile was copied from another workspace) | the script prints the fix (and the connected workspace's ID when the error names it): edit `~/.databrickscfg`, correct or remove the `workspace_id` line of that profile, then rerun `./deploy.sh`. `databricks auth login` does **not** rewrite a stale `workspace_id` |
 | Deploy stops with "The app's deployment is still in progress after …s" | `apps start` triggers a deployment and `apps deploy` is rejected while it runs; the script waits up to 600 s (`AI_PRISM_DEPLOY_WAIT_SECS`, polling every `AI_PRISM_DEPLOY_POLL_SECS`, default 5) | check `databricks apps get ai-prism -p <PROFILE>`, wait for the deployment to finish and rerun `./deploy.sh` |

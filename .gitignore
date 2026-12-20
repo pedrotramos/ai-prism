@@ -14,7 +14,17 @@ npm-debug.log*
 # Documentos internos de design/roadmap — não versionados no repo público
 sandbox/
 
-# Keep client/dist — it is the deployed frontend build
+# Build output: produced by `npm run bundle` (deploy.sh / deploy.ps1 always run it).
+# databricks.yml `sync.include` still ships both folders to the workspace.
+client/dist/
+server-dist/
+
+# Local leftovers that never belong in the repo
+*.bak
+mock.out
+pg-initdb.log
+agents-t*.md
+.worktrees/
 
 # Python bytecode from bundle helpers
 __pycache__/
