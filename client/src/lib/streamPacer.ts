@@ -34,6 +34,10 @@ export interface PacerOptions {
   caf: (h: number) => void
   /** false: reveal per chunk at the next frame, no animation (prefers-reduced-motion) */
   paced: boolean
+  /** the tab is in the background: no frames run there, so the text is shown at once (the pace estimate is left alone) */
+  hidden?: () => boolean
+  /** subscribe to visibility changes; returns the unsubscribe. Called while a reveal is pending, so a tab hidden mid-reveal is flushed at once */
+  onVisibility?: (cb: () => void) => () => void
 }
 export interface Pacer {
   /** the text grew (tokens were appended to what getText returns); `budgetMs` overrides the lag this chunk may have (0: history, shown at the next frame) */
@@ -128,19 +132,32 @@ export function createPacer(o: PacerOptions): Pacer {
     shown = n
     o.paint(n)
   }
+  let unsub: (() => void) | null = null
   const cancelFrame = () => {
     if (handle != null) o.caf(handle)
     handle = null
     last = null
+    unsub?.()
+    unsub = null
+  }
+  const showAll = () => {
+    cancelFrame()
+    queue = []
+    owed = 0
+    const total = o.getText().length
+    if (total !== shown) paint(total)
   }
   const schedule = () => {
-    if (handle == null && !frozen) handle = o.raf(step)
+    if (frozen) return
+    if (!unsub && o.onVisibility) unsub = o.onVisibility(() => void (o.hidden?.() && !frozen && showAll()))
+    if (handle == null) handle = o.raf(step)
   }
 
   function step() {
     const t = o.now() // the pacer's own clock: the deadlines are on it
     handle = null
     if (frozen) return
+    if (o.hidden?.()) return showAll() // the frame ran in a tab that went to the background after the push
     const text = o.getText()
     const total = text.length
     if (!o.paced || total - shown > INSTANT_BACKLOG) {
@@ -177,6 +194,7 @@ export function createPacer(o: PacerOptions): Pacer {
       const now = o.now()
       const chars = total - seen
       seen = total
+      if (o.hidden?.() && !frozen) return void (total !== shown && paint(total))
       if (!o.paced) return void schedule()
       if (budgetMs != null) {
         queue.push({ end: total, deadline: now + budgetMs })

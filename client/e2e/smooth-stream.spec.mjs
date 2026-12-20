@@ -28,15 +28,22 @@ const words = (n, from = 0) => {
 const FIRST = words(400)
 const SECOND = words(400, 1000)
 
-async function open(browser, { reducedMotion } = {}) {
+async function open(browser, { reducedMotion, fakeClock } = {}) {
   const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
   await ctx.addInitScript(HELD_STREAM)
   const page = await ctx.newPage()
+  // fakeClock: performance.now, requestAnimationFrame and timers are Playwright's; time moves only through advance(), so no CPU load can change a frame
+  if (fakeClock) await page.clock.install({ time: 0 })
   if (reducedMotion) await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/#/chat')
   await sendPrompt(page, 'Quanto vendemos?')
   await page.waitForFunction(() => !!window.__held)
   await page.evaluate((sid) => window.__held.send({ type: 'meta', sessionId: sid, isNew: true }), ids.s2)
+  if (fakeClock) {
+    await settle(page)
+    // the fake clock runs in real time until paused: pause it ahead of wherever a loaded machine has got it to
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 10_000)
+  }
   // one sample per animation frame: [ms since start, chars of the answer on screen]
   await page.evaluate(() => {
     window.__frames = []
@@ -46,6 +53,17 @@ async function open(browser, { reducedMotion } = {}) {
     requestAnimationFrame(tick)
   })
   return { ctx, page }
+}
+// let the app's own async work (the stream reader, React's MessageChannel scheduler) run to idle; these are not on the fake clock
+const settle = (page) => page.evaluate(async () => {
+  for (let i = 0; i < 4; i++) await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0) })
+})
+// move the fake time forward one 60 Hz frame at a time, letting the app render after each frame
+async function advance(page, ms) {
+  for (let left = ms; left > 0; left -= 16) {
+    await page.clock.runFor(Math.min(16, left))
+    await settle(page)
+  }
 }
 const sendTokens = (page, value) => page.evaluate((v) => window.__held.send({ type: 'token', value: v }), value)
 const shown = (page) => page.evaluate(() => window.__frames.at(-1)?.[1] ?? 0)
@@ -61,11 +79,16 @@ function growth(frames) {
 }
 
 test('a bursty feed grows on most frames, in small steps, and ends exact', async ({ browser }) => {
-  const { ctx, page } = await open(browser)
+  // the feed is 400 chars, a 600 ms gap, 400 chars, on a fake clock: the frames are exactly 16 ms apart whatever the machine is doing, so the
+  // assertions count what the pacer reveals per frame (a work count), not how fast the machine ran
+  const { ctx, page } = await open(browser, { fakeClock: true })
   await sendTokens(page, FIRST)
-  await page.waitForTimeout(600)
+  await settle(page)
+  await advance(page, 600)
   await sendTokens(page, SECOND)
-  await expect.poll(() => shown(page), { timeout: 3000 }).toBe(800)
+  await settle(page)
+  await advance(page, 700)
+  expect(await shown(page), 'every char is on screen').toBe(800)
   const { steps, grew, max } = growth(await page.evaluate(() => window.__frames))
   expect(max, 'no frame reveals a burst').toBeLessThanOrEqual(60)
   expect(grew / steps.length, `the text grows on ${grew} of ${steps.length} frames`).toBeGreaterThan(0.8)

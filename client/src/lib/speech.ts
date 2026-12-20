@@ -1,3 +1,5 @@
+import { stripMarks } from '../../../shared/citations.ts'
+
 // Thin wrappers around the browser Web Speech API for dictation (speech->text)
 // and TTS (text->speech). Works in Chrome/Edge; degrades gracefully elsewhere.
 
@@ -72,6 +74,25 @@ export function createRecognizer(opts: RecognizerOptions = {}): Recognizer | nul
 
 let currentUtterance: SpeechSynthesisUtterance | null = null
 
+// Who is speaking: a tiny external store so every "listen" button can show play/stop.
+// `gen` invalidates the callbacks of a cancelled read (browsers fire end/error on cancel(), and
+// the sentence chain would otherwise carry on with the next sentence).
+let gen = 0
+let speakingId: string | null = null
+const listeners = new Set<() => void>()
+function setSpeakingId(id: string | null): void {
+  if (speakingId === id) return
+  speakingId = id
+  listeners.forEach((l) => l())
+}
+export const getSpeakingId = (): string | null => speakingId
+export function subscribeSpeech(l: () => void): () => void {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
+
 // Picks the most natural available voice for a language. Cloud/"neural" voices
 // (localService === false) sound markedly better than the built-in OS voices, so
 // prefer those; among equals, prefer an exact lang match, then a same-language
@@ -105,11 +126,18 @@ interface SpeakOptions {
   onStart?: () => void
   onBoundary?: (charIndex: number, charLength: number) => void
   onEnd?: () => void
+  /** Identifies the message being read, so its button can show "stop". */
+  id?: string
 }
 
 export function speak(text: string, opts: SpeakOptions = {}): void {
   if (!ttsSupported || !text) return
+  const myGen = ++gen
   window.speechSynthesis.cancel()
+  setSpeakingId(opts.id ?? null)
+  const finish = (): void => {
+    if (gen === myGen) setSpeakingId(null)
+  }
   const lang = opts.lang || 'pt-BR'
   const voice = pickVoice(lang)
 
@@ -127,6 +155,7 @@ export function speak(text: string, opts: SpeakOptions = {}): void {
     if (voice) u.voice = voice
 
     u.onstart = () => {
+      if (gen !== myGen) return
       if (!started) {
         started = true
         opts.onStart && opts.onStart()
@@ -134,12 +163,17 @@ export function speak(text: string, opts: SpeakOptions = {}): void {
     }
     // Report progress against the FULL text (base + local index) so a caption can
     // track the spoken word across chunks.
-    u.onboundary = (e) => opts.onBoundary && opts.onBoundary(base + (e.charIndex || 0), e.charLength || 0)
+    u.onboundary = (e) => gen === myGen && opts.onBoundary && opts.onBoundary(base + (e.charIndex || 0), e.charLength || 0)
     u.onend = () => {
+      if (gen !== myGen) return
       base += chunk.length + 1 // +1 for the separator dropped by trim/split
       if (i + 1 < chunks.length) speakChunk(i + 1)
-      else opts.onEnd && opts.onEnd()
+      else {
+        finish()
+        opts.onEnd && opts.onEnd()
+      }
     }
+    u.onerror = () => finish()
     currentUtterance = u
     window.speechSynthesis.speak(u)
   }
@@ -147,20 +181,36 @@ export function speak(text: string, opts: SpeakOptions = {}): void {
 }
 
 export function stopSpeaking(): void {
+  gen++
   if (ttsSupported) window.speechSynthesis.cancel()
   currentUtterance = null
+  setSpeakingId(null)
 }
 
-// Strip markdown so TTS reads naturally.
-export function plainForSpeech(md?: string | null): string {
-  return (md || '')
+/** The "listen to response" click: stops when this id is the one being read, else (re)starts it. */
+export function toggleSpeak(text: string, opts: SpeakOptions = {}): void {
+  if (opts.id !== undefined && speakingId === opts.id) stopSpeaking()
+  else speak(text, opts)
+}
+
+// What is spoken AND captioned (the two must stay identical: the caption follows charIndex).
+// Structural placeholders go first, before markdown stripping, so a marker is never read out.
+export function speechText(md?: string | null): string {
+  return stripMarks(md || '')
+    .replace(/```prism-block[\s\S]*?(```|$)/g, ' ') // finished or still-typing artifact fence
     .replace(/```[\s\S]*?```/g, ' bloco de código. ')
+    .replace(/\{\{[^{}]*\}\}/g, ' ') // {{toolcall:ID}}, {{block:N}}, any other placeholder
+    .replace(/\{\{(?:(?!\}\})[\s\S])*\}?$/, ' ') // half-streamed marker: `{{tool`
+    .replace(/\{$/, '') // ...or its first brace
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[*_#>~|]/g, '')
+    .replace(/(^|[^\w])_+([^_\n]+?)_+(?=[^\w]|$)/g, '$1$2') // _emphasis_, but not user_email
+    .replace(/[*#>~|]/g, '')
+    .replace(/\s+([.,;:!?])/g, '$1')
     .replace(/\n{2,}/g, '. ')
     .replace(/\n/g, ' ')
     .replace(/\s{2,}/g, ' ')
+    .replace(/\.\s*\./g, '.')
     .trim()
 }

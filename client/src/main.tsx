@@ -1,3 +1,4 @@
+import './lib/zodJitless.ts' // first: zod must be jitless before any schema is built (CSP forbids eval)
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'

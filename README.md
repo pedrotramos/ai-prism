@@ -434,6 +434,8 @@ To develop directly against Databricks resources, the previous flow is still ava
 
 ## Build and deploy
 
+> **From a clean clone to a running app:** follow [docs/setup.md](docs/setup.md). It is the one setup path.
+
 ```bash
 npm run bundle      # build:client (Vite) + build:server (esbuild -> server-dist/index.cjs)
 npm start           # runs the production bundle (node server-dist/index.cjs)
@@ -456,14 +458,15 @@ Python UDF and the image Volume (in the `ai_prism` catalog), and **seeds the dep
 admin** (`app_admins` table). No manual infrastructure step is needed. The workspace host comes from
 `-p <PROFILE>`, so the same bundle runs on AWS, Azure, and GCP.
 
-> **Important:** the App runs the pre-built artifacts (`client/dist` + `server-dist/index.cjs`), not
-> the source code. **Always run `npm run bundle` before `bundle deploy` / `apps deploy`.**
+> **Important:** the App runs the built artifacts (`client/dist` + `server-dist/index.cjs`), not
+> the source code, and the repository does not commit them. **Always run `npm ci --include=dev && npm run bundle`
+> before `bundle deploy` / `apps deploy`**; `deploy.sh` / `deploy.ps1` do it for you.
 
 **Shortcut:** `./deploy.sh <PROFILE>` (Linux/macOS) or `.\deploy.ps1 <PROFILE>` (Windows) runs the three
 commands above in the right order, with `--tag`, `--lakebase-suspend-minutes`, and `--usage-policy-id`
-(see [docs/tags.md](docs/tags.md)). Without a terminal, the `Install AI Prism.py` notebook does the same.
+(see [docs/tags.md](docs/tags.md)).
 
-The full step-by-step guide (prerequisites, first access, customization, inviting your team, and
+The setup guide is [docs/setup.md](docs/setup.md); the full step-by-step reference (prerequisites, first access, customization, inviting your team, and
 troubleshooting) is in **[docs/onboarding-deployment.md](docs/onboarding-deployment.md)**.
 
 ### QA

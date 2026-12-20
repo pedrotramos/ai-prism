@@ -17,6 +17,8 @@ export interface ExtractJob {
   buf: Buffer
   maxMembers: number
   textChars: number
+  /** Chat: return the images inside the archive too (vision input). */
+  withImages?: boolean
   /** The owner: carried for logging and per-user accounting by the caller. */
   email: string
 }
@@ -138,7 +140,7 @@ let shared: ReturnType<typeof createPool> | null = null
 /** One extraction through the shared per-instance pool (2 + queue 4). */
 export async function runExtraction(job: ExtractJob, signal?: AbortSignal): Promise<ExtractResult> {
   if (process.env.ARCHIVE_IN_PROCESS === '1') {
-    return extractZip(job.buf, { limits: ARCHIVE_LIMITS, maxMembers: job.maxMembers, textChars: job.textChars, signal })
+    return extractZip(job.buf, { limits: ARCHIVE_LIMITS, maxMembers: job.maxMembers, textChars: job.textChars, withImages: job.withImages, signal })
   }
   shared ??= createPool({ workerUrl: defaultWorkerUrl(), workers: ARCHIVE_LIMITS.workers, queue: ARCHIVE_LIMITS.queue, timeoutMs: ARCHIVE_LIMITS.timeoutMs })
   return shared.run(job, signal)

@@ -1003,7 +1003,7 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
     <div className="space-y-5">
       <div>
         <h3 className="text-title font-semibold">{t('templates.heading')}</h3>
-        <p className="text-label text-[var(--muted)] mt-1 max-w-[62ch]">{t('dsSettings.intro')}</p>
+        <p className="text-label text-[var(--muted)] mt-1 max-w-measure">{t('dsSettings.intro')}</p>
       </div>
 
       {loading ? (
