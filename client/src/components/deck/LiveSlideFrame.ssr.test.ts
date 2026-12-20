@@ -1,6 +1,5 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -36,6 +35,18 @@ after(() => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
+// The unit job has no browser, so "the rule stays valid" is checked on its text: exactly one declaration block carrying the
+// four variables in order, a colour with balanced parens and none of the characters that end or comment a rule.
+// (Verified once against the real CSSOM in Chromium while writing this fix: the old filter left `.lsfx { }`.)
+function assertValidRule(background: unknown) {
+  const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background }))
+  const rule = /<style>([^<]*)<\/style>/.exec(html)?.[1] ?? ''
+  const m = /^\.lsf\w+\{--live-bg:((?!.*\/\*)[^;{}<>\\]*);--live-w:1280px;--live-h:720px;--live-scale:0\.5\}$/.exec(rule)
+  assert.ok(m, `${String(background)} -> ${rule}`)
+  const depth = [...m[1]!].reduce((d, ch) => (ch === '(' ? d + 1 : ch === ')' ? d - 1 : d), 0)
+  assert.equal(depth, 0, rule)
+}
+
 test('LiveSlideFrame keeps its frame size and background in server-rendered markup', () => {
   const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, {
     html: '<section class="slide"></section>',
@@ -65,25 +76,7 @@ test('an unbalanced color function cannot invalidate the live-frame dimensions',
     assert.doesNotMatch(rule, /display:none|javascript|<script/i, background)
   }
 
-  const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background: 'expression(' }))
-  const browser = await chromium.launch({ headless: true })
-  try {
-    const page = await browser.newPage()
-    await page.setContent(html, { waitUntil: 'domcontentloaded' })
-    const variables = await page.locator('style').evaluate((element) => {
-      const styleElement = element as HTMLStyleElement
-      const rule = styleElement.sheet?.cssRules[0] as CSSStyleRule | undefined
-      if (!rule) return null
-      return {
-        width: rule.style.getPropertyValue('--live-w'),
-        height: rule.style.getPropertyValue('--live-h'),
-        scale: rule.style.getPropertyValue('--live-scale'),
-      }
-    })
-    assert.deepEqual(variables, { width: '1280px', height: '720px', scale: '0.5' })
-  } finally {
-    await browser.close()
-  }
+  assertValidRule('expression(')
 })
 
 const bgOf = (background: unknown) => {
@@ -105,20 +98,6 @@ test('anything that is not a well-formed colour falls back to the default', () =
   for (const b of bad) assert.equal(bgOf(b), '#0e1a1f', String(b))
 })
 
-test('every rejected value still leaves a valid rule with the sizing variables (real CSSOM)', async () => {
-  const browser = await chromium.launch({ headless: true })
-  try {
-    const page = await browser.newPage()
-    for (const background of ['expression(', 'rgb(1,2,3', 'red}body{display:none', 'var(--a, red)', 'red']) {
-      const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background }))
-      await page.setContent(html, { waitUntil: 'domcontentloaded' })
-      const vars = await page.locator('style').evaluate((el) => {
-        const r = (el as HTMLStyleElement).sheet?.cssRules[0] as CSSStyleRule | undefined
-        return r ? [r.style.getPropertyValue('--live-w'), r.style.getPropertyValue('--live-h'), r.style.getPropertyValue('--live-scale')] : null
-      })
-      assert.deepEqual(vars, ['1280px', '720px', '0.5'], background)
-    }
-  } finally {
-    await browser.close()
-  }
+test('every rejected value still leaves a valid rule with the sizing variables', () => {
+  for (const background of ['expression(', 'rgb(1,2,3', 'red}body{display:none', 'var(--a, red)', 'red', '#abcdef', 'rgb(1 2 3 / 50%)']) assertValidRule(background)
 })
