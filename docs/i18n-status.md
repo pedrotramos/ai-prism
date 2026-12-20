@@ -31,8 +31,8 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
 | `docs/schedules.md` | `212ff59` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
-| `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `dc9f7f1` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-faq.md` | `5db3265` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
+| `docs/security-threat-model.md` | `6c620a2` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `32dcdc9` | [current](pt-BR/setup.md) | [machine](es/setup.md) |  |
 | `docs/tags.md` | `12e3b25` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |

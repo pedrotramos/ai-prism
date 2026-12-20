@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-threat-model.md source-hash=dc9f7f1ba4657f7674aae9869f3f3ae51e538795 status=current -->
+<!-- i18n: source=docs/security-threat-model.md source-hash=6c620a2011eb60bba1fa49cb32c661c9f79c3ad8 status=current -->
 # Modelo de ameaças do AI Prism
 
 [English](../security-threat-model.md) · **Português (Brasil)** · [Español](../es/security-threat-model.md)
@@ -180,6 +180,17 @@ por outra pessoa. Projetos abrem a primeira fronteira entre usuários:
 - Provas: `server/isolation.shares.test.js` (SQL cru como o papel do app: os dois modos, cada tabela, cada papel), `tests/routes/shares.test.mjs` (cada rota e código de erro), `server/shares.migration.test.ts` (up, down, up).
 
 ---
+
+### 3.0 Chamadas MCP de escrita precisam da aprovação do usuário; uma chamada interrompida nunca é silenciosa (C-06, C-07)
+
+Conteúdo hostil (uma página, um documento, o resultado de uma tool) pode induzir o modelo a chamar uma tool MCP externa capaz de escrever. O controle não depende do modelo nem de qualquer texto que ele leia.
+
+- **Classe.** `server/mcpToolClass.ts`: uma tool é `read` apenas se suas anotações MCP dizem `readOnlyHint: true` e não dizem `destructiveHint: true`. Todo o resto, inclusive uma tool sem anotações, é `write`. Um admin pode definir `read` ou `write` por tool no catálogo MCP (`PUT /api/admin/mcp-catalog/:name/tool-classes/:tool`, guardado em `app_mcp_catalog.tool_classes`, auditado como `mcp_catalog.tool_class` em `admin_audit`); a sobrescrita vale mais que as anotações. O catálogo fica em cache por processo por 30 segundos, então uma mudança chega a todas as instâncias nesse prazo.
+- **Aprovação.** `server/modelToolLoop.ts` pausa uma chamada `write` e emite o evento `tool_approval` (`shared/contracts/turnEvents.ts`) com a tool, o servidor, os argumentos como texto truncado e um nonce de uso único. O usuário responde com `POST /api/tool-approvals/:id/decision` (`shared/contracts/toolApprovals.ts`): autenticada, coberta pelo guarda de CSRF, restrita ao dono em SQL (row-level security mais `owner_email`), e o nonce vale uma vez (só o sha256 é guardado, em `mcp_tool_approvals`, migração 0062). Outro usuário, um nonce errado ou reutilizado, uma aprovação expirada ou já decidida dão o mesmo 404. Negar e o timeout (`MCP_APPROVAL_TIMEOUT_MS`, padrão 2 minutos, de 5 segundos a 15 minutos) devolvem um erro de tool que o modelo vê; a aprovação é por chamada, sem "sempre permitir". O registro fica no Postgres, então a resposta pode chegar a qualquer instância.
+- **Execuções sem ninguém presente.** Um turno agendado ou outro turno headless não tem usuário: uma chamada MCP `write` é recusada com `mcp_write_headless`. Os fluxos de agentes do Studio mantêm o próprio nó de aprovação e não são perguntados duas vezes.
+- **Interrupção (C-07).** O `AbortSignal` do turno entra no transporte MCP (`server/mcpClient.ts`, `callMcpTool` com sinal; o SDK envia `notifications/cancelled`). Uma chamada `write` que foi enviada e depois interrompida, ou que expirou (`MCP_CALL_TIMEOUT_MS`, padrão 60 segundos), não pode ser dada como falha: ela é registrada com status `uncertain`, um aviso `mcp_call_uncertain` é exibido e salvo com a resposta, e o modelo é instruído a não repeti-la às cegas. Uma chamada interrompida antes de ser enviada (por exemplo, esperando a aprovação) nunca chega ao remoto.
+
+Risco residual: o usuário pode aprovar uma chamada sem ler, e um servidor MCP que mente nas anotações (ou uma tool de leitura com efeitos colaterais) é considerado confiável até um admin sobrescrever. O cancelamento por HTTP é de melhor esforço, e por isso o resultado é exibido em vez de presumido.
 
 ### 3.1 MCP Apps: uma View é código não confiável (TB9)
 
@@ -364,7 +375,7 @@ aberto depois dos controles de [§5](#5-controles-presentes).
 | **D**enial of service | Muitas conexões concorrentes esgotam o pool. | Um pool compartilhado do SP com `max: 8` por processo (`POOL_OPTS`, `server/db/pool.ts`; não existe `PG_POOL_MAX`) | Baixo: com 50 usuários virtuais o pool manteve 8 conexões com no máximo 2 ativas e latência de leitura estável (`docs/performance.md` §3). Acima disso, as consultas esperam por uma conexão. | Medir de novo com `npm run loadtest` antes de subir o teto. |
 | **D**enial of service | Upload grande ou SSE longo prendem o processo. | Limites de tamanho por rota (C11), rate limit (C17) | Baixo a médio. | Medir; ajustar timeouts. |
 | **E**levation of privilege | Ferramenta ou MCP leva o modelo a agir além do que o usuário pode. | Ferramentas com OBO (C10) | Médio: não há política de confirmação para ações de escrita em ferramentas externas. | Limitar ferramentas de escrita por política (`app_tool_policy`); confirmação humana. |
-| **E**levation of privilege | Descrição de tool MCP com instrução maliciosa altera o comportamento do modelo (prompt injection indireta). | `server/toolMetadata.ts` neutraliza descrições, instruções e schemas de MCP, títulos de sala Genie e comentários de função UC antes do prompt (G7, mitigada) | Médio: a sanitização reduz o risco e não o remove; o conteúdo que uma tool *devolve* continua sendo dado que o modelo lê (G12). | Manter os metadados de tool atrás de `toolMetadata.js`; restringir ferramentas de escrita por política. |
+| **E**levation of privilege | Descrição de tool MCP com instrução maliciosa altera o comportamento do modelo (prompt injection indireta). | `server/toolMetadata.ts` neutraliza descrições, instruções e schemas de MCP, títulos de sala Genie e comentários de função UC antes do prompt (G7, mitigada) | Médio: a sanitização reduz o risco e não o remove; o conteúdo que uma tool *devolve* continua sendo dado que o modelo lê (G12). | Manter os metadados de tool atrás de `toolMetadata.js`; restringir ferramentas de escrita por política. Uma chamada, emitida pelo modelo, a uma tool MCP externa de escrita também espera a aprovação do usuário no servidor (C-06, veja a seção seguinte). |
 | **E**levation of privilege | Requisição de escrita cross-site (CSRF) em rotas `POST/PUT/PATCH/DELETE`. | `server/csrfGuard.ts` (`Sec-Fetch-Site: cross-site` → 403 sempre; senão `Origin`/`Referer` ≠ host → 403), antes do rate limit e, no boot legado, antes do parse do corpo | Baixo (G5): navegadores antigos sem `Sec-Fetch-Site` nem `Origin` não são cobertos. No boot AppKit o corpo já foi lido e parseado (até 64 MB) quando a recusa acontece (C11). | Confirmar `SameSite` do cookie do proxy (G-live, §7.1). |
 
 ### 6.1 Correlacionando a trilha de auditoria com os logs
