@@ -5,7 +5,7 @@
 //   seed record        seed_source / seed_chars are written once, when the conversation row is created, never overwritten
 //   listCompactions    exposes payloadFree (the reuse guard needs it)
 //
-// No Postgres with pgvector -> skipped.   node --test server/genieSeed.db.test.js
+// No Postgres with pgvector -> skipped.   node --test server/domains/genie/genieSeed.db.test.js
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -17,7 +17,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -68,8 +68,8 @@ if (!SKIP) {
   await c.connect()
   const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
   if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-  const { migrateUp } = await import('./db/migrate.ts')
-  const { applyAppGrants } = await import('./db/grants.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../db/grants.ts')
   await migrateUp(c, { log: quiet })
   await applyAppGrants(c, { role: APP_ROLE, log: quiet })
   await c.end()
@@ -79,7 +79,7 @@ if (!SKIP) {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
 }
-db = await import('./db.ts')
+db = await import('../../db.ts')
 
 after(async () => {
   await raw?.end().catch(() => {})

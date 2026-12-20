@@ -19,7 +19,7 @@
 // Scratch databases on the local test server, db.js connected as the app role
 // (scripts/ci/pg-roles.sql). No Postgres with pgvector → skipped.
 //
-//   node --test server/adminUsage.test.js
+//   node --test server/domains/costs/adminUsage.test.js
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -34,7 +34,7 @@ const MIGRATIONS = path.join(HERE, 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -109,8 +109,8 @@ async function scratch({ to } = {}) {
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('./db/migrate.ts')
-    const { applyAppGrants } = await import('./db/grants.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../db/grants.ts')
     let dir
     if (to) {
       // the migrations up to `to` only: a copy of the directory without the later ones
@@ -144,12 +144,12 @@ if (!SKIP) {
   await app.query(`SET search_path TO ai_prism, public`)
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
-  const { startFakeGateway } = await import('../scripts/fake-gateway.mjs')
+  const { startFakeGateway } = await import('../../../scripts/fake-gateway.mjs')
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
 }
-adminUsage = await import('./db/adminUsage.ts')
-const { app: expressApp } = await import('./index.ts')
+adminUsage = await import('../../db/adminUsage.ts')
+const { app: expressApp } = await import('../../index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = expressApp.listen(0, '127.0.0.1', resolve)
@@ -265,7 +265,7 @@ test('0010: aipa_admin_read (SELECT, permissive, admin flag) + the (kind, create
     assert.equal((await c.query(`SELECT 1 FROM pg_indexes WHERE indexname = 'idx_usage_ledger_kind_time'`)).rows.length, 0)
 
     // and through the runner: up records 0010, down --to 9 reverts it, up again
-    const { migrateDown, migrateUp, loadMigrations } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp, loadMigrations } = await import('../../db/migrate.ts')
     const versions = loadMigrations(MIGRATIONS).map((m) => m.version)
     assert.ok(versions.includes(10))
     // only the migrations up to 0010: 0046 (O1) later replaces aipa_admin_read by aipo_definer_read, which this test is not about
@@ -454,7 +454,7 @@ test('PUT /api/admin/tool-prices/:key: sets the override, audits tool_price.set,
   assert.ok(!audit[0].actor_hash.includes('@'))
 
   // the price book of this instance is refreshed: the endpoint shows it, and recordToolUsage prices with it
-  const { toolPricePer1k } = await import('./usage.ts')
+  const { toolPricePer1k } = await import('../../usage.ts')
   assert.equal(toolPricePer1k('databricks'), 12)
   const view = await call('GET', `/api/admin/usage/tools?kind=web_search`, OWNER)
   assert.equal(view.body.prices['web_search:databricks'], 12)

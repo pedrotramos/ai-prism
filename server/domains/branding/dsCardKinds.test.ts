@@ -1,8 +1,8 @@
 // Import-time card kinds (design-slides §4.6): a DS whose cards carry no kind gets them from one cheap labeling call, written into the card JSON.
-//   node --test server/dsCardKinds.test.ts
+//   node --test server/domains/branding/dsCardKinds.test.ts
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 process.env.LOCAL_DEV_MODE = '1'
@@ -14,7 +14,7 @@ let kinds: Loose
 before(async () => {
   gw = await startFakeGateway({ port: 0 })
   process.env.DATABRICKS_HOST = gw.url
-  llm = await import('./llm.ts')
+  llm = await import('../../llm.ts')
   kinds = await import('./dsCardKinds.ts')
 })
 after(async () => {

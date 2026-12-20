@@ -1,5 +1,5 @@
 // Full Genie result export (item 34): POST start, GET status, GET file (streamed CSV), DELETE cancel. The logic lives in
-// server/genieExport.ts; this file is the HTTP shell and the access decision.
+// server/domains/genie/genieExport.ts; this file is the HTTP shell and the access decision.
 //
 // Access (D23/D24): the creator of a personal chat, or a member of the project of a project chat, each with HER OWN token (the statement
 // never runs as somebody else). Anyone else, a missing call or a call with no refs: 404, indistinguishable. An export id belongs to
@@ -7,14 +7,14 @@
 import express from 'express'
 import type { Express, RequestHandler, Request, Response } from 'express'
 
-import { authed } from './authed.ts'
-import { auth } from '../middleware/auth.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { getExportableToolCall } from '../db/genieExport.ts'
-import type { ExportableToolCall } from '../db/genieExport.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { getExportableToolCall } from '../../../db/genieExport.ts'
+import type { ExportableToolCall } from '../../../db/genieExport.ts'
 import { createExportService, GenieExportError, genieFullExportEnabled } from '../genieExport.ts'
 import type { ExportServiceDeps } from '../genieExport.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 
 export interface GenieExportRouteDeps extends ExportServiceDeps {
   auth?: RequestHandler

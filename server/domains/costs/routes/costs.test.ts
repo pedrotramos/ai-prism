@@ -4,7 +4,7 @@
 // Identity is mocked (x-test-email / x-forwarded-access-token); the statement
 // executor is a fake warehouse; no database, no workspace.
 //
-//   node --test server/routes/costs.test.ts
+//   node --test server/domains/costs/routes/costs.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
@@ -12,7 +12,7 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
 import registerCostRoutes from './costs.ts'
-import { setLogWriter } from '../log.ts'
+import { setLogWriter } from '../../../log.ts'
 
 const ADMIN = 'admin@example.com'
 const USER = 'user@example.com'

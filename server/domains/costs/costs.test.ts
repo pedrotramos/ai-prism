@@ -19,7 +19,7 @@ import {
   queryCosts,
   allocateAiCost,
 } from './costs.ts'
-import { usageContext, resetResourceTagsCache } from './resourceTags.ts'
+import { usageContext, resetResourceTagsCache } from '../../resourceTags.ts'
 
 const NOW = new Date('2026-11-18T15:00:00Z')
 const ENV = { AI_PRISM_RESOURCE_TAGS: '{"cost_center":"1234","area":"Finanças"}' }

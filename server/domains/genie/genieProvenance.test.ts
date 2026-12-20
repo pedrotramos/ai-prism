@@ -1,5 +1,5 @@
 // A30-2: the Genie One provenance parser (pure). Fixtures are the two sanitized probe responses (host, ids and data fake; the shapes kept).
-//   node --test server/genieProvenance.test.ts
+//   node --test server/domains/genie/genieProvenance.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseGenieAssets } from './genieProvenance.ts'

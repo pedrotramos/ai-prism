@@ -1,25 +1,25 @@
 // White-label UI Branding routes:
 //
 //   GET    /api/branding                        → { branding } (any authenticated user)
-//   GET    /api/branding/fonts.css?f=<font>     → same-origin stylesheet for curated brand fonts (server/brandingFonts.ts)
+//   GET    /api/branding/fonts.css?f=<font>     → same-origin stylesheet for curated brand fonts (server/domains/branding/brandingFonts.ts)
 //   GET    /api/branding/fonts/s/:family/:v/:file → one proxied font file (fonts.gstatic.com allowlisted path)
 //   PUT    /api/admin/branding                  → { branding } (admin only, audited)
 //   DELETE /api/admin/branding                  → { branding } (admin only, reset to default, audited)
 //   POST   /api/admin/branding/extract-url      → AI Branding Agent from company website URL (admin only)
 //   POST   /api/admin/branding/extract-folder   → AI Branding Agent from local brand folder/files (admin only)
 
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Response } from 'express'
-import { auth } from '../middleware/auth.ts'
-import { requireAdmin } from '../middleware/requireAdmin.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { getUiBranding, resetUiBranding, saveUiBranding } from '../db/branding.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { requireAdmin } from '../../../middleware/requireAdmin.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { getUiBranding, resetUiBranding, saveUiBranding } from '../../../db/branding.ts'
 import { extractBrandingFromFolder, extractBrandingFromUrl } from '../brandingAgent.ts'
 import type { FolderExtractInput } from '../brandingAgent.ts'
-import { DEFAULT_BRANDING, validateBrandingPayload } from '../../shared/branding.ts'
-import { logger } from '../log.ts'
+import { DEFAULT_BRANDING, validateBrandingPayload } from '../../../../shared/branding.ts'
+import { logger } from '../../../log.ts'
 import { cleanBrandingImages } from '../sanitizeDsHtml.ts'
-import { redactUrlsInText } from '../../shared/branding.ts'
+import { redactUrlsInText } from '../../../../shared/branding.ts'
 import { brandFontFile, brandFontsCss, curatedFontFamilies } from '../brandingFonts.ts'
 
 function fail(res: Response, e: unknown, what: string) {

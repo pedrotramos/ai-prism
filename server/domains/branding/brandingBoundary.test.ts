@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { extractBrandingFromFolder, extractBrandingFromUrl } from './brandingAgent.ts'
 import { brandSvgToDataUrl, cleanBrandingImages, sanitizeBrandImageDataUrl, sanitizeBrandSvg, stripRemoteCssUrls } from './sanitizeDsHtml.ts'
-import { rasterizeSvg } from './chartRaster.ts'
-import { isSafeBrandSvg, normalizeBranding, redactUrlsDeep, redactUrlsInText, sanitizeImageDataUrl } from '../shared/branding.ts'
+import { rasterizeSvg } from '../../chartRaster.ts'
+import { isSafeBrandSvg, normalizeBranding, redactUrlsDeep, redactUrlsInText, sanitizeImageDataUrl } from '../../../shared/branding.ts'
 
 type Msg = { role: string; content: unknown }
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64')
@@ -311,7 +311,7 @@ test('AC-R6: redactUrlsInText does linear work (counted reads, not wall time)', 
 })
 
 test('AC-R7: shared/branding.ts stays client-safe (no server/ or sanitize-html import)', () => {
-  const src = readFileSync(new URL('../shared/branding.ts', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('../../../shared/branding.ts', import.meta.url), 'utf8')
   const imports = [...src.matchAll(/(?:^|\n)\s*(?:import|export)\b[^'"\n]*?from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1] || m[2]!)
   for (const spec of imports) {
     assert.doesNotMatch(spec, /server\/|sanitize-html|node:/, `forbidden import ${spec}`)

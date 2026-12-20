@@ -1,7 +1,7 @@
 // System One client (design-routing.md T3). callSystemOne never throws: every failure is null.
 // A 404 parks the endpoint for 10 minutes and logs once. fetch is always mocked.
 //
-//   node --test server/systemOne.test.ts
+//   node --test server/domains/genie/systemOne.test.ts
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -9,7 +9,7 @@ type Loose = any
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 const so = await import('./systemOne.ts')
 const { callSystemOne, systemOneRequest, resetSystemOneForTests } = so
-const { setLogWriter } = await import('./log.ts')
+const { setLogWriter } = await import('../../log.ts')
 
 const realFetch = globalThis.fetch
 const calls: { url: string; init: Loose }[] = []

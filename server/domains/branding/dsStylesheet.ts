@@ -18,7 +18,7 @@
 //   - only data: URLs; no @import, no remote @font-face; script-ish values (expression, javascript:, behavior, -moz-binding) go;
 //   - the whole result is capped at 256 KB (the least-shared rules go first).
 import { createHash } from 'node:crypto'
-import { cssUrlsOf } from '../shared/cssUrls.ts'
+import { cssUrlsOf } from '../../../shared/cssUrls.ts'
 
 export const DS_CSS_MAX_BYTES = 256 * 1024
 

@@ -8,15 +8,15 @@
 // (the admin lacks SELECT on the system tables or CAN USE on the warehouse),
 // 503 no_warehouse, 504 timeout, 502 query_failed. Non-admins get 403 from
 // requireAdmin before anything runs.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { withLakebaseProject } from '../lakebaseProject.ts'
-import type { LakebaseIds } from '../lakebaseProject.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { withLakebaseProject } from '../../../lakebaseProject.ts'
+import type { LakebaseIds } from '../../../lakebaseProject.ts'
 import { BREAKDOWNS, MAX_PERIOD_DAYS, buildInfo, costScope, parsePeriod, queryCosts, classifyCostsError } from '../costs.ts'
-import { execStatement } from '../warehouse.ts'
-import { logger } from '../log.ts'
+import { execStatement } from '../../../warehouse.ts'
+import { logger } from '../../../log.ts'
 
 interface CostRouteDeps {
   auth?: RequestHandler

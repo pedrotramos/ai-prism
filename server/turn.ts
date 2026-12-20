@@ -66,7 +66,7 @@ import {
   stripBlockPlaceholders,
 } from './blocks.ts'
 import { allocateCandidateIds } from './chartCandidateIds.ts'
-import { linkFullResults } from './genieExport.ts'
+import { linkFullResults } from './domains/genie/genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'

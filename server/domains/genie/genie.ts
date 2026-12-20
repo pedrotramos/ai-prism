@@ -2,7 +2,7 @@
 // question, Genie plans/runs the SQL itself and answers in natural language —
 // same on-behalf-of pattern as everything else (the user's own OAuth token,
 // so only spaces they can actually see are ever listed or queried).
-import { callMcpTool } from './mcpClient.ts'
+import { callMcpTool } from '../../mcpClient.ts'
 import { buildGenieOneRefs } from './genieExport.ts'
 import type { QueryProbe, ToolResultRefs } from './genieExport.ts'
 

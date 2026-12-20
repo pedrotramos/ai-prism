@@ -1,6 +1,6 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
 import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
-import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { sanitizeDeckSlideHtml } from './domains/branding/sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { stripMarks } from '../shared/citations.ts'
 import { stripXmlInvalid, stripXmlInvalidDeep } from '../shared/xmlText.ts'

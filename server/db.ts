@@ -1,7 +1,7 @@
-import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
+import { GENIE_CLAIM_LEASE_SECONDS } from './domains/genie/genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
-import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
-import { attachDsStylesheet } from './dsStylesheet.ts'
+import { sanitizeDsHtml } from './domains/branding/sanitizeDsHtml.ts'
+import { attachDsStylesheet } from './domains/branding/dsStylesheet.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
@@ -48,7 +48,7 @@ import { logger } from './log.ts'
 import { MODEL_CATALOG_REMOVE_LOCK_NAME } from './lockKeys.ts'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
-import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
+import { summarizeRefs, genieFullExportEnabled } from './domains/genie/genieExport.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
 // live in server/db/pool.js; re-exported here so every importer keeps its names.
@@ -1076,7 +1076,7 @@ type Template = {
   dsCardsMeta?: unknown[]
   /** render-cut rows only: the <style> blocks of the Slides/Templates specimens (the input of deriveDsStylesheet), never the whole cards */
   dsStyleCards?: { group?: string; html?: string }[]
-  /** the DS's own slide CSS, derived from the specimens (server/dsStylesheet.ts); null when the design system has none */
+  /** the DS's own slide CSS, derived from the specimens (server/domains/branding/dsStylesheet.ts); null when the design system has none */
   dsCss?: string | null
   dsCssHash?: string | null
   hasDsCards?: boolean

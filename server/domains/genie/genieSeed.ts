@@ -12,10 +12,10 @@
 // What may feed the seed is decided HERE, by construction: the builder receives only the viewer's own prompts and the assistant's
 // visible text. A tool call's arguments or result, chart candidates, source rows, reasoning, attachments and the prompts of other
 // members are never passed in (the thread loader does not even select them), so they cannot leak.
-import { complete as llmComplete, AUX_FAST_MODEL } from './llm.ts'
-import { applyCompaction } from './compaction.ts'
-import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, renewGenieSeedClaim, releaseGenieSeedClaim } from './db.ts'
-import { logger } from './log.ts'
+import { complete as llmComplete, AUX_FAST_MODEL } from '../../llm.ts'
+import { applyCompaction } from '../../compaction.ts'
+import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, renewGenieSeedClaim, releaseGenieSeedClaim } from '../../db.ts'
+import { logger } from '../../log.ts'
 import { randomUUID } from 'node:crypto'
 
 export const GENIE_SEED_MAX_CHARS = 2000

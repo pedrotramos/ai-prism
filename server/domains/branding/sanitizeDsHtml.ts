@@ -21,9 +21,9 @@
 //    viewer's browser call a third party.
 
 import sanitizeHtml from 'sanitize-html'
-import { classifyImageSrc, EMPTY_EGRESS_POLICY, externalUrlHosts } from '../shared/urlEgressPolicy.ts'
-import { logEgress } from './egressLog.ts'
-import { BRAND_LOGO_MAX_CHARS, BRAND_SVG_TAGS, LOGO_FIELDS, isSafeBrandSvg, redactUrlsInText, sanitizeImageDataUrl } from '../shared/branding.ts'
+import { classifyImageSrc, EMPTY_EGRESS_POLICY, externalUrlHosts } from '../../../shared/urlEgressPolicy.ts'
+import { logEgress } from '../../egressLog.ts'
+import { BRAND_LOGO_MAX_CHARS, BRAND_SVG_TAGS, LOGO_FIELDS, isSafeBrandSvg, redactUrlsInText, sanitizeImageDataUrl } from '../../../shared/branding.ts'
 
 // htmlparser2 reports SVG element names with the spec's camelCase
 // (linearGradient), attribute names in lower case (the browser re-cases them)

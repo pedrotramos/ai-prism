@@ -21,8 +21,8 @@ import { auth } from '../middleware/auth.ts'
 import { requireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { validateTemplateTokens } from '../templatePayload.ts'
-import { attachDsStylesheet, withDsCssHash } from '../dsStylesheet.ts'
-import { labelMissingCardKinds } from '../dsCardKinds.ts'
+import { attachDsStylesheet, withDsCssHash } from '../domains/branding/dsStylesheet.ts'
+import { labelMissingCardKinds } from '../domains/branding/dsCardKinds.ts'
 
 // any: untrusted client JSON, narrowed field by field by the validators below
 type Json = any

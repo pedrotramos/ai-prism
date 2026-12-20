@@ -17,11 +17,11 @@
 // values travel as named parameters, never inlined. The statements run with
 // the admin's own OBO token (server/warehouse.js), so the page shows exactly
 // what that admin may SELECT; the token is never cached or logged here.
-import { execStatement } from './warehouse.ts'
-import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION, isValidTagValue } from './resourceTags.ts'
-import { APP_VERSION } from './version.ts'
-import { resolveLakebaseIds, withLakebaseProject } from './lakebaseProject.ts'
-import type { LakebaseIds } from './lakebaseProject.ts'
+import { execStatement } from '../../warehouse.ts'
+import { getResourceTags, APP_TAG_KEY, USAGE_APPLICATION, isValidTagValue } from '../../resourceTags.ts'
+import { APP_VERSION } from '../../version.ts'
+import { resolveLakebaseIds, withLakebaseProject } from '../../lakebaseProject.ts'
+import type { LakebaseIds } from '../../lakebaseProject.ts'
 
 export const BREAKDOWNS = ['resource', 'model', 'person', 'tag']
 export const DEFAULT_PERIOD_DAYS = 30

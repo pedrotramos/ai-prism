@@ -2,7 +2,7 @@
 // routes against a mock workspace (Statement Execution API) and a mock cloud storage (the presigned links).
 // Identity is mocked (x-test-email / x-forwarded-access-token); no database, no real workspace.
 //
-//   node --test server/genieExport.test.ts
+//   node --test server/domains/genie/genieExport.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -15,8 +15,8 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
 import { buildGenieOneRefs, columnsMatch, createExportService, GenieExportError, linkFullResults } from './genieExport.ts'
-import { fitRefsToBudget } from './resultRefsBudget.ts'
-import { setLogWriter } from './log.ts'
+import { fitRefsToBudget } from '../../resultRefsBudget.ts'
+import { setLogWriter } from '../../log.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- request bodies of the mock servers
@@ -694,7 +694,7 @@ test('turning the feature off while an export exists: status, file and cancel an
 
 test('item 4: neither app.yaml nor the bundle turns the export on; it is an explicit operator decision after P1b', async () => {
   const fs = await import('node:fs')
-  const root = new URL('../', import.meta.url)
+  const root = new URL('../../..', import.meta.url)
   for (const f of ['app.yaml', 'databricks.yml']) {
     const text = fs.readFileSync(new URL(f, root), 'utf8')
     assert.doesNotMatch(text.replace(/^\s*#.*$/gm, ''), /GENIE_FULL_EXPORT/, `${f} must not set GENIE_FULL_EXPORT (comments aside)`)

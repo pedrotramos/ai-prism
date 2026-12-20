@@ -2,16 +2,16 @@
 // the headless run (capture lives in invokeTool, persistence in the tool trace). The tool is stubbed through turnDeps.invokeTool; a second
 // test runs the REAL Genie One tool against a fixture MCP server and checks what it captures. The GET messages shape never carries the SQL.
 //
-//   node --test server/genieExport.turn.test.ts
+//   node --test server/domains/genie/genieExport.turn.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 
 type Loose = any
 
@@ -54,10 +54,10 @@ const SKIP = (await skipReason()) || false
 const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
-const turn = await import('./turn.ts')
-const db = await import('./db.ts')
-const usage = await import('./usage.ts')
-const { withRunIdentity } = await import('./runIdentity.ts')
+const turn = await import('../../turn.ts')
+const db = await import('../../db.ts')
+const usage = await import('../../usage.ts')
+const { withRunIdentity } = await import('../../runIdentity.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `gx-a-${RUN}@test.invalid`
@@ -100,7 +100,7 @@ const refsOf = (sid: string) =>
 
 describe('genie result refs on the turn routes', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('./index.ts')
+    const { app }: Loose = await import('../../index.ts')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })
@@ -185,7 +185,7 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
     const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js')
     const { z } = await import('zod')
     const http = await import('node:http')
-    const tools = await import('./tools.ts')
+    const tools = await import('../../tools.ts')
     const probes: Loose[] = []
     let probeState: Loose = { ready: true, statement_state: 'SUCCEEDED' } // what genie_get_query_result says about Genie's own statement
     const httpServer = http.createServer((req, res) => {

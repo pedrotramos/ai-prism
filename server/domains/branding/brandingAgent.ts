@@ -9,11 +9,11 @@
 // multimodal AI Gateway synthesis (`complete()`) and a seamless deterministic
 // fallback when no LLM is reachable.
 
-import { safeGet } from './web.ts'
-import { complete, modelById } from './llm.ts'
-import { getUserModels } from './models.ts'
-import { logger } from './log.ts'
-import { luminance } from '../shared/deckTheme.ts'
+import { safeGet } from '../../web.ts'
+import { complete, modelById } from '../../llm.ts'
+import { getUserModels } from '../../models.ts'
+import { logger } from '../../log.ts'
+import { luminance } from '../../../shared/deckTheme.ts'
 import {
   BRAND_LOGO_MAX_CHARS,
   CURATED_BRAND_FONTS,
@@ -25,9 +25,9 @@ import {
   redactSourceUrl,
   redactUrlsDeep,
   redactUrlsInText,
-} from '../shared/branding.ts'
+} from '../../../shared/branding.ts'
 import { brandSvgToDataUrl, cleanBrandingImages, sanitizeBrandImageDataUrl } from './sanitizeDsHtml.ts'
-import type { BrandButtonRadius, BrandThemeMode, UiBranding } from '../shared/branding.ts'
+import type { BrandButtonRadius, BrandThemeMode, UiBranding } from '../../../shared/branding.ts'
 
 export interface LogoCandidate {
   id: string
@@ -508,7 +508,7 @@ function logoContext(html: string, idx: number, baseUrl: string): { homeLink: bo
   if (lastA && !before.slice((lastA.index || 0) + lastA[0].length).includes('</a>')) {
     const href = extractAttr(lastA[0], 'href').trim()
     linkLabel = extractAttr(lastA[0], 'aria-label') || extractAttr(lastA[0], 'title')
-    let isRoot = href === '/' || href === './' || href === '#' || href === ''
+    let isRoot = href === '/' || href === '../..' || href === '#' || href === ''
     if (!isRoot && /^https?:\/\//i.test(href)) {
       try {
         const u = new URL(href)

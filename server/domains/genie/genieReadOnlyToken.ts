@@ -9,7 +9,7 @@
 //     fail with PERMISSION_DENIED;
 //   - with it, GET statement, GET result chunk and POST cancel are refused (403): those use the caller's own token, which never executes SQL here.
 //
-// WHAT THIS MODULE GUARANTEES (invariants I2 and I3, each tested in server/genieReadOnlyToken.test.ts):
+// WHAT THIS MODULE GUARANTEES (invariants I2 and I3, each tested in server/domains/genie/genieReadOnlyToken.test.ts):
 //   - it FAILS CLOSED: any HTTP error, timeout, redirect, malformed body, or a scope that is not EXACTLY `sql:restricted-query` is a refusal. There is no
 //     fallback to the caller's own token for execution; the caller of this function sends no statement when it throws;
 //   - the request goes to the workspace host given, nowhere else (redirects are an error, never followed), with the subject token in the body only;
@@ -18,7 +18,7 @@
 // Unverified: whether an Apps ON-BEHALF-OF token (the `x-forwarded-access-token` of this app) is accepted as the subject. P1 ran with a user OAuth token
 // and a token narrowed to the app's declared scopes, because the OBO leg needs a deployed build. If the workspace refuses it, every export answers 503
 // `readonly_unavailable` and the UI offers "Abrir na Genie": unavailable, never unsafe.
-import { logger } from './log.ts'
+import { logger } from '../../log.ts'
 
 export const RESTRICTED_SCOPE = 'sql:restricted-query'
 

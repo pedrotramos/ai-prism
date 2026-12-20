@@ -10,9 +10,9 @@
 //
 // intentRouter.ts keeps its own client in 2.0.0 (the intent router is untouched, D5). The caller
 // owns the ledger row (usage is returned, not reported) and the user's own token is the credential.
-import { fetchTagged, host } from './llm.ts'
-import { logger } from './log.ts'
-import { withSpan } from './telemetry.ts'
+import { fetchTagged, host } from '../../llm.ts'
+import { logger } from '../../log.ts'
+import { withSpan } from '../../telemetry.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped gateway payload
 type Loose = any

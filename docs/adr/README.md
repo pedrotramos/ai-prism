@@ -13,7 +13,7 @@ reserved and no ADR will be backfilled under them.
 | [0008](./0008-fixed-cost-ledger-rows.md) | Fixed-cost usage ledger rows | Accepted | 2026-11-18 | `server/usage.ts`, `usage_ledger` |
 | [0013](./0013-project-context.md) | Project context through the turn context-provider registry, inline under a token budget | Accepted | 2026-11-20 | `server/projectContext.ts`, `server/db/projects.ts`, migration `0009_project_context` |
 | [0014](./0014-message-authorship.md) | Message authorship stamped by the database | Accepted | 2026-11-20 | Migration `0009_project_context` (`chat_messages.sent_by`), `server/db.ts` |
-| [0015](./0015-admin-ledger-read.md) | Admin aggregate read of the usage ledger through a flag-keyed SELECT policy | Accepted | 2026-11-19 | Migration `0010_admin_usage_read`, `server/db/adminUsage.ts`, `server/routes/adminUsage.ts` |
+| [0015](./0015-admin-ledger-read.md) | Admin aggregate read of the usage ledger through a flag-keyed SELECT policy | Accepted | 2026-11-19 | Migration `0010_admin_usage_read`, `server/db/adminUsage.ts`, `server/domains/costs/routes/adminUsage.ts` |
 | [0016](./0016-project-membership-set.md) | Project membership as a per-statement set | Accepted | 2026-11-20 | Migration `0008_project_member_set`, the `aipj_*` policies, `server/ownerScopedWrites.ts`, `server/db/projects.ts` |
 | [0017](./0017-agent-definitions-approval.md) | Agent definitions with database-enforced admin approval | Accepted | 2026-11-21 | Migration `0015_agents`, `server/agents/**`, `server/db/agents.ts`, `server/db/rls.ts` |
 | [0018](./0018-unattended-agent-runs.md) | Unattended agent runs: SP identity, leaderless claim with per-run leases | Accepted | 2026-11-22 | `server/scheduler/**`, `server/db/agentScheduler.ts`, `server/index.ts` |

@@ -4,8 +4,8 @@
 // again on the Statement Execution API (EXTERNAL_LINKS + CSV) with the caller's OWN token, so Unity Catalog row filters and masks apply
 // exactly as they do in Genie, and streamed to the browser with back-pressure (server/csvStream.ts); the file is never held in memory.
 //
-// Safety rules, each with a test (server/genieExport.test.ts and the files it names):
-//   - READ-ONLY IS DATABRICKS' (D30). The export statement runs with the caller's token exchanged for `sql:restricted-query` (server/genieReadOnlyToken.ts):
+// Safety rules, each with a test (server/domains/genie/genieExport.test.ts and the files it names):
+//   - READ-ONLY IS DATABRICKS' (D30). The export statement runs with the caller's token exchanged for `sql:restricted-query` (server/domains/genie/genieReadOnlyToken.ts):
 //     the workspace refuses DML, DDL and volume access in that session. A text scanner cannot prove a SELECT has no side effects, so none is relied on. That
 //     one POST is the only request the restricted token makes; the caller's own token (same user) does the non-executing calls the restricted one is refused
 //     on (status, chunks, cancel), and never executes SQL. If the exchange fails there is no fallback: 503 readonly_unavailable and no statement;
@@ -24,14 +24,14 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { Response } from 'express'
 
-import { CsvGuard } from './csvStream.ts'
-import { isSingleSelectStatement } from './readOnlySql.ts'
+import { CsvGuard } from '../../csvStream.ts'
+import { isSingleSelectStatement } from '../../readOnlySql.ts'
 import { exchangeForRestrictedToken, DEFAULT_EXCHANGE_TIMEOUT_MS } from './genieReadOnlyToken.ts'
-import type { CsvColumn } from './csvStream.ts'
-import { actorHash } from './audit.ts'
-import { logger } from './log.ts'
-import { queryTagsFor } from './resourceTags.ts'
-import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS } from './resultRefsBudget.ts'
+import type { CsvColumn } from '../../csvStream.ts'
+import { actorHash } from '../../audit.ts'
+import { logger } from '../../log.ts'
+import { queryTagsFor } from '../../resourceTags.ts'
+import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS } from '../../resultRefsBudget.ts'
 
 // ---- the switch ----------------------------------------------------------------------------------------------------------------------
 

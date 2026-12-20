@@ -1,9 +1,9 @@
 // A30-2: askGenieOne keeps what the provenance needs from the final structuredContent (deep_link, query_items).
-//   node --test server/genieOne.provenance.test.ts
+//   node --test server/domains/genie/genieOne.provenance.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { askGenieOne } from './genie.ts'
-import { startGenieOneFixture } from '../tests/helpers/genieOneFixture.mjs'
+import { startGenieOneFixture } from '../../../tests/helpers/genieOneFixture.mjs'
 
 test('askGenieOne returns deep_link and every query item (item_id and sql) of the final state', async () => {
   const fixture = await startGenieOneFixture({

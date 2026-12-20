@@ -1,5 +1,5 @@
 // A30-2 r6: FROM / JOIN are keywords only outside backtick identifiers, string literals and comments.
-//   node --test server/genieSqlKeyword.test.ts
+//   node --test server/domains/genie/genieSqlKeyword.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseGenieAssets } from './genieProvenance.ts'

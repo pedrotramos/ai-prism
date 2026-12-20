@@ -1,8 +1,8 @@
 // Import-time slide kinds of a design system's cards (design-slides §4.6). The importer (the browser) sends the cards; before they are stored, every Slides/Templates card
 // without a kind gets one from ONE cheap labeling call (llm.labelDsCardKinds) and the kind is written into the card JSON (no DDL: ds_cards is jsonb). Best-effort: a
 // gateway failure or a slow answer leaves the cards unlabeled, and matching falls back to the card titles (pickSpecimens).
-import { labelDsCardKinds } from './llm.ts'
-import { isSlideKind } from './deckHtmlPolicy.ts'
+import { labelDsCardKinds } from '../../llm.ts'
+import { isSlideKind } from '../../deckHtmlPolicy.ts'
 
 type Card = { id?: unknown; group?: unknown; title?: unknown; description?: unknown; html?: unknown; kind?: unknown; [k: string]: unknown }
 

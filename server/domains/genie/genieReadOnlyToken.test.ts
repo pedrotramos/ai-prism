@@ -5,14 +5,14 @@
 // DML/DDL refused in "read-only session mode"). This file proves the exchange FAILS CLOSED: anything but exactly the restricted scope back is an
 // error, and the caller's own token never becomes a fallback. A local HTTP server plays the workspace; no real workspace is called.
 //
-//   node --test server/genieReadOnlyToken.test.ts
+//   node --test server/domains/genie/genieReadOnlyToken.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { exchangeForRestrictedToken, RESTRICTED_SCOPE } from './genieReadOnlyToken.ts'
-import { setLogWriter } from './log.ts'
+import { setLogWriter } from '../../log.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- request bodies of the mock server
 

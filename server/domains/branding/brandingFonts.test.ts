@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { brandFontFile, brandFontsCss, clearBrandFontCache, curatedFontFamilies } from './brandingFonts.ts'
-import { DEFAULT_BRANDING, deriveThemeVars, normalizeBranding } from '../shared/branding.ts'
+import { DEFAULT_BRANDING, deriveThemeVars, normalizeBranding } from '../../../shared/branding.ts'
 
 const GOOGLE_CSS = `/* latin */
 @font-face {

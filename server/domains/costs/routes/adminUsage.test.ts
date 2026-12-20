@@ -3,7 +3,7 @@
 // session, nothing but counts and money, users as a keyed hash), the price
 // editor audited and refreshing the price book. Identity is mocked and the
 // database is a fake: no Postgres, no workspace. The policy itself is proven
-// against a real Postgres in server/adminUsage.test.js.
+// against a real Postgres in server/domains/costs/adminUsage.test.js.
 //
 //   node --test server/routes/adminUsage.test.js
 import test from 'node:test'
@@ -11,10 +11,10 @@ import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 
 import registerAdminUsageRoutes, { parseToolKind, parsePriceKey, shapeToolUsage, TOOL_PRICE_PROVIDERS } from './adminUsage.ts'
-import { auditHash } from '../audit.ts'
+import { auditHash } from '../../../audit.ts'
 
 const ADMIN = 'admin@example.com'
 const USER = 'user@example.com'

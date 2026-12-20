@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=18f0f25e43d27d80aaafee200dac8b01d846af37 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=4ba22173f6e24d325d2dc7e7b0d0a82f5494d57a status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -177,14 +177,14 @@ miniatura do primeiro slide tem duas camadas:
   `/api/sessions` como quem está vendo a tela (ler os chats dessa pessoa). Agora a
   miniatura usa `sandbox=""` (nenhum script) e o inspetor de DS usa
   `sandbox="allow-scripts"` sem `allow-same-origin` (origem opaca, sem acesso à API).
-- **HTML sanitizado no servidor** (`server/sanitizeDsHtml.ts`, aplicado por
+- **HTML sanitizado no servidor** (`server/domains/branding/sanitizeDsHtml.ts`, aplicado por
   `extractFirstTemplateSlide` em `server/db.ts` na leitura, então vale também para DS já
   gravados), com a biblioteca `sanitize-html` e uma allowlist feita para slides:
   estrutura, texto, listas, tabelas, `img`, desenho `svg` e blocos `<style>`. Ficam de fora
   `script`, atributos `on*`, `iframe`/`object`/`embed`, `base`, `meta`, `form` e
   `foreignObject`. URLs: `http`, `https`, `mailto` e relativas; `data:` só em `<img>` e só
   `data:image/*`; `<use>` só aponta para um `#fragmento`. Testes em
-  `server/sanitizeDsHtml.test.ts`.
+  `server/domains/branding/sanitizeDsHtml.test.ts`.
 - **CSS sem recursos de outros hosts** (`stripRemoteCssUrls`, no mesmo arquivo): o sandbox
   impede scripts, mas não impede que CSS baixe arquivos. Vale para os blocos `<style>`, os
   atributos `style` e os atributos de pintura do SVG (`fill`, `stroke`, `clip-path`, `mask`,

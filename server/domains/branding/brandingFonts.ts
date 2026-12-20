@@ -6,8 +6,8 @@
 // /api/branding/fonts/<path>, and serves the font files through the same allowlist. Both are cached in memory:
 // the curated catalog bounds the set (a few hundred KB per family).
 
-import { buildGoogleFontsUrl, fontSpecOf } from '../shared/branding.ts'
-import { safeGet } from './web.ts'
+import { buildGoogleFontsUrl, fontSpecOf } from '../../../shared/branding.ts'
+import { safeGet } from '../../web.ts'
 
 type Fetcher = typeof safeGet
 
