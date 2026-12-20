@@ -27,7 +27,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `b2179a7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `54b7b90` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `cf2524a` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/operations.md` | `8566017` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
 | `docs/schedules.md` | `212ff59` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
