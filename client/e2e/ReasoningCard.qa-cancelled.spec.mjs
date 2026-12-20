@@ -61,6 +61,7 @@ test('stop mid-tool and reload a cancelled turn without a perpetual spinner', as
   await expect(card).toHaveAttribute('data-outcome', 'running')
   const cancelResponse = page.waitForResponse((response) => response.url().endsWith(`/api/turns/${RUN_ID}/cancel`))
   await page.locator('button[title="Stop"]').click()
+  await expect(card).toHaveAttribute('data-outcome', 'stopped')
   expect((await cancelResponse).status()).toBe(202)
   await request.get(`${baseURL}/__fixtures/turn/state`).then(async (response) => expect((await response.json()).cancels).toBe(1))
 
