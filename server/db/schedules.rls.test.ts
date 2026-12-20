@@ -706,3 +706,19 @@ test('AC7 the down migration round-trips: 0054 down drops its tables and the gua
   await raw.query(`DROP TABLE IF EXISTS ai_prism.schedule_bridges`) // the 0054 up file still creates it; 0061 drops it (a fully migrated database has none)
   await applyAppGrants(raw, { role: APP_ROLE, log: grantsLog })
 })
+
+test('F5: finishScheduleRun publishes ONE schedule_run_finished (ids and status only) in the same transaction; a refused or repeated finish publishes nothing', { skip }, async () => {
+  await clean()
+  const a = await seed({ dueInMs: -MIN })
+  const claimed = await claim()
+  const runId = claimed.dispatches.flatMap((d) => d.runs).find((r) => r.scheduleId === a.id)!.runId
+  const events = () => q(`SELECT seq::int, kind, payload FROM user_events WHERE user_email = $1 ORDER BY seq`, [a.owner])
+  assert.equal(await sched.finishScheduleRun('someone-else@test.invalid', runId, { status: 'succeeded', errorCode: null }), false)
+  assert.deepEqual(await events(), [])
+  assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'failed', errorCode: 'gateway_error', sessionId: null }), true)
+  assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'succeeded', errorCode: null }), false)
+  const ev = await events()
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'schedule_run_finished')
+  assert.deepEqual(ev[0].payload, { scheduleId: String(a.id), runId, sessionId: null, status: 'failed' })
+})

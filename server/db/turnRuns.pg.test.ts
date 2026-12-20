@@ -561,3 +561,21 @@ test('runner-t2 QA r1: concurrent starts on different chats cannot exceed maxAct
   assert.equal(await start(d, ANA, s5, { maxActive: 2 }), 'limit')
   assert.ok(typeof (await start(d, ANA, s5, { maxActive: 2, now: at(120_000) })) === 'object', 'both earlier leases (60 s) have lapsed by then')
 })
+
+test('F5: finishing a BACKGROUNDED run publishes ONE turn_finished (ids and status); a run in the foreground publishes nothing', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const events = () => as(d.db, SUPERUSER, async (c) => (await c.query(`SELECT seq::int, kind, payload FROM ai_prism.user_events WHERE user_email = $1 ORDER BY seq`, [ANA])).rows)
+  const s1 = await session(d, ANA)
+  const fg = (await start(d, ANA, s1)) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, fg.runId, 'inst-1', { status: 'succeeded', errorCode: null, messageId: null }))
+  assert.deepEqual(await events(), [], 'a run the user watched needs no push')
+  const s2 = await session(d, ANA)
+  const bg = (await start(d, ANA, s2)) as { runId: string }
+  await as(d.db, SUPERUSER, (c) => c.query(`UPDATE ai_prism.turn_runs SET backgrounded_at = now() WHERE id = $1`, [bg.runId]))
+  assert.equal(await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, bg.runId, 'inst-1', { status: 'failed', errorCode: 'gateway_error', messageId: null })), true)
+  assert.equal(await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, bg.runId, 'inst-1', { status: 'failed', errorCode: 'gateway_error', messageId: null })), false)
+  const ev = await events()
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'turn_finished')
+  assert.deepEqual(ev[0].payload, { runId: bg.runId, sessionId: s2, status: 'failed' })
+})
