@@ -67,13 +67,21 @@ test('AC5 TurnRunner.start refuses the app SP on the schedule route', () => {
   assert.match(src, /schedule[\s\S]{0,200}app_sp|app_sp[\s\S]{0,200}schedule/, 'turnRunner.ts must guard route schedule against runAs app_sp')
 })
 
-test('AC5 no scheduler module outside run.ts holds the app SP token (the jobs-based dispatcher is retired)', () => {
+test('AC5 (C-09) no scheduler module holds the app SP token, run.ts included (the agent runner runs as its owner through the offline grant)', () => {
   const users = fs
     .readdirSync(path.join(SERVER, 'domains', 'schedules'))
     .filter((f) => /\.ts$/.test(f) && !/\.test\./.test(f))
     .filter((f) => /appServiceToken/.test(read(`domains/schedules/${f}`)))
     .sort()
-  assert.deepEqual(users, ['run.ts'].filter((f) => users.includes(f)))
+  assert.deepEqual(users, [])
+})
+
+test('C-09 run.ts never names the SP identity: no appServiceToken, no app_sp, no spToken; it mints the owner through the offline grant', () => {
+  const src = code(read('domains/schedules/run.ts'))
+  assert.doesNotMatch(src, /appServiceToken|app_sp|spToken/)
+  assert.match(src, /runAs:\s*'user'/)
+  assert.match(src, /mintOwner/)
+  assert.match(src, /sharedOfflineGrant\(\)\.mint/)
 })
 
 // ---- sched-g-t4: the offline-grant path (grantDispatch.ts) ------------------------------------------------------------------------------------------------

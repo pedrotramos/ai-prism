@@ -35,7 +35,7 @@ interface Spy {
 function spy(over: Partial<RunDeps> = {}): Spy {
   const calls: Spy['calls'] = { sessions: 0, messages: 0, turns: [], runAs: [] }
   const deps: Partial<RunDeps> = {
-    spToken: async () => 'sp-token',
+    mintOwner: async () => ({ ok: true, token: 'owner-token', expiresAt: Date.now() + 3_600_000 }),
     readAgent: async () => ({ status: 'approved', approvalExpiresAt: FUTURE, definition: DEF }),
     admissionContext: async () => ({ toolPolicy: {}, catalog: new Map([['acme.tools.ok', { credentialClass: 'databricks' }]]) }),
     resolveModel: async (_o, _t, m) => m,
@@ -53,7 +53,7 @@ function spy(over: Partial<RunDeps> = {}): Spy {
 const exec = (s: Spy, o: Partial<{ signal: AbortSignal; maxRunCostUsd: number; timeoutMs: number }> = {}, run: ClaimedRun = RUN) =>
   executeAgentRun(run, { signal: new AbortController().signal, maxRunCostUsd: 1, timeoutMs: 5000, deps: s.deps, ...o })
 
-test('the happy path: one session, the approved prompt as the user message, the turn as the SP, an outcome of codes and ids', async () => {
+test('the happy path: one session, the approved prompt as the user message, the turn as the OWNER, an outcome of codes and ids', async () => {
   const s = spy()
   const out = await exec(s)
   assert.deepEqual(out, { status: 'succeeded', errorCode: null, sessionId: NO_SESSION, messageId: '900', costUsd: null, unpriced: false, toolNames: ['ask_genie_one'] })
@@ -61,11 +61,11 @@ test('the happy path: one session, the approved prompt as the user message, the 
   assert.equal(s.calls.messages, 1)
   const [turn] = s.calls.turns
   assert.equal(turn!.email, RUN.ownerEmail)
-  assert.equal(turn!.token, 'sp-token')
+  assert.equal(turn!.token, 'owner-token')
   assert.equal(turn!.sessionId, NO_SESSION)
   assert.equal(turn!.userText, DEF.prompt)
   assert.deepEqual(turn!.opts, { model: DEF.model, systemPrompt: DEF.instructions, reasoningEffort: null, toolRefs: ['genie-one', 'mcp-external:acme.tools.ok'], lang: 'pt' })
-  assert.deepEqual(s.calls.runAs, ['app_sp'], 'the whole run is an app_sp run')
+  assert.deepEqual(s.calls.runAs, ['user'], 'the whole run is a user run (C-09: never the app SP)')
 })
 
 test('the turn runs in the run\'s usage scope: tags carry the agent and run ids', async () => {
@@ -77,7 +77,11 @@ test('the turn runs in the run\'s usage scope: tags carry the agent and run ids'
 
 test('AC8: the code of every failure is one of the §1.8 vocabulary, and no message text is ever stored', async () => {
   const cases: [string, Partial<RunDeps>, string][] = [
-    ['no SP token', { spToken: async () => null }, 'sp_unavailable'],
+    ['grant revoked (permanent)', { mintOwner: async () => ({ ok: false, code: 'grant_revoked', transient: false }) }, 'grant_required'],
+    ['never authorized (permanent)', { mintOwner: async () => ({ ok: false, code: 'not_authorized', transient: false }) }, 'grant_required'],
+    ['token endpoint down (transient)', { mintOwner: async () => ({ ok: false, code: 'token_endpoint_unavailable', transient: true }) }, 'grant_unavailable'],
+    ['mint throws', { mintOwner: async () => { throw new Error(SECRET) } }, 'grant_unavailable'],
+    ['integration held (neutral)', { mintOwner: async () => ({ ok: false, code: 'oauth_not_configured', transient: false }) }, 'grant_held'],
     ['agent row gone', { readAgent: async () => null }, 'approval_changed'],
     ['revoked', { readAgent: async () => ({ status: 'revoked', approvalExpiresAt: FUTURE, definition: DEF }) }, 'approval_changed'],
     ['expired', { readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() - 1000).toISOString(), definition: DEF }) }, 'approval_expired'],
@@ -140,7 +144,7 @@ test('a refused run creates no session and calls no model', async () => {
 test('the three code sets are disjoint', () => {
   for (const c of PERMANENT_RUN_ERRORS) assert.ok(!TRANSIENT_RUN_ERRORS.has(c) && !NEUTRAL_RUN_ERRORS.has(c), c)
   for (const c of TRANSIENT_RUN_ERRORS) assert.ok(!NEUTRAL_RUN_ERRORS.has(c), c)
-  assert.deepEqual([...PERMANENT_RUN_ERRORS].sort(), ['approval_changed', 'approval_expired', 'model_not_allowed', 'sp_model_denied', 'sp_no_user_credentials', 'sp_permission_denied', 'tool_not_admitted'])
+  assert.deepEqual([...PERMANENT_RUN_ERRORS].sort(), ['approval_changed', 'approval_expired', 'grant_required', 'model_not_allowed', 'sp_model_denied', 'sp_no_user_credentials', 'sp_permission_denied', 'tool_not_admitted'])
 })
 
 test('timeout: the turn is aborted and the run fails as timeout', async () => {
@@ -239,4 +243,64 @@ test('runSessionTitle: name, slot time in the schedule zone, and the zone', () =
   assert.equal(runSessionTitle('Vendas', '2026-11-21T11:30:00.000Z', 'America/Sao_Paulo'), 'Vendas · 2026-11-21 08:30 (America/Sao_Paulo)')
   assert.equal(runSessionTitle('Vendas', '2026-11-21T11:30:00.000Z', undefined), 'Vendas · 2026-11-21 11:30 (UTC)')
   assert.equal(runSessionTitle('Vendas', '2026-11-21T11:30:00.000Z', 'Not/AZone'), 'Vendas · 2026-11-21 11:30 (UTC)')
+})
+
+// ---- C-09: the run is the OWNER's, through the offline grant; there is no SP fallback ----
+test('C-09 RED: the owner without access to table T gets the denial, never the SP\'s data (two principals, fake grant)', async () => {
+  const ACCESS: Record<string, string[]> = { 'owner-token': [], 'sp-token': ['T'] } // the SP can read T, the owner cannot
+  const queried: string[] = []
+  const s = spy({
+    mintOwner: async (owner) => (owner === RUN.ownerEmail ? { ok: true, token: 'owner-token', expiresAt: Date.now() + 3_600_000 } : { ok: false, code: 'not_authorized', transient: false }),
+    runTurn: async (input) => {
+      queried.push(input.token)
+      if (!(ACCESS[input.token] ?? []).includes('T')) throw Object.assign(new Error('PERMISSION_DENIED: table T'), { code: 'sp_permission_denied' })
+      return OK_TURN
+    },
+  })
+  const out = await exec(s)
+  assert.deepEqual(queried, ['owner-token'])
+  assert.equal(out.status, 'failed')
+  assert.equal(out.errorCode, 'sp_permission_denied')
+})
+
+test('C-09 RED: every dependency of the run gets the owner token and the SP token is never asked for', async () => {
+  const seen: string[] = []
+  const s = spy({
+    readAgent: async (_o, t) => (seen.push(t), { status: 'approved', approvalExpiresAt: FUTURE, definition: DEF }),
+    admissionContext: async (_o, t) => (seen.push(t), { toolPolicy: {}, catalog: new Map([['acme.tools.ok', { credentialClass: 'databricks' }]]) }),
+    resolveModel: async (_o, t, m) => (seen.push(t), m),
+    createSession: async (_o, t) => (seen.push(t), NO_SESSION),
+    addUserMessage: async (_o, t) => void seen.push(t),
+  })
+  ;(s.deps as Record<string, unknown>).spToken = async () => assert.fail('the app SP token must never be requested')
+  await exec(s)
+  assert.deepEqual([...new Set(seen)], ['owner-token'])
+})
+
+test('C-09 RED: a permanent grant failure runs nothing (no session, no model) and disables the agent; a transient one only counts', async () => {
+  const s = spy({ mintOwner: async () => ({ ok: false, code: 'grant_expired', transient: false }) })
+  const out = await exec(s)
+  assert.equal(s.calls.sessions + s.calls.turns.length, 0)
+  assert.equal(out.errorCode, 'grant_required')
+  assert.ok(PERMANENT_RUN_ERRORS.has('grant_required') && TRANSIENT_RUN_ERRORS.has('grant_unavailable') && NEUTRAL_RUN_ERRORS.has('grant_held'))
+})
+
+test('C-09 RED: a token that would expire mid-run is re-minted ONCE; a second shortfall fails transient, no SP fallback', async () => {
+  let mints = 0
+  const short = () => ({ ok: true as const, token: `t${++mints}`, expiresAt: Date.now() + 60_000 })
+  const a = spy({ mintOwner: async () => short() })
+  const out = await exec(a)
+  assert.equal(mints, 2, 'one mint plus ONE re-mint')
+  assert.equal(out.errorCode, 'grant_unavailable')
+  assert.equal(a.calls.turns.length, 0)
+  let n = 0
+  const b = spy({ mintOwner: async () => (++n === 1 ? short() : { ok: true, token: 'fresh', expiresAt: Date.now() + 3_600_000 }) })
+  const ok = await exec(b)
+  assert.equal(ok.status, 'succeeded')
+  assert.equal(b.calls.turns[0]!.token, 'fresh')
+})
+
+test('C-09 RED: the outcome records the grant code (never a message) for the audit row', async () => {
+  const out = await exec(spy({ mintOwner: async () => ({ ok: false, code: 'grant_revoked', transient: false }) }))
+  assert.equal((out as { grantCode?: string }).grantCode, 'grant_revoked')
 })
