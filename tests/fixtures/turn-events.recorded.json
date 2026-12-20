@@ -1,0 +1,7 @@
+{
+ "note": "SSE texts recorded from server/turnRunner.routes.test.ts (real server + scripts/fake-gateway.mjs), one per distinct frame sequence",
+ "streams": [
+  "retry: 2000\n\nid: 1\ndata: {\"type\":\"run\",\"runId\":\"c7622a12-1ed9-434d-9a4c-7e5913e67d94\",\"seq\":1}\n\nid: 2\ndata: {\"type\":\"meta\",\"sessionId\":\"4\",\"isNew\":true,\"title\":\"seed-mxtw73abwls6 seed\",\"request_id\":\"e4511162-d34a-4cd9-923a-2a07a6face51\"}\n\nid: 3\ndata: {\"type\":\"reasoning\",\"value\":\"Reading the request. \"}\n\nid: 4\ndata: {\"type\":\"reasoning\",\"value\":\"Answering briefly.\"}\n\nid: 5\ndata: {\"type\":\"token\",\"value\":\"OK\"}\n\nid: 6\ndata: {\"type\":\"usage\",\"usage\":{\"prompt_tokens\":1221,\"completion_tokens\":1}}\n\nid: 7\ndata: {\"type\":\"title\",\"title\":\"Fake conversation\",\"sessionId\":\"4\"}\n\nid: 8\ndata: {\"type\":\"done\"}\n\n",
+  "retry: 2000\n\nid: 1\ndata: {\"type\":\"run\",\"runId\":\"15e0d24d-367b-43ff-8e09-194cd84ab8a0\",\"seq\":1}\n\nid: 2\ndata: {\"type\":\"meta\",\"sessionId\":\"23\",\"isNew\":true,\"title\":\"q4-mxtw73abwls6\",\"request_id\":\"4589b86a-0dbb-4b6f-bc7f-af97ffabaa1a\"}\n\nid: 3\ndata: {\"type\":\"error\",\"error\":\"Endpoint databricks-claude-sonnet-5-5 returned 401: expired forwarded token\"}\n\nid: 4\ndata: {\"type\":\"done\"}\n\n"
+ ]
+}

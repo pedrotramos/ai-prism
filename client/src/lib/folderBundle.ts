@@ -16,6 +16,9 @@ export interface ArchivePolicy {
   ignoredDirs: string[]
   hiddenNames: string[]
   secretLike: { extensions: string[]; prefixes: string[]; names: string[]; patterns: string[] }
+  imageExtensions: string[]
+  maxImages: number
+  maxImageBytes: number
   maxFiles: number
   maxEntries: number
   maxBytes: number
@@ -27,6 +30,7 @@ export interface ArchivePolicy {
 export type ClientSkipReason =
   | 'hidden' | 'ignored_dir' | 'symlink' | 'not_regular' | 'nested_archive' | 'unsupported_type' | 'type_mismatch'
   | 'binary' | 'too_large' | 'bad_path' | 'duplicate' | 'over_count' | 'over_text_budget' | 'secret_like'
+  | 'image_over_count' | 'image_too_large' | 'image_over_budget' | 'model_no_vision'
   | 'image' | 'unsafe_name'
 
 export interface BundleEntry {
@@ -87,6 +91,10 @@ export function parseArchivePolicy(raw: unknown): ArchivePolicy | null {
     ignoredDirs: ignored,
     hiddenNames: hidden,
     secretLike: { extensions: secret.extensions, prefixes: secret.prefixes, names: secret.names, patterns: secret.patterns },
+    // an older server publishes no image rules: images stay unread, as before
+    imageExtensions: strings(r.image_extensions) ?? [],
+    maxImages: num(r.max_images) ?? 0,
+    maxImageBytes: num(r.max_image_bytes) ?? 0,
     maxFiles,
     maxEntries,
     maxBytes,
@@ -123,7 +131,8 @@ function classify(path: string, p: ArchivePolicy): ClientSkipReason | null {
   if (segs.slice(0, -1).some((s) => p.ignoredDirs.includes(s))) return 'ignored_dir'
   const e = extOf(path)
   if (p.nestedArchiveExtensions.includes(e)) return 'nested_archive'
-  if (IMAGE_EXT.has(e)) return 'image' // D16: images inside a folder are not read
+  if (p.imageExtensions.includes(e)) return null // raster images are read (vision input), within the image caps in prefilter
+  if (IMAGE_EXT.has(e) && !p.memberExtensions.includes(e)) return 'image' // formats the model cannot be sent (svg is text and a member)
   if (!p.memberExtensions.includes(e)) return 'unsupported_type'
   return null
 }
@@ -138,9 +147,11 @@ const normalize = (name: string): string =>
 export function prefilter(
   entries: { path: string; file: { size: number } }[],
   policy: ArchivePolicy,
-  opts: { maxFiles?: number; maxBytes?: number } = {}
+  opts: { maxFiles?: number; maxBytes?: number; images?: boolean } = {}
 ): PrefilterResult {
   const out: PrefilterResult = { keep: [], skipped: [], keepBytes: 0, refusal: null }
+  // chat reads images (vision input); a project stores text files only, so it asks for `images: false` and they stay 'image'
+  if (opts.images === false) policy = { ...policy, imageExtensions: [] }
   if (entries.length > MAX_WALK) return { ...out, refusal: 'too_many_entries' }
   const cap = Math.max(0, Math.min(opts.maxFiles ?? policy.maxFiles, policy.maxFiles))
   // the ZIP is what is uploaded and the cap is on ITS size: budget its fixed structure too (local header + central record + name twice)
@@ -148,6 +159,7 @@ export function prefilter(
   let overhead = ZIP_END_BYTES
   const sorted = entries.map((e) => ({ e, path: e.path })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const seen = new Set<string>()
+  let imageCount = 0
   for (const { e, path: raw } of sorted) {
     if (UNSAFE_NAME_CHARS.test(raw)) {
       out.skipped.push({ path: raw, reason: 'unsafe_name' })
@@ -164,7 +176,14 @@ export function prefilter(
       out.skipped.push({ path: raw, reason: 'duplicate' })
       continue
     }
-    if (out.keep.length >= cap) {
+    const isImage = policy.imageExtensions.includes(extOf(path))
+    if (isImage) {
+      const why2 = e.file.size > policy.maxImageBytes ? 'image_too_large' : imageCount >= policy.maxImages ? 'image_over_count' : null
+      if (why2) {
+        out.skipped.push({ path: raw, reason: why2 })
+        continue
+      }
+    } else if (out.keep.length - imageCount >= cap) {
       out.skipped.push({ path: raw, reason: 'over_count' })
       continue
     }
@@ -175,6 +194,7 @@ export function prefilter(
     }
     seen.add(key)
     out.keepBytes += e.file.size
+    if (isImage) imageCount++
     overhead += entryOverhead
     out.keep.push({ path, file: e.file as File })
   }

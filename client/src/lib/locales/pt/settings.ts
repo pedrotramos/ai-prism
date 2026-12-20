@@ -291,6 +291,8 @@ const catalog: Record<keyof typeof en, string> = {
   'personal.defaults.tools.title': 'Ferramentas',
   'personal.defaults.tools.summary': 'Novas conversas começam com: {list}. Altere por conversa na caixa de mensagem.',
   'personal.defaults.tools.none': 'Novas conversas começam sem ferramentas ativadas. Sua organização pode ter desativado algumas.',
+  'personal.stream.title': 'Resposta fluida',
+  'personal.stream.hint': 'Mostra a resposta chegando com um fade suave, em vez de em rajadas. Desligado quando o sistema pede menos movimento.',
   'personal.voice.title': 'Leitura em voz alta',
   'personal.voice.hint': 'Velocidade da voz que lê as respostas em voz alta.',
   'personal.voice.rate': 'Velocidade {rate}×',

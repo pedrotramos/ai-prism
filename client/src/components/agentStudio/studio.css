@@ -146,6 +146,11 @@
   font-size: 11px;
   color: var(--muted);
   pointer-events: none;
+  top: var(--branch-top);
+  transform: translateY(-50%);
+}
+.studio-node .react-flow__handle.studio-branch-handle {
+  top: var(--branch-top);
 }
 .agent-flow .react-flow__handle {
   width: 12px;

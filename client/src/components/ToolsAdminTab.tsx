@@ -140,7 +140,7 @@ export default function ToolsAdminTab({ open, onManageMcpCatalog }: ToolsAdminTa
     <div className="space-y-6">
       <div>
         <h3 className="text-title font-semibold">{t('toolsAdmin.title')}</h3>
-        <p className="text-label text-[var(--muted)] mt-1 max-w-[62ch]">{t('toolsAdmin.subtitle')}</p>
+        <p className="text-label text-[var(--muted)] mt-1 max-w-measure">{t('toolsAdmin.subtitle')}</p>
       </div>
 
       {error && (

@@ -57,6 +57,7 @@ import {
   buildBlocksInstruction,
   detectCapabilities,
   wantsLiveData,
+  webFallbackDirective,
   shouldClassifyIntent,
   activeSystemSkills,
   extractPrismBlocks,
@@ -229,7 +230,10 @@ export function attachImagesToLastUserTurn(apiMessages: Loose, images: Loose) {
       role: 'user',
       content: [
         ...(text ? [{ type: 'text', text }] : []),
-        ...images.map((im: Loose) => ({ type: 'image_url', image_url: { url: im.dataUrl } })),
+        ...images.flatMap((im: Loose) => [
+          ...(im.label ? [{ type: 'text', text: `[Imagem: ${im.label}]` }] : []),
+          { type: 'image_url', image_url: { url: im.dataUrl } },
+        ]),
       ],
     }
     return
@@ -1382,11 +1386,13 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // directive and registers it in buildToolDefs, so the directive mentions
   // web_search iff the tool is offered in this turn.
   const toolPolicy = await toolPolicyP
+  // ONE reading of the message per turn: the web search decision and the fallback directive below must agree
+  const liveDataAsk = wantsLiveData(userText)
   const webSearch = headless && !headless.webSearch
     ? { registered: false, shadowedServices: new Set<string>(), reason: 'headless' }
     : !headless && (webSearchOptedOut(opts.enabledToolRefs) || (opts.offline && (!opts.offline.webSearch || opts.offline.dropped?.some((d: DroppedTool) => d.tool === 'web_search'))))
       ? { registered: false, shadowedServices: new Set<string>(), reason: opts.offline ? 'offline' : 'conversation off' }
-      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, liveData: wantsLiveData(userText), env: await webSearchEngine.env(req.email, req.token) })
+      : webSearchForTurn({ token: req.token, email: req.email, toolPolicy, modelTools: !!modelById(model)!.tools, liveData: liveDataAsk, env: await webSearchEngine.env(req.email, req.token) })
   const blocksInstruction = buildBlocksInstruction(chartState.items, selectedTemplate, caps, { hasWebSearch: webSearch.registered })
   // evidence: none
   if (blocksInstruction) apiMessages.push({ role: 'system', content: blocksInstruction })
@@ -1476,6 +1482,10 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // whether/how to call a tool
   // evidence: none
   if (toolDefs) apiMessages.push({ role: 'system', content: withToolGuide(TOOL_POLICY, toolGuide) })
+  // a live-data ask on a turn that offers web search: the fallback rule (never "no web access", try the other tools before giving up)
+  const webFallbackLine = webFallbackDirective({ hasWebSearch: webSearch.registered && !!toolDefs?.some((t: Loose) => t?.function?.name === 'web_search'), liveData: liveDataAsk, lang })
+  // evidence: none
+  if (webFallbackLine) apiMessages.push({ role: 'system', content: webFallbackLine })
   // the scheduling capability, said once on a turn that asks for a recurring task (never on a plain one: no growth for trivial chat)
   const scheduleLine = scheduleDirective(scheduleState, lang, { wanted: !!caps.schedule })
   // evidence: none
@@ -2166,7 +2176,7 @@ export default function registerTurnRoutes(app: Loose) {
           const started = Date.now()
           let extracted
           try {
-            extracted = await turnDeps.runExtraction({ buf: f.buffer, maxMembers: ARCHIVE_LIMITS.maxMembersRead, textChars: ARCHIVE_LIMITS.bundleTextChars, email: req.email }, cancel.signal)
+            extracted = await turnDeps.runExtraction({ buf: f.buffer, maxMembers: ARCHIVE_LIMITS.maxMembersRead, textChars: ARCHIVE_LIMITS.bundleTextChars, withImages: true, email: req.email }, cancel.signal)
             slot.finish(extracted.inflatedBytes)
           } catch (e: Loose) {
             if (!(e instanceof ArchiveError)) {
@@ -2182,8 +2192,16 @@ export default function registerTurnRoutes(app: Loose) {
             archiveRefusal = e.code
             break
           }
-          const { text: bundleText, manifest } = buildBundle(name, extracted, { origin, textChars: ARCHIVE_LIMITS.bundleTextChars })
+          const { text: bundleText, manifest, images: bundleImages } = buildBundle(name, extracted, {
+            origin,
+            textChars: ARCHIVE_LIMITS.bundleTextChars,
+            lang: msgLang(opts.responseLang, opts.uiLang),
+            // an explicitly selected model without vision gets no image parts (Auto keeps its vision routing)
+            acceptImages: opts.auto === true || modelById(opts.model)?.vision !== false,
+          })
           logger.info(`archive_ingest route=chat outcome=ok entries=${extracted.entries} read=${manifest.read} skipped=${manifest.skipped} inflated_bytes=${extracted.inflatedBytes} ms=${Date.now() - started} worker=fresh`)
+          // images at any depth of the archive are vision input, each preceded by its zip path (attachImagesToLastUserTurn)
+          for (const im of bundleImages) imageAttachments.push({ name: im.label, label: im.label, dataUrl: `data:${im.mime};base64,${Buffer.from(im.data).toString('base64')}` })
           bundleManifests.set(attachNames.length, manifest)
           attachNames.push(name)
           attachBlocks.push(bundleText)

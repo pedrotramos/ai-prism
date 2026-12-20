@@ -154,3 +154,114 @@ test('webSearchForTurn: a live-data ask registers the managed search even before
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-c@x.test', toolPolicy: { 'web-search': false }, modelTools: true, env, liveData: true }).registered, false)
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-d@x.test', toolPolicy: {}, modelTools: true, env: { WEB_SEARCH_DISABLED: '1' }, liveData: true }).registered, false)
 })
+
+// ---- intent-tool-fallback: an explicit web request must reach the web search -----------------------------------------------------------------------------------
+
+const EXPLICIT_WEB = [
+  'Busque na web o preço atual do Bitcoin (BTC) em USD e em BRL. Informe: o preço em cada moeda.',
+  'Pesquise na internet quem é o CEO da Acme',
+  'procure online a data do próximo feriado',
+  'Search the web for the current Bitcoin price in USD and BRL',
+  'look up online who won last night',
+  'google the release date of the new iPhone',
+  'Busca en la web el precio actual del Bitcoin',
+  'Investiga en internet la población de Chile',
+]
+
+test('wantsLiveData: an explicit "search the web" request in pt/en/es counts, even without a price noun', () => {
+  for (const t of EXPLICIT_WEB) assert.equal(wantsLiveData(t), true, t)
+  for (const t of ['quanto é 2+2?', 'escreva um poema sobre a web', 'explain what the web is']) assert.equal(wantsLiveData(t), false, t)
+})
+
+test('webSearchForTurn: a live ask still registers the search when the cached probe is down (stale or fresh); a plain turn does not', async () => {
+  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const env = { WEB_SEARCH_BACKEND: 'auto' }
+  const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
+  const email = 'down-a@x.test'
+  markCandidate(email, cand, 'down', { code: 'timeout' })
+  assert.equal(webSearchForTurn({ token: undefined, email, toolPolicy: {}, modelTools: true, env }).registered, false, 'plain turn: unchanged')
+  assert.equal(webSearchForTurn({ token: undefined, email, toolPolicy: {}, modelTools: true, env, liveData: true }).registered, true, 'live ask: offered, the call-time walk reports the failure')
+  assert.equal(webSearchForTurn({ token: undefined, email, toolPolicy: { 'web-search': false }, modelTools: true, env, liveData: true }).registered, false, 'policy still wins')
+})
+
+test('webFallbackDirective: names web_search, forbids "no web access", only when the tool is offered on a live ask', async () => {
+  const { webFallbackDirective } = (await import('./blocks.ts')) as Loose
+  assert.equal(webFallbackDirective({ hasWebSearch: false, liveData: true, lang: 'pt' }), null)
+  assert.equal(webFallbackDirective({ hasWebSearch: true, liveData: false, lang: 'pt' }), null, 'trivial turns stay small')
+  for (const lang of ['pt', 'en', 'es']) {
+    const d = webFallbackDirective({ hasWebSearch: true, liveData: true, lang })
+    assert.match(d, /web_search/, lang)
+    assert.match(d, /python/i, lang)
+  }
+  assert.match(webFallbackDirective({ hasWebSearch: true, liveData: true, lang: 'pt' }), /NUNCA/)
+})
+
+test('negated web-search requests do not make a down backend available', async (t) => {
+  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const prompts = [
+    'Não pesquise na web; explique o que é HTML sem buscar fontes.',
+    'Do not search the web; explain HTML without sources.',
+    'No investigues en la web; explica HTML sin fuentes.',
+    // the explicit opt-out also wins over a live-data noun
+    'Explique o que é o Bitcoin, sem pesquisar.',
+    'não busque na web o preço do bitcoin',
+    "don't search the web for the bitcoin price",
+    'no busques en internet el precio del bitcoin',
+    'Explain bitcoin without searching, please',
+  ]
+  const email = 'negative-web-ask@x.test'
+  const candidate = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
+  markCandidate(email, candidate, 'down', { code: 'timeout' })
+  for (const prompt of prompts) {
+    await t.test(prompt, () => {
+      assert.equal(wantsLiveData(prompt), false)
+      const decision = webSearchForTurn({ email, toolPolicy: {}, modelTools: true, env: { WEB_SEARCH_BACKEND: 'auto' }, liveData: wantsLiveData(prompt) })
+      assert.equal(decision.registered, false)
+    })
+  }
+})
+
+// ---- design-intent-negation (ADR-1): clause-scoped negation, matrix rows 20-33 --------------------------------------------------------------------------------
+
+const NEGATION_MATRIX: [string, boolean][] = [
+  ['Busque na web o preço atual do Bitcoin, mas não pesquise Ethereum.', true],
+  ['Busque na web o preço atual do Bitcoin em USD, mas não pesquise Ethereum.', true],
+  ["Search the web for the Acme CEO, but don't search LinkedIn.", true],
+  ['Busca en la web el CEO de Acme, pero no busques en LinkedIn.', true],
+  ['Busque na web quem é o CEO da Acme; não pesquise a Wikipedia.', true],
+  ['Não deixe de pesquisar na web quem é o CEO da Acme', true],
+  ["Don't forget to search the web for the Acme CEO", true],
+  ['No olvides buscar en la web quién es el CEO de Acme', true],
+  ['Pesquise no Google e consulte a cotação do dólar', true],
+  ['Não pesquise na web; me diga o preço do Bitcoin de cabeça.', false],
+  ['Busque na web o preço do Bitcoin. Na verdade, não pesquise na web, use o que você sabe.', false],
+  ['Qual o preço do Bitcoin? Não precisa pesquisar Ethereum.', false],
+  ['oi, tudo bem?', false],
+  [EXPLICIT_WEB[0]!, true],
+]
+
+test('negation matrix: wantsLiveData, the down-candidate registration and the directive agree on every row', async () => {
+  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const { webFallbackDirective } = (await import('./blocks.ts')) as Loose
+  const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
+  let n = 0
+  for (const [prompt, want] of NEGATION_MATRIX) {
+    const email = `neg-matrix-${n++}@x.test`
+    markCandidate(email, cand, 'down', { code: 'timeout' })
+    const live = wantsLiveData(prompt)
+    assert.equal(live, want, prompt)
+    assert.equal(webSearchForTurn({ email, toolPolicy: {}, modelTools: true, env: { WEB_SEARCH_BACKEND: 'auto' }, liveData: live }).registered, want, `registered: ${prompt}`)
+    assert.equal(!!webFallbackDirective({ hasWebSearch: true, liveData: live, lang: 'pt' }), want, `directive: ${prompt}`)
+  }
+  assert.equal(shouldClassifyIntent('oi, tudo bem?', [], {}), false, 'a greeting is still never classified')
+})
+
+test('negation matrix: a long hostile message is bounded (no catastrophic backtracking)', () => {
+  const t0 = Date.now()
+  wantsLiveData('não ' + 'a '.repeat(20000) + 'busque')
+  wantsLiveData('busque ' + 'x '.repeat(20000) + 'web')
+  assert.ok(Date.now() - t0 < 500)
+})

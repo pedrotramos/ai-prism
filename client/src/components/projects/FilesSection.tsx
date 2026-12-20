@@ -107,7 +107,7 @@ export default function FilesSection({ projectId, role, limits, archive, files, 
     const name = folderName || t('attach.folder')
     const free = (limits?.filesPerProject ?? archive.policy.maxFiles) - files.length
     if (free <= 0) return setRefused([{ name, reason: 'cap' }])
-    const result = prefilter(entries, archive.policy, { maxFiles: free, maxBytes: zipCap })
+    const result = prefilter(entries, archive.policy, { maxFiles: free, maxBytes: zipCap, images: false })
     if (result.refusal === 'too_many_entries') return setArchiveError(t('attach.refuse.too_many_entries', { max: MAX_WALK }))
     if (result.refusal) return setArchiveError(t(`attach.refuse.${result.refusal}`))
     setPending({ name, result })
