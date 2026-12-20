@@ -101,7 +101,7 @@ function multipartBody(size: number, boundary = 'XBOUNDARYX') {
 }
 
 /** Sends a multipart request; `declare` false = chunked (no Content-Length). Resolves with the status (or 'reset'). */
-function post(port: number, size: number, { declare = true, user = 'a@x.com' } = {}): Promise<{ status: number | 'reset'; body: string; headers: http.IncomingHttpHeaders }> {
+function post(port: number, size: number, { declare = true, user = 'user-a' } = {}): Promise<{ status: number | 'reset'; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve) => {
     const { head, tail, boundary } = multipartBody(size)
     const total = head.length + size + tail.length
@@ -133,7 +133,7 @@ test('http: a normal upload passes and releases its bytes when the response clos
   assert.equal(s.seen.bytes, 2 * MiB)
   await new Promise((r2) => setTimeout(r2, 50))
   assert.equal(s.budget.inflightBytes(), 0)
-  assert.equal(s.budget.parsing('user:a@x.com'), 0)
+  assert.equal(s.budget.parsing('user:user-a'), 0)
   await s.close()
 })
 
@@ -162,7 +162,7 @@ test('http: concurrent near-limit uploads from several users: accepted reservati
   let peak = 0
   const poll = setInterval(() => (peak = Math.max(peak, budget.inflightBytes())), 1)
   setTimeout(open, 1500) // the admitted turns end after every request has been admitted or refused
-  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => post(s.port, 9 * MiB, { user: `u${i}@x.com` })))
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => post(s.port, 9 * MiB, { user: `user-${i}` })))
   clearInterval(poll)
   await s.close()
   const ok = rs.filter((r) => r.status === 200).length

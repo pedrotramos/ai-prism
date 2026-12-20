@@ -127,7 +127,7 @@ type Handler = (req: Request, res: Response, cb: (err?: unknown) => void) => voi
 
 /** Wraps a multer handler (`upload.array('files')`) with the admission control above. */
 export function guardUpload(handler: Handler, budget: UploadBudget): (req: Request, res: Response, next: (err?: unknown) => void) => void {
-  return function guarded(req, res, next) {
+  return function uploadGuard(req, res, next) {
     if (!/^multipart\/form-data/i.test(String(req.headers['content-type'] || ''))) return handler(req, res, next)
     const lenHeader = req.headers['content-length']
     const declared = lenHeader !== undefined && /^\d+$/.test(String(lenHeader)) ? Number(lenHeader) : null

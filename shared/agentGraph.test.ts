@@ -146,3 +146,12 @@ test('a near-1 MiB body with thousands of malformed tools is refused by the cap,
   assert.ok(codes(validateGraph(at(21), { trigger: 'manual' })).includes('tools_too_many'))
   assert.ok(!codes(validateGraph(at(20), { trigger: 'manual' })).includes('tools_too_many'))
 })
+
+// #414 runs zod in the browser in jitless mode (CSP without unsafe-eval): the capped schema must behave the same there
+test('zod 4.6.6 jitless: the agent tools cap still holds', async () => {
+  const { z } = await import('zod')
+  z.config({ jitless: true })
+  const graph = { nodes: [{ id: 'a', type: 'agent', config: { instructions: '', prompt: 'x', tools: Array.from({ length: 21 }, () => ({ kind: 'web_search' })) } }], edges: [] }
+  assert.ok(codes(validateGraph(graph, { trigger: 'manual' })).includes('tools_too_many'))
+  assert.equal(z.array(z.string()).max(2).safeParse(['a', 'b', 'c']).success, false)
+})
