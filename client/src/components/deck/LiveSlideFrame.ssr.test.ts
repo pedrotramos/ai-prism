@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -54,4 +55,33 @@ test('a background that is not a colour cannot break out of the scoped rule', ()
   const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background: 'red}body{display:none' }))
   const rule = /<style>([^<]*)<\/style>/.exec(html)?.[1] ?? ''
   assert.ok(!rule.includes('display:none') && rule.startsWith('.lsf') && rule.split('}').length === 2, rule)
+})
+
+test('an unbalanced color function cannot invalidate the live-frame dimensions', async () => {
+  for (const background of ['</style><script>alert(1)</script>', ';}*{', 'url(javascript:alert(1))']) {
+    const hostileHtml = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background }))
+    const rule = /<style>([^<]*)<\/style>/.exec(hostileHtml)?.[1] ?? ''
+    assert.match(rule, /--live-bg:#0e1a1f;/, background)
+    assert.doesNotMatch(rule, /display:none|javascript|<script/i, background)
+  }
+
+  const html = mod.renderToStaticMarkup(mod.createElement(mod.LiveSlideFrame, { html: '', template: null, background: 'expression(' }))
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(html, { waitUntil: 'domcontentloaded' })
+    const variables = await page.locator('style').evaluate((element) => {
+      const styleElement = element as HTMLStyleElement
+      const rule = styleElement.sheet?.cssRules[0] as CSSStyleRule | undefined
+      if (!rule) return null
+      return {
+        width: rule.style.getPropertyValue('--live-w'),
+        height: rule.style.getPropertyValue('--live-h'),
+        scale: rule.style.getPropertyValue('--live-scale'),
+      }
+    })
+    assert.deepEqual(variables, { width: '1280px', height: '720px', scale: '0.5' })
+  } finally {
+    await browser.close()
+  }
 })
