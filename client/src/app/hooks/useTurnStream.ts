@@ -1066,7 +1066,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           return // 202: the run ends by itself, the stream carries its end
         } catch (e) {
           if ((e as { status?: number }).status === 404) return hardStop() // not ours or swept: nothing left to cancel
-          if (attempt >= STOP_RETRY_MS.length) return notifyError(e)
+          if (attempt >= STOP_RETRY_MS.length) return markStopRequested(false), notifyError(e)
           await new Promise<void>((r) => setTimeout(r, STOP_RETRY_MS[attempt]))
           if (runIdRef.current !== runId) return // the turn ended meanwhile
         }
@@ -1075,8 +1075,17 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       stopBusyRef.current = false
     }
   }
+  // Stop is on screen at once: the live turn's last tool-steps card reads "stopped" from the client's own cancel, not from the reloaded thread
+  const markStopRequested = (on: boolean) =>
+    setMessages((prev) => {
+      const i = prev.length - 1
+      const m = prev[i]
+      if (!m || m.role !== 'assistant' || !m.streaming || Boolean(m.stopRequested) === on) return prev
+      return prev.map((x, j) => (j === i ? { ...x, stopRequested: on } : x))
+    })
   const stop = () => {
     handlerRef.current?.freeze() // what is on screen stays; the backlog is not typed out while the cancel goes
+    markStopRequested(true)
     const runId = runIdRef.current
     if (runId) return void cancelRun(runId)
     if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner
