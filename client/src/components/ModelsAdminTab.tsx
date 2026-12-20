@@ -429,7 +429,7 @@ export default function ModelsAdminTab({ open, onModelsChanged }: ModelsAdminTab
     <div className="space-y-5">
       <div>
         <h3 className="text-title font-semibold">{t('settings.tab.models')}</h3>
-        <p className="text-label text-[var(--muted)] mt-1 max-w-[62ch]">{t('models.subtitle')}</p>
+        <p className="text-label text-[var(--muted)] mt-1 max-w-measure">{t('models.subtitle')}</p>
       </div>
 
       {error && (
