@@ -174,8 +174,8 @@ test('wantsLiveData: an explicit "search the web" request in pt/en/es counts, ev
 })
 
 test('webSearchForTurn: a live ask still registers the search when the cached probe is down (stale or fresh); a plain turn does not', async () => {
-  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
-  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('../../webSearch/availability.ts')) as Loose
   const env = { WEB_SEARCH_BACKEND: 'auto' }
   const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
   const email = 'down-a@x.test'
@@ -186,7 +186,7 @@ test('webSearchForTurn: a live ask still registers the search when the cached pr
 })
 
 test('webFallbackDirective: names web_search, forbids "no web access", only when the tool is offered on a live ask', async () => {
-  const { webFallbackDirective } = (await import('./blocks.ts')) as Loose
+  const { webFallbackDirective } = (await import('../../blocks.ts')) as Loose
   assert.equal(webFallbackDirective({ hasWebSearch: false, liveData: true, lang: 'pt' }), null)
   assert.equal(webFallbackDirective({ hasWebSearch: true, liveData: false, lang: 'pt' }), null, 'trivial turns stay small')
   for (const lang of ['pt', 'en', 'es']) {
@@ -198,8 +198,8 @@ test('webFallbackDirective: names web_search, forbids "no web access", only when
 })
 
 test('negated web-search requests do not make a down backend available', async (t) => {
-  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
-  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
+  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('../../webSearch/availability.ts')) as Loose
   const prompts = [
     'Não pesquise na web; explique o que é HTML sem buscar fontes.',
     'Do not search the web; explain HTML without sources.',
@@ -243,9 +243,9 @@ const NEGATION_MATRIX: [string, boolean][] = [
 ]
 
 test('negation matrix: wantsLiveData, the down-candidate registration and the directive agree on every row', async () => {
-  const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
-  const { markCandidate } = (await import('./webSearch/availability.ts')) as Loose
-  const { webFallbackDirective } = (await import('./blocks.ts')) as Loose
+  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('../../webSearch/availability.ts')) as Loose
+  const { webFallbackDirective } = (await import('../../blocks.ts')) as Loose
   const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
   let n = 0
   for (const [prompt, want] of NEGATION_MATRIX) {
