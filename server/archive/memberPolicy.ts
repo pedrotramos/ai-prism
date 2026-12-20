@@ -4,10 +4,14 @@
 export type PathSkip = 'hidden' | 'ignored_dir' | 'secret_like' | 'nested_archive' | 'unsupported_type' | 'bad_path'
 
 const DOCUMENT_EXT = ['pdf', 'docx', 'pptx', 'xlsx', 'xls']
-const TEXT_DATA_EXT = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'xml', 'html', 'yaml', 'yml']
+const TEXT_DATA_EXT = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'xml', 'html', 'svg', 'yaml', 'yml']
 const CODE_EXT = ['py', 'ipynb', 'sql', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'java', 'scala', 'kt', 'go', 'rs', 'c', 'h', 'cpp', 'hpp', 'cs', 'rb', 'php', 'sh', 'r', 'swift', 'toml', 'ini', 'cfg']
 export const MEMBER_EXTENSIONS: readonly string[] = [...DOCUMENT_EXT, ...TEXT_DATA_EXT, ...CODE_EXT]
 const MEMBER_SET = new Set(MEMBER_EXTENSIONS)
+/** Raster images the model can see (vision input). SVG is text and stays a member. */
+export const IMAGE_MIME: Readonly<Record<string, string>> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+export const IMAGE_EXTENSIONS: readonly string[] = Object.keys(IMAGE_MIME)
+export const imageMimeOf = (path: string): string | null => IMAGE_MIME[extOf(path)] ?? null
 export const ARCHIVE_EXTENSIONS: readonly string[] = ['zip', 'jar', 'war', 'apk', '7z', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst']
 const ARCHIVE_SET = new Set(ARCHIVE_EXTENSIONS)
 export const IGNORED_DIRS: readonly string[] = ['node_modules', '.git', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target']
@@ -68,6 +72,10 @@ export function magicMatches(ext: string, head: Buffer): boolean {
   if (ext === 'pdf') return head.subarray(0, 5).toString('latin1') === '%PDF-'
   if (ext === 'docx' || ext === 'pptx' || ext === 'xlsx') return head.length >= 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04
   if (ext === 'xls') return head.length >= 4 && head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0
+  if (ext === 'png') return head.length >= 8 && head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  if (ext === 'jpg' || ext === 'jpeg') return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff
+  if (ext === 'gif') return head.subarray(0, 4).toString('latin1') === 'GIF8'
+  if (ext === 'webp') return head.length >= 12 && head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP'
   return true
 }
 

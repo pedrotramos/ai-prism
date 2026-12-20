@@ -911,13 +911,12 @@ test('B31-4: attach a folder: one confirm line with counts, the skipped list wit
   try {
     const { ctx, page, box, errors } = await openArchive(browser, baseURL)
     await pickFolder(page, folder.dir)
-    // 3 files are read (21 bytes in all); logo.png, .env, node_modules, .git and data.bin are not
-    await expect(confirmBox(page).getByTestId('bundle-confirm-line')).toHaveText('3 files will be sent, 5 skipped · 21 B')
+    // 4 files are read (logo.png goes to the model as an image: 37 bytes in all); .env, node_modules, .git and data.bin are not
+    await expect(confirmBox(page).getByTestId('bundle-confirm-line')).toHaveText('4 files will be sent, 4 skipped · 37 B')
     await expect(page.getByRole('button', { name: 'Remove proj.zip' })).toHaveCount(0) // nothing is attached before the answer
     await confirmBox(page).getByRole('button', { name: 'See list' }).click()
     const list = confirmBox(page).getByRole('list')
-    await expect(list).toContainText('logo.png')
-    await expect(list).toContainText('Image: not read inside folders and ZIPs (attach it directly)')
+    await expect(list).not.toContainText('logo.png')
     await expect(list).toContainText('Looks like a secret (keys, .env): never read')
     await expect(list).toContainText('Ignored folder (node_modules, .git, build…)')
     await expect(list).toContainText('File type not supported')
@@ -930,17 +929,16 @@ test('B31-4: attach a folder: one confirm line with counts, the skipped list wit
     const sent = await page.evaluate(() => window.__sent[0])
     expect(sent.files.map((f) => f.name)).toEqual(['proj.zip'])
     expect(sent.payload.bundleOrigin).toEqual(['folder'])
-    // the zip holds the relative paths of the three files and nothing else: no skipped name, no path of the disk
-    for (const kept of ['a.md', 'src/b.ts', 'docs/readme.txt']) expect(sent.files[0].latin1).toContain(kept)
-    for (const gone of ['logo.png', '.env', 'node_modules', '.git', 'data.bin', 'prism-b31-', folder.dir]) expect(sent.files[0].latin1).not.toContain(gone)
+    // the zip holds the relative paths of the four files and nothing else: no skipped name, no path of the disk
+    for (const kept of ['a.md', 'src/b.ts', 'docs/readme.txt', 'logo.png']) expect(sent.files[0].latin1).toContain(kept)
+    for (const gone of ['.env', 'node_modules', '.git', 'data.bin', 'prism-b31-', folder.dir]) expect(sent.files[0].latin1).not.toContain(gone)
     // the sent message carries the chip with its counts; the popover names every skipped file with its reason
-    const chip = page.getByRole('button', { name: /proj\.zip.*3 read.*5 skipped/ })
-    await expect(chip).toContainText('3 read')
-    await expect(chip).toContainText('5 skipped')
+    const chip = page.getByRole('button', { name: /proj\.zip.*4 read.*4 skipped/ })
+    await expect(chip).toContainText('4 read')
+    await expect(chip).toContainText('4 skipped')
     await chip.click()
-    const panel = page.getByRole('region', { name: 'Not read in proj.zip (5)' })
-    await expect(panel).toContainText('logo.png')
-    await expect(panel).toContainText('Image: not read inside folders and ZIPs (attach it directly)')
+    const panel = page.getByRole('region', { name: 'Not read in proj.zip (4)' })
+    await expect(panel).toContainText('data.bin')
     await page.keyboard.press('Escape')
     await expect(panel).toHaveCount(0)
     await page.evaluate(() => {
@@ -989,7 +987,7 @@ test('B31-4: keyboard only: the menu entry, the confirm buttons and Esc', async 
 })
 
 test('B31-4: a folder with nothing readable is refused with the reason, and sends nothing', async ({ browser, baseURL }) => {
-  const folder = makeFolder('empty', { 'logo.png': 'p', '.env': 'K=v\n' })
+  const folder = makeFolder('empty', { 'logo.bmp': 'p', '.env': 'K=v\n' })
   try {
     const { ctx, page, errors } = await openArchive(browser, baseURL)
     await pickFolder(page, folder.dir)
@@ -1032,7 +1030,7 @@ test('B31-4: dropping a folder walks it (readEntries until empty) and asks once;
     const dir = (name, pages) => ({ isFile: false, isDirectory: true, name, createReader() { let i = 0; return { readEntries: (ok) => ok(pages[i++] || []) } } })
     // 120 files come in two batches, then an empty one; plus a nested folder and an image
     const first = Array.from({ length: 100 }, (_, i) => file(`n${String(i).padStart(3, '0')}.md`, 'x'))
-    const second = [...Array.from({ length: 20 }, (_, i) => file(`m${String(i).padStart(3, '0')}.md`, 'x')), dir('sub', [[file('deep.ts', 'y')]]), file('pic.png', 'p')]
+    const second = [...Array.from({ length: 20 }, (_, i) => file(`m${String(i).padStart(3, '0')}.md`, 'x')), dir('sub', [[file('deep.ts', 'y')]]), file('pic.bmp', 'p')]
     const root = dir('dropped', [first, second])
     const ev = new Event('drop', { bubbles: true, cancelable: true })
     const items = [{ kind: 'file', webkitGetAsEntry: () => root, getAsFile: () => null }]
@@ -1099,9 +1097,9 @@ test('B31-4: the folder surfaces pass axe in both themes (confirm line, skipped 
       await confirmBox(page).getByRole('button', { name: 'Attach', exact: true }).click()
       await box.fill('read it')
       await page.locator('button[title="Send"]').click()
-      const chip = page.getByRole('button', { name: /proj\.zip.*3 read.*5 skipped/ })
+      const chip = page.getByRole('button', { name: /proj\.zip.*4 read.*4 skipped/ })
       await chip.click()
-      await expect(page.getByRole('region', { name: 'Not read in proj.zip (5)' })).toBeVisible()
+      await expect(page.getByRole('region', { name: 'Not read in proj.zip (4)' })).toBeVisible()
       await page.evaluate(() => document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).forEach((a) => a.finish()))
       if (shots) await page.screenshot({ path: `${shots}/message-chip-popover-${theme}.png`, clip: { x: 0, y: 0, width: 1440, height: 520 } })
       r = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
