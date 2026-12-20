@@ -1,5 +1,5 @@
 // English UI catalog — message: chat messages, reasoning, tool trace and inline artifact blocks.
-// Namespaces owned by this file: message.*, reasoning.*, loading.*, deckQuestions.*, chart.*, table.*, spreadsheetBlock.*, deckBlock.*, imageBlock.*, docBlock.*.
+// Namespaces owned by this file: message.*, reasoning.*, loading.*, deckQuestions.*, chart.*, turnRail.*, table.*, spreadsheetBlock.*, deckBlock.*, imageBlock.*, docBlock.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // message / tool trace
@@ -25,6 +25,7 @@ export default {
   'message.previousVersion': 'Previous version',
   'message.nextVersion': 'Next version',
   'message.listenResponse': 'Listen to response',
+  'message.stopListening': 'Stop reading',
   'message.pdfTitle': 'Response — {name}',
   'message.exportPdf': 'Export as PDF',
   'message.regenerate': 'Regenerate',
@@ -266,4 +267,8 @@ export default {
   'message.unc.cardTitle': 'Confidence: {level}. {label}',
   'message.unc.meterAria': 'Confidence {level}, {n} of 3',
   'message.unc.markAria': '{value}, provisional value, {level} confidence',
+  // turn rail (the strip of dashes beside the thread)
+  'turnRail.label': 'Conversation turns',
+  'turnRail.goTo': 'Go to message {n} of {total}: {prompt}',
+  'turnRail.noAnswer': 'No answer yet',
 }

@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=dd6c3e87ffc833a1f282f0f3bddc142ec1f7c749 status=current -->
+<!-- i18n: source=README.md source-hash=c0bd09bb70ed9ab78d917dc399ebe74082f27bbd status=current -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
@@ -271,6 +271,8 @@ Para desarrollar directamente contra recursos de Databricks, el flujo anterior s
 
 ## Compilación y despliegue
 
+> **De un clon limpio a una app funcionando:** sigue [docs/es/setup.md](docs/es/setup.md). Es el camino único de configuración.
+
 ```bash
 npm run bundle      # compila el frontend (Vite) y el servidor (esbuild -> server-dist/index.cjs)
 npm start           # ejecuta el bundle de producción (node server-dist/index.cjs)
@@ -286,11 +288,11 @@ databricks bundle run ai_prism_auto_config -p <PROFILE> -t dev  # rol de Postgre
 
 `bundle deploy` aprovisiona **toda la infraestructura**: Lakebase serverless (el producto *Autoscaling*: 0.5–16 CU, suspensión automática tras 30 min), un SQL Warehouse serverless, la propia App (con Lakebase y el warehouse conectados como recursos) y el dashboard de costos. `apps deploy` publica el código, porque `bundle deploy` por sí solo no vuelve a publicar el proceso en ejecución. `bundle run ai_prism_auto_config` crea el **rol de Postgres del service principal de la app**, aprovisiona la UDF de Python y el Volume de imágenes (en el catálogo `ai_prism`) y **registra a quien despliega como administrador inicial** (tabla `app_admins`). No hace falta ningún paso manual de infraestructura. El host del workspace viene de `-p <PROFILE>`, así que el mismo bundle funciona en AWS, Azure y GCP.
 
-> **Importante:** la App ejecuta los artefactos ya compilados (`client/dist` + `server-dist/index.cjs`), no el código fuente. **Ejecuta siempre `npm run bundle` antes de `bundle deploy` / `apps deploy`.**
+> **Importante:** la App ejecuta los artefactos compilados (`client/dist` + `server-dist/index.cjs`), no el código fuente, y el repositorio no los incluye. **Ejecuta siempre `npm ci --include=dev && npm run bundle` antes de `bundle deploy` / `apps deploy`**; `deploy.sh` / `deploy.ps1` lo hacen por ti.
 
-**Atajo:** `./deploy.sh <PROFILE>` (Linux/macOS) o `.\deploy.ps1 <PROFILE>` (Windows) ejecuta los tres comandos de arriba en el orden correcto, con `--tag`, `--lakebase-suspend-minutes` y `--usage-policy-id` (ver [docs/es/tags.md](docs/es/tags.md)). Sin terminal, el notebook `Install AI Prism.py` hace lo mismo.
+**Atajo:** `./deploy.sh <PROFILE>` (Linux/macOS) o `.\deploy.ps1 <PROFILE>` (Windows) ejecuta los tres comandos de arriba en el orden correcto, con `--tag`, `--lakebase-suspend-minutes` y `--usage-policy-id` (ver [docs/es/tags.md](docs/es/tags.md)).
 
-La guía completa paso a paso (requisitos previos, primer acceso, personalización, invitación al equipo y resolución de problemas) está en **[docs/es/onboarding-deployment.md](docs/es/onboarding-deployment.md)**.
+La guía de setup es [docs/es/setup.md](docs/es/setup.md); la guía completa paso a paso de referencia (requisitos previos, primer acceso, personalización, invitación al equipo y resolución de problemas) está en **[docs/es/onboarding-deployment.md](docs/es/onboarding-deployment.md)**.
 
 ### QA
 

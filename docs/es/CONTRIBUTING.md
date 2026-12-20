@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=7c9cd5ec0aa756641a903ae0a9cf98ee2b814271 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=230257139f0ed6a87a2197e516aa1e7044ff03bc status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -71,20 +71,17 @@ recursos reales del workspace.
 4. Haz commits pequeños y cohesivos siguiendo las [convenciones de commit](#convenciones-de-commit).
 5. Abre un [pull request](#abrir-un-pull-request) contra `main`.
 
-La app ejecuta artefactos **precompilados** (`client/dist` + `server-dist/index.cjs`).
+La app ejecuta artefactos **compilados** (`client/dist` + `server-dist/index.cjs`).
 
-**No hagas commit de `client/dist` ni de `server-dist` en los PR de funcionalidades.** Los
-nombres de esos archivos llevan un hash del contenido, así que dos PR de cliente abiertos
-a la vez siempre entrarían en conflicto en ellos. Estos artefactos se regeneran y se
-incluyen en el commit **solo en los PR de release**: rama `release/*` o etiqueta `release`.
-Solo en esos PR la CI comprueba que coinciden con el código. En los demás, la CI ejecuta
-`npm run bundle` (el build debe pasar) y avisa de que los artefactos se rehacen en el
-release. Si el build cambia esos archivos en tu rama, descarta los cambios:
-`git checkout -- client/dist server-dist`.
+**Nunca hagas commit de `client/dist` ni de `server-dist`.** Son salida de build, están en
+`.gitignore` y el repositorio no tiene ninguno. La CI ejecuta `npm run bundle` en cada PR
+(el build debe pasar). `databricks.yml` envía las dos carpetas al workspace con
+`sync.include`, aunque git las ignore.
 
-**Antes de cualquier despliegue, ejecuta `npm run bundle`.** `bundle deploy` y
-`apps deploy` publican lo que haya en `client/dist` y `server-dist`. Hoy `deploy.sh` y
-`deploy.ps1` todavía **no** ejecutan ese build por sí solos.
+**Cada despliegue compila antes.** `deploy.sh` y `deploy.ps1` ejecutan
+`npm ci --include=dev` y `npm run bundle` antes de `bundle deploy`, y se detienen con un
+Node anterior al 22. Si ejecutas `bundle deploy` / `apps deploy` a mano, haz antes ese
+build. De un clon limpio a una app funcionando: [docs/setup.md](setup.md).
 
 ## Mapa de módulos del servidor
 
@@ -152,8 +149,8 @@ forma relevante se convierte en `.ts` en el mismo PR. La decisión y sus motivos
      (`export * from './foo.ts'`, más `export { default } from './foo.ts'` si hay default) solo
      cuando algún importador no pueda importar `.ts`. `shared/**` conserva sus shims.
   5. Revisa los tres consumidores: `npm run typecheck`, `node tests/run.mjs --list` (aparece
-     `foo.test.ts`) y `npm run bundle` (esbuild compila el `.ts` hacia `server-dist`; no
-     commitees `client/dist` ni `server-dist` en un PR de funcionalidad).
+     `foo.test.ts`) y `npm run bundle` (esbuild compila el `.ts` hacia `server-dist`; nunca
+     hagas commit de `client/dist` ni `server-dist`).
   6. Un módulo sin prueba propia recibe un `foo.test.ts` mínimo en el mismo PR.
 - **Receta de conversión (módulos del cliente: `client/src/lib`, `hooks`, módulos de la raíz y luego los componentes).**
   Las mismas reglas de la receta del servidor (pasos 2 a 4), más lo específico del código del navegador:
@@ -264,10 +261,13 @@ node tests/run.mjs --list                                          # solo lista 
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # igual que la CI: falla ante cualquier omisión, salvo las '[infra-skip:' (advertencias)
 ```
 
+Compila el cliente una vez antes (`npm run build:client`): las pruebas de rutas estáticas y de
+cabeceras de seguridad sirven `client/dist`, que el repositorio no incluye, y sin él se omiten
+o fallan.
+
 Usa siempre `npm test` (o `node tests/run.mjs`), no `node --test` sin argumentos. Sin
 lista de archivos, Node usa su glob por defecto, que también coincide con
 `scripts/load-test.mjs` (`*-test.mjs`).
-
 
 `node tests/run.mjs` mata su hijo `node --test` cuando vence un watchdog, para que un archivo colgado no
 consuma un job entero. El presupuesto es de 60 minutos para una ejecución local completa (la suite tarda unos
@@ -275,6 +275,7 @@ consuma un job entero. El presupuesto es de 60 minutos para una ejecución local
 `--shard i/n` (el CI usa 4 shards, es decir, 15). Define `TEST_RUN_TIMEOUT_MS` (un número positivo de
 milisegundos) para sobrescribirlo. Un timeout no prueba que haya un cuelgue: el runner indica en qué archivo
 estaba, y un archivo que corre solo hasta el final solo está lento.
+
 Las pruebas de rutas (`tests/routes.test.mjs`) levantan la `app` real en un puerto
 efímero (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`), con el gateway falso y dos usuarios
 `*.test.invalid`. Las filas creadas se borran al final.
@@ -378,7 +379,7 @@ real con `bundle deploy` cuando tenga sentido.
 - La [CI](../../.github/workflows/ci.yml) debe estar en verde, con al menos una aprobación
   antes del merge. Ejecuta:
   - `npm test` (sin omisiones inesperadas: una omisión cuyo motivo empieza con `[infra-skip:` es solo una advertencia; aislamiento 19/19, RLS 16/16) y `npm run qa`;
-  - el build (la verificación de que `client/dist`/`server-dist` están al día solo en los PR de release);
+  - el build (`npm run bundle`, y después la prueba de arranque y la guarda de privacidad sobre lo que escribió);
   - el smoke contra el gateway falso;
   - `npm audit` (solo informe);
   - el job E2E + accesibilidad y el typecheck.

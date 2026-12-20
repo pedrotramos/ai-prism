@@ -68,19 +68,17 @@ workspace resources.
 4. Make small, cohesive commits following the [commit conventions](#commit-conventions).
 5. Open a [pull request](#opening-a-pull-request) against `main`.
 
-The app runs **pre-built** artifacts (`client/dist` + `server-dist/index.cjs`).
+The app runs **built** artifacts (`client/dist` + `server-dist/index.cjs`).
 
-**Do not commit `client/dist` or `server-dist` in feature PRs.** Their file names carry a
-content hash, so any two client PRs open at the same time would always conflict there.
-These artifacts are rebuilt and committed **only in release PRs**: branch `release/*` or
-label `release`. Only those PRs get the CI check that they match the code. On every other
-PR, CI runs `npm run bundle` (the build must pass) and notes that the artifacts are rebuilt
-at release. If the build changes those files on your branch, discard the changes:
-`git checkout -- client/dist server-dist`.
+**Never commit `client/dist` or `server-dist`.** They are build output, listed in
+`.gitignore`, and the repository carries none. CI runs `npm run bundle` on every PR (the
+build must pass). `databricks.yml` ships both folders to the workspace through
+`sync.include`, even though git ignores them.
 
-**Before any deploy, run `npm run bundle`.** `bundle deploy` and `apps deploy` publish
-whatever is in `client/dist` and `server-dist`. Today `deploy.sh` and `deploy.ps1` do
-**not** run that build on their own.
+**Every deploy builds first.** `deploy.sh` and `deploy.ps1` run `npm ci --include=dev` and
+`npm run bundle` before `bundle deploy`, and stop on Node older than 22. If you run
+`bundle deploy` / `apps deploy` by hand, run that build yourself first. From a clean clone
+to a running app: [docs/setup.md](docs/setup.md).
 
 ## Server module map
 
@@ -150,7 +148,7 @@ The code moves to TypeScript **by ownership**: a file you own and materially cha
      import `.ts`. `shared/**` keeps its shims.
   5. Check the three consumers: `npm run typecheck`, `node tests/run.mjs --list` (the
      `foo.test.ts` is listed) and `npm run bundle` (esbuild compiles the `.ts` into
-     `server-dist`; do not commit `client/dist` or `server-dist` in a feature PR).
+     `server-dist`; never commit `client/dist` or `server-dist`).
   6. A module without a test of its own gets a minimal `foo.test.ts` in the same PR.
 - **Conversion recipe (client modules: `client/src/lib`, `hooks`, root modules, then components).**
   Same rules as the server recipe (steps 2 to 4), plus what is specific to the browser code:
@@ -261,16 +259,19 @@ node tests/run.mjs --list                                          # only list t
 node tests/run.mjs --fail-on-skip --expect server/isolation.test.js=19 --expect server/rls.test.js=16   # same as CI: fails on any skip except '[infra-skip:' ones (warnings)
 ```
 
+Build the client once first (`npm run build:client`): the static-route and security-header
+tests serve `client/dist`, which the repository does not carry, and skip or fail without it.
+
 Always use `npm test` (or `node tests/run.mjs`), not a bare `node --test`. With no file
 list, Node falls back to its default glob, which also matches `scripts/load-test.mjs`
 (`*-test.mjs`).
-
 
 `node tests/run.mjs` kills its `node --test` child when a watchdog expires, so a hung file cannot eat a whole
 job. The budget is 60 minutes for a full local run (the suite takes about 15 minutes on an idle machine and
 more than 30 on a busy one) and `60 / n` minutes, never under 15, for `--shard i/n` (CI uses 4 shards, so 15).
 Set `TEST_RUN_TIMEOUT_MS` (a positive number of milliseconds) to override it. A timeout is not proof of a
 hang: the runner names the file it was in, and a file that runs alone to its end is only slow.
+
 The route tests (`tests/routes.test.mjs`) start the real `app` on an ephemeral port
 (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`) with the fake gateway and two `*.test.invalid`
 users. The rows they create are deleted at the end.
@@ -374,7 +375,7 @@ UI changes, run `npm run test:e2e`. Validate against a real workspace with
 - [CI](.github/workflows/ci.yml) must be green, with at least one approval before
   merge. It runs:
   - `npm test` (no unexpected skips: a skip whose reason starts with `[infra-skip:` is only a warning; isolation 19/19, RLS 16/16) and `npm run qa`;
-  - the build (the check that `client/dist`/`server-dist` are current runs only on release PRs);
+  - the build (`npm run bundle`, then the boot test and the privacy guard on what it wrote);
   - the smoke against the fake gateway;
   - `npm audit` (report only);
   - the E2E + accessibility job and the typecheck.
