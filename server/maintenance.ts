@@ -12,8 +12,7 @@
 //   - runMaintenance() is the cross-replica claim: in one maintenance-identity transaction it takes the try-variant advisory lock
 //     (MAINTENANCE_LOCK_KEY) and compares the stored stamp (app_settings.maintenance_last_sweep_at); only the replica that moves the stamp runs
 //     the sweeps. The sweeps keep their own locks (and the retention its daily stamp), so a crash or a second trigger can never double work.
-import { sweepUserEvents } from './db/userEvents.ts'
-import { runRetentionSweep, runEphemeralSweep, runShareSweep, runTurnSweep, claimMaintenanceRound } from './retention.ts'
+import { runRetentionSweep, runEphemeralSweep, runShareSweep, runTurnSweep, runUserEventsSweep, claimMaintenanceRound } from './retention.ts'
 import { logger } from './log.ts'
 export { MAINTENANCE_STAMP_KEY } from './retention.ts'
 
@@ -22,7 +21,7 @@ export const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000
 type Logger = { info(msg: string, fields?: Record<string, unknown>): unknown; warn(msg: string, fields?: Record<string, unknown>): unknown }
 
 /** The sweeps of one round, each independent: one failing never stops the others. */
-export const DEFAULT_SWEEPS: ReadonlyArray<() => Promise<unknown>> = Object.freeze([() => runRetentionSweep(), () => runEphemeralSweep(), () => runShareSweep(), () => runTurnSweep(), () => sweepUserEvents()])
+export const DEFAULT_SWEEPS: ReadonlyArray<() => Promise<unknown>> = Object.freeze([() => runRetentionSweep(), () => runEphemeralSweep(), () => runShareSweep(), () => runTurnSweep(), () => runUserEventsSweep()])
 
 export type MaintenanceResult = { status: 'done'; failed: number } | { status: 'skipped'; reason: 'locked' | 'recent' }
 

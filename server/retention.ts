@@ -42,13 +42,15 @@
 // retried (the row is gone): an orphan file on the volume, never a row that
 // points at a missing file.
 import { withTx } from './db/pool.ts'
+import type { DbClient } from './db/pool.ts'
 import { readAppSettings } from './db/admin.ts'
 import { recordAdminAction, SYSTEM_ACTOR } from './audit.ts'
 import { deleteImageFile } from './imageStore.ts'
 import { turnLock } from './turnLock.ts'
 import { EPHEMERAL_IDLE_MS } from './db/ephemeral.ts'
 import { logger } from './log.ts'
-import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY, MAINTENANCE_LOCK_KEY } from './lockKeys.ts'
+import { sweepUserEventsTx } from './db/userEvents.ts'
+import { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY, USER_EVENTS_SWEEP_LOCK_KEY, MAINTENANCE_LOCK_KEY } from './lockKeys.ts'
 
 // The advisory-lock keys of the sweeps live in server/lockKeys.ts (APR2, APR3, APR5, APR7), re-exported here.
 export { RETENTION_LOCK_KEY, EPHEMERAL_LOCK_KEY, SHARE_SWEEP_LOCK_KEY, TURN_SWEEP_LOCK_KEY }
@@ -367,6 +369,21 @@ export async function runTurnSweep({
     log.info(`turn sweep: done recovered=${result.recovered} events_batches=${result.events} runs=${result.runs}`, result)
   }
   return result
+}
+
+/**
+ * The user-event rule (F5, migration 0062): rows of user_events older than 7 days, then rows beyond the newest 500 of each user. As the maintenance identity (no user,
+ * app.maintenance on, the aiue_events_maint_* policies), under its own advisory lock so one instance sweeps. Resolves the number of rows deleted (counts only).
+ */
+export async function runUserEventsSweep({ log = logger }: { log?: Logger } = {}): Promise<number> {
+  const n = (await withTx('', null, async (c: SweepClient) => {
+    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
+    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [USER_EVENTS_SWEEP_LOCK_KEY])
+    if (!lock.rows[0].ok) return 0
+    return sweepUserEventsTx(c as unknown as DbClient)
+  })) as number
+  if (n) log.info(`user events sweep: deleted=${n}`)
+  return n
 }
 
 export const MAINTENANCE_STAMP_KEY = 'maintenance_last_sweep_at'

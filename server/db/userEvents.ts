@@ -7,7 +7,6 @@ import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { USER_EVENT_KINDS } from '../../shared/contracts/userEvents.ts'
 import type { UserEventKind } from '../../shared/contracts/userEvents.ts'
-import { USER_EVENTS_SWEEP_LOCK_KEY } from '../lockKeys.ts'
 import { logger } from '../log.ts'
 
 export type { UserEventKind }
@@ -86,7 +85,7 @@ export function eventHeads(emails: string[]): Promise<Map<string, number>> {
 
 /**
  * Retention (lazy maintenance, D52): rows older than `maxAgeDays`, then rows beyond the newest `keepPerUser` of each user. The caller is the maintenance
- * identity (no user, app.maintenance on). Resolves the number of rows deleted.
+ * identity (server/retention.ts runUserEventsSweep sets it). Resolves the number of rows deleted.
  */
 export async function sweepUserEventsTx(c: DbClient, o: { keepPerUser?: number; maxAgeDays?: number } = {}): Promise<number> {
   const keep = o.keepPerUser ?? KEEP_PER_USER
@@ -99,16 +98,6 @@ export async function sweepUserEventsTx(c: DbClient, o: { keepPerUser?: number; 
     [keep]
   )
   return (old.rowCount ?? 0) + (over.rowCount ?? 0)
-}
-
-/** The sweep as the maintenance identity, under its own advisory lock (one instance sweeps; the others skip). */
-export async function sweepUserEvents(): Promise<number> {
-  return withTx('', null, async (c: DbClient) => {
-    await c.query(`SELECT set_config('app.maintenance', 'on', true)`)
-    const lock = await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [USER_EVENTS_SWEEP_LOCK_KEY])
-    if (!lock.rows[0].ok) return 0
-    return sweepUserEventsTx(c)
-  }) as Promise<number>
 }
 
 /**
