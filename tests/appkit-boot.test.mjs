@@ -105,6 +105,9 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
   const port = await freePort()
   const home = path.join(work, `home-${port}`)
   mkdirSync(home, { recursive: true })
+  // AppKit >= 0.115 (Databricks SDK) throws ProfileError when DATABRICKS_CONFIG_FILE names a
+  // missing file, so isolate from ~/.databrickscfg with an EMPTY file, not an absent one.
+  writeFileSync(path.join(home, 'empty-databrickscfg'), '')
   // Clean env on purpose: no PG*, no LOCAL_DEV_MODE, no ~/.databrickscfg — only
   // what the Apps runtime would hand the process (host + credentials + PORT).
   const env = {
@@ -115,7 +118,7 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
     DATABRICKS_APP_NAME: 'ai-prism',
     DATABRICKS_HOST: workspaceUrl,
     DATABRICKS_TOKEN: 'fake-token',
-    DATABRICKS_CONFIG_FILE: path.join(home, 'no-databrickscfg'),
+    DATABRICKS_CONFIG_FILE: path.join(home, 'empty-databrickscfg'),
     ...extraEnv,
   }
   const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })

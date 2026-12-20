@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
-    "@databricks/appkit": "0.76.1",
+    "@databricks/appkit": "0.115.2",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.3.0",
     "@fontsource/ibm-plex-serif": "^5.3.0",
@@ -110,6 +110,6 @@
     "playwright-core": "1.65.0",
     "sanitize-html": "2.18.2",
     "yauzl": "^3.4.0",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   }
 }
