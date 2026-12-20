@@ -277,6 +277,22 @@ const catalog: Record<keyof typeof en, string> = {
   'turnRail.label': 'Turnos de la conversación',
   'turnRail.goTo': 'Ir al mensaje {n} de {total}: {prompt}',
   'turnRail.noAnswer': 'Aún sin respuesta',
+  // C-06: la aprobación que espera una llamada MCP de escritura
+  'message.approval.title': '¿Aprobar esta acción?',
+  'message.approval.lead': 'El asistente quiere ejecutar una herramienta que puede cambiar algo fuera de este chat.',
+  'message.approval.tool': 'Herramienta',
+  'message.approval.server': 'Servidor',
+  'message.approval.args': 'Argumentos',
+  'message.approval.truncated': '(abreviado)',
+  'message.approval.approve': 'Aprobar',
+  'message.approval.deny': 'Denegar',
+  'message.approval.hint': 'No se ejecuta nada hasta que apruebes. Si no respondes, se deniega.',
+  'message.approval.expires': 'Vence a las {time}',
+  'message.approval.sending': 'Enviando tu respuesta…',
+  'message.approval.approved': 'Aprobado: ejecutando.',
+  'message.approval.denied': 'Denegado: no se ejecutará.',
+  'message.approval.error': 'No se pudo enviar tu respuesta. Puede haber vencido.',
+  'message.approval.region': 'Se necesita aprobación para la herramienta {tool}',
 }
 
 export default catalog

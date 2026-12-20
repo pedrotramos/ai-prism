@@ -155,6 +155,9 @@ export const RLS_0055_TABLES = Object.freeze(['schedule_grants'])
 // material, which lives in UC secrets). The scheduler identity reads and writes it (the rotation leader), an admin reads it (the admin card). ENABLE + FORCE.
 export const RLS_0056_TABLES = Object.freeze(['schedule_token_keys'])
 
+// created with its policy by 0062_mcp_write_approval (SEC-D, C-06): the approvals a turn waits on for a write MCP call. Owner-only (one policy), ENABLE + FORCE.
+export const RLS_0062_TABLES = Object.freeze(['mcp_tool_approvals'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -178,4 +181,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0054_TABLES,
   ...RLS_0055_TABLES,
   ...RLS_0056_TABLES,
+  ...RLS_0062_TABLES,
 ])

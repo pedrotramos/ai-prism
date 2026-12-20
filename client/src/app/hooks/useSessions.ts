@@ -14,6 +14,8 @@ import type { Route } from '../routes.ts'
 // a conversation id: strings from the URL hash, numbers from some API payloads
 type Id = string | number
 
+import type { ToolApproval } from '../../lib/toolApproval.ts'
+
 interface ToolCall {
   id: string
   name?: string
@@ -24,6 +26,8 @@ interface ToolCall {
   startedAt?: number
   result?: unknown
   durationMs?: number
+  /** C-06: a write MCP call waiting for the user's answer (cleared by its result) */
+  approval?: ToolApproval | null
 }
 
 /** Why a turn failed and what Retry should do about it (see retryPlan in useTurnStream). */

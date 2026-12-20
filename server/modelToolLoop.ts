@@ -33,6 +33,13 @@ export interface ModelToolLoopDeps {
 // Per-turn budget for tool time (server/toolRouting.js); 0 = off.
 const TURN_TOOL_BUDGET_MS = turnToolBudgetMs()
 
+// C-07: said to the user when a write call was sent and the turn stopped (or the call timed out) before a reply: the outcome is unknown.
+const UNCERTAIN_NOTICE = {
+  en: 'The call to "{tool}" was sent, but the answer never arrived: whether it took effect is unknown. Check the other system before trying again.',
+  pt: 'A chamada a "{tool}" foi enviada, mas a resposta não chegou: não se sabe se ela teve efeito. Confira no outro sistema antes de tentar de novo.',
+  es: 'La llamada a "{tool}" se envió, pero la respuesta no llegó: no se sabe si surtió efecto. Revísalo en el otro sistema antes de intentarlo de nuevo.',
+}
+
 // Injected once, right before the guaranteed synthesis round (tools already
 // dropped) — tells the model to STOP calling tools and deliver the final
 // answer plus any requested artifact with the data gathered so far.
@@ -308,7 +315,9 @@ export async function runModelToolLoop({
         toolTrace.push({ id: tc.id, name: tc.function?.name, label, args: traceArgs, result: resultText, status, durationMs, uiResource, resultRefs, agentMeta })
         send({ type: 'tool_result', id: tc.id, status, result: resultText, durationMs, ...(agentMeta ? { meta: agentMeta } : {}), ...(uiResource ? { hasUi: true, uiServiceName: uiResource.serviceName } : {}) })
         if (uncertain) {
-          send({ type: 'notice', code: 'mcp_call_uncertain', message: resultText, toolCallId: tc.id, tool: uncertain.tool })
+          const note = (UNCERTAIN_NOTICE[lang as 'pt' | 'en' | 'es'] || UNCERTAIN_NOTICE.en).replace('{tool}', String(uncertain.tool ?? ''))
+          answer += `\n\n${note}` // persisted with the answer, like the other notices
+          send({ type: 'notice', code: 'mcp_call_uncertain', message: note, toolCallId: tc.id, tool: uncertain.tool })
           if (signal?.aborted) throw uncertain // stopped: the turn ends here, with the call on record
         }
         // sources come only from the tool's structured data (never from its text); ids are assigned here, in arrival order

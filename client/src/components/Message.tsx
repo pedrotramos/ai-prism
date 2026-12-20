@@ -18,6 +18,9 @@ import { codeRanges, stripMarks } from '../../../shared/citations.ts'
 import ThinkingIndicator from './message/ThinkingIndicator.tsx'
 import NoticeCard from './message/NoticeCard.tsx'
 import AgentAuthCard from './message/AgentAuthCard.tsx'
+import ToolApprovalCard from './message/ToolApprovalCard.tsx'
+import { pendingApprovals } from '../lib/toolApproval.ts'
+import type { ToolApproval } from '../lib/toolApproval.ts'
 import { authCardFor } from '../lib/a2aOauth.ts'
 import ActionButton from './message/ActionButton.tsx'
 import { getSpeakingId, subscribeSpeech } from '../lib/speech.ts'
@@ -57,6 +60,8 @@ interface MessageToolCall {
   uiCsp?: { connectDomains?: string[]; resourceDomains?: string[]; frameDomains?: string[] }
   // an agent call's { source, key, state, provider?, reason? } (agents-t11): what the "Autorizar" card reads
   meta?: unknown
+  // C-06: a write MCP call waiting for the user's answer
+  approval?: ToolApproval | null
 }
 
 // Rendered piece of an assistant message, in the order the text had them.
@@ -652,6 +657,8 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
               </Fragment>
             ))}
             {showStrip && stripAt >= items.length && <SourceStrip sources={sources} />}
+            {/* C-06: a write MCP call waits for the user (only while the turn runs: the server denies it when the turn ends) */}
+            {streaming && pendingApprovals(toolCalls).map((tc) => <ToolApprovalCard key={tc.approval.approvalId} approval={tc.approval} />)}
             {/* an A2A agent that needs the user's own sign-in (agents-t11): one card per provider, once the turn has ended */}
             {!streaming && authCards.map(({ card, label }) => <AgentAuthCard key={card.provider} card={card} agentName={label} onRetry={retry as VoidFn | null | undefined} />)}
             {/* one progress signal at a time (showThinkingRow): the cursor while

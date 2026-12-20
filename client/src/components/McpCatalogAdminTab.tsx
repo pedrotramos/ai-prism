@@ -31,11 +31,15 @@ interface CatalogEntry {
   hidden?: boolean
   source?: string
   overridden?: boolean
+  /** C-06: the admin's per-tool class overrides */
+  toolClasses?: Record<string, 'read' | 'write'>
 }
 
 interface McpTool {
   name: string
   description?: string
+  /** C-06: read / write as the server's own annotations say (no annotation = write) */
+  declaredClass?: 'read' | 'write'
 }
 
 // Result of POST /api/admin/mcp-catalog/inspect plus the editable fields.
@@ -114,6 +118,20 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
       setInspecting(false)
     }
   }
+
+  // C-06: the class of one tool (read / write) the admin sets over the server's annotations; '' clears it. A write tool asks the user before it runs.
+  const setToolClass = async (service: string, tool: string, value: '' | 'read' | 'write') => {
+    setBusy(`${service}:${tool}`)
+    try {
+      await putJSON(`/api/admin/mcp-catalog/${encodeURIComponent(service)}/tool-classes/${encodeURIComponent(tool)}`, { class: value || null })
+      await load()
+    } catch (e) {
+      setError(errText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const previewEntry = preview ? entries?.find((e) => e.connectionName === preview.serviceName) : undefined
 
   const alreadyIn = preview && entries?.some((e) => e.connectionName === preview.serviceName)
   // the server refuses the same two (see PUT /api/admin/mcp-catalog/:name)
@@ -270,15 +288,34 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
                 </div>
                 {preview.tools?.length ? (
                   <div className="flex flex-wrap gap-1">
-                    {preview.tools.slice(0, MAX_TOOL_CHIPS).map((tool) => (
-                      <span
-                        key={tool.name}
-                        title={tool.description}
-                        className="text-caption font-mono rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5"
-                      >
-                        {tool.name}
-                      </span>
-                    ))}
+                    {preview.tools.slice(0, MAX_TOOL_CHIPS).map((tool) => {
+                      const override = previewEntry?.toolClasses?.[tool.name] || ''
+                      const effective = override || tool.declaredClass || 'write'
+                      return (
+                        <span
+                          key={tool.name}
+                          title={tool.description}
+                          className="inline-flex items-center gap-1 text-caption font-mono rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5"
+                        >
+                          {tool.name}
+                          {previewEntry ? (
+                            <select
+                              aria-label={t('mcpAdmin.toolClass.label', { tool: tool.name })}
+                              value={override}
+                              disabled={busy === `${preview.serviceName}:${tool.name}`}
+                              onChange={(e) => void setToolClass(preview.serviceName, tool.name, e.target.value as '' | 'read' | 'write')}
+                              className="tap-target text-caption font-sans rounded border border-[var(--border)] bg-[var(--surface-2)] px-1"
+                            >
+                              <option value="">{t('mcpAdmin.toolClass.auto', { class: t(`mcpAdmin.toolClass.${tool.declaredClass || 'write'}`) })}</option>
+                              <option value="read">{t('mcpAdmin.toolClass.read')}</option>
+                              <option value="write">{t('mcpAdmin.toolClass.write')}</option>
+                            </select>
+                          ) : (
+                            <span className="font-sans text-[var(--faint)]">{t(`mcpAdmin.toolClass.${effective}`)}</span>
+                          )}
+                        </span>
+                      )
+                    })}
                     {preview.tools.length > MAX_TOOL_CHIPS && (
                       <span className="text-caption text-[var(--faint)] px-1 py-0.5">
                         {t('mcpAdmin.add.moreTools', { n: preview.tools.length - MAX_TOOL_CHIPS })}
@@ -288,6 +325,7 @@ export default function McpCatalogAdminTab({ open }: McpCatalogAdminTabProps) {
                 ) : (
                   <div className="text-label text-[var(--muted)]">{t('mcpAdmin.add.noTools')}</div>
                 )}
+                {previewEntry && preview.tools?.length ? <p className="mt-2 text-caption text-[var(--faint)]">{t('mcpAdmin.toolClass.hint')}</p> : null}
               </div>
             )}
             {preview.status === 'needs_login' && (

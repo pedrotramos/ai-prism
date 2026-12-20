@@ -25,6 +25,7 @@
 // curated ones; users see only the visible set and still connect OBO.
 import { listMcpServer, primeMcpServerCache } from './mcpClient.ts'
 import { listMcpCatalogRows, appServiceToken } from './db.ts'
+import { classifyMcpTool } from './mcpToolClass.ts'
 import { MANAGED_WEB_SEARCH_SERVICE } from './webSearch/mcpProviders.ts'
 import { classifyMcpService, catalogAdmits, catalogClass, MANAGED_MCP_CLASSES } from './mcpCredentials.ts'
 import { logger } from './log.ts'
@@ -66,7 +67,7 @@ interface Admission {
 }
 interface ProbeResult {
   status: 'connected' | 'needs_login' | 'forbidden' | 'unavailable'
-  tools: { name: string; description?: string }[]
+  tools: { name: string; description?: string; declaredClass?: 'read' | 'write' }[]
   loginUrl?: string
   error?: string
 }
@@ -150,7 +151,8 @@ async function probeMcpServiceTools(token: string, connectionName: string, { cac
     const { tools } = server
     return {
       status: 'connected',
-      tools: tools.map((t) => ({ name: t.name, description: (t.description || '').slice(0, 300) })),
+      // `declaredClass`: what the server's own annotations say (C-06); the admin's override is applied on top, at turn time
+      tools: tools.map((t) => ({ name: t.name, description: (t.description || '').slice(0, 300), declaredClass: classifyMcpTool(t.annotations) })),
     }
   } catch (e) {
     const msg = String((e as Error | undefined)?.message || '')

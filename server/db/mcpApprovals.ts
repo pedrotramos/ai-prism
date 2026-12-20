@@ -11,6 +11,9 @@ import type { ApprovalOutcome, ApprovalStore } from '../mcpApproval.ts'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const POLL_MS = 400
+/** The statements, exported so the RLS test runs exactly these under the app role. $1 id, $2 owner, $3 nonce hash, $4 new state. */
+export const DECIDE_SQL = `UPDATE mcp_tool_approvals SET state = $4, decided_at = now()
+            WHERE id = $1 AND owner_email = $2 AND nonce_hash = $3 AND state = 'pending' AND expires_at > now() RETURNING 1`
 const wake = new Map<string, Set<() => void>>() // same-instance fast path, by approval id
 
 export function dbApprovalStore({ timeoutMs = approvalTimeoutMs(), pollMs = POLL_MS }: { timeoutMs?: number; pollMs?: number } = {}): ApprovalStore {
@@ -33,8 +36,7 @@ export function dbApprovalStore({ timeoutMs = approvalTimeoutMs(), pollMs = POLL
       if (!UUID_RE.test(String(id)) || typeof nonce !== 'string' || !nonce || nonce.length > 200) return false
       const ok = await withTx(owner, token, async (c) => {
         const r = await c.query(
-          `UPDATE mcp_tool_approvals SET state = $4, decided_at = now()
-            WHERE id = $1 AND owner_email = $2 AND nonce_hash = $3 AND state = 'pending' AND expires_at > now() RETURNING 1`,
+          DECIDE_SQL,
           [id, owner, hashNonce(nonce), decision === 'approve' ? 'approved' : 'denied']
         )
         return (r.rowCount as number) > 0

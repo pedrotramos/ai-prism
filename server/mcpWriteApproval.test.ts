@@ -206,3 +206,26 @@ test('C-07 abort AFTER the reply arrived: a normal result, not uncertain', async
     assert.ok(!h.events.some((e) => e.status === 'uncertain'))
   } finally { await fake.close() }
 })
+
+test('C-06: buildToolDefs classifies each listed tool from its annotations; an admin override wins; no annotation = write', async () => {
+  const { buildToolDefs } = await import('./tools.ts')
+  const { primeMcpServerCache } = await import('./mcpClient.ts')
+  const { externalMcpUrl } = await import('./externalMcp.ts')
+  const NAME = 'main.default.fake_mcp'
+  const tool = (name: string, annotations?: Record<string, unknown>) => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, ...(annotations ? { annotations } : {}) })
+  primeMcpServerCache(externalMcpUrl(NAME), OWNER, { tools: [tool('read_page', { readOnlyHint: true }), tool('create_issue'), tool('destructive_read', { readOnlyHint: true, destructiveHint: true }), tool('flagged_write', { readOnlyHint: true }), tool('flagged_read')], instructions: '' } as never)
+  const built = await buildToolDefs([{ kind: 'mcp-external', connectionName: NAME }], 't', OWNER, {
+    includePython: false,
+    mcpAdmission: () => ({ ok: true, credentialClass: 'per_user' }),
+    mcpApps: false,
+    mcpInfo: new Map([[NAME, { toolClasses: { flagged_write: 'write', flagged_read: 'read' } }]]),
+  } as never)
+  const cls = Object.fromEntries([...built.resolvers.values()].filter((r: any) => r.kind === 'mcp-external').map((r: any) => [r.mcpToolName, [r.toolClass, r.readOnly]]))
+  assert.deepEqual(cls, {
+    read_page: ['read', true],
+    create_issue: ['write', false],
+    destructive_read: ['write', false],
+    flagged_write: ['write', false], // the admin overrode a read-only annotation
+    flagged_read: ['read', true], // and an unannotated tool the admin vouched for
+  })
+})

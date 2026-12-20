@@ -666,4 +666,10 @@ export default {
   'schedAdmin.errors.grant_required': 'The owner has to authorize AI Prism again. An admin cannot authorize on their behalf; ask the owner to open Schedules and authorize.',
   'schedAdmin.errors.network': 'No connection. Try again.',
   'schedAdmin.errors.internal_error': 'Something went wrong. Try again.',
+  // C-06: the class of an MCP tool (a write tool asks the user before it runs)
+  'mcpAdmin.toolClass.label': 'Class of tool {tool}',
+  'mcpAdmin.toolClass.auto': 'From the server: {class}',
+  'mcpAdmin.toolClass.read': 'Read-only (no prompt)',
+  'mcpAdmin.toolClass.write': 'Write (asks the user)',
+  'mcpAdmin.toolClass.hint': 'A tool counts as read-only only if its server says so. Anything else asks the user before it runs. Your choice here wins over the server and is recorded in the audit log.',
 }
