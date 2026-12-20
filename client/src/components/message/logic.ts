@@ -324,15 +324,15 @@ export type ReasoningOutcome = 'running' | 'stopped' | 'failed' | 'ok' | 'none'
  * How the card's own steps ended, for the header icon (the turn may still be
  * streaming text: only this card's calls count).
  *  - no calls: `none` (a reasoning-only card keeps the static sparkle, even while active)
+ *  - the turn was stopped on this card (`ended`: Stop pressed, or a stored cancelled turn): `stopped`, whatever the steps did
  *  - a call still `running`: `running` while the card is active, else `stopped` (never a spinner forever)
- *  - all calls finished, but the turn was stopped on this card (`ended`): `stopped`
  *  - otherwise `failed` if any call failed (partial failure included), else `ok`
  */
 export function reasoningOutcome(calls: StepCall[], active: boolean, ended = false): ReasoningOutcome {
   if (calls.length === 0) return 'none'
+  if (ended) return 'stopped'
   const sum = stepsSummary(calls)
   if (sum.running) return active ? 'running' : 'stopped'
-  if (ended) return 'stopped'
   return sum.failed > 0 ? 'failed' : 'ok'
 }
 

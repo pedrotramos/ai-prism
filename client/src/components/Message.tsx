@@ -113,6 +113,8 @@ interface MessageData {
   created_at?: string
   /** a stored answer of a turn the user stopped; the trailing ℹ️ notice marks the same */
   status?: string
+  /** local: the user pressed Stop on this live turn */
+  stopRequested?: boolean
   error?: string | { message?: string; prompt?: string } | null
   reasoning?: string
   media_processing?: { model?: string; files?: string[]; usage?: MessageUsage }
@@ -361,7 +363,7 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
   const toolCalls = msg.toolCalls || msg.tool_calls
   const segments = isUser ? [] : splitSegments(body, msg.blocks, toolCalls, streaming)
   // the turn was cut short (the user's Stop, a time or round limit): the stored answer says so with a status or its trailing ℹ️ notice
-  const stoppedEarly = !streaming && (msg.status === 'cancelled' || notice?.kind === 'stopped')
+  const stoppedEarly = Boolean(msg.stopRequested) || (!streaming && (msg.status === 'cancelled' || notice?.kind === 'stopped'))
   // what the chips, the strip and the uncertainty marks read: only sources this message really has
   const sources = useMemo(() => (Array.isArray(msg.sources) ? msg.sources.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string') : []), [msg.sources])
   const showConfidence = useShowConfidence()
