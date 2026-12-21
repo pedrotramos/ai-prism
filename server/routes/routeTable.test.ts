@@ -235,7 +235,7 @@ const EXPECTED_ROUTES = [
   'POST /api/artifacts/:kind/:id/versions [auth,<anonymous>]',
   'POST /api/artifacts/:kind/:id/versions/:n/export [auth,<anonymous>]',
   'POST /api/artifacts/:kind/:id/versions/:n/restore [auth,<anonymous>]',
-  'POST /api/chat [auth,multerMiddleware,rebindUsageScope,<anonymous>]',
+  'POST /api/chat [auth,uploadGuard,rebindUsageScope,<anonymous>]',
   'POST /api/deck-templates [auth,<anonymous>]',
   'POST /api/deck-templates/:id/scope [auth,requireAdmin,<anonymous>]',
   'POST /api/deck-templates/:id/select [auth,<anonymous>]',
