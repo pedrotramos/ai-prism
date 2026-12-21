@@ -657,6 +657,7 @@ const runMessage = (d: Dep, email: string, runId: string) =>
 async function openTx(d: Dep, email: string) {
   const c = new pg.Client(opts(d.db, d.sp))
   await c.connect()
+  await c.query(`SET search_path TO ai_prism, public`)
   await c.query('BEGIN')
   await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [email])
   return c

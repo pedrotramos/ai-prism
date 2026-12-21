@@ -258,11 +258,38 @@ export function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, in
 // ---- salvageTurnRun ---------------------------------------------------------------------------------------------------
 
 /**
+ * The ONE arbiter between the engine's normal commit (commitTurnAnswer) and the shutdown salvage: `turn_runs.message_id` of the chat's running run.
+ * Whoever sets it first wins; the other sees it set and adopts that message. The conditional UPDATE row-locks the run, so a second writer waits for
+ * the first one's transaction to end and then reads its outcome (never two rows, whichever order or interleaving).
+ *   claimed  this message is the run's answer
+ *   lost     another writer's message already is: roll yours back and adopt `messageId`
+ *   no_run   the chat has no running run (the legacy boot, a headless call without one): nothing to arbitrate
+ */
+export async function claimRunAnswerTx(
+  c: DbClient,
+  ownerEmail: string,
+  sessionId: string | number,
+  messageId: string | number
+): Promise<{ state: 'claimed' | 'lost' | 'no_run'; messageId: string }> {
+  const u = await c.query(
+    `UPDATE turn_runs SET message_id = $3::bigint WHERE session_id = $1 AND owner_email = $2 AND status = 'running' AND message_id IS NULL RETURNING id`,
+    [sessionId, ownerEmail, messageId]
+  )
+  if (u.rows.length) return { state: 'claimed', messageId: String(messageId) }
+  const e = await c.query(
+    `SELECT message_id FROM turn_runs WHERE session_id = $1 AND owner_email = $2 AND status = 'running' AND message_id IS NOT NULL`,
+    [sessionId, ownerEmail]
+  )
+  if (e.rows.length) return { state: 'lost', messageId: String(e.rows[0].message_id) }
+  return { state: 'no_run', messageId: String(messageId) }
+}
+
+/**
  * The shutdown drain's last resort (server/turnRunner.ts drain): saves the partial answer of a run whose engine never finished it, ONCE per run.
- * The run row is locked (`FOR UPDATE`, still `running`, held by this instance) and the saved message is recorded on it in the same transaction, so
- * two callers racing for the same run (or a repeated call) get the same message and only the first writes it; a run that already ended gets none.
- * If the engine already saved this turn's answer (an assistant row in the chat since the run began; one run per chat is live at a time) it is adopted,
- * never doubled. `saved` is true only for the caller that wrote the row.
+ * It writes under a savepoint and then claims `turn_runs.message_id` (claimRunAnswerTx's key): if the run already has an answer (the engine's commit
+ * got there first, or another salvage), or any other assistant row of this chat appeared since the run began (a writer that does not claim; one run
+ * per chat is live at a time), the savepoint is rolled back and that message is adopted, never doubled. It takes no lock before it writes, so a
+ * late engine commit is never held up by a salvage in flight. `saved` is true only for the caller whose row stayed.
  */
 export async function salvageTurnRunTx(
   c: DbClient,
@@ -273,27 +300,46 @@ export async function salvageTurnRunTx(
 ): Promise<{ messageId: string | null; saved: boolean }> {
   if (!isUuid(runId)) return { messageId: null, saved: false }
   const r = await c.query(
-    `SELECT session_id, started_at, message_id FROM turn_runs
-      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running' FOR UPDATE`,
+    `SELECT session_id, started_at, message_id FROM turn_runs WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'`,
     [runId, ownerEmail, instanceId]
   )
   const run = r.rows[0]
   if (!run) return { messageId: null, saved: false }
   if (run.message_id != null) return { messageId: String(run.message_id), saved: false }
-  const had = await c.query(
-    `SELECT id FROM chat_messages WHERE session_id = $1 AND role = 'assistant' AND created_at >= $2 ORDER BY id DESC LIMIT 1`,
-    [run.session_id, run.started_at]
-  )
-  let messageId: string
-  let saved = false
-  if (had.rows.length) messageId = String(had.rows[0].id)
-  else {
-    const m = await insertOwnedMessage(c, ownerEmail, { sessionId: run.session_id, role: 'assistant', content: o.content })
-    messageId = String(m.id)
-    saved = true
+  /** records `id` as the run's answer unless one is recorded already; returns the one that stands */
+  const adopt = async (id: string) => {
+    const u = await c.query(
+      `UPDATE turn_runs SET message_id = COALESCE(message_id, $2::bigint) WHERE id = $1::uuid AND status = 'running' RETURNING message_id`,
+      [runId, id]
+    )
+    return { messageId: u.rows.length ? String(u.rows[0].message_id) : id, saved: false }
   }
-  await c.query(`UPDATE turn_runs SET message_id = $2::bigint WHERE id = $1::uuid`, [runId, messageId])
-  return { messageId, saved }
+  const others = (except: string | null) =>
+    c.query(
+      `SELECT id FROM chat_messages WHERE session_id = $1 AND role = 'assistant' AND created_at >= $2 AND ($3::bigint IS NULL OR id <> $3::bigint) ORDER BY id LIMIT 1`,
+      [run.session_id, run.started_at, except]
+    )
+  const had = await others(null)
+  if (had.rows.length) return adopt(String(had.rows[0].id))
+  await c.query('SAVEPOINT salvage_answer')
+  const m = await insertOwnedMessage(c, ownerEmail, { sessionId: run.session_id, role: 'assistant', content: o.content })
+  const mine = String(m.id)
+  const other = await others(mine) // a fresh statement: it sees an answer committed while this INSERT waited
+  if (other.rows.length) {
+    await c.query('ROLLBACK TO SAVEPOINT salvage_answer')
+    return adopt(String(other.rows[0].id))
+  }
+  const claim = await c.query(
+    `UPDATE turn_runs SET message_id = $2::bigint WHERE id = $1::uuid AND instance_id = $3 AND status = 'running' AND message_id IS NULL RETURNING id`,
+    [runId, mine, instanceId]
+  )
+  if (!claim.rows.length) {
+    await c.query('ROLLBACK TO SAVEPOINT salvage_answer')
+    const cur = await c.query(`SELECT message_id FROM turn_runs WHERE id = $1::uuid`, [runId])
+    return { messageId: cur.rows[0]?.message_id != null ? String(cur.rows[0].message_id) : null, saved: false }
+  }
+  await c.query('RELEASE SAVEPOINT salvage_answer')
+  return { messageId: mine, saved: true }
 }
 export function salvageTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, o: { content: string }) {
   return withTx(ownerEmail, token, (c) => salvageTurnRunTx(c, String(ownerEmail), runId, instanceId, o)) as Promise<{ messageId: string | null; saved: boolean }>
