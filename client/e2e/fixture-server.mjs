@@ -154,6 +154,12 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ runId: TURN_RUN_ID, status: turn.status, lastSeq: turn.frames.length, route: 'send', startedAt: new Date().toISOString() }))
     }
+    // F5: the tab's per-user push stream (GET /api/events). The fixtures have no events to push: an idle stream, held open, is not a fixture miss or a 404 in the console
+    if (u.pathname === '/api/events' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+      res.write('retry: 60000\n\n')
+      return
+    }
     if (u.pathname === `/api/turns/${TURN_RUN_ID}/events` && req.method === 'GET') {
       const raw = req.headers['last-event-id'] || u.searchParams.get('after') || '0'
       const after = Number(raw) > 0 ? Number(raw) : 0
