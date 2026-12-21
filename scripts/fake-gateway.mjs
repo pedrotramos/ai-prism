@@ -38,7 +38,7 @@
 //   - "[fake:fence:<base64url JSON>]" → the answer carries that JSON as a ```prism-block``` fence: right away, or (with a tool call in the same prompt)
 //       after the tool result, which is what a model does when a tool refused and it writes the artifact inline anyway
 //   - "[fake:error]" → HTTP 503 with a gateway-style error body
-//   - the memory extractor (server/memory.js, non-streaming) answers the JSON
+//   - the memory extractor (server/domains/memory/memory.ts, non-streaming) answers the JSON
 //       of "[fake:memory:<base64url JSON>]" when the message carries one, else
 //       {"memories":[]}
 //   - "[fake:deck]" → a ```prism-block``` of type "deck-outline" (3 slides);

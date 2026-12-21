@@ -3,7 +3,7 @@
 // the computed vector in a process-wide memo instead of re-embedding every turn.
 // No database: embed / setSkillEmbedding / isAdmin are fakes.
 //
-//   node --test server/skills.test.ts
+//   node --test server/domains/skills/skills.test.ts
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { ensureEmbeddings, resetGlobalSkillVectors } from './skills.ts'

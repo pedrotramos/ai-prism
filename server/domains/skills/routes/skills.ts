@@ -1,23 +1,23 @@
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import type { AuthedRequest } from './authed.ts'
-import { ARCHIVE_LIMITS } from '../archive/limits.ts'
-import { ArchiveError, readZipEntryText } from '../archive/zipGuard.ts'
-import { listSkills, getSkill, upsertSkill, deleteSkill, setSkillEmbedding } from '../db.ts'
-import { isAdmin } from '../authz.ts'
-import { embed } from '../llm.ts'
-import { rebindUsageScope } from '../usage.ts'
-import { SYSTEM_SKILLS } from '../blocks.ts'
+import type { AuthedRequest } from '../../../routes/authed.ts'
+import { ARCHIVE_LIMITS } from '../../../archive/limits.ts'
+import { ArchiveError, readZipEntryText } from '../../../archive/zipGuard.ts'
+import { listSkills, getSkill, upsertSkill, deleteSkill, setSkillEmbedding } from '../../../db.ts'
+import { isAdmin } from '../../../authz.ts'
+import { embed } from '../../../llm.ts'
+import { rebindUsageScope } from '../../../usage.ts'
+import { SYSTEM_SKILLS } from '../../../blocks.ts'
 import { invalidateSkills } from '../skills.ts'
 import { listUcSkillsForUser } from '../ucSkills/user.ts'
-import { logger } from '../log.ts'
-import { auth } from '../middleware/auth.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { skillUpload, fixFilename } from '../middleware/index.ts'
+import { logger } from '../../../log.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { skillUpload, fixFilename } from '../../../middleware/index.ts'
 
 // ---- authored skills -----------------------------------------------------
 // A skill = a named capability whose `body` is injected into the system prompt
-// only when a turn is routed to it (see server/skills.js). Users CRUD their own
+// only when a turn is routed to it (see server/domains/skills/skills.ts). Users CRUD their own
 // (scope 'user'); admins additionally CRUD 'global' skills for the whole org.
 function slugify(s: unknown): string {
   return String(s || '')

@@ -3,7 +3,7 @@
 // a change at the source flips a release to 'changed' while the PINNED body stays, and a re-release replaces the pin.
 // No Postgres with pgvector -> skipped.
 //
-//   node --test server/ucSkills/releases.db.test.ts
+//   node --test server/domains/skills/ucSkills/releases.db.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -13,14 +13,14 @@ import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import pg from 'pg'
-import { authed } from '../routes/authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import { sha256Hex } from './source.ts'
 import type { UcSkillsSource } from './source.ts'
 
-const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -78,8 +78,8 @@ if (!SKIP) {
     if (!(await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])).rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('../db/migrate.ts')
-    const { applyAppGrants } = await import('../db/grants.ts')
+    const { migrateUp } = await import('../../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../../db/grants.ts')
     await migrateUp(c, { log: quiet })
     await applyAppGrants(c, { role: APP_ROLE, log: quiet } as any) // any: JS option bag
   } finally {
@@ -91,7 +91,7 @@ if (!SKIP) {
 
 after(async () => {
   if (SKIP) return
-  const db = await import('../db.ts')
+  const db = await import('../../../db.ts')
   await (db as any).closePool?.().catch?.(() => {})
   await superuser(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB}' AND pid <> pg_backend_pid()`).catch(() => {})
   await superuser(`DROP DATABASE IF EXISTS ${DB}`).catch(() => {})
@@ -239,7 +239,7 @@ test('release pins the body and our sha256; discover shows it as released; a cha
 })
 
 test('RLS: any user reads the releases; the app role cannot write without the admin flag', { skip: SKIP }, async () => {
-  const { withTx } = await import('../db/pool.ts')
+  const { withTx } = await import('../../../db/pool.ts')
   const rows = await withTx(USER, 'fake-obo-token-not-a-secret', (c: any) => c.query(`SELECT id FROM uc_skill_releases`), {})
   assert.ok(rows.rows.length >= 1, 'a plain user reads the released list')
   await assert.rejects(
@@ -310,7 +310,7 @@ test('released_by_hash is keyed because every user can read the release row', { 
 })
 
 test('releasedByHash: keyed (h2:) with a key, NULL without one (never the unsalted fallback)', async () => {
-  const { releasedByHash } = await import('../db/ucSkills.ts')
+  const { releasedByHash } = await import('../../../db/ucSkills.ts')
   assert.match(releasedByHash('a@x.invalid', { key: 'k' }) as string, /^h2:[0-9a-f]{12}$/)
   assert.equal(releasedByHash('a@x.invalid', { key: '' }), null)
   assert.equal(releasedByHash('', { key: 'k' }), null)

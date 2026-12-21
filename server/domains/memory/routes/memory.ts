@@ -10,14 +10,14 @@
 // user_memories). The admin kill-switch (app_tool_policy key 'memory' = false)
 // stops listing, creating and editing; DELETE keeps working, so a user can
 // always erase what is stored. Registering these routes also installs the
-// memory context provider and the post-turn extraction hook (server/memory.js).
+// memory context provider and the post-turn extraction hook (server/domains/memory/memory.ts).
 // Memory content is personal data: nothing here logs it.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Response } from 'express'
-import { auth } from '../middleware/auth.ts'
-import { MemoryError, createMemory, deleteAllMemories, deleteMemory, listMemories, updateMemory } from '../db/memory.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { MemoryError, createMemory, deleteAllMemories, deleteMemory, listMemories, updateMemory } from '../../../db/memory.ts'
 import { MEMORY_CATEGORIES, MEMORY_LIMITS, SENSITIVE_CATEGORIES, installMemory, noteForgetAll, validateMemoryInput } from '../memory.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 
 const STATUS: Record<string, [number, string]> = { disabled: [403, 'memory_disabled'], duplicate: [409, 'memory_duplicate'], limit: [409, 'memory_limit'] }
 

@@ -632,7 +632,7 @@ function buildMcpToolGuide(servers: McpGuideServer[]): string {
 // built-in/attachable tool maps to one of these; a policy value of false hides
 // the whole group from users and blocks it server-side.
 // 'web-search' covers both web_search and web_fetch (W2-11a). 'memory' (W2-4) is
-// not a tool: off, it stops memory extraction, injection and listing (server/memory.js).
+// not a tool: off, it stops memory extraction, injection and listing (server/domains/memory/memory.ts).
 // 'agents' (T5): Studio, A2A and Unity agents as tools; `agents.studio`, `agents.a2a` and `agents.unity` switch one source off.
 export const TOOL_GROUP_KEYS = ['python', 'genie-one', 'image-gen', 'web-search', 'genie', 'vector-search', 'uc', 'mcp-external', 'memory', 'agents']
 

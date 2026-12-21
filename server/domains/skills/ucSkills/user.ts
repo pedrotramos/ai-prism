@@ -1,7 +1,7 @@
 // What the signed-in user sees of the released UC skills (SK2): GET /api/skills -> uc[].
 // Access comes from canUse (the Files API with the user's own token). A denied skill is listed so the user can ask for access
 // ("no access in Unity Catalog"), but without its description; no entry ever carries the text.
-import { loadUcSkillContext } from '../db/ucSkills.ts'
+import { loadUcSkillContext } from '../../../db/ucSkills.ts'
 import { ucAccess } from './access.ts'
 import type { Access, AccessChecker } from './access.ts'
 import type { SkillMode } from './modes.ts'
