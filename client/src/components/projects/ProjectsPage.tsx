@@ -4,6 +4,9 @@ import Skeleton from '../Skeleton.tsx'
 import { useT } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import { projectsApi } from './projectsApi.ts'
+import PinButton from '../PinButton.tsx'
+import { usePins } from '../../hooks/usePins.ts'
+import { pinnedFirst } from '../../lib/pins.ts'
 import type { ApiFailure, Project, ProjectLimits } from './projectsLogic.ts'
 import { FailureNotice, ProjectDot, RoleBadge, inputCls, primaryBtn, ghostBtn } from './ui.tsx'
 
@@ -32,6 +35,9 @@ export default function ProjectsPage({ list, onOpen, onNewChat, onBack, onOpenMe
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<ApiFailure | null>(null)
   const max = list.limits?.nameMaxChars
+  const { pins } = usePins()
+  // F1: pinned projects lead (the most recently pinned first); the rest keep the server's order
+  const projects = pinnedFirst(list.projects, 'project', (p) => p.id, pins)
 
   const create = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -111,7 +117,7 @@ export default function ProjectsPage({ list, onOpen, onNewChat, onBack, onOpenMe
           </div>
         ) : (
           <ul className="space-y-2">
-            {list.projects.map((p) => (
+            {projects.map((p) => (
               <li key={p.id} className="flex items-center gap-2 rounded-card border border-[var(--border)] bg-raised pr-2">
                 <button type="button" onClick={() => onOpen(p.id)} className="flex-1 min-w-0 min-h-16 flex items-center gap-3 px-4 py-3 text-left rounded-card hover:bg-[var(--surface-2)] transition-colors duration-fast">
                   <ProjectDot id={p.id} />
@@ -121,6 +127,7 @@ export default function ProjectsPage({ list, onOpen, onNewChat, onBack, onOpenMe
                   </span>
                   <RoleBadge role={p.role} />
                 </button>
+                <PinButton kind="project" id={p.id} title={p.name} />
                 <button type="button" onClick={() => onNewChat(p.id)} className={ghostBtn} aria-label={t('projects.newChatIn', { name: p.name })}>
                   <Icon.Plus size={14} /> <span className="hidden sm:inline">{t('projects.newChat')}</span>
                 </button>

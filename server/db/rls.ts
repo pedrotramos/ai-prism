@@ -159,6 +159,9 @@ export const RLS_0056_TABLES = Object.freeze(['schedule_token_keys'])
 // scheduler identity inserts (agent-run producers); the maintenance identity reads and deletes (the retention sweep); a definer function reads the heads. ENABLE + FORCE.
 export const RLS_0062_TABLES = Object.freeze(['user_events', 'user_event_heads'])
 
+// created with its policy by 0063_user_pins (F1 pins): what each user pinned (chats, projects, agents, artifacts). Direct family: own rows only.
+export const RLS_0063_TABLES = Object.freeze(['user_pins'])
+
 // created with its policy by 0064_mcp_tool_approvals (SEC-D, C-06): the approvals a turn waits on for a write MCP call. Owner-only (one policy), ENABLE + FORCE.
 export const RLS_0064_TABLES = Object.freeze(['mcp_tool_approvals'])
 
@@ -186,5 +189,6 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0055_TABLES,
   ...RLS_0056_TABLES,
   ...RLS_0062_TABLES,
+  ...RLS_0063_TABLES,
   ...RLS_0064_TABLES,
 ])

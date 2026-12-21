@@ -246,6 +246,9 @@ export const Shield = (p: IconProps) => (
 export const Star = (p: IconProps) => (
   <svg {...s(p)}><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" /></svg>
 )
+export const Pin = (p: IconProps & { filled?: boolean }) => (
+  <svg {...s(p)} fill={p.filled ? 'currentColor' : 'none'}><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z" /></svg>
+)
 export const Globe2 = (p: IconProps) => (
   <svg {...s(p)}><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15 15 0 0 1 4 10 15 15 0 0 1-4 10 15 15 0 0 1-4-10 15 15 0 0 1 4-10z" /></svg>
 )

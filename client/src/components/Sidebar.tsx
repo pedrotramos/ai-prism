@@ -14,6 +14,9 @@ import { brandSidebarLabel, pickBrandLogo } from '../../../shared/branding.ts'
 import TemporaryBadge from './TemporaryBadge.tsx'
 import { useThemeTransition } from './welcome/themeTransition.ts'
 import { groupSessionsByProject } from './projects/projectsLogic.ts'
+import PinButton from './PinButton.tsx'
+import { groupChatsForSidebar, hasSidebarPins } from '../lib/pins.ts'
+import { usePins } from '../hooks/usePins.ts'
 import MoveToProjectDialog from './projects/MoveToProjectDialog.tsx'
 import UserMenu from './UserMenu.tsx'
 import DatabricksMark, { POWERED_BY_URL } from './DatabricksMark.tsx'
@@ -380,7 +383,10 @@ export default function Sidebar({
   }, [drawerModal])
 
   // project chats sit under their project (Common Region); the rest keep the time groups
-  const { groups: projectGroups, personal } = groupSessionsByProject(sessions, projects)
+  // F1: pinned chats and projects lead the list in their own group and leave their date / project group (never shown twice)
+  const { pins } = usePins()
+  const pinGroup = groupChatsForSidebar(sessions, projects, pins)
+  const { groups: projectGroups, personal } = groupSessionsByProject(pinGroup.rest, projects)
   const groups: { key: string; items: SidebarSession[] }[] = []
   let lastGroup = null
   for (const sNode of personal) {
@@ -445,7 +451,7 @@ export default function Sidebar({
             className={`flex-1 min-w-0 min-h-9 text-left text-label py-2 pl-3 truncate rounded-control ${
               active ? 'text-[var(--text)]' : 'text-[var(--muted)] group-hover:text-[var(--text)]'
             } ${
-              isDeleting ? 'pr-9' : `pr-3 ${foreign ? '' : movable ? 'group-hover:pr-28 group-focus-within:pr-28' : 'group-hover:pr-20 group-focus-within:pr-20'} ${foreign ? '' : active ? (movable ? '[@media(hover:none)]:pr-32' : '[@media(hover:none)]:pr-24') : ''}`
+              isDeleting ? 'pr-9' : `pr-3 ${foreign ? '' : movable ? 'group-hover:pr-32 group-focus-within:pr-32' : 'group-hover:pr-24 group-focus-within:pr-24'} ${foreign ? '' : active ? (movable ? '[@media(hover:none)]:pr-48' : '[@media(hover:none)]:pr-36') : ''}`
             }`}
             title={sNode.title}
           >
@@ -491,11 +497,12 @@ export default function Sidebar({
               </span>
             ) : (
               <>
+                <PinButton kind="chat" id={sNode.id} title={sNode.title} className="[@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11" />
                 {movable && (
                   <button
                     type="button"
                     onClick={() => setMoving(sNode)}
-                    className={`${iconBtn} [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                    className={`${iconBtn} [@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
                     aria-label={t('projects.move.chat', { title: sNode.title })}
                     title={t('projects.move.short')}
                   >
@@ -505,7 +512,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   onClick={() => startEdit(sNode)}
-                  className={`${iconBtn} [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                  className={`${iconBtn} [@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
                   aria-label={t('sidebar.renameChat', { title: sNode.title })}
                   title={t('sidebar.rename')}
                 >
@@ -514,7 +521,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   onClick={() => onDelete(sNode.id)}
-                  className={`${iconBtn} hover:text-[var(--danger)] [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                  className={`${iconBtn} hover:text-[var(--danger)] [@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
                   aria-label={t('sidebar.deleteChat', { title: sNode.title })}
                   title={t('common.delete')}
                 >
@@ -855,6 +862,30 @@ export default function Sidebar({
               </button>
             </div>
           ) : null}
+          {!sessionsLoading && hasSidebarPins(pinGroup) && (
+            <section aria-labelledby="sg-pinned" data-testid="sidebar-pinned">
+              <h2 id="sg-pinned" className="px-3 pt-1 pb-1 text-caption font-medium text-[var(--faint)]">
+                {t('pins.group')}
+              </h2>
+              <ul>
+                {pinGroup.pinnedProjects.map((p) => {
+                  const pname = p.name || t('projects.unnamed')
+                  return (
+                    <li key={`p${p.id}`} data-testid="sidebar-pinned-project" className="group relative flex items-center rounded-control hover:bg-[var(--surface-3)] transition-colors duration-fast">
+                      <button type="button" onClick={go(() => onOpenProject?.(p.id))} title={pname} className="flex-1 min-w-0 min-h-9 flex items-center gap-2 text-left text-label py-2 pl-3 pr-12 text-[var(--muted)] group-hover:text-[var(--text)]">
+                        <span aria-hidden className={`shrink-0 w-2 h-2 rounded-sm ${projectDotClass(p.id)}`} />
+                        <span className="truncate">{pname}</span>
+                      </button>
+                      <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center">
+                        <PinButton kind="project" id={p.id} title={pname} />
+                      </div>
+                    </li>
+                  )
+                })}
+                {pinGroup.pinnedChats.map(renderRow)}
+              </ul>
+            </section>
+          )}
           {!sessionsLoading &&
             projectGroups.map((pg) => {
               const hid = `pg-${pg.project.id}`

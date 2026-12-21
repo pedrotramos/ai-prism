@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
 import { useT } from '../../lib/i18n.tsx'
@@ -11,6 +11,7 @@ import ShareDialog from '../share/ShareDialog.tsx'
 import { shareApi } from '../share/shareApi.ts'
 import type { ApiFailure, ArtifactItem, ArtifactKind, ArtifactScope } from './artifactsLogic.ts'
 import { useArtifacts } from './useArtifacts.ts'
+import { usePins } from '../../hooks/usePins.ts'
 
 // #/artifacts: every deck, spreadsheet, document and image the caller can read, newest first (ui-polish-r3 SH3, design P3).
 // The page is the app's <main> (it replaces the chat column, like History and Projects). Tokens only; every control has a visible
@@ -42,13 +43,22 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
   const [kind, setKind] = useState<ArtifactKind | null>(null)
   const [search, setSearch] = useState('')
   const list = useArtifacts(scope, kind, search)
+  // F1: the "Fixados" filter narrows the loaded cards to the pinned ones; pages keep loading while it is on, so a pin that sits further down is found
+  const { isPinned } = usePins()
+  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const shown = pinnedOnly ? list.items.filter((i) => isPinned('artifact', `${i.kind}:${i.id}`)) : list.items
+  // an error stops the auto-paging (no request loop during an outage): "Load more" is the explicit retry
+  const { hasMore, loading: listLoading, loadingMore, error: listError, loadMore } = list
+  useEffect(() => {
+    if (pinnedOnly && hasMore && !listLoading && !loadingMore && !listError) void loadMore()
+  }, [pinnedOnly, hasMore, listLoading, loadingMore, listError, loadMore])
   const [asking, setAsking] = useState<ArtifactItem | null>(null)
   // how many chat snapshots hold the artifact being deleted (they keep it: arch review #7)
   const [impact, setImpact] = useState(0)
   const [sharing, setSharing] = useState<{ item: ArtifactItem; tab: 'new' | 'manage' } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<ApiFailure | null>(null)
-  const filtered = kind != null || search.trim() !== ''
+  const filtered = kind != null || search.trim() !== '' || pinnedOnly
   const returnTo = useRef<HTMLElement | null>(null)
 
   const askDelete = async (item: ArtifactItem) => {
@@ -131,6 +141,9 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
             <button type="button" aria-pressed={kind === null} onClick={() => setKind(null)} className={seg(kind === null)}>
               {t('artifacts.kind.all')}
             </button>
+            <button type="button" data-testid="artifacts-pinned-filter" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly((v) => !v)} className={seg(pinnedOnly)}>
+              <Icon.Pin size={14} filled={pinnedOnly} /> {t('pins.filter')}
+            </button>
             {KINDS.map((k) => {
               const KindIcon = KIND_ICON[k]
               return (
@@ -143,7 +156,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
         </div>
 
         <p role="status" aria-live="polite" className="sr-only">
-          {list.loading || list.searching ? '' : t('artifacts.count', { n: list.items.length })}
+          {list.loading || list.searching ? '' : t('artifacts.count', { n: shown.length })}
         </p>
 
         {list.loading ? (
@@ -160,9 +173,10 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
               {t('artifacts.retry')}
             </button>
           </div>
-        ) : list.items.length === 0 ? (
+        ) : shown.length === 0 && !(pinnedOnly && (list.hasMore || list.loadingMore)) ? (
           <div className="rounded-card border border-dashed border-[var(--border)] px-4 py-10 text-center space-y-3">
-            <p className="text-body font-medium text-[var(--text)]">{emptyCopy}</p>
+            <p className="text-body font-medium text-[var(--text)]">{pinnedOnly ? t('pins.emptyFilter') : emptyCopy}</p>
+            {pinnedOnly && <p className="text-label text-[var(--muted)]">{t('pins.emptyFilterHint')}</p>}
             {!filtered && (scope === 'mine' || scope === 'all') && <p className="text-label text-[var(--muted)]">{t('artifacts.emptyHint')}</p>}
             {!filtered && (scope === 'mine' || scope === 'all') && (
               <button type="button" onClick={onNewChat} className={primaryBtn}>
@@ -173,7 +187,7 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
         ) : (
           <>
             <ul aria-label={t('artifacts.title')} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {list.items.map((item) => (
+              {shown.map((item) => (
                 <ArtifactCard key={`${item.kind}:${item.id}`} item={item} email={email} projectName={item.projectId ? projectNames.get(item.projectId) : undefined} onOpen={onOpen} onDelete={(i) => void askDelete(i)} onShare={(i, tab) => setSharing({ item: i, tab })} t={t} />
               ))}
             </ul>

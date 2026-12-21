@@ -1,5 +1,5 @@
 // English UI catalog — sidebar: sidebar and history page.
-// Namespaces owned by this file: sidebar.*, history.*.
+// Namespaces owned by this file: sidebar.*, history.*, pins.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // sidebar
@@ -57,4 +57,16 @@ export default {
   'sidebar.spendRetry': 'Try again',
   'sidebar.sharedWithMe': 'Shared with me',
   'sidebar.sharedFrom': 'from {name}',
+  // pins (F1)
+  'pins.pin': 'Pin',
+  'pins.unpin': 'Unpin',
+  'pins.pinAria': 'Pin {title}',
+  'pins.unpinAria': 'Unpin {title}',
+  'pins.group': 'Pinned',
+  'pins.filter': 'Pinned',
+  'pins.emptyFilter': 'Nothing pinned yet',
+  'pins.emptyFilterHint': 'Use the pin on a card to keep it here.',
+  'pins.errorLimit': 'You can pin up to 50 of each kind. Unpin one first.',
+  'pins.errorGeneric': 'Could not update the pin. Try again.',
+  'pins.kindProject': 'Project',
 }

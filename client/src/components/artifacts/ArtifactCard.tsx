@@ -3,6 +3,7 @@ import type { TFn } from '../../lib/tFn.ts'
 import { relativeTime } from '../../lib/date.ts'
 import { ProjectDot, iconBtn } from '../projects/ui.tsx'
 import ArtifactThumbnail from './ArtifactThumbnail.tsx'
+import PinButton from '../PinButton.tsx'
 import { accessBadgeKey, canDelete, canShare, isBusy, openPlan, shareBadge, sharedVersionsList, versionChip } from './artifactsLogic.ts'
 import type { ArtifactItem, ArtifactKind } from './artifactsLogic.ts'
 import type { ArtifactsPageProps } from './ArtifactsPage.tsx'
@@ -106,6 +107,15 @@ export default function ArtifactCard({ item, email, projectName, readOnlyLabel, 
           )}
         </p>
       </div>
+      {/* F1: pin the artifact (the Artifacts page only; the project page's read-only cards carry no handlers and no pin) */}
+      {onShare && (
+        <PinButton
+          kind="artifact"
+          id={`${item.kind}:${item.id}`}
+          title={title}
+          className="absolute z-10 top-1.5 right-24 bg-[var(--surface)]/90 border border-[var(--border)] opacity-0 data-[pinned=true]:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-fast"
+        />
+      )}
       {onShare && canShare(item) && (
         <button
           type="button"
