@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Offline QA for the built-in Python execution UDF (shared/pythonUdf.js).
+// Offline QA for the built-in Python execution UDF (shared/pythonUdf.ts).
 //
 //   node scripts/python-udf-qa.mjs
 //

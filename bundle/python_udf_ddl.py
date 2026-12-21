@@ -1,4 +1,4 @@
-# AUTO-GENERATED from shared/pythonUdf.js by scripts/gen-python-udf-ddl.mjs.
+# AUTO-GENERATED from shared/pythonUdf.ts by scripts/gen-python-udf-ddl.mjs.
 # Do not edit by hand — edit the JS source and re-run the generator so the
 # deploy-time (bundle job) and runtime (app) UDF definitions stay identical.
 

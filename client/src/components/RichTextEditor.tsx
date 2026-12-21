@@ -59,7 +59,7 @@ export function imageToHtml(src: string, alt: string, label: ImageLabel = defaul
 }
 
 // The markdown is neutralized first (raw HTML → text, unsafe link schemes → #): this
-// output is assigned to innerHTML, and marked passes raw HTML through (shared/markdownSafety.js)
+// output is assigned to innerHTML, and marked passes raw HTML through (shared/markdownSafety.ts)
 export function markdownToHtml(md?: string | null, imageLabel?: ImageLabel): string {
   const m = new Marked({ renderer: { image: ({ href, text }) => imageToHtml(href || '', text || '', imageLabel) } })
   // sync parse (no async extensions registered), so the result is a string, not a Promise

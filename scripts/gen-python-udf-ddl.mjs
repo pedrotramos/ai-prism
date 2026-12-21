@@ -1,5 +1,5 @@
 // Generates bundle/python_udf_ddl.py from the canonical JS source
-// (shared/pythonUdf.js), so the deploy-time job and the runtime app provision
+// (shared/pythonUdf.ts), so the deploy-time job and the runtime app provision
 // byte-for-byte the same UDF. Run: node scripts/gen-python-udf-ddl.mjs
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -14,8 +14,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const out = path.join(here, '..', 'bundle', 'python_udf_ddl.py')
 
 // Emit the three pieces as Python triple-quoted literals, then a builder that
-// assembles the exact same DDL string as shared/pythonUdf.js#pythonUdfDDL.
-const py = `# AUTO-GENERATED from shared/pythonUdf.js by scripts/gen-python-udf-ddl.mjs.
+// assembles the exact same DDL string as shared/pythonUdf.ts#pythonUdfDDL.
+const py = `# AUTO-GENERATED from shared/pythonUdf.ts by scripts/gen-python-udf-ddl.mjs.
 # Do not edit by hand — edit the JS source and re-run the generator so the
 # deploy-time (bundle job) and runtime (app) UDF definitions stay identical.
 

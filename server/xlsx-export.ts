@@ -247,7 +247,7 @@ function cellParts(raw: unknown): { value: unknown; role: string | undefined; fo
 const norm = (s: unknown): string => String(s ?? '').trim().toLowerCase()
 const qSheet = (name: unknown): string => `'${String(name).replace(/'/g, "''")}'`
 
-// Formula token resolution lives in ../shared/sheetModel.js (resolveFormula) so
+// Formula token resolution lives in ../shared/sheetModel.ts (resolveFormula) so
 // the server export and the client preview NEVER diverge on where a cell lands
 // or how a token resolves — a past divergence shifted exported formulas a row.
 

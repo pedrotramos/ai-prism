@@ -227,7 +227,7 @@ function imageErrMsgs(lang: string) {
 let builtinReady = false
 export async function ensureBuiltinPythonTool(token: string): Promise<void> {
   if (builtinReady) return
-  // The DDL lives in shared/pythonUdf.js so the deploy-time bundle job and this
+  // The DDL lives in shared/pythonUdf.ts so the deploy-time bundle job and this
   // lazy runtime provisioning stay byte-for-byte identical.
   await execStatement(token, pythonUdfDDL(pythonFqName()))
   builtinReady = true

@@ -3,7 +3,7 @@
 // of that so a preview cell can show its COMPUTED VALUE (e.g. Saldo = 3.500)
 // while the formula bar shows the resolved A1 formula (=B5-B6).
 //
-// Layout + formula-token resolution come from ../../../shared/sheetModel.js —
+// Layout + formula-token resolution come from ../../../shared/sheetModel.ts —
 // the SAME module the server exporter uses — so the gutter row/col a cell shows
 // and the A1 a token resolves to are IDENTICAL to the exported file. This file
 // adds only the value evaluator on top of that shared model.

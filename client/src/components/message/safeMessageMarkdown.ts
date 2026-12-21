@@ -3,7 +3,7 @@ import { stripUnsafeMarkdownHtml } from '../../../../shared/markdownSafety.ts'
 // Every markdown string the chat renders (answer prose, tool questions, tool
 // results) passes through here before ReactMarkdown. Outside code, the shared
 // helper escapes raw HTML and turns script-bearing link destinations into
-// "#", the same rule documents get (shared/markdownSafety.js). Inside fenced
+// "#", the same rule documents get (shared/markdownSafety.ts). Inside fenced
 // code and inline code spans the text is left exactly as written: there
 // markdown shows `<` literally, and escaping it would print `&lt;div>` in
 // every HTML/JSX/generic-type snippet.
