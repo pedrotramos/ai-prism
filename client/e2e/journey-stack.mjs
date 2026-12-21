@@ -1,4 +1,4 @@
-// The real server for the schedules journey (sched-g-journey-e2e, design-schedules-jobs.md §15.9 T-journey part 1): server/index.js on a local Postgres, a stub of the
+// The real server for the schedules journey (sched-g-journey-e2e, design-schedules-jobs.md §15.9 T-journey part 1): server/index.ts on a local Postgres, a stub of the
 // Databricks platform (OIDC authorize/token, SCIM `Me`, the AI Gateway = scripts/fake-gateway.mjs) and the schedule engine on a FAKE CLOCK. Spawned by
 // client/e2e/schedules-journey.spec.mjs; it is not a spec.
 //

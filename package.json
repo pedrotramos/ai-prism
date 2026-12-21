@@ -72,7 +72,6 @@
     "jszip": "^3.10.1",
     "knip": "6.41.0",
     "lighthouse": "13.6.0",
-    "lucide-static": "^1.22.0",
     "mammoth": "^1.8.0",
     "mapshaper": "0.8.15",
     "marked": "^18.0.7",
@@ -110,6 +109,6 @@
     "playwright-core": "1.65.0",
     "sanitize-html": "2.18.2",
     "yauzl": "^3.4.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   }
 }
