@@ -84,7 +84,7 @@
 83 ROUTE PATCH /api/documents/:id [auth,<anonymous>]
 84 ROUTE POST /api/documents/:id/tweak [auth,<anonymous>]
 85 ROUTE GET /api/documents/:id/export [auth,<anonymous>]
-86 ROUTE POST /api/chat [auth,multerMiddleware,rebindUsageScope,<anonymous>]
+86 ROUTE POST /api/chat [auth,uploadGuard,rebindUsageScope,<anonymous>]
 87 ROUTE POST /api/sessions/:id/continue [auth,<anonymous>]
 88 ROUTE POST /api/sessions/:id/messages/:messageId/regenerate [auth,<anonymous>]
 89 ROUTE GET /api/sessions/:id/turn [auth,<anonymous>]
