@@ -72,12 +72,12 @@ test('AC5 TurnRunner.start refuses a schedule turn that does not run as the user
   const { createTurnRunner } = await import('../chat/turnRunner.ts')
   const touched: string[] = []
   // a store that records any access: the refusal must come before the run is created
-  const store: any = new Proxy({}, { get: (_t, k) => (...a: unknown[]) => { touched.push(String(k)); throw new Error(`store.${String(k)} touched`) } })
+  const store = new Proxy({}, { get: (_t, k) => () => { touched.push(String(k)); throw new Error(`store.${String(k)} touched`) } }) as unknown as NonNullable<Parameters<typeof createTurnRunner>[0]>['store']
   const runner = createTurnRunner({ store })
   let ran = 0
   for (const runAs of ['app_sp', undefined, 'USER', 'sp'] as const) {
     await assert.rejects(
-      () => runner.start({ ownerEmail: 'a@test.invalid', token: 't', sessionId: '1', route: 'schedule', runAs: runAs as any }, async () => { ran++ }),
+      () => runner.start({ ownerEmail: 'a@test.invalid', token: 't', sessionId: '1', route: 'schedule', runAs: runAs as unknown as 'user' }, async () => { ran++ }),
       /a scheduled turn runs only as the user/,
       `runAs=${String(runAs)} must be refused`,
     )
