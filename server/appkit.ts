@@ -57,7 +57,8 @@ class TurnDrainPlugin extends Plugin {
   } as never
 
   async shutdown() {
-    await drainTurns(8000).catch(() => {})
+    // 8 s of stop-and-commit, then the runner force-ends what is left (cancelled, partial saved) in at most 1.5 s: inside AppKit's 10 s plugin budget
+    await drainTurns(8000).catch((e: unknown) => logger.warn('appkit: turn drain failed at shutdown', { err: e }))
   }
 }
 const turnDrain = toPlugin(TurnDrainPlugin as never) as unknown as () => never

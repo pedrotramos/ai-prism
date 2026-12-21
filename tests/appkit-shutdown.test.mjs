@@ -163,17 +163,21 @@ void test('SIGTERM with a turn streaming over SSE: exits inside the 15 s AppKit 
   clearTimeout(timer)
   const took = exit.at - t0
   held.release()
-  await clientEnded
+  const clientEnd = await clientEnded
   assert.equal(exit.signal, null, `exited by itself, not killed (took ${took} ms)\n${appOutput.slice(-1500)}`)
   assert.ok(took < BUDGET_MS, `shutdown took ${took} ms, budget ${BUDGET_MS} ms`)
 
+  // the three acceptance outcomes, each on its own: the client's stream ends with an SSE `done` frame, the run is
+  // `cancelled` (not `running`, not `failed`), and the partial assistant answer is committed
+  assert.equal(clientEnd, 'end', 'the SSE response ended cleanly (not reset)')
+  const frames = [...seen.matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1]))
+  assert.ok(frames.some((f) => f.type === 'done'), `the client received an SSE done frame; saw: ${frames.map((f) => f.type).join(',')}`)
   await withClient(DB, async (db) => {
     await db.query("SELECT set_config('app.user_email', $1, false)", [EMAIL]) // RLS: the owner's rows
     const run = await db.query('SELECT status, error_code FROM ai_prism.turn_runs WHERE session_id = $1', [sessionId])
-    console.log(`# turn_run: ${JSON.stringify(run.rows)}; client saw: ${seen.replace(/\s+/g, ' ').slice(-300)}`)
-    const { rows } = await db.query(`SELECT m.role, m.content FROM ai_prism.chat_messages m JOIN ai_prism.chat_sessions s ON s.id = m.session_id WHERE s.id = $1 AND m.role = 'assistant'`, [sessionId])
-    console.log(`# shutdown took ${took} ms; assistant rows: ${JSON.stringify(rows.map((r) => ({ chars: String(r.content || '').length })))}`)
-    assert.equal(rows.length, 1, 'the partial answer was committed before the process exited')
-    assert.ok(String(rows[0].content).length > 0)
+    assert.deepEqual(run.rows, [{ status: 'cancelled', error_code: null }], 'the run ended cancelled')
+    const { rows } = await db.query(`SELECT m.content FROM ai_prism.chat_messages m WHERE m.session_id = $1 AND m.role = 'assistant'`, [sessionId])
+    assert.equal(rows.length, 1, 'the partial assistant answer is committed exactly once')
+    assert.match(String(rows[0].content), /^OK/, 'the committed answer carries what had streamed')
   })
 })

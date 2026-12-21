@@ -1149,7 +1149,7 @@ async function settleRun(t: Loose, res: Loose) {
 async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 'regenerate', sessionId: Loose, { onOpen = true, skipLimit = false, lang = 'pt', preamble = [] }: { onOpen?: boolean; skipLimit?: boolean; lang?: string; preamble?: Loose[] } = {}) {
   if (!res.detached) return true
   try {
-    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route }, { onOpen, skipLimit })
+    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route, lang }, { onOpen, skipLimit })
     return true
   } catch (e: Loose) {
     const refusal = e instanceof TurnRunError ? e.code : 'turn_storage_unavailable'
@@ -1185,6 +1185,18 @@ function applyStoppedByRunnerNotice(stopped: Loose, content: Loose, lang = 'pt')
   const notice = serverMsg(lang, key)
   return content ? `${content}\n\n${notice}` : notice
 }
+
+// The drain deadline's last resort (server/turnRunner.ts drain): a run whose engine never finished by itself keeps what it had streamed, as
+// the same stopped-by-shutdown answer the engine would have saved.
+turnRunner.setSalvage(async (run: Loose) => {
+  const partial = run.events
+    .filter((e: Loose) => e?.type === 'token')
+    .map((e: Loose) => String(e.value ?? ''))
+    .join('')
+  const content = applyStoppedByRunnerNotice({ keep: true, reason: 'shutdown' }, partial, run.lang)
+  const saved: Loose = await addMessage(run.ownerEmail, run.userToken, { sessionId: run.sessionId, role: 'assistant', content })
+  return saved?.id ?? null
+})
 
 // makeSend plus a heartbeat on the session's turn lock: every event a turn
 // sends (tokens, tool progress, deck slides) marks it live, so only a turn
