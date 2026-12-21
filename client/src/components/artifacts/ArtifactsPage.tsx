@@ -57,12 +57,14 @@ export default function ArtifactsPage({ email, projectNames, onOpen, onNewChat, 
   const [search, setSearch] = useState('')
   const list = useArtifacts(scope, kind, search)
   // F1: the "Fixados" filter narrows the loaded cards to the pinned ones; pages keep loading while it is on, so a pin that sits further down is found
-  const { pins, isPinned } = usePins()
+  const { isPinned } = usePins()
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const shown = pinnedOnly ? list.items.filter((i) => isPinned('artifact', `${i.kind}:${i.id}`)) : list.items
+  // an error stops the auto-paging (no request loop during an outage): "Load more" is the explicit retry
+  const { hasMore, loading: listLoading, loadingMore, error: listError, loadMore } = list
   useEffect(() => {
-    if (pinnedOnly && list.hasMore && !list.loading && !list.loadingMore) void list.loadMore()
-  }, [pinnedOnly, list, pins])
+    if (pinnedOnly && hasMore && !listLoading && !loadingMore && !listError) void loadMore()
+  }, [pinnedOnly, hasMore, listLoading, loadingMore, listError, loadMore])
   const [asking, setAsking] = useState<ArtifactItem | null>(null)
   // how many chat snapshots hold the artifact being deleted (they keep it: arch review #7)
   const [impact, setImpact] = useState(0)

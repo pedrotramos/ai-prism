@@ -33,7 +33,7 @@ export function refShapeOk(kind: PinKind, ref: string): boolean {
 export type PutResult = { status: 'ok'; pin: Pin } | { status: 'not_found' } | { status: 'limit' }
 
 export interface PinStore {
-  /** The caller's pins, newest first; a chat, project or artifact she can no longer see is not listed (an agent is filtered by the client against the catalog). */
+  /** The caller's pins, newest first; a chat, project or artifact she can no longer see is not listed. An agent is NOT filtered here (the catalog is not in Postgres): the route asks the registry as the caller. */
   list(email: Ident, token: Ident): Promise<Pin[]>
   /** Pins `ref`; `agentVisible` is the route's verdict for an agent (the catalog is not in Postgres). Pinning twice is the same pin. */
   put(email: Ident, token: Ident, kind: PinKind, ref: string, agentVisible?: boolean): Promise<PutResult>

@@ -5,11 +5,15 @@
 //   node --test server/db/pins.rls.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import express from 'express'
 import pg from 'pg'
 
 import { migrateUp } from './migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
+import { authed } from '../routes/authed.ts'
+import registerPinRoutes from '../domains/pins/routes/pins.ts'
 import { LIST_PINS_SQL, UPSERT_PIN_SQL, DELETE_PIN_SQL, listPins, putPin } from '../domains/pins/pinsStore.ts'
+import type { PinStore } from '../domains/pins/pinsStore.ts'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
@@ -112,6 +116,42 @@ const BIA = 'bia@test.invalid'
 const list = (c: pg.Client, email: string) => c.query(LIST_PINS_SQL, [email]).then((r) => r.rows.map((x) => `${x.kind}:${x.ref}`))
 const put = (c: pg.Client, email: string, kind: string, ref: string) => c.query(UPSERT_PIN_SQL, [email, kind, ref])
 
+async function serveApi(d: { db: string; sp: string }) {
+  let agentVisible = true
+  const app = express()
+  app.use(express.json())
+  const auth = (req: any, res: any, next: any) => {
+    const email = req.headers['x-test-email']
+    if (typeof email !== 'string') return res.status(401).json({ error: 'no identity' })
+    authed(req).email = email
+    authed(req).token = 'fake-token-not-a-secret'
+    next()
+  }
+  const store: PinStore = {
+    list: (email) => asApp(d, String(email), (c) => listPins(c, String(email))),
+    put: (email, _token, kind, ref, visible) => asApp(d, String(email), (c) => putPin(c, String(email), kind, ref, visible)),
+    remove: async (email, _token, kind, ref) => {
+      await asApp(d, String(email), (c) => c.query(DELETE_PIN_SQL, [String(email), kind, ref]).then(() => undefined))
+    },
+  }
+  registerPinRoutes(app, { auth, store, canSeeAgent: async (email, _token, key) => agentVisible && email === BIA && key === 'studio:5' })
+  const server = app.listen(0)
+  await new Promise<void>((resolve, reject) => {
+    server.once('listening', resolve)
+    server.once('error', reject)
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('test API did not bind a TCP port')
+  return {
+    setAgentVisible(value: boolean) { agentVisible = value },
+    async call(method: string, path: string, email = BIA) {
+      const response = await fetch(`http://127.0.0.1:${address.port}${path}`, { method, headers: { 'x-test-email': email } })
+      return { status: response.status, body: await response.json() as any }
+    },
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+  }
+}
+
 test('each user reads, writes and deletes only their own pins; a missing identity sees none', { skip: SKIP }, async () => {
   const d = await deployment()
   await asApp(d, ANA, async (c) => { await put(c, ANA, 'chat', '12'); await put(c, ANA, 'agent', 'studio:5') })
@@ -182,4 +222,64 @@ test('the cap is 50 per kind and answers limit; re-pinning an existing pin is no
   for (let i = 1; i <= 50; i++) assert.equal((await asApp(d, ANA, (c) => putPin(c, ANA, 'agent', `studio:${i}`, true))).status, 'ok')
   assert.equal((await asApp(d, ANA, (c) => putPin(c, ANA, 'agent', 'studio:51', true))).status, 'limit')
   assert.equal((await asApp(d, ANA, (c) => putPin(c, ANA, 'agent', 'studio:1', true))).status, 'ok')
+})
+
+test('the HTTP API honors shared-project access, hides pins after leaving, and gives hidden and missing targets the same 404', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const api = await serveApi(d)
+  try {
+    const makeProject = async (name: string) => admin(
+      `INSERT INTO ai_prism.projects (name, created_by) VALUES ('${name}', '${ANA}') RETURNING id::text AS id`, d.db
+    ).then((r) => String(r.rows[0].id))
+    const makeChat = async (projectId: string, title: string) => admin(
+      `INSERT INTO ai_prism.chat_sessions (user_email, title, model, project_id) VALUES ('${ANA}', '${title}', 'm', ${projectId}) RETURNING id::text AS id`, d.db
+    ).then((r) => String(r.rows[0].id))
+    const makeDeck = async (sessionId: string) => admin(
+      `INSERT INTO ai_prism.chat_decks (session_id, user_email, title, slides) VALUES (${sessionId}, '${ANA}', 'Deck', '[]') RETURNING id::text AS id`, d.db
+    ).then((r) => String(r.rows[0].id))
+
+    const sharedProject = await makeProject('Shared')
+    const privateProject = await makeProject('Private')
+    await admin(
+      `INSERT INTO ai_prism.project_members (project_id, kind, principal, role, added_by) VALUES (${sharedProject}, 'user', '${BIA}', 'view', '${ANA}')`, d.db
+    )
+    const sharedChat = await makeChat(sharedProject, 'Shared chat')
+    const privateChat = await makeChat(privateProject, 'Private chat')
+    const sharedDeck = await makeDeck(sharedChat)
+    const privateDeck = await makeDeck(privateChat)
+
+    for (const path of [`/api/pins/chat/${sharedChat}`, `/api/pins/project/${sharedProject}`, `/api/pins/artifact/deck:${sharedDeck}`]) {
+      assert.equal((await api.call('PUT', path)).status, 200, path)
+    }
+    for (const [hidden, missing] of [
+      [`/api/pins/chat/${privateChat}`, '/api/pins/chat/999999999'],
+      [`/api/pins/project/${privateProject}`, '/api/pins/project/999999999'],
+      [`/api/pins/artifact/deck:${privateDeck}`, '/api/pins/artifact/deck:999999999'],
+    ] as const) {
+      const refused = await api.call('PUT', hidden)
+      const absent = await api.call('PUT', missing)
+      assert.equal(refused.status, 404, hidden)
+      assert.deepEqual(refused.body, absent.body, `${hidden} and ${missing} must be indistinguishable`)
+    }
+
+    await admin(
+      `DELETE FROM ai_prism.project_members WHERE project_id = ${sharedProject} AND kind = 'user' AND principal = '${BIA}'`, d.db
+    )
+    assert.deepEqual((await api.call('GET', '/api/pins')).body, { pins: [] }, 'a leaver cannot retrieve now-invisible project, chat or artifact pins')
+  } finally {
+    await api.close()
+  }
+})
+
+test('GET does not return an agent pin after the viewer loses access', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const api = await serveApi(d)
+  try {
+    assert.equal((await api.call('PUT', '/api/pins/agent/studio:5')).status, 200)
+    api.setAgentVisible(false)
+    assert.equal((await api.call('PUT', '/api/pins/agent/studio:5')).status, 404)
+    assert.deepEqual((await api.call('GET', '/api/pins')).body, { pins: [] })
+  } finally {
+    await api.close()
+  }
 })

@@ -24,10 +24,11 @@ const AGENTS = [agent('studio:1', 'Alpha agent'), agent('studio:2', 'Beta agent'
 const art = (kind, id, title, hours) => ({ kind, id: String(id), title, updatedAt: at(hours), updatedBy: null, sessionId: String(ids.s1), projectId: null, share: null, readOnly: false, owner: ME, access: 'owner', versionNo: 1, versionCount: 1, phase: 'idle' })
 const ARTIFACTS = [art('deck', 11, 'Q3 revenue review', 1), art('spreadsheet', 12, 'Churn by cohort', 5), art('document', 13, 'Onboarding runbook', 30)]
 
-async function open(browser, baseURL, { pins = [], limit = false, variant = DESKTOP, page: pageSize = 24 } = {}) {
+async function open(browser, baseURL, { pins = [], limit = false, variant = DESKTOP, page: pageSize = 24, moreFailure = false } = {}) {
   const ctx = await newVariantContext(browser, variant)
   const page = await ctx.newPage()
-  const server = { pins: [...pins], calls: [] }
+  let resolveFirstMoreFailure
+  const server = { pins: [...pins], calls: [], artifactMoreCalls: 0, firstMoreFailed: new Promise((resolve) => { resolveFirstMoreFailure = resolve }) }
   await page.route('**/api/pins**', async (route) => {
     const req = route.request()
     const m = new URL(req.url()).pathname.match(/^\/api\/pins\/([^/]+)\/(.+)$/)
@@ -47,7 +48,17 @@ async function open(browser, baseURL, { pins = [], limit = false, variant = DESK
   await page.route('**/api/agent-catalog**', (r) => r.fulfill({ json: { agents: AGENTS, sources: [{ source: 'studio', ok: true }] } }))
   await page.route('**/api/artifacts**', (r) => {
     if (r.request().method() !== 'GET') return r.fallback()
-    return r.fulfill({ json: { items: ARTIFACTS.slice(0, pageSize), nextCursor: null } })
+    const url = new URL(r.request().url())
+    if (url.searchParams.has('cursor')) {
+      server.artifactMoreCalls += 1
+      if (moreFailure) {
+        void r.fulfill({ status: 503, json: { error: 'internal_error' } }).then(() => {
+          if (server.artifactMoreCalls === 1) resolveFirstMoreFailure()
+        })
+        return
+      }
+    }
+    return r.fulfill({ json: { items: ARTIFACTS.slice(0, pageSize), nextCursor: moreFailure ? 'next-page' : null } })
   })
   await SCREENS.welcome(page, baseURL, ids)
   return { ctx, page, server }
@@ -129,6 +140,23 @@ test('J4: the Pinned filter on the Artifacts page shows only the pinned cards', 
   await expect(cards).toHaveCount(2)
   await cards.filter({ hasText: 'Churn by cohort' }).getByTestId('pin-toggle').click({ force: true })
   await expect(cards).toHaveCount(1)
+  await ctx.close()
+})
+
+test('QA: a failed pinned-artifact page does not retry without user input', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, { pins: [{ kind: 'artifact', ref: 'spreadsheet:12', pinnedAt: at(0) }], page: 1, moreFailure: true })
+  await page.goto(`${baseURL}/#/artifacts`)
+  await expect(page.getByText('Q3 revenue review')).toBeVisible()
+  let cursorRequests = 0
+  const automaticRetry = page.waitForRequest((request) => {
+    if (!new URL(request.url()).searchParams.has('cursor')) return false
+    cursorRequests += 1
+    return cursorRequests > 1
+  }, { timeout: 1000 }).then(() => true, () => false)
+  await page.getByTestId('artifacts-pinned-filter').click()
+  await server.firstMoreFailed
+  expect(await automaticRetry).toBe(false)
+  await expect(page.getByRole('button', { name: 'Load more' })).toBeEnabled()
   await ctx.close()
 })
 

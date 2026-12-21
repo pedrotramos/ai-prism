@@ -50,7 +50,13 @@ export default function registerPinRoutes(app: Express, deps: PinRouteDeps = {})
   app.get('/api/pins', auth, async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'private, no-store')
-      res.json({ pins: await store.list(authed(req).email, authed(req).token) })
+      const { email, token } = authed(req)
+      const all = await store.list(email, token)
+      // chats, projects and artifacts are filtered in the store's queries; an agent lives in the catalog, so it is asked here, as the caller:
+      // a revoked share (or an unreachable source) drops the pin from the answer (fail closed)
+      const agents = all.filter((p) => p.kind === 'agent')
+      const seen = new Set((await Promise.all(agents.map(async (p) => ((await canSeeAgent(email, token, p.ref).catch(() => false)) ? p.ref : null)))).filter((r): r is string => !!r))
+      res.json({ pins: all.filter((p) => p.kind !== 'agent' || seen.has(p.ref)) })
     } catch (e) {
       logger.warn('pins list failed', { err: e })
       res.status(500).json({ error: 'internal_error' })

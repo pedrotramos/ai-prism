@@ -131,3 +131,18 @@ test('the write routes have a JSON body-limit class', () => {
   assert.ok(listed.includes('PUT /api/pins/:kind/:ref'))
   assert.ok(listed.includes('DELETE /api/pins/:kind/:ref'))
 })
+
+test('GET asks the catalog about every agent pin: a revoked one, and one whose lookup throws, are not listed (fail closed)', async () => {
+  const visible = new Set(['studio:1'])
+  const store: PinStore = {
+    async list() { return ['studio:1', 'studio:2', 'studio:3'].map((ref) => ({ kind: 'agent' as const, ref, pinnedAt: 't' })).concat([{ kind: 'chat' as never, ref: '9', pinnedAt: 't' }]) },
+    async put() { return { status: 'not_found' } },
+    async remove() {},
+  }
+  const app = express()
+  registerPinRoutes(app, { auth: fakeAuth, store, canSeeAgent: async (_e, _t, key) => { if (key === 'studio:3') throw new Error('source down'); return visible.has(key) } })
+  const server = app.listen(0)
+  const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/pins`, { headers: { 'x-test-email': 'ana@test.invalid' } })
+  assert.deepEqual((await r.json()).pins.map((p: { ref: string }) => p.ref), ['studio:1', '9'])
+  server.close()
+})
