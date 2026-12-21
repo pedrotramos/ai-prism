@@ -9,8 +9,8 @@ import { useT, useI18n } from '../../lib/i18n.tsx'
 import type { TFn } from '../../lib/tFn.ts'
 import { seriesPalette, heatmapPalette, heatCell } from './blockData.ts'
 import type { ChartBlockData, ChartSeries } from './blockData.ts'
-import { CHART_KINDS, pivotMatrix, formatChartValue } from '../../../../shared/chartValue.js'
-import type { Series } from '../../../../shared/chartValue.js'
+import { CHART_KINDS, pivotMatrix, formatChartValue } from '../../../../shared/chartValue.ts'
+import type { Series } from '../../../../shared/chartValue.ts'
 
 type TokenReader = (name: string) => string
 

@@ -1,5 +1,5 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
-import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
+import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.ts'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { stripMarks } from '../shared/citations.ts'
@@ -1821,7 +1821,7 @@ export function sanitizeDocument(raw: Json) {
         (markdown.match(/^#{1,3}\s+(.+)$/m)?.[1] || 'Documento').trim().slice(0, 200)
   // cap at ~200k chars — a very long report, but bounded so one block can't be
   // unbounded. Longer content is truncated with a visible marker.
-  // raw HTML and script-bearing link destinations are neutralized here (shared/markdownSafety.js):
+  // raw HTML and script-bearing link destinations are neutralized here (shared/markdownSafety.ts):
   // the WYSIWYG editor renders this markdown with innerHTML, so a tag written by one
   // member would run in every other member's editor
   const MAX = 200_000

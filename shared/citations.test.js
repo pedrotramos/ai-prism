@@ -2,7 +2,7 @@
 //   node --test shared/citations.test.js
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scanMarks, stripMarks } from './citations.js'
+import { scanMarks, stripMarks } from './citations.ts'
 
 const kinds = (t) => scanMarks(t).map((m) => (m.kind === 'cite' ? `cite:${m.ids.join(',')}` : `unc:${m.id}|${m.value}`))
 

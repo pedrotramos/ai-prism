@@ -148,7 +148,7 @@ The code moves to TypeScript **by ownership**: a file you own and materially cha
   4. Update every importer to the real extension (`./foo.ts`, `../foo.ts`, and dynamic
      `import('./foo.ts')`). Keep a one-line `foo.js` shim (`export * from './foo.ts'`, plus
      `export { default } from './foo.ts'` for a default export) only when some importer cannot
-     import `.ts`. `shared/**` keeps its shims.
+     import `.ts`. `shared/**` no longer has shims (deleted in RS-3).
   5. Check the three consumers: `npm run typecheck`, `node tests/run.mjs --list` (the
      `foo.test.ts` is listed) and `npm run bundle` (esbuild compiles the `.ts` into
      `server-dist`; never commit `client/dist` or `server-dist`).

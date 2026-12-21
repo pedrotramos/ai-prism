@@ -19,8 +19,8 @@ import type { ChartViewHandle } from './ChartView.tsx'
 import ChartSkeleton from './ChartSkeleton.tsx'
 import { describeChart, chartRows } from '../../../../shared/chart/describe.ts'
 import { isDrawableType, isMapType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
-import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
-import type { ChartSpec } from '../../../../shared/chartSpec.js'
+import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.ts'
+import type { ChartSpec } from '../../../../shared/chartSpec.ts'
 
 const loadChartView = () => lazy(() => import('./ChartRoute.tsx'))
 const LegacyChart = lazy(() => import('./LegacyChart.tsx'))

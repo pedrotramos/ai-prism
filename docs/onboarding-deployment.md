@@ -306,7 +306,7 @@ AI Prism ships its own UDF (`ai_prism_python_exec`) instead of using
 `system.ai.python_exec`. Ours honors a `result` variable, captures `stdout`
 **and** handles exceptions by returning `"ERROR: ..."` without failing the query.
 The platform function fails the whole statement on any error. The definition
-lives in `shared/pythonUdf.js` (the single source of truth). The deploy job uses
+lives in `shared/pythonUdf.ts` (the single source of truth). The deploy job uses
 the version generated in `bundle/python_udf_ddl.py` (via
 `node scripts/gen-python-udf-ddl.mjs`), and the app provisions it at runtime too.
 The two are identical, byte for byte.
