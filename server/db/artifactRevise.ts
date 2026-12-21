@@ -13,10 +13,10 @@
 // draft_seal included, and the row is classified under the caller's RLS: the result is `{ refused }`. The caller stores nothing for the block.
 //
 // Every statement is scoped by owner (artifactWriteSql / artifactReadSql in the WHERE) and runs under withTx's RLS identity. Pure database work: no gateway, no SSE.
-import { artifactReadSql, artifactWriteSql } from '../artifactAccess.ts'
-import { withLeaseWrite } from '../artifactLease.ts'
+import { artifactReadSql, artifactWriteSql } from '../domains/artifacts/artifactAccess.ts'
+import { withLeaseWrite } from '../domains/artifacts/artifactLease.ts'
 import { isLeaseBusy } from '../lib/artifactBusy.ts'
-import type { RefusedEdit } from '../artifactRefusal.ts'
+import type { RefusedEdit } from '../domains/artifacts/artifactRefusal.ts'
 import type { DbClient } from './pool.ts'
 import type { VersionedKind } from '../../shared/artifactVersions.ts'
 

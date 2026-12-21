@@ -75,7 +75,7 @@ Two people, once. Nothing here repeats.
    3. **`secret_scope`.** Only when rung 1 fails for that same privilege-model reason and rung 2 is off or fails. The app's
       service principal **creates the workspace secret scope itself**, named `aiprism-<app name>-schedule-keys`, and the
       deploy grants nothing. Before it ever creates a key, the app reads the scope's ACL and requires it to be **exactly
-      `{app service principal: MANAGE}`** (`server/scheduler/keyRotation.ts:7-8,144-148`). Granting scope ACLs needs a Premium
+      `{app service principal: MANAGE}`** (`server/domains/schedules/keyRotation.ts:7-8,144-148`). Granting scope ACLs needs a Premium
       workspace or above; on a workspace that cannot, the check fails closed (see [the states](#the-admin-card-and-its-key-store-states)).
    4. **Disabled.** Any other failure to grant (for example a deployer who does not own the schema) leaves schedules
       **disabled**: the secret scope is for old metastores, not a way to hide a permission problem you can fix.
@@ -112,10 +112,10 @@ never changes anything).
 **First deploy: the first key appears by itself, with no restart.** The first request after a deploy applies the database
 migrations, and the first key `k1` needs migration 0057. The engine's key-rotation check can run before that, so it first
 asks whether the schema is current (`aip_token_key_refs()` exists) and, if not, **defers**: it creates nothing, takes no lock
-and does not spend its one-hour throttle (`server/scheduler/keyRotationWiring.ts:44-77`). The engine retries at its next
+and does not spend its one-hour throttle (`server/domains/schedules/keyRotationWiring.ts:44-77`). The engine retries at its next
 database wake: a boot read, a due slot or a user request, which refreshes the engine's cache at most every 5 minutes. That is
-up to 12 retries, then hourly (`server/scheduler/engine.ts:90-94,148-171,355-359`). Once the schema is current, the leader
-creates `k1` and logs `key rotation: created k1` (`server/scheduler/keyRotation.ts:280`). Nobody restarts anything. As a
+up to 12 retries, then hourly (`server/domains/schedules/engine.ts:90-94,148-171,355-359`). Once the schema is current, the leader
+creates `k1` and logs `key rotation: created k1` (`server/domains/schedules/keyRotation.ts:280`). Nobody restarts anything. As a
 sanity check after the first deploy, look for that line (or for a primary key in the admin card) before you rely on
 schedules; until it exists the card's key-store state is "no usable key yet" and the Scheduled tasks panel says the key
 store is not ready, and a user who tries to authorize sees the "try again in a moment" page (see
@@ -152,7 +152,7 @@ After that step nobody rotates anything, ever.
 one-click **Renew**, once a year, shown 30 days ahead. The admin card has an incident-only **Rotate key now** button (see the
 [runbook](#incident-runbook)): it calls `POST /api/admin/schedules/rotate-key`, admin only, and writes a `started` audit row
 **before** it acts, so if the audit cannot be written nothing is rotated; a second row records how it ended
-(`server/routes/schedulesRotateKey.ts:1-11,39-62`).
+(`server/domains/schedules/routes/schedulesRotateKey.ts:1-11,39-62`).
 
 ## What is stored where
 
@@ -168,14 +168,14 @@ one-click **Renew**, once a year, shown 30 days ahead. The admin card has an inc
 
 No token, refresh token, key or code is ever written to a log, a response body or an audit row. Only fixed codes are.
 
-**The scope allowlist.** A scheduled turn requests `OFFLINE_SCOPES` plus the sign-in scopes `BASE_SCOPES` (`openid`, `email`, `offline_access`) and nothing more (`server/scheduler/offlineGrant.ts:381`). `OFFLINE_SCOPES` (`shared/schedulesOauth.ts:7`) is: model serving, SQL, Genie, vector search, AI Gateway and reading the
+**The scope allowlist.** A scheduled turn requests `OFFLINE_SCOPES` plus the sign-in scopes `BASE_SCOPES` (`openid`, `email`, `offline_access`) and nothing more (`server/domains/schedules/offlineGrant.ts:381`). `OFFLINE_SCOPES` (`shared/schedulesOauth.ts:7`) is: model serving, SQL, Genie, vector search, AI Gateway and reading the
 current user. It never has `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` or `postgres`
 (`FORBIDDEN_SCOPES`): nothing that can write or run code as the user. This is enforced three times: the deploy script, a
 lint test over the two lists and the authorization callback, which refuses a grant carrying one (`grant_scope_invalid`). The callback accepts a grant only if it holds every offline scope and none of the forbidden ones; it does not require the platform's echo to be identical, and compares equivalent scope names by alias (`SCOPE_ALIASES`, `shared/schedulesOauth.ts:95-100`).
 
 **What the `genie` scope can do.** The platform's `genie` scope lets AI Prism, acting as you, also edit Genie spaces that you
 can edit. AI Prism's scheduled runs only list, read and ask: a lint test fails the build if any server code calls PATCH, PUT
-or DELETE on `/api/2.0/genie/spaces` (`server/scheduler/schedule.lint.test.ts:128-142`). `dashboards.genie` is not
+or DELETE on `/api/2.0/genie/spaces` (`server/domains/schedules/schedule.lint.test.ts:128-142`). `dashboards.genie` is not
 requested.
 
 ## What a scheduled run can use offline
@@ -217,14 +217,14 @@ If the app's own boot-time check finds that the gateway refuses the offline gran
   starts after the off is committed. A manual SQL `UPDATE` of `schedules_enabled` bypasses that fence. **What "off" guarantees.** Every refresh (a slot, a keep-alive,
   a retry) and every authorization-code exchange reads the persisted switch from the database immediately before it presents a
   user credential, and starting an authorization reads it too. Off presents nothing and answers `admin_off`; a token that comes
-  back after the switch went off is dropped (`server/scheduler/offlineGrant.ts:432,540`, `server/routes/schedulesGrant.ts:219,261`).
+  back after the switch went off is dropped (`server/domains/schedules/offlineGrant.ts:432,540`, `server/domains/schedules/routes/schedulesGrant.ts:219,261`).
   The accepted bound: a call already past its gate may still go out, so **at most one call in flight per flow (the scheduled
   refresh, and the authorization callback) per user per replica, so at most two**, within one database round trip plus the
   token endpoint's 10-second timeout.
 - **Never run the engine locally against a shared database.** The engine, the keep-alive and the key rotation start only
   inside the deployment of record (`DATABRICKS_APP_NAME`, checked against `SCHEDULES_APP_NAME` when set), or with
   `SCHEDULES_ENGINE_LOCAL=1` on a database whose `app_settings` marks it non-production
-  (`server/scheduler/engineGuard.ts:1-23`). A local process on the shared database would present real users' refresh
+  (`server/domains/schedules/engineGuard.ts:1-23`). A local process on the shared database would present real users' refresh
   tokens, which can destroy them. **A point-in-time restore or a branch copy of the database ends every grant** (the copy
   holds spent refresh tokens of a single-use family): after one, every user selects **Renew** once.
 - **Cost.** Zero job compute: there is no job, notebook or cluster. The LLM cost lands on the user (`requester` is the
@@ -279,7 +279,7 @@ block shows (`:215-246`, state logic in `client/src/lib/keyStoreCard.ts:33-47`):
 | "There is no usable key yet" (`missing`) | the key ring could not be loaded (`keyRingState = key_unavailable`) | nothing is cached and no key exists yet, or the store could not be reached: transient. The app creates the first key by itself shortly after the first access (see [first deploy](#the-one-time-deploy-step)); if it stays, check that the app can reach the store or rerun the deploy with `--account-profile` |
 | "The key store is not available to the app, so schedules are disabled" (`unavailable`) | `keyRingState = uc_secrets_unavailable` or `key_store_unavailable`: the app is not allowed to use Unity Catalog secrets (or has no usable scope) | **schedules are disabled.** Fix the cause and rerun the deploy with `--account-profile`. On a 1.0 metastore the deploy chooses the secret scope itself, so you should see this only when the grant failed for another reason |
 | "The key store is not configured correctly, so schedules are disabled" (`not_configured`) | `keyRingState = not_configured`: the key-store settings are missing or malformed (`key_store_misconfigured`; fails closed) | rerun the deploy |
-| "The secret scope can be read by other people, so no new key is created and nothing new is sealed" (`exposed`) | the scope's ACL is not exactly `{app service principal: MANAGE}`: an extra entry, a name someone else took, or an ACL the app cannot read (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/scheduler/keyRotation.ts:141-148`) | stored grants keep decrypting. The app never removes someone else's ACL: a workspace admin removes the extra entry once, and the state clears at the next rotation check. The view also lists the extra principals (`exposedPrincipals`), which the card does not show |
+| "The secret scope can be read by other people, so no new key is created and nothing new is sealed" (`exposed`) | the scope's ACL is not exactly `{app service principal: MANAGE}`: an extra entry, a name someone else took, or an ACL the app cannot read (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/domains/schedules/keyRotation.ts:141-148`) | stored grants keep decrypting. The app never removes someone else's ACL: a workspace admin removes the extra entry once, and the state clears at the next rotation check. The view also lists the extra principals (`exposedPrincipals`), which the card does not show |
 | "Old keys are still read from another place after a backend switch ({n})" (`draining`) | `keyStore.draining > 0` | nothing to do: they retire by themselves |
 | "The key ring is loaded" (`ok`) | none of the above | nothing to do |
 
@@ -291,10 +291,10 @@ unavailable for the app, so schedules are disabled…" remains for `uc_secrets_u
 ### Readiness in the Scheduled tasks panel
 
 Settings → Agents → Scheduled tasks says **why schedules cannot run yet**, using the same checks the user's authorization
-start uses (`client/src/components/schedules/AdminSchedulesPanel.tsx:98-112`, `server/routes/adminSchedules.ts:60-86`). The
+start uses (`client/src/components/schedules/AdminSchedulesPanel.tsx:98-112`, `server/domains/schedules/routes/adminSchedules.ts:60-86`). The
 answer is booleans only (no client id, host or scope name leaves the server):
 
-- `integration`: the sign-in integration the deploy configured is present: the client id (`OAUTH_CONNECTION_CLIENT_ID`), the workspace host and the app's own address for the redirect (`server/scheduler/offlineGrant.ts:173-179`);
+- `integration`: the sign-in integration the deploy configured is present: the client id (`OAUTH_CONNECTION_CLIENT_ID`), the workspace host and the app's own address for the redirect (`server/domains/schedules/offlineGrant.ts:173-179`);
 - `keyStore`: **the key ring can encrypt**, the same check authorization start makes. A store setting the app can parse is not
   enough: an unset store defaults to Unity Catalog and parses fine with no key in it, so "ready" no longer says ready before
   the first key exists;
@@ -328,7 +328,7 @@ integration; if that happens, keep one and delete the other.
 
 ### Grant codes (`GrantCode`, `shared/schedulesOauth.ts`)
 
-What happens to a due slot is in `grantDisposition` (`server/scheduler/grantDispatch.ts`): **pause** (the owner's schedules
+What happens to a due slot is in `grantDisposition` (`server/domains/schedules/grantDispatch.ts`): **pause** (the owner's schedules
 pause as `paused_system` with this reason), **retry** (retried at the next tick within the grace period, then the run is
 `skipped`; nothing pauses) or **skip** (the slot is skipped; nothing is counted as a failure; nothing pauses).
 
@@ -336,7 +336,7 @@ pause as `paused_system` with this reason), **retry** (retried at the next tick 
 |---|---|---|---|
 | `not_authorized` | pause | No grant (never authorized, or Deactivate) | Schedule again or **Renew** |
 | `grant_expired` | pause | The 365-day authorization ended, the refresh lapsed (90 days unused), or the row was on a retired key | **Renew** |
-| `grant_revoked` | pause | The platform answered that the grant was revoked, **or the integration was recreated**: the grant's client id no longer matches, so nothing is sent to the platform and nothing is written (`server/scheduler/offlineGrant.ts:518`) | **Renew**; if unexpected, see the [runbook](#incident-runbook) |
+| `grant_revoked` | pause | The platform answered that the grant was revoked, **or the integration was recreated**: the grant's client id no longer matches, so nothing is sent to the platform and nothing is written (`server/domains/schedules/offlineGrant.ts:518`) | **Renew**; if unexpected, see the [runbook](#incident-runbook) |
 | `owner_inactive` | pause | The owner is not an active workspace member | Re-activate the account, then resume the schedules |
 | `app_access_revoked` | pause | The owner no longer has `CAN_USE` on the app | Grant `CAN_USE`, then resume |
 | `grant_identity_mismatch` | pause | The account that authorized is not the signed-in user (a shared browser) | Sign in as the right user and **Renew** |
@@ -357,10 +357,10 @@ pause as `paused_system` with this reason), **retry** (retried at the next tick 
 | `denied` (400) | callback | The user declined in the window |
 | `grant_scope_invalid` / `grant_expired` / `grant_revoked` / `grant_undecryptable` / `not_authorized` (400) | callback | See the table above |
 | `app_access_revoked` / `owner_inactive` / `grant_identity_mismatch` (403) | callback | See the table above |
-| `key_unavailable` (503, `Retry-After: 30`) | start, callback | Transient; try again (`server/routes/schedulesGrant.ts:151,228`) |
+| `key_unavailable` (503, `Retry-After: 30`) | start, callback | Transient; try again (`server/domains/schedules/routes/schedulesGrant.ts:151,228`) |
 | `token_endpoint_unavailable` (503, `Retry-After: 30`) | callback | Transient; start again |
 | `oauth_not_configured` (503, no `Retry-After`) | start, callback | Admin-level; the administrator must fix the integration |
-| `admin_off` (403) | start, callback | The administrator's switch is off: no authorization starts and nothing is exchanged (`server/routes/schedulesGrant.ts:219,261`) |
+| `admin_off` (403) | start, callback | The administrator's switch is off: no authorization starts and nothing is exchanged (`server/domains/schedules/routes/schedulesGrant.ts:219,261`) |
 | `invalid_return` / `invalid_request` (400) | start | The return route is not an allowed hash route |
 | `internal_error` (500) | any | The server log has a fixed code; try again, then check the database and the app log |
 
@@ -371,7 +371,7 @@ moment." for the retryable codes `key_unavailable` and `token_endpoint_unavailab
 every other refusal, including the integration not being configured and the switch being off), tells the schedules page at once by
 tab id (`BroadcastChannel`, with a `localStorage` fallback), and closes itself, or after about a second shows the sentence and a
 "Back to AI Prism" link if the browser will not close it. `Retry-After: 30` is set only for the two retryable codes. The page never carries a cause, host or secret. Programmatic callers (fetch/XHR) still get the JSON
-(`server/routes/schedulesGrant.ts:59,88-91,121-154,200-235`).
+(`server/domains/schedules/routes/schedulesGrant.ts:59,88-91,121-154,200-235`).
 
 `token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed` and `no_turn_starter` describe the turn itself: the chat
 shows the error, `turn_limit` waits for a free slot, and after the failure threshold the schedule pauses as `failing`. An

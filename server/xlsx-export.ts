@@ -23,10 +23,10 @@
 // authored (SPREADSHEET_POLICY governs honesty); this only lays out + resolves.
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
-import { resolveDeckTheme, blend, contrastOn } from '../shared/deckTheme.js'
-import type { DeckTemplate } from '../shared/deckTheme.js'
-import { resolveFormula, colKey } from '../shared/sheetModel.js'
-import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
+import { resolveDeckTheme, blend, contrastOn } from '../shared/deckTheme.ts'
+import type { DeckTemplate } from '../shared/deckTheme.ts'
+import { resolveFormula, colKey } from '../shared/sheetModel.ts'
+import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.ts'
 import { withGeoKeys } from './sheetGeo.ts'
 import { cellNumber, cellValue, chartSpaceXml, exportPlan, sheetChartSpec, skippedRows, type OoxmlRefs, type OoxmlSeriesRef } from './chartOoxml.ts'
 import { validateChartSpec } from '../shared/chartSpecValidate.ts'
@@ -247,7 +247,7 @@ function cellParts(raw: unknown): { value: unknown; role: string | undefined; fo
 const norm = (s: unknown): string => String(s ?? '').trim().toLowerCase()
 const qSheet = (name: unknown): string => `'${String(name).replace(/'/g, "''")}'`
 
-// Formula token resolution lives in ../shared/sheetModel.js (resolveFormula) so
+// Formula token resolution lives in ../shared/sheetModel.ts (resolveFormula) so
 // the server export and the client preview NEVER diverge on where a cell lands
 // or how a token resolves — a past divergence shifted exported formulas a row.
 

@@ -145,7 +145,7 @@ function documentAnswer(prompt) {
   return `Here is the document.\n\n\`\`\`prism-block\n${JSON.stringify(block)}\n\`\`\`\n`
 }
 
-// Canned arguments for the artifact tools (server/artifactTools.js), so a test can
+// Canned arguments for the artifact tools (server/domains/artifacts/artifactTools.js), so a test can
 // drive a tool-created artifact with a short prompt.
 export const FAKE_TOOL_ARGS = {
   create_deck: {

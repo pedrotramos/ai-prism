@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { approvalHash } from './agents/definition.ts'
+import { approvalHash } from './domains/agents/agents/definition.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
@@ -61,9 +61,9 @@ const skip = SKIP || false
 let raw: pg.Client // the superuser, on the scratch database: fixtures and raw checks, past RLS
 let sched: typeof import('./db/agentScheduler.ts')
 let agentsDb: typeof import('./db/agents.ts')
-let indexMod: typeof import('./scheduler/index.ts')
-let runMod: typeof import('./scheduler/run.ts')
-let nextOccurrence: typeof import('./agents/schedule.ts').nextOccurrence
+let indexMod: typeof import('./domains/schedules/index.ts')
+let runMod: typeof import('./domains/schedules/run.ts')
+let nextOccurrence: typeof import('./domains/agents/agents/schedule.ts').nextOccurrence
 
 async function setup() {
   const adm = new pg.Client(conn(ADMIN_DB))
@@ -86,9 +86,9 @@ async function setup() {
   env.PGUSER = APP_ROLE
   sched = await import('./db/agentScheduler.ts')
   agentsDb = await import('./db/agents.ts')
-  indexMod = await import('./scheduler/index.ts')
-  runMod = await import('./scheduler/run.ts')
-  nextOccurrence = (await import('./agents/schedule.ts')).nextOccurrence
+  indexMod = await import('./domains/schedules/index.ts')
+  runMod = await import('./domains/schedules/run.ts')
+  nextOccurrence = (await import('./domains/agents/agents/schedule.ts')).nextOccurrence
 }
 if (!SKIP) await setup()
 
@@ -127,7 +127,7 @@ const agentRow = async (id: string) => (await q(`SELECT * FROM agents WHERE id =
 const clean = () => q(`DELETE FROM agents`) // cascades to agent_runs
 const CLAIM = { instanceId: 'inst-A', limit: 100, globalCap: 1000, leaseMs: 120_000, graceMs: 60 * MIN, now: null as Date | null }
 const claim = (o: Partial<typeof CLAIM> = {}) => sched.claimRuns({ ...CLAIM, ...o, next: nextOccurrence })
-const OUT = { status: 'succeeded', errorCode: null, sessionId: null, messageId: null, costUsd: null, unpriced: false, toolNames: [] } as import('./scheduler/run.ts').RunOutcome
+const OUT = { status: 'succeeded', errorCode: null, sessionId: null, messageId: null, costUsd: null, unpriced: false, toolNames: [] } as import('./domains/schedules/run.ts').RunOutcome
 
 test('the lock key and the identity: advisory XACT lock "APR4", app.scheduler set only inside a transaction', { skip }, () => {
   assert.equal(sched.AGENT_SCHEDULER_LOCK_KEY, 0x41505234)
@@ -550,7 +550,7 @@ test('finishRun with bookkeeping: the terminal row, the counter, the disable and
   await clean()
   const a = await seedAgent({ dueInMs: -MIN })
   const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
-  const out = { ...OUT, status: 'failed', errorCode: 'approval_expired' } as import('./scheduler/run.ts').RunOutcome
+  const out = { ...OUT, status: 'failed', errorCode: 'approval_expired' } as import('./domains/schedules/run.ts').RunOutcome
   assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', out, { bookkeeping: { agentId: a.id, disable: true, failureThreshold: 3, trigger: 'schedule' } }), true)
   const [row] = await runsOf(a.id)
   assert.deepEqual([row.status, row.error_code], ['failed', 'approval_expired'])
@@ -563,7 +563,7 @@ test('finishRun with bookkeeping: a failure in the agent side rolls the run row 
   await clean()
   const a = await seedAgent({ dueInMs: -MIN })
   const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
-  const out = { ...OUT, status: 'failed', errorCode: 'timeout' } as import('./scheduler/run.ts').RunOutcome
+  const out = { ...OUT, status: 'failed', errorCode: 'timeout' } as import('./domains/schedules/run.ts').RunOutcome
   await assert.rejects(sched.finishRun(a.owner, run.runId, 'inst-1', out, { bookkeeping: { agentId: a.id, disable: false, failureThreshold: Number.NaN } }))
   const [row] = await runsOf(a.id)
   assert.equal(row.status, 'running', 'the run is still the holder\'s: it can finish again')
@@ -577,7 +577,7 @@ test('finishRun with bookkeeping from a stale holder writes nothing at all', { s
   await clean()
   const a = await seedAgent({ dueInMs: -MIN })
   const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
-  const out = { ...OUT, status: 'failed', errorCode: 'approval_expired' } as import('./scheduler/run.ts').RunOutcome
+  const out = { ...OUT, status: 'failed', errorCode: 'approval_expired' } as import('./domains/schedules/run.ts').RunOutcome
   assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-stale', out, { bookkeeping: { agentId: a.id, disable: true, failureThreshold: 3 } }), false)
   const ag = await agentRow(a.id)
   assert.deepEqual([ag.enabled, ag.consecutive_failures, ag.last_run_at], [true, 0, null])

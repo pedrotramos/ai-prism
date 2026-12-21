@@ -4,8 +4,8 @@
 //   - the SHARER fills the set in the share's own transaction (aipsv_insert: created_at = now(), sealed versions of THIS artifact, readable to her);
 //   - a RECIPIENT of a valid share reads exactly those rows (aipsv_read, aipv_share_read through aip_my_shared_version_ids), never the head.
 // A share's version set never changes after its transaction. The module does not import ./shares.ts (which imports it).
-import { artifactReadSql } from '../artifactAccess.ts'
-import { LEASE_TABLE } from '../artifactLease.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
+import { LEASE_TABLE } from '../domains/artifacts/artifactLease.ts'
 import { SHARE_VERSIONS_MAX } from '../../shared/artifactVersions.ts'
 import type { ArtifactVersion, ArtifactVersionMeta, VersionedKind } from '../../shared/artifactVersions.ts'
 import { sealLegacyTx } from './artifactVersionsApi.ts'

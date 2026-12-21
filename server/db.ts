@@ -1,8 +1,8 @@
-import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
+import { GENIE_CLAIM_LEASE_SECONDS } from './domains/genie/genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
 import { clearUcResolveCache } from './ucResolveCache.ts'
-import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
-import { attachDsStylesheet } from './dsStylesheet.ts'
+import { sanitizeDsHtml } from './domains/branding/sanitizeDsHtml.ts'
+import { attachDsStylesheet } from './domains/branding/dsStylesheet.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
@@ -29,14 +29,14 @@ import {
   sessionSettingsSql,
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
-import { persistableAgentMeta } from './agents/agentMeta.ts'
-import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
-import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './artifactLease.ts'
+import { persistableAgentMeta } from './domains/agents/agents/agentMeta.ts'
+import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './domains/artifacts/artifactAccess.ts'
+import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './domains/artifacts/artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'
-import type { ArtifactKind } from './artifactAccess.ts'
+import type { ArtifactKind } from './domains/artifacts/artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
-import type { DeckTemplate } from '../shared/deckTheme.js'
+import type { DeckTemplate } from '../shared/deckTheme.ts'
 import { legacyLogosFromMarks } from '../shared/logoMarks.ts'
 import type { LogoMark, LogoMarkInput } from '../shared/logoMarks.ts'
 
@@ -49,7 +49,7 @@ import { logger } from './log.ts'
 import { MODEL_CATALOG_REMOVE_LOCK_NAME } from './lockKeys.ts'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
-import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
+import { summarizeRefs, genieFullExportEnabled } from './domains/genie/genieExport.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
 // live in server/db/pool.js; re-exported here so every importer keeps its names.
@@ -70,6 +70,7 @@ export {
   PG_POOL_IDLE_TIMEOUT_DEFAULT_MS,
   pgPoolIdleTimeoutMs,
   pgSslOptions,
+  warnIfUnverifiedTls,
   rememberGrantsCaller,
   runAppGrantsFromApp,
   withSchemaClient,
@@ -1077,7 +1078,7 @@ type Template = {
   dsCardsMeta?: unknown[]
   /** render-cut rows only: the <style> blocks of the Slides/Templates specimens (the input of deriveDsStylesheet), never the whole cards */
   dsStyleCards?: { group?: string; html?: string }[]
-  /** the DS's own slide CSS, derived from the specimens (server/dsStylesheet.ts); null when the design system has none */
+  /** the DS's own slide CSS, derived from the specimens (server/domains/branding/dsStylesheet.ts); null when the design system has none */
   dsCss?: string | null
   dsCssHash?: string | null
   hasDsCards?: boolean
@@ -2221,7 +2222,7 @@ export async function createDeck(userEmail: Ident, userToken: Ident, sessionId: 
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedDeck(c, userEmail, sessionId, title, slides, meta))
 }
 
-// Read access to an artifact (N1b, SH7): the two-branch SQL of server/artifactAccess.ts. The session
+// Read access to an artifact (N1b, SH7): the two-branch SQL of server/domains/artifacts/artifactAccess.ts. The session
 // branch: her own personal chat (whoever created the artifact in it), a project chat she belongs to, a
 // chat shared with her LIVE. The artifact branch: the artifact itself is shared with her LIVE, with no
 // join to chat_sessions (an artifact-only recipient cannot read the chat row).

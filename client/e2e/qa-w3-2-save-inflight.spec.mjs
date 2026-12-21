@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import ExcelJS from 'exceljs'
 import { loadFixtures, newVariantContext } from './lib.mjs'
 import { renderXlsx } from '../../server/xlsx-export.ts'
-import { INSTRUCTIONS_SHEET_NAME } from '../../shared/sheetInstructions.js'
+import { INSTRUCTIONS_SHEET_NAME } from '../../shared/sheetInstructions.ts'
 
 const { ids } = loadFixtures()
 const SAVED = {

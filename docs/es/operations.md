@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=6e064aec7378f61fb7433c81b6d7ad914036936e status=current -->
+<!-- i18n: source=docs/operations.md source-hash=3631e30de6070cb6d949a5fc38bfcbb1095ef0dd status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -576,7 +576,7 @@ threat model; la mitad de aislamiento (row-level security) es la W2-1. Sin `prep
 
 **Por línea de comandos.** `scripts/migrate.mjs` usa las variables estándar de Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) y los mismos
-`PG_SSL_CA`/`PG_SSL_VERIFY` del app (`PG_SSL_REJECT_UNAUTHORIZED` es el nombre antiguo). En
+`PG_SSL_CA` y `PGSSL_ALLOW_UNVERIFIED` del app (la cadena se verifica por defecto; `PG_SSL_VERIFY=0` y `PG_SSL_REJECT_UNAUTHORIZED=0` son nombres antiguos de la excepción). En
 el Lakebase, use como `PGPASSWORD` una credencial de base del dueño de las tablas
 (`databricks postgres generate-database-credential <endpoint>`).
 El token de la CLI no se acepta. Cada comando imprime primero el destino
@@ -956,7 +956,7 @@ vectores de quien consulta, bajo RLS, y crece con lo que la persona ha escrito (
 ### 6.14 Ejecuciones sin supervisión: identidad
 
 Un agente programado ejecuta un turno de chat sin nadie frente al teclado. Esta subsección dice de quién es la
-identidad de cada parte de esa ejecución. El programador (`server/scheduler/index.ts`) inicia el núcleo de la ejecución (`server/scheduler/run.ts`,
+identidad de cada parte de esa ejecución. El programador (`server/domains/schedules/index.ts`) inicia el núcleo de la ejecución (`server/domains/schedules/run.ts`,
 `runTurnHeadless` en `server/turn.ts`) solo con `AGENTS_ENABLED=1`; sin la variable nada lo inicia, las rutas de
 agentes responden 404 `agents_disabled` y la interfaz queda oculta. Las tres rutas interactivas de turno se comportan
 exactamente como antes. Activar, monitorear y revertir: [6.15](#615-agentes-programados-activar-permisos-monitorear-desactivar-revertir).

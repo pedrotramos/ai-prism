@@ -21,8 +21,8 @@ import { auth } from '../middleware/auth.ts'
 import { requireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { validateTemplateTokens } from '../templatePayload.ts'
-import { attachDsStylesheet, withDsCssHash } from '../dsStylesheet.ts'
-import { labelMissingCardKinds } from '../dsCardKinds.ts'
+import { attachDsStylesheet, withDsCssHash } from '../domains/branding/dsStylesheet.ts'
+import { labelMissingCardKinds } from '../domains/branding/dsCardKinds.ts'
 
 // any: untrusted client JSON, narrowed field by field by the validators below
 type Json = any
@@ -104,7 +104,7 @@ export default function registerDeckTemplateRoutes(app: Express) {
 
   // Render bundle: only the SELECTED template, with iconAssets cut to the kinds
   // the painters actually resolve (icon/image refs on slides, illustration art
-  // in the theme — see shared/deckTheme.js). The chat deck cards and the Studio
+  // in the theme — see shared/deckTheme.ts). The chat deck cards and the Studio
   // load this on every deck open, so it must stay lean: a mined design system's
   // full asset library (backgrounds, lockups) can be tens of MB and belongs
   // only to the Settings grid, which keeps the full list endpoint.

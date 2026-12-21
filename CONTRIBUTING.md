@@ -94,6 +94,9 @@ serves the static frontend, and installs the final error handler.
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 for anyone who is not an admin. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: creates the schema once per process (a promise latch, so simultaneous requests wait for the same DDL) and tries the SP grants on every request. |
 | `server/middleware/{requestId,security}.js` | Extension points that, for now, only pass the request along. |
+| `server/domains/schedules/` | The schedules domain: the engine and the agent scheduler (`index.ts`, also the domain's public surface), grants and key rotation, the schedule tool and directive, `routes/` (owner, proposals, grant, rotate-key, admin) and the identity lints. |
+| `server/domains/agents/` | The agents domain: agent definitions, sources and flow (`agents/`, `agentFlow/`), the A2A client, guard, secrets and OAuth, `routes/` (agents, studio, catalog, shares, admin, A2A OAuth). Another domain imports it only through `index.ts`. |
+| `server/domains/artifacts/` | The artifacts and shares domain: artifact access, headers, lease, persist, refusal, tools and list, share access, audit, expiry and snapshot, the sharing policy, `thumbnails/`, `routes/` (artifacts, versions, thumbnails, shares, share versions, admin shares) and `index.ts`, the domain's public surface. |
 | `server/sse.ts` | `openSse(res)` and `makeSend(res)`: headers and SSE event writing for the turn routes. |
 | `server/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
@@ -147,7 +150,7 @@ The code moves to TypeScript **by ownership**: a file you own and materially cha
   4. Update every importer to the real extension (`./foo.ts`, `../foo.ts`, and dynamic
      `import('./foo.ts')`). Keep a one-line `foo.js` shim (`export * from './foo.ts'`, plus
      `export { default } from './foo.ts'` for a default export) only when some importer cannot
-     import `.ts`. `shared/**` keeps its shims.
+     import `.ts`. `shared/**` no longer has shims (deleted in RS-3).
   5. Check the three consumers: `npm run typecheck`, `node tests/run.mjs --list` (the
      `foo.test.ts` is listed) and `npm run bundle` (esbuild compiles the `.ts` into
      `server-dist`; never commit `client/dist` or `server-dist`).

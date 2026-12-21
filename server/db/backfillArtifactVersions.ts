@@ -6,7 +6,7 @@
 //
 // WHAT IT DOES (counts only, never content or titles)
 //   Lineage    per assistant message, the successful artifact tool calls (create_*/update_*, in seq order, deduplicated by the stage's `sameAs`
-//              rule of server/artifactPersist.ts) are zipped with the message's artifact blocks (which carry the stamped row ids, in order). A count
+//              rule of server/domains/artifacts/artifactPersist.ts) are zipped with the message's artifact blocks (which carry the stamped row ids, in order). A count
 //              or kind mismatch skips that message. An `update_*` call's `<kind>_id` argument and the id stamped by the same message form an edge;
 //              an edge must join two existing rows of the same chat and kind, otherwise it is dropped. There is NO title heuristic.
 //   Chains     the connected rows of one kind. The newest row (highest id) is the identity. Its older rows' CURRENT content is copied onto it as
@@ -99,7 +99,7 @@ async function one(c: DbClient, sql: string, params?: unknown[]): Promise<Row> {
   return (await c.query(sql, params)).rows[0] as Row
 }
 
-// the same canonical id the update tools accept (server/artifactTools.ts canonicalRowId)
+// the same canonical id the update tools accept (server/domains/artifacts/artifactTools.ts canonicalRowId)
 function canonicalId(raw: unknown): string | null {
   const text = typeof raw === 'number' ? (Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : '') : typeof raw === 'string' ? raw.trim() : ''
   if (!/^\d{1,40}$/.test(text)) return null

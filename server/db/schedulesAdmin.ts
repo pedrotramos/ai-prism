@@ -3,14 +3,14 @@
 // The envelope (app_settings, written with ONE audit row), the metadata-only list, and the pause and resume of one schedule or one owner.
 // Every function opens the admin flag itself (withTx {admin:true}); the ROUTE decides who may call (requireAdmin). The list selects metadata columns of
 // `schedules` only: the text the user typed is in schedule_contents, which no admin policy reaches, The audit rows hold ids, counts and lengths: never the pause reason, a name or a prompt.
-import { frequencyBelowFloor, frequencyTooHigh } from '../scheduler/frequency.ts'
+import { frequencyBelowFloor, frequencyTooHigh } from '../domains/schedules/frequency.ts'
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, principalTarget, recordAdminAction } from '../audit.ts'
 import { ScheduleError, nextSlot, parseCadence } from './schedules.ts'
 import { readLastRunErrors } from './agentScheduler.ts'
 import { schedulesEnvelopeLockName, schedulesLockName } from '../lockKeys.ts'
-import { notifySchedulesChanged } from '../scheduler/scheduleEvents.ts'
+import { notifySchedulesChanged } from '../domains/schedules/scheduleEvents.ts'
 
 /** The frequency presets, shortest first; the envelope's floor is one of them ('weekdays' counts as daily). Hourly is the shortest interval there is. */
 export const SCHEDULE_FREQUENCIES = ['hourly', 'daily', 'weekly', 'monthly'] as const

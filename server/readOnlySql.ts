@@ -1,7 +1,7 @@
 // The SHAPE check of the SQL a Genie answer ran (item 34, D30): is this text exactly ONE `SELECT ...` or `WITH ... SELECT ...` statement?
 //
 // THIS IS NOT THE SECURITY BOUNDARY. Whether the export can write anything is decided by Databricks: the export statement runs with the caller's
-// token exchanged for `sql:restricted-query` (server/genieReadOnlyToken.ts), and the workspace refuses DML, DDL and volume access in that read-only
+// token exchanged for `sql:restricted-query` (server/domains/genie/genieReadOnlyToken.ts), and the workspace refuses DML, DDL and volume access in that read-only
 // session (probe P1, scripts/probe/genie-export-readonly.mjs). A text scanner cannot prove a SELECT has no side effects: `SELECT create_file(...)`
 // writes files, and so can any UDF, view, column mask or function Databricks adds later. Three QA rounds found a lexical bypass each time, so there
 // is no word list of any kind here, and none is wanted.

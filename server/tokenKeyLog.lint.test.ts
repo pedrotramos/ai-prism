@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const FILES = ['domains/skills/ucSecrets.ts', 'secretScopes.ts', 'keyStores.ts', 'tokenKeyStore.ts', 'tokenKeys.ts', 'scheduler/keyRotation.ts', 'scheduler/keyRotationWiring.ts', 'scheduler/rotateKeyAdmin.ts', 'db/scheduleTokenKeys.ts', 'db/scheduleGrants.ts']
+const FILES = ['domains/skills/ucSecrets.ts', 'secretScopes.ts', 'keyStores.ts', 'tokenKeyStore.ts', 'tokenKeys.ts', 'domains/schedules/keyRotation.ts', 'domains/schedules/keyRotationWiring.ts', 'domains/schedules/rotateKeyAdmin.ts', 'db/scheduleTokenKeys.ts', 'db/scheduleGrants.ts']
 const code = (f: string) => fs.readFileSync(path.join(HERE, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
 
 test('no console or stdio write in the key ring modules', () => {
