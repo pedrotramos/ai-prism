@@ -8,11 +8,11 @@
 //
 // The network is touched only by verify() (the admin's button, one token-endpoint call) and, later, by consent and refresh (T8/T9); all of
 // them report the outcome through reportTokenEndpoint(), the only writer of health. There is no timer and no polling (D52).
-import { requestedScopes, FEATURE_FLAG, HEALTH_ERROR_CODES, OAUTH_CONNECTION_SUPPORTED, DEFAULT_OAUTH_SETTINGS } from '../shared/oauthConnection.ts'
-import type { CapabilityView, Feature, FeatureFlags, FeatureReason, OauthSettings, OrgState, UserState } from '../shared/oauthConnection.ts'
-import { normalizeOauthSettings, readHealthAs, readSettingsAs, reportHealth } from './db/oauthConnection.ts'
-import type { OauthHealth } from './db/oauthConnection.ts'
-import { logger } from './log.ts'
+import { requestedScopes, FEATURE_FLAG, HEALTH_ERROR_CODES, OAUTH_CONNECTION_SUPPORTED, DEFAULT_OAUTH_SETTINGS } from '../../../shared/oauthConnection.ts'
+import type { CapabilityView, Feature, FeatureFlags, FeatureReason, OauthSettings, OrgState, UserState } from '../../../shared/oauthConnection.ts'
+import { normalizeOauthSettings, readHealthAs, readSettingsAs, reportHealth } from '../../db/oauthConnection.ts'
+import type { OauthHealth } from '../../db/oauthConnection.ts'
+import { logger } from '../../log.ts'
 
 type Env = Record<string, string | undefined>
 

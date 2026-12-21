@@ -13,9 +13,9 @@ import { spawnSync } from 'node:child_process'
 import http from 'node:http'
 import express from 'express'
 import * as web from './web.ts'
-import { blockedAddressReason } from './a2aGuard.ts'
-import * as externalMcp from './externalMcp.ts'
-import registerMcpConnectionRoutes from './routes/mcpConnections.ts'
+import { blockedAddressReason } from '../../a2aGuard.ts'
+import * as externalMcp from '../mcp/externalMcp.ts'
+import registerMcpConnectionRoutes from '../mcp/routes/mcpConnections.ts'
 
 // ---- 1. pinned lookup / synchronous connect failure ------------------------------
 
@@ -179,7 +179,7 @@ test('externalMcpUrl leaves valid three-part names unchanged (dots stay literal)
 test('externalMcpUrl percent-encodes path and query characters in the name', () => {
   withHost(() => {
     assert.equal(externalMcp.externalMcpUrl('a/../b?x=1#f'), `${HOST}${PREFIX}a%2F..%2Fb%3Fx%3D1%23f`)
-    const u = new URL(externalMcp.externalMcpUrl('../../api/2.0/secrets/list?scope=x'))
+    const u = new URL(externalMcp.externalMcpUrl('../../../../api/2.0/secrets/list?scope=x'))
     assert.equal(u.origin, HOST)
     assert.equal(u.search, '')
     assert.equal(u.pathname, `${PREFIX}..%2F..%2Fapi%2F2.0%2Fsecrets%2Flist%3Fscope%3Dx`)
@@ -205,7 +205,7 @@ test('isValidMcpConnectionName accepts catalog, published and legacy names', () 
 
 test('isValidMcpConnectionName rejects path, query and encoded characters', () => {
   for (const name of [
-    '', '.', '..', 'a/b', 'a\\b', 'a?x', 'a#x', 'a%2Fb', 'a b', 'a\nb', 'a\u0000b', '../x', 'x'.repeat(256), undefined, null, 42,
+    '', '.', '..', 'a/b', 'a\\b', 'a?x', 'a#x', 'a%2Fb', 'a b', 'a\nb', 'a\u0000b', '../../../x', 'x'.repeat(256), undefined, null, 42,
   ]) {
     assert.equal(externalMcp.isValidMcpConnectionName(name), false, JSON.stringify(name))
   }

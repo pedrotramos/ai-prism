@@ -16,8 +16,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
-import { loadMigrations, migrateDown, migrateUp } from './db/migrate.ts'
-import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
+import { loadMigrations, migrateDown, migrateUp } from '../../db/migrate.ts'
+import { applyAppGrants, prepareOwnerHandoff } from '../../db/grants.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const MIGRATIONS = path.join(HERE, 'migrations')
@@ -25,7 +25,7 @@ const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) =>
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -255,7 +255,7 @@ test('AC8 the column CHECK: a resource over 1,400,000 bytes is refused, one unde
 })
 
 test('AC8 RLS: the read the routes run returns the owner and a project member the row, B and an empty identity none', { skip: SKIP }, async () => {
-  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const { GET_UI_TOOL_CALL_SQL } = await import('../../db/mcpApps.ts')
   const d = await shared()
   const personal = await seedCall(d, A)
   const inProject = await seedCall(d, A, { project: true })
@@ -276,7 +276,7 @@ test('AC8 RLS: the read the routes run returns the owner and a project member th
 })
 
 test('D84 author-only also hides MCP App arguments and results from a project viewer', { skip: SKIP }, async () => {
-  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const { GET_UI_TOOL_CALL_SQL } = await import('../../db/mcpApps.ts')
   const d = await shared()
   const id = await seedCall(d, A, { project: true })
   const args = { ownerOnly: 'MCP-ARGS-CANARY' }
@@ -294,7 +294,7 @@ test('D84 author-only also hides MCP App arguments and results from a project vi
 })
 
 test('D84 author-only (MCP Apps): payload_hidden is set for a non-author, and sharedToolPayloads = all lifts it', { skip: SKIP }, async () => {
-  const { GET_UI_TOOL_CALL_SQL } = await import('./db/mcpApps.ts')
+  const { GET_UI_TOOL_CALL_SQL } = await import('../../db/mcpApps.ts')
   const d = await shared()
   const id = await seedCall(d, A, { project: true })
   await as(d.db, SUPERUSER, (c) => c.query(`UPDATE chat_tool_calls SET arguments = '{"k":"v"}'::jsonb, result = 'R' WHERE id = $1`, [id]))

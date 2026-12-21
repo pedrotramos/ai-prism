@@ -6,7 +6,7 @@
 // the arguments → tools/call with throwOnError. The server's tool
 // descriptions and instructions are read here only to pick the tool; nothing
 // from them is returned (invariant 3).
-import { externalMcpUrl } from '../externalMcp.ts'
+import { externalMcpUrl } from '../../mcp/externalMcp.ts'
 import { webSearchDeps } from './deps.ts'
 import type { WebSearchDeps } from './deps.ts'
 import { webSearchError, WebSearchError, isAbort } from './errors.ts'

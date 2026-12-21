@@ -13,7 +13,7 @@ import pg from 'pg'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -53,8 +53,8 @@ const UI = {
 }
 
 let raw: pg.Client
-let db: typeof import('./db.ts')
-let mcpDb: typeof import('./db/mcpApps.ts')
+let db: typeof import('../../db.ts')
+let mcpDb: typeof import('../../db/mcpApps.ts')
 let sessionId: string
 let messageId: string
 
@@ -64,14 +64,14 @@ if (!SKIP) {
   if (!(await raw.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])).rows.length && APP_ROLE === 'ai_prism_app') {
     await raw.query(fs.readFileSync(path.join(HERE, '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
   }
-  const { migrateUp } = await import('./db/migrate.ts')
-  const { applyAppGrants } = await import('./db/grants.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../db/grants.ts')
   const quiet = { log() {}, warn() {} }
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
   env.PGUSER = APP_ROLE
-  db = await import('./db.ts')
-  mcpDb = await import('./db/mcpApps.ts')
+  db = await import('../../db.ts')
+  mcpDb = await import('../../db/mcpApps.ts')
   await db.ensureSchema(A, 'token-a')
   sessionId = await db.createSession(A, 'token-a', 'Sessão', 'm1', null, [])
   await db.addMessage(A, 'token-a', { sessionId, role: 'user', content: 'show the chart' })

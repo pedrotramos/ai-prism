@@ -6,8 +6,8 @@
 // The wait polls the row (the decision may be written by ANOTHER instance: the same reason a turn cancel is a row). A decision made on this
 // instance wakes the waiter at once; the poll is the cross-instance path. The clock is the database's.
 import { withTx } from './pool.ts'
-import { approvalTimeoutMs, hashNonce, newNonce } from '../mcpApproval.ts'
-import type { ApprovalOutcome, ApprovalStore } from '../mcpApproval.ts'
+import { approvalTimeoutMs, hashNonce, newNonce } from '../domains/mcp/mcpApproval.ts'
+import type { ApprovalOutcome, ApprovalStore } from '../domains/mcp/mcpApproval.ts'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const POLL_MS = 400

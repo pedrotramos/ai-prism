@@ -9,16 +9,16 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/mcpTurnAdmissionTurn.test.js
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -106,12 +106,12 @@ const offeredFor = (tag) =>
 
 describe('turn-time MCP admission', { skip: SKIP }, () => {
   before(async () => {
-    const { app } = await import('./index.js')
+    const { app } = await import('../../index.js')
     await new Promise((resolve) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })
     base = `http://127.0.0.1:${server.address().port}`
-    await (await import('./db.ts')).ensureSchema(USER, 'x')
+    await (await import('../../db.ts')).ensureSchema(USER, 'x')
     // the row a pre-#83 connect saved: the connect path never classified it
     await query(
       `INSERT INTO user_mcp_connections (user_email, connection_name, comment, status) VALUES ($1, $2, '', 'connected') ON CONFLICT DO NOTHING`,

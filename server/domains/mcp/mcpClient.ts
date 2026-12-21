@@ -8,7 +8,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
-import { sanitizeMetadata } from './toolMetadata.ts'
+import { sanitizeMetadata } from '../../toolMetadata.ts'
 import { MCP_APP_MIME, MCP_APP_EXTENSION_ID } from './mcpAppsConstants.ts'
 import { toolUiMeta } from './mcpAppsMeta.ts'
 

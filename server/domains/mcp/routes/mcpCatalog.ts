@@ -1,7 +1,7 @@
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express } from 'express'
-import { upsertMcpCatalogEntry, deleteMcpCatalogEntry, setMcpToolClass } from '../db.ts'
-import { mcpToolClassBody } from '../../shared/contracts/toolApprovals.ts'
+import { upsertMcpCatalogEntry, deleteMcpCatalogEntry, setMcpToolClass } from '../../../db.ts'
+import { mcpToolClassBody } from '../../../../shared/contracts/toolApprovals.ts'
 import {
   inspectMcpService,
   normalizeServiceName,
@@ -10,9 +10,9 @@ import {
   invalidateMcpCatalog,
   listMcpServicesViaSp,
 } from '../externalMcp.ts'
-import { auth } from '../middleware/auth.ts'
-import { requireAdmin } from '../middleware/requireAdmin.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { requireAdmin } from '../../../middleware/requireAdmin.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
 
 export default function registerMcpCatalogRoutes(app: Express) {
   // ---- admin: MCP catalog ----------------------------------------------------

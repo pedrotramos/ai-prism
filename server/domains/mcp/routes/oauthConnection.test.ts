@@ -9,12 +9,12 @@ import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import registerOauthConnectionRoutes from './oauthConnection.ts'
 import { createOauthConnection } from '../oauthConnection.ts'
-import type { OauthSettings } from '../../shared/oauthConnection.ts'
-import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
-import { rateLimit } from '../middleware/rateLimit.ts'
+import type { OauthSettings } from '../../../../shared/oauthConnection.ts'
+import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
+import { rateLimit } from '../../../middleware/rateLimit.ts'
 
 const KEY = Buffer.alloc(32, 9).toString('base64')
 const ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-id-canary', DATABRICKS_HOST: 'https://adb-1.example.net', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.com' }

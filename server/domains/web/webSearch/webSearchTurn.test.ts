@@ -5,7 +5,7 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/webSearch/webSearchTurn.test.ts
-import { sseData } from '../../shared/sse.ts'
+import { sseData } from '../../../../shared/sse.ts'
 import test, { before, after, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,11 +15,11 @@ import { fileURLToPath } from 'node:url'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import pg from 'pg'
-import { startFakeGateway } from '../../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../../scripts/fake-gateway.mjs'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -169,7 +169,7 @@ const firecrawlServer = (call: Loose = () => ({ text: FIRECRAWL_SEARCH.text, str
 
 describe('web search turns', { skip: SKIP }, () => {
   before(async () => {
-    const { app } = await import('../index.js')
+    const { app } = await import('../../../index.js')
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

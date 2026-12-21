@@ -213,7 +213,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
   test('sched-g-t4: a schedule recorded with web-search and genie-one OFFERS both tools and calls each gateway MCP service exactly once, with the OFFLINE bearer (never the SP token)', async () => {
     gw.mcpServices(true)
     // earlier turns probed the managed service while it was off (a cached `down`): start from a cold cache, as a schedule's first run does
-    ;(await import('./webSearch/index.ts')).resetWebSearchForTests()
+    ;(await import('./domains/web/webSearch/index.ts')).resetWebSearchForTests()
     const before = gw.requests.length
     const prompt = `Pesquise e consulte [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}] [fake:tool:ask_genie_one][fake:args:${Buffer.from('{"question":"vendas"}').toString('base64url')}]`
     const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('tools', { prompt, tools: ['web-search', 'genie-one'], language: 'pt' }) })).done
@@ -271,7 +271,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
       const rec = (await query(`SELECT tools FROM schedules WHERE id = $1::bigint`, [id]))[0]!.tools
       assert.deepEqual([...rec].sort(), ['genie-one', 'web-search'])
       gw.mcpServices(true)
-      ;(await import('./webSearch/index.ts')).resetWebSearchForTests()
+      ;(await import('./domains/web/webSearch/index.ts')).resetWebSearchForTests()
       const before = gw.requests.length
       const prompt = `Pesquise [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}]`
       const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('accepted', { prompt, tools: rec, language: 'pt' }) })).done
@@ -287,7 +287,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
 
   test('sched-g-t4: a scheduled turn does not offer web search when its recorded tools omit it, even with a warm availability cache', async () => {
     gw.mcpServices(true)
-    const webSearch = await import('./webSearch/index.ts')
+    const webSearch = await import('./domains/web/webSearch/index.ts')
     webSearch.resetWebSearchForTests()
     try {
       await webSearch.warmWebSearch({ token: USER_TOKEN, email: OWNER })

@@ -6,7 +6,7 @@ process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 // QA r1 of #408 (sched-intent): adopted in-tree
 
 const { detectCapabilities, shouldClassifyIntent, wantsLiveData } = (await import('./blocks.ts')) as Loose
-const { webSearchForTurn } = (await import('./webSearch/index.ts')) as Loose
+const { webSearchForTurn } = (await import('./domains/web/webSearch/index.ts')) as Loose
 
 const recurringPhrases = [
   'de duas em duas horas, confira o preço do ouro',

@@ -12,19 +12,19 @@
 //
 // The view route NEVER sends the app's global policy: it replaces it with the policy built from the sanitized lists the server declared
 // (viewResponseHeaders). The HTML is the stored snapshot, untransformed.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
-import { tokenBucket } from '../middleware/rateLimit.ts'
-import * as realDb from '../db/mcpApps.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { tokenBucket } from '../../../middleware/rateLimit.ts'
+import * as realDb from '../../../db/mcpApps.ts'
 import { invalidateMcpAppsSetting } from '../mcpAppsSetting.ts'
 import { CspTooLongError, isAppVisible, mcpAppsEnabled, uiHostsFromEnv, viewResponseHeaders } from '../mcpApps.ts'
 import type { UiHosts } from '../mcpApps.ts'
 import { admitMcpConnection, externalMcpUrl, getMcpCatalog, getHiddenMcpNames } from '../externalMcp.ts'
 import { callMcpTool, listMcpServerCached, McpToolError } from '../mcpClient.ts'
-import { getToolPolicy } from '../db.ts'
-import { logger } from '../log.ts'
+import { getToolPolicy } from '../../../db.ts'
+import { logger } from '../../../log.ts'
 
 type Env = Record<string, string | undefined>
 type Handler = (req: Request, res: Response) => Promise<unknown>

@@ -9,7 +9,7 @@
 // multimodal AI Gateway synthesis (`complete()`) and a seamless deterministic
 // fallback when no LLM is reachable.
 
-import { safeGet } from './web.ts'
+import { safeGet } from './domains/web/web.ts'
 import { complete, modelById } from './llm.ts'
 import { getUserModels } from './models.ts'
 import { logger } from './log.ts'

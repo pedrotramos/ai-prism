@@ -27,8 +27,8 @@ import https from 'node:https'
 import dns from 'node:dns/promises'
 import { EventEmitter } from 'node:events'
 import { fetchWebPage, urlInPriorContext, looksLikeCredentialUrl, buildUrlProvenance } from './web.ts'
-import { invokeTool } from './tools.ts'
-import { setLogWriter } from './log.ts'
+import { invokeTool } from '../../tools.ts'
+import { setLogWriter } from '../../log.ts'
 
 const MARKER = 'SSRF-MARKER-web-fetch'
 

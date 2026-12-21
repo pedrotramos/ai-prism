@@ -9,7 +9,7 @@ import { auth } from '../middleware/auth.ts'
 import { ensureReady } from '../middleware/ensureReady.ts'
 import { toolApprovalDecisionBody } from '../../shared/contracts/toolApprovals.ts'
 import { dbApprovalStore } from '../db/mcpApprovals.ts'
-import type { ApprovalStore } from '../mcpApproval.ts'
+import type { ApprovalStore } from '../domains/mcp/mcpApproval.ts'
 import { logger } from '../log.ts'
 
 export default function registerToolApprovalRoutes(app: Express, deps: { store?: ApprovalStore; auth?: RequestHandler; ready?: typeof ensureReady } = {}) {

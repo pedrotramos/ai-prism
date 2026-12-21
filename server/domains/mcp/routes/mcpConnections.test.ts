@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import type { AddressInfo } from "node:net";
-import { authed } from "./authed.ts";
+import { authed } from "../../../routes/authed.ts";
 
 import registerMcpConnectionRoutes from "./mcpConnections.ts";
 import { admitMcpConnection, resetMcpAdmissionCache } from "../externalMcp.ts";
@@ -140,7 +140,7 @@ test("POST /api/mcp/connections/:name/probe still probes a per-user service", as
 
 test("GET /api/tools/mcp/external/search (tool picker) never offers a refused by-name service", async () => {
   const { default: registerToolsSearchRoutes } =
-    await import("./toolsSearch.ts");
+    await import("../../../routes/toolsSearch.ts");
   const { searchExternalMcpConnections } = await import("../externalMcp.ts");
   resetMcpAdmissionCache();
   const app = express();

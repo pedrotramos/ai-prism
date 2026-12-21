@@ -1,7 +1,7 @@
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express'
-import * as db from '../db.ts'
-import { embed, cosineSim } from '../llm.ts'
+import * as db from '../../../db.ts'
+import { embed, cosineSim } from '../../../llm.ts'
 import {
   searchExternalMcpConnections,
   probeMcpConnection,
@@ -12,8 +12,8 @@ import {
   isValidMcpConnectionName,
 } from '../externalMcp.ts'
 import { listMcpServerCached } from '../mcpClient.ts'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { ensureReady as realEnsureReady } from '../../../middleware/ensureReady.ts'
 
 // Ranks MCP connections against a natural-language query by embedding cosine
 // similarity of "name — description". Connection embeddings are cached per

@@ -7,10 +7,10 @@
 // /api/tool-policy as it loads; that read starts this warm-up. It is never
 // awaited by the request, swallows every error (a failed warm-up only leaves
 // the caches as they were) and runs at most once per user per WARM_WINDOW_MS.
-import * as db from './db.ts'
+import * as db from '../../db.ts'
 import { admitMcpConnection, externalMcpUrl, getHiddenMcpNames } from './externalMcp.ts'
 import { listMcpServerCached } from './mcpClient.ts'
-import { assertUserCredentialsAllowed } from './runIdentity.ts'
+import { assertUserCredentialsAllowed } from '../../runIdentity.ts'
 
 const WARM_WINDOW_MS = 30_000
 const WARM_CONCURRENCY = 4 // connections warmed at once: bounds the burst, never the count

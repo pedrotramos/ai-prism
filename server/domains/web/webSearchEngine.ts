@@ -2,7 +2,7 @@
 // search, then the deployment's own keyed backends); any other value is the three-part name of a registered external MCP service
 // that the same composer toggle then uses. The admin setting is read at most every 15 s per process and a failed read is `native`.
 // The env kill-switch and WEB_SEARCH_BACKEND=off keep winning: the engine only chooses WHICH backend answers.
-import { readWebSearchEngine } from './db/webSearchEngine.ts'
+import { readWebSearchEngine } from '../../db/webSearchEngine.ts'
 
 export const NATIVE_ENGINE = 'native'
 const TTL_MS = 15_000

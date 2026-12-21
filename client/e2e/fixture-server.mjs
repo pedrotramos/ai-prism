@@ -20,7 +20,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { securityHeaders } from '../../server/securityHeaders.ts'
 import { security, summarizeCspReports } from '../../server/middleware/security.ts'
-import { viewResponseHeaders } from '../../server/mcpApps.ts'
+import { viewResponseHeaders } from '../../server/domains/mcp/mcpApps.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.resolve(HERE, '..', 'dist')

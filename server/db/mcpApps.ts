@@ -8,7 +8,7 @@ import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, recordAdminAction } from '../audit.ts'
 import { sessionAccessSql, sessionPostSql } from '../ownerScopedWrites.ts'
-import type { UiResourceRecord } from '../mcpApps.ts'
+import type { UiResourceRecord } from '../domains/mcp/mcpApps.ts'
 
 export const MCP_APPS_SETTING_KEY = 'mcp_apps_enabled'
 

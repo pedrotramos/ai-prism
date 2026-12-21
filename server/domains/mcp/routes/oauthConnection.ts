@@ -9,16 +9,16 @@
 //
 // No response carries a secret, a key or a token value; the client id (not a secret: the integration is a public client) appears only inside `schedules`. T8 adds the consent routes (authorize, callback, revoke).
 import type { Express, RequestHandler } from 'express'
-import { authed } from './authed.ts'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
 import { configPresence, orgFromConfig, processOauthConnection } from '../oauthConnection.ts'
 import type { createOauthConnection } from '../oauthConnection.ts'
-import { readHealthAs, readSettingsAs, writeOauthSettings } from '../db/oauthConnection.ts'
-import type { OauthHealth } from '../db/oauthConnection.ts'
-import { OAUTH_CALLBACK_PATH, OAUTH_CONNECTION_SUPPORTED, requestedScopes } from '../../shared/oauthConnection.ts'
-import type { FeatureFlags, OauthSettings } from '../../shared/oauthConnection.ts'
-import { logger } from '../log.ts'
+import { readHealthAs, readSettingsAs, writeOauthSettings } from '../../../db/oauthConnection.ts'
+import type { OauthHealth } from '../../../db/oauthConnection.ts'
+import { OAUTH_CALLBACK_PATH, OAUTH_CONNECTION_SUPPORTED, requestedScopes } from '../../../../shared/oauthConnection.ts'
+import type { FeatureFlags, OauthSettings } from '../../../../shared/oauthConnection.ts'
+import { logger } from '../../../log.ts'
 
 export interface OauthConnectionDb {
   readSettings(email: string, token: string | null): Promise<OauthSettings>
@@ -74,7 +74,7 @@ export default function registerOauthConnectionRoutes(app: Express, deps: OauthC
   const schedulesBlock = async (who: { email: string; token: string | null }): Promise<unknown> => {
     try {
       // production passes no deps and gets the real wiring; a caller that injects its own database (the tests) gets a block only if it injects the source too
-      const source = deps.schedules ?? (deps.db ? null : await (await import('../scheduler/schedulesAdminView.ts')).realSchedulesAdminView(() => ({ configured: orgFromConfig(env).state === 'ready', clientId: String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim() })))
+      const source = deps.schedules ?? (deps.db ? null : await (await import('../../../scheduler/schedulesAdminView.ts')).realSchedulesAdminView(() => ({ configured: orgFromConfig(env).state === 'ready', clientId: String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim() })))
       return source ? await source(who) : undefined
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code

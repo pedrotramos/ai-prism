@@ -30,8 +30,8 @@ import {
   isAppVisible,
 } from './mcpApps.ts'
 import { listMcpServer } from './mcpClient.ts'
-import { startMcpAppServer, APP_URI } from '../tests/helpers/mcpAppServer.mjs'
-import { withRunIdentity } from './runIdentity.ts'
+import { startMcpAppServer, APP_URI } from '../../../tests/helpers/mcpAppServer.mjs'
+import { withRunIdentity } from '../../runIdentity.ts'
 
 const HOSTS = { appHost: 'prism-123.aws.databricksapps.com', workspaceHost: 'adb-111.11.azuredatabricks.net' }
 const EMPTY = { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] }
@@ -337,7 +337,7 @@ test('structuredContent over 256 KiB is not kept (the View still gets the text c
 // ---- the tool path: buildToolDefs / invokeTool (AC1, AC2, AC3, AC7, AC9) ---------------------------------------
 
 process.env.DATABRICKS_HOST ||= 'https://adb-111.11.azuredatabricks.net'
-const { buildToolDefs, invokeTool } = await import('./tools.ts')
+const { buildToolDefs, invokeTool } = await import('../../tools.ts')
 const { primeMcpServerCache } = await import('./mcpClient.ts')
 
 const A = 'ana@test.invalid'

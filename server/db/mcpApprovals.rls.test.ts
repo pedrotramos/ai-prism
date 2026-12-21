@@ -10,7 +10,7 @@ import pg from 'pg'
 import { migrateUp } from './migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
 import { DECIDE_SQL } from './mcpApprovals.ts'
-import { hashNonce } from '../mcpApproval.ts'
+import { hashNonce } from '../domains/mcp/mcpApproval.ts'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'

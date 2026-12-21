@@ -12,7 +12,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { warmUserMcpConnections, resetMcpWarm } from './mcpWarm.ts'
-import registerModelRoutes from './routes/models.ts'
+import registerModelRoutes from '../../routes/models.ts'
 
 const USER = 'warm@example.com'
 const TOKEN = 'fake-obo-token-not-a-secret'

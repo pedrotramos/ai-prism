@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 
 const adapter = existsSync(new URL('./mcpAdapter.ts', import.meta.url))
   ? './mcpAdapter.ts'
-  : './mcpAdapter.js'
+  : '../../../webSearch/mcpAdapter.js'
 const { search } = await import(adapter)
 
 test('MCP search keeps its default options argument and runtime arity', () => {

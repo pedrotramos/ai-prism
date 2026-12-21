@@ -13,7 +13,7 @@ import type { ApprovalSend, RunCtx, RunDeps } from './runner.ts'
 import { runModelToolLoop as realLoop } from '../modelToolLoop.ts'
 import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../tools.ts'
 import { readToolPolicy, TOOL_POLICY_NOTICE } from '../toolPolicyGuard.ts'
-import { getHiddenMcpNames, getMcpCatalog } from '../externalMcp.ts'
+import { getHiddenMcpNames, getMcpCatalog } from '../domains/mcp/externalMcp.ts'
 
 // Loose: the loop and the tool builder speak untyped gateway payloads.
 type Loose = any

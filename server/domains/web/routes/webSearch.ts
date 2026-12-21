@@ -11,15 +11,15 @@
 //   PUT  /api/admin/web-search/engine   body { engine }: admin only, audited; the composer's Web Search toggle uses it from then on
 //
 // Neither status route ever returns a key value, a query or a result text.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
-import { auth as realAuth } from '../middleware/auth.ts'
-import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdmin.ts'
 import { webSearchStatus } from '../webSearch/index.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 import { webSearchEngine, NATIVE_ENGINE } from '../webSearchEngine.ts'
-import { readWebSearchEngine, writeWebSearchEngine } from '../db/webSearchEngine.ts'
-import { getMcpCatalog } from '../externalMcp.ts'
+import { readWebSearchEngine, writeWebSearchEngine } from '../../../db/webSearchEngine.ts'
+import { getMcpCatalog } from '../../mcp/externalMcp.ts'
 
 export interface EngineDb {
   read: (email: string, token: string | null) => Promise<string>

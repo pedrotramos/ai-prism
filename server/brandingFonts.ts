@@ -7,7 +7,7 @@
 // the curated catalog bounds the set (a few hundred KB per family).
 
 import { buildGoogleFontsUrl, fontSpecOf } from '../shared/branding.ts'
-import { safeGet } from './web.ts'
+import { safeGet } from './domains/web/web.ts'
 
 type Fetcher = typeof safeGet
 

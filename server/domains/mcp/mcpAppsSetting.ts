@@ -1,6 +1,6 @@
 // Whether MCP Apps are on, for code that has no request in hand (the turn's tool assembly). The admin setting is read at most
 // every 15 s per process; the env kill-switch MCP_APPS_DISABLED=1 wins and needs no read. A failed read is "off" (fail closed).
-import { readMcpAppsSetting } from './db/mcpApps.ts'
+import { readMcpAppsSetting } from '../../db/mcpApps.ts'
 import { mcpAppsEnabled } from './mcpApps.ts'
 
 const TTL_MS = 15_000

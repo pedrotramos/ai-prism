@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 
 import { createOauthConnection, HEALTH_WINDOW_MS, orgFromConfig } from './oauthConnection.ts'
 import type { OauthConnectionDeps } from './oauthConnection.ts'
-import { OAUTH_CONNECTION_SUPPORTED, requestedScopes } from '../shared/oauthConnection.ts'
-import type { OauthSettings } from '../shared/oauthConnection.ts'
+import { OAUTH_CONNECTION_SUPPORTED, requestedScopes } from '../../../shared/oauthConnection.ts'
+import type { OauthSettings } from '../../../shared/oauthConnection.ts'
 
 const KEY = Buffer.alloc(32, 7).toString('base64')
 const FULL_ENV = { OAUTH_CONNECTION_CLIENT_ID: 'client-id-canary', DATABRICKS_HOST: 'https://adb-1.example.net', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.com' } // a PUBLIC client: no secret, no key env (zero-ops)
