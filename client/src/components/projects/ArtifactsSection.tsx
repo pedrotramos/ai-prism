@@ -20,7 +20,7 @@ interface ArtifactsSectionProps {
 }
 
 const seg = (on: boolean) =>
-  `inline-flex items-center gap-1.5 min-h-9 px-3 rounded-control border text-label font-medium transition-colors duration-fast [@media(hover:none)]:min-h-11 ${
+  `inline-flex items-center gap-1.5 min-h-9 px-3 rounded-control border text-label font-medium transition-colors duration-fast [@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11 ${
     on ? 'border-[var(--accent)] bg-[var(--surface-3)] text-[var(--text)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
   }`
 
