@@ -264,17 +264,16 @@ export function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, in
  * the first one's transaction to end and then reads its outcome (never two rows, whichever order or interleaving).
  *   claimed  this message is the run's answer
  *   lost     another writer's message already is the run's answer: roll yours back and adopt `messageId`
- *   dropped  the run is no longer this engine's (ended, or held by another instance) and the chat has a NEWER live run: write nothing
- *   kept     the run ended, nothing else is live in the chat and no answer is recorded on it: the late answer is kept, unclaimed
+ *   dropped  the run is no longer this engine's (ended, held by another instance, unknown) and records no answer: write nothing, whether or not the
+ *            chat has a newer run. Without a fence a late row could land after a successor or a regenerate completed and become the newest answer
  */
 export async function claimRunAnswerTx(
   c: DbClient,
   ownerEmail: string,
   run: { id: string; instanceId: string },
-  sessionId: string | number,
   messageId: string | number
-): Promise<{ state: 'claimed' | 'lost' | 'dropped' | 'kept'; messageId: string }> {
-  if (!isUuid(run.id)) return { state: 'kept', messageId: String(messageId) }
+): Promise<{ state: 'claimed' | 'lost' | 'dropped'; messageId: string }> {
+  if (!isUuid(run.id)) return { state: 'dropped', messageId: String(messageId) }
   const u = await c.query(
     `UPDATE turn_runs SET message_id = $4::bigint
       WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running' AND message_id IS NULL RETURNING id`,
@@ -282,14 +281,8 @@ export async function claimRunAnswerTx(
   )
   if (u.rows.length) return { state: 'claimed', messageId: String(messageId) }
   const e = await c.query(`SELECT message_id FROM turn_runs WHERE id = $1::uuid AND owner_email = $2`, [run.id, ownerEmail])
-  const row = e.rows[0]
-  if (row?.message_id != null) return { state: 'lost', messageId: String(row.message_id) }
-  // any run of this chat that is still running and is not this engine's own (a successor, or this run held by another instance) outranks a late commit
-  const live = await c.query(
-    `SELECT 1 FROM turn_runs WHERE session_id = $1 AND owner_email = $2 AND status = 'running' AND NOT (id = $3::uuid AND instance_id = $4) LIMIT 1`,
-    [sessionId, ownerEmail, run.id, run.instanceId]
-  )
-  return { state: live.rows.length ? 'dropped' : 'kept', messageId: String(messageId) }
+  if (e.rows[0]?.message_id != null) return { state: 'lost', messageId: String(e.rows[0].message_id) }
+  return { state: 'dropped', messageId: String(messageId) }
 }
 
 /**

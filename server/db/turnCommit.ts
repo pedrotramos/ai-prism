@@ -137,10 +137,8 @@ export type TurnAnswerResult = {
   versions: CommittedVersion[]
   refused: RefusedEdit[]
   content: string
-  /** the engine's run had ended and the chat has a newer live run: nothing was written (id is empty) */
+  /** the engine's run is no longer its own (ended, or held by another instance) and records no answer: nothing was written (id is empty) */
   dropped?: true
-  /** the engine's run had ended, nothing else was live: the late answer was kept, unclaimed */
-  late?: 'kept'
 }
 
 /**
@@ -228,12 +226,10 @@ export async function commitTurnAnswerTx(
     blocks: stored.length ? stored : null,
   })
   if (toolTrace.length) await insertOwnedToolCalls(c, userEmail, row.id, toolTrace)
-  // the engine and the shutdown salvage (server/db/turnRuns.ts salvageTurnRunTx) arbitrate on turn_runs.message_id: if the salvage got there first,
-  // nothing of this answer is kept (artifacts and versions included) and its row is returned
   // the engine and the shutdown salvage (server/db/turnRuns.ts salvageTurnRunTx) arbitrate on turn_runs.message_id of THIS turn's run: if the salvage
-  // got there first, nothing of this answer is kept (artifacts and versions included) and its row is returned; if the run is no longer ours and the
-  // chat has a newer run, nothing is written at all (a late commit must not add a second assistant row next to the successor's turn)
-  const claim = answer.run ? await claimRunAnswerTx(c, String(userEmail), answer.run, sessionId, row.id) : null
+  // got there first, nothing of this answer is kept (artifacts and versions included) and its row is returned; if the run is no longer ours and records
+  // no answer, nothing is written at all (a late commit must never become the newest answer of the chat, successor or not)
+  const claim = answer.run ? await claimRunAnswerTx(c, String(userEmail), answer.run, row.id) : null
   if (claim?.state === 'dropped') {
     await c.query('ROLLBACK TO SAVEPOINT turn_answer')
     return { id: '', created_at: null, blocks: [], versions: [], refused: [...alreadyRefused], content: '', dropped: true }
@@ -247,6 +243,6 @@ export async function commitTurnAnswerTx(
   // the last check before COMMIT: a cancel observed up to here rolls it all back
   signal?.throwIfAborted()
   // chart blocks come back with their chartId (stamped on the row insertOwnedMessage wrote): the stream announces what the row stores
-  return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content, ...(claim?.state === 'kept' ? { late: 'kept' as const } : {}) }
+  return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content }
 }
 
