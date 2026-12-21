@@ -379,6 +379,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
           onBack={() => s.openProjects()}
           onChanged={refreshProjects}
           onOpenChat={s.openSession}
+          onOpenArtifact={openArtifact}
           onNewChat={s.newChatInProject}
           onOpenMenu={() => layout.setSidebarOpen(true)}
         />

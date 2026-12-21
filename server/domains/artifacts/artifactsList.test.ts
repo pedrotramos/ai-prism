@@ -75,3 +75,18 @@ test('a cursor that is not ours is 400 invalid_cursor, never a SQL error', () =>
     assert.deepEqual(bad({ cursor }), { ok: false, status: 400, error: 'invalid_cursor' }, cursor.slice(0, 20))
   }
 })
+
+test('projectId (F6): a bigint string, only with scope=projects; absent by default', () => {
+  assert.equal(ok({ scope: 'projects' }).projectId, null)
+  assert.equal(ok({ scope: 'projects', projectId: '42' }).projectId, '42')
+  assert.equal(ok({ scope: 'projects', projectId: '007' }).projectId, '7', 'normalised, never a padded string')
+  for (const projectId of ['', 'abc', '-1', '1.5', '1e3', ' 1', '9'.repeat(19), '0', ['1', '2']]) {
+    assert.deepEqual(bad({ scope: 'projects', projectId }), { ok: false, status: 400, error: 'invalid_project_id' }, JSON.stringify(projectId))
+  }
+})
+
+test('projectId (F6) is refused outside scope=projects: it never widens or switches another scope', () => {
+  for (const scope of [undefined, 'mine', 'all', 'shared_with_me', 'shared_by_me']) {
+    assert.deepEqual(bad({ ...(scope ? { scope } : {}), projectId: '1' }), { ok: false, status: 400, error: 'invalid_project_id' }, String(scope))
+  }
+})

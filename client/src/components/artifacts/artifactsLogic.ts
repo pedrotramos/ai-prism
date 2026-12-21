@@ -52,10 +52,13 @@ export interface ListParams {
   q?: string | null
   cursor?: string | null
   limit?: number
+  /** the project page: one project of the caller's (scope=projects only; the server ANDs it onto membership) */
+  projectId?: string | null
 }
 
-export function listUrl({ scope, kind, q, cursor, limit }: ListParams): string {
+export function listUrl({ scope, kind, q, cursor, limit, projectId }: ListParams): string {
   const p = new URLSearchParams({ scope })
+  if (projectId) p.set('projectId', projectId)
   if (kind) p.set('kind', kind)
   if (q && q.trim()) p.set('q', q.trim())
   if (cursor) p.set('cursor', cursor)
@@ -89,7 +92,7 @@ export function openPlan(i: ArtifactItem): { sessionId: string; studio: Studio }
 }
 
 /** The identity of a list request: the same key, the same list. */
-export const listKey = (scope: ArtifactScope, kind: ArtifactKind | null, q: string): string => `${scope}|${kind ?? ''}|${q}`
+export const listKey = (scope: ArtifactScope, kind: ArtifactKind | null, q: string, projectId: string | null = null): string => `${scope}|${kind ?? ''}|${q}${projectId ? `|p${projectId}` : ''}`
 
 /**
  * Whether the tab shows its loading state. A scope, kind or search change makes the list's key differ from the one the last answer
