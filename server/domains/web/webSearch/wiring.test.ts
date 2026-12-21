@@ -26,8 +26,8 @@ type Loose = any // JS modules with inferred parameter types, SDK payloads and f
 process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { buildBlocksInstruction } = await import('../../../blocks.ts')
-const { buildToolDefs: buildToolDefsJs, TOOL_GROUP_KEYS } = await import('../../../tools.ts')
+const { buildBlocksInstruction } = await import('../../chat/blocks.ts')
+const { buildToolDefs: buildToolDefsJs, TOOL_GROUP_KEYS } = await import('../../chat/tools.ts')
 const buildToolDefs = buildToolDefsJs as Loose // tools.js is still JS: its optional options are inferred as null
 const { callMcpTool, McpToolError } = await import('../../mcp/mcpClient.ts')
 const { search: braveSearch } = await import('./braveAdapter.ts')
@@ -39,7 +39,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 // ------------------------------------------------------------ AC4: directive
 
 // sha256 of buildBlocksInstruction([], null, caps): pinned on main@dcf4e68 (before W2-11a), re-pinned by CH3, which rewrote CHART_POLICY on purpose, and by C5, which added the two map types, and by CH9, which added one clause to CHART_SKILL (only the all-on `undefined` caps case carries the skill)
-// (the v2 chart contract, see server/blocks.chartPolicy.test.ts); what this test guards is that the web-search option adds nothing when it is off
+// (the v2 chart contract, see server/domains/chat/blocks.chartPolicy.test.ts); what this test guards is that the web-search option adds nothing when it is off
 const MAIN_HASHES = [
   [{ document: true }, 'd7c6fdcb6d2b629437c665af5ebb64e1389756b35c1daeb376de56ecd0daa29a'],
   [{ deck: true }, 'fb16ae8a8b8e8091c108b57fd72af8fe668849c248e1cf120ff12560e92a4672'],
@@ -120,7 +120,7 @@ test('AC10: with the native tool registered, user refs to the managed or designa
 })
 
 test('the legacy web-search-mcp resolver and webSearchConnectionName are gone', async () => {
-  const tools: Loose = await import('../../../tools.ts') // asserting names that no longer exist
+  const tools: Loose = await import('../../chat/tools.ts') // asserting names that no longer exist
   assert.equal(tools.webSearchConnectionName, undefined)
   const web: Loose = await import('../web.ts')
   assert.equal(web.searchWeb, undefined, 'search moved to server/webSearch')

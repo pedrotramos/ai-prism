@@ -23,7 +23,7 @@ import pg from 'pg'
 import { loadMigrations, migrateDown, migrateUp } from './db/migrate.ts'
 import { APP_TABLES, applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
 import { isSingleSelectStatement } from './readOnlySql.ts'
-import { fitRefsToBudget } from './resultRefsBudget.ts'
+import { fitRefsToBudget } from './domains/chat/resultRefsBudget.ts'
 import { writeRoutingPolicyTx } from './db/modelRouting.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))

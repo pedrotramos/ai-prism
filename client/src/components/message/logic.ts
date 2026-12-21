@@ -210,7 +210,7 @@ export function artifactType(name: string | null | undefined): 'deck' | 'documen
   return m ? (m[2] as 'deck' | 'document' | 'spreadsheet') : null
 }
 
-/** Positive rules only: `uc` is just the `uc__*` tools (server/tools.ts); an unknown or missing name is a neutral `tool`. */
+/** Positive rules only: `uc` is just the `uc__*` tools (server/domains/chat/tools.ts); an unknown or missing name is a neutral `tool`. */
 export function stepKind(name: string | null | undefined): StepKind {
   if (!name) return 'tool'
   if (name === 'execute_python') return 'python'

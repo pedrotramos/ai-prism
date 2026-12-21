@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=7ff69d36346b6574cd2f4692f730e02693d8da8b status=current -->
+<!-- i18n: source=README.md source-hash=e539c1f04df6ddb5856a89c7a0bd5e6e94f3bd1b status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -124,7 +124,7 @@ Em desenvolvimento local, na ausência dos headers, o servidor cai para
 ### Fluxo de uma mensagem de chat
 
 1. O client envia `multipart/form-data` para `POST /api/chat` (prompt + anexos opcionais).
-2. O servidor extrai texto de qualquer anexo (`server/files.ts`) e monta o histórico da
+2. O servidor extrai texto de qualquer anexo (`server/domains/chat/files.ts`) e monta o histórico da
    sessão a partir do Postgres.
 3. A resposta é transmitida como **Server-Sent Events** (`text/event-stream`) token a
    token, repassando o streaming do AI Gateway diretamente para o navegador.
@@ -262,7 +262,7 @@ ai-prism/
 ### Anexos de áudio e vídeo (transcrição)
 - O composer aceita **áudio e vídeo** (mp3, wav, m4a, mp4, mov, webm, …) quando o workspace
   tem transcrição habilitada. Um arquivo de mídia é **transcrito para texto** em
-  `server/transcribe.ts` e a transcrição entra no **mesmo pipeline de anexos** que um
+  `server/domains/chat/transcribe.ts` e a transcrição entra no **mesmo pipeline de anexos** que um
   documento — é o **prompt do usuário** que decide o que fazer com ela (resumir uma reunião,
   extrair insights, listar to-dos, redigir o follow-up, …). Nada é fixado em "resumo".
 - A transcrição é **plugável** via env (padrão: um endpoint compatível com a API
@@ -281,13 +281,13 @@ Além de markdown, uma resposta do assistente pode carregar **blocos estruturado
 (`chart`, `table`, `insight`) renderizados inline no chat, persistidos junto da mensagem
 (`chat_messages.blocks`, JSONB) e reidratados ao reabrir a sessão.
 
-- Ao anexar uma **planilha (XLSX/XLS/CSV)**, `server/analysis.ts` faz o parsing e computa,
+- Ao anexar uma **planilha (XLSX/XLS/CSV)**, `server/domains/chat/analysis.ts` faz o parsing e computa,
   de forma **determinística** (nunca via LLM, para não haver números alucinados): tipo de
   cada coluna (numérica/categórica/data), estatísticas básicas e uma lista de *candidatos de
   gráfico* (agregações reais: categoria×métrica → barra/pizza, data×métrica → linha).
 - O modelo recebe apenas uma descrição compacta desses candidatos (`describeCandidates`) e,
   se achar útil, seleciona/narra alguns terminando a resposta com um bloco cercado interno
-  (` ```prism-blocks ` — nunca exibido ao usuário, `server/blocks.ts` extrai e valida). O
+  (` ```prism-blocks ` — nunca exibido ao usuário, `server/domains/chat/blocks.ts` extrai e valida). O
   backend resolve as referências contra os dados reais e envia um evento SSE
   `{ type: 'blocks', blocks }` após o streaming de texto terminar.
 - O frontend despacha cada bloco em `client/src/components/blocks/` (`ChartBlock` — barra,

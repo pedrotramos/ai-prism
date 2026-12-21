@@ -13,7 +13,7 @@
 // visible text. A tool call's arguments or result, chart candidates, source rows, reasoning, attachments and the prompts of other
 // members are never passed in (the thread loader does not even select them), so they cannot leak.
 import { complete as llmComplete, AUX_FAST_MODEL } from '../../llm.ts'
-import { applyCompaction } from '../../compaction.ts'
+import { applyCompaction } from '../chat/compaction.ts'
 import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, renewGenieSeedClaim, releaseGenieSeedClaim } from '../../db.ts'
 import { logger } from '../../log.ts'
 import { randomUUID } from 'node:crypto'

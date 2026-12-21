@@ -44,13 +44,13 @@ import { auth } from '../../../middleware/auth.ts'
 import { deleteImageFiles } from '../../../imageStore.ts'
 import { ensureReady } from '../../../middleware/ensureReady.ts'
 import { projectFileUpload, fixFilename, PROJECT_FILE_LIMITS, guardUpload, uploadBudget } from '../../../middleware/index.ts'
-import { extractText, SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } from '../../../files.ts'
+import { extractText, SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } from '../../chat/files.ts'
 import { memoryTokens } from '../../memory/memory.ts'
 import { PROJECT_CONTEXT_LIMITS, installProjectContext, projectContextDeps } from '../projectContext.ts'
 import { logger } from '../../../log.ts'
-import { runExtraction } from '../../../archive/pool.ts'
-import { ArchiveError } from '../../../archive/zipGuard.ts'
-import type { SkippedMember } from '../../../archive/zipGuard.ts'
+import { runExtraction } from '../../chat/archive/pool.ts'
+import { ArchiveError } from '../../chat/archive/zipGuard.ts'
+import type { SkippedMember } from '../../chat/archive/zipGuard.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 const LIMITS: Record<string, number> = { name: 200, description: 2000, instructions: 20000 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sanitizeSpreadsheet } from './blocks.ts'
+import { sanitizeSpreadsheet } from './domains/chat/blocks.ts'
 
 test('sanitizeSsChart preserves an unrecognized model type instead of substituting bar', () => {
   const workbook = sanitizeSpreadsheet({

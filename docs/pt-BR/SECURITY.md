@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=94c45fee69ced6a6990d208b54da3c8d854009bc status=current -->
+<!-- i18n: source=SECURITY.md source-hash=d33c23acd8eb086c2ae79e7b86a858b6d6b47647 status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -158,7 +158,7 @@ O que foi reforçado nesta versão:
 
 Texto que o app não escreve e que vai para o modelo (descrições, instruções e schemas de
 tools MCP, títulos e descrições de sala Genie, comentários de funções UC, títulos de
-documento) passa por `server/toolMetadata.ts`: imperativos ("ignore as instruções"),
+documento) passa por `server/domains/chat/toolMetadata.ts`: imperativos ("ignore as instruções"),
 rótulos de papel ("system:"), HTML e links são neutralizados, e o texto é limitado em
 tamanho. Essa é uma defesa parcial contra injeção de prompt, não uma garantia: o modelo
 ainda pode ser influenciado por texto que não casa com os padrões. Por isso o dado de
@@ -239,7 +239,7 @@ parser. É JS puro e roda no servidor sem DOM. DOMPurify precisaria de um DOM no
 | Onde | Sandbox | Avaliação |
 |---|---|---|
 | `DeckTemplateInspector.tsx:120,131` e a miniatura sem `previewCardHtml` (`DeckTemplatesSettings.tsx`) | `allow-scripts` | Aceitável. Os scripts do DS rodam com origem opaca (sem cookie, sem `/api` do app, sem navegar o topo nem abrir pop-ups). Eles ainda podem fazer requisições de rede para fora, mas o que está no frame é só o próprio DS. |
-| `deck/HtmlSlideFrame.tsx`, `deck/HtmlSlideEditor.tsx` | `allow-scripts` | Aceitável com as camadas abaixo. O HTML do slide vem do modelo. O servidor (`sanitizeHtmlDeck`, `server/blocks.ts`) o sanitiza com o sanitizador por lista de permissões a cada gravação e a cada leitura (manipuladores, URLs `javascript:`, `<base>`, `<meta http-equiv>`, `<link>`, frames e formulários, `src`, `srcset`, `url()` e `@import` remotos), e a CSP aplicada bloqueia carregamentos remotos, scripts remotos e `connect-src`. A origem é opaca (sem acesso à API). Segue aberto: WebRTC a partir de script inline (veja o parágrafo da CSP acima). |
+| `deck/HtmlSlideFrame.tsx`, `deck/HtmlSlideEditor.tsx` | `allow-scripts` | Aceitável com as camadas abaixo. O HTML do slide vem do modelo. O servidor (`sanitizeHtmlDeck`, `server/domains/chat/blocks.ts`) o sanitiza com o sanitizador por lista de permissões a cada gravação e a cada leitura (manipuladores, URLs `javascript:`, `<base>`, `<meta http-equiv>`, `<link>`, frames e formulários, `src`, `srcset`, `url()` e `@import` remotos), e a CSP aplicada bloqueia carregamentos remotos, scripts remotos e `connect-src`. A origem é opaca (sem acesso à API). Segue aberto: WebRTC a partir de script inline (veja o parágrafo da CSP acima). |
 | `lib/domToSlideOps.ts:476`, `allow-same-origin`, sem scripts | `allow-same-origin` | Aceitável. Frame oculto para medir o layout na exportação. Os scripts e handlers não rodam, e nenhum nó do frame é movido para o documento principal. Não acrescente `allow-scripts` aqui: com `allow-same-origin` isso dá acesso total ao app. |
 
 **Follow-up de teste:** a presença do `sandbox` hoje é verificada no código-fonte

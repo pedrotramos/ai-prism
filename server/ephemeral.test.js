@@ -40,7 +40,7 @@ env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
 env.APPKIT_BOOT = '1'
-env.HISTORY_RETRIEVAL = 'on' // read at import by server/turn.js: the retrieval embed path is live in this file
+env.HISTORY_RETRIEVAL = 'on' // read at import by server/domains/chat/turn.ts: the retrieval embed path is live in this file
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID

@@ -1,6 +1,6 @@
 // Chat and image model catalogs, the org tool policy, the caller's spend
 // summary, and the admin AI Gateway model catalog.
-import { archivePolicy, archiveUploadsEnabled } from '../archive/uploads.ts'
+import { archivePolicy, archiveUploadsEnabled } from '../domains/chat/archive/uploads.ts'
 import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import {
@@ -17,9 +17,9 @@ import {
 } from '../db.ts'
 import { MODELS, DEFAULT_IMAGE_MODEL } from '../llm.ts'
 import { getUsageSummary, usageTimeZone } from '../usage.ts'
-import { SUPPORTED_EXTENSIONS } from '../files.ts'
-import { transcriptionEnabled, MEDIA_EXTENSIONS } from '../transcribe.ts'
-import { TOOL_GROUP_KEYS } from '../tools.ts'
+import { SUPPORTED_EXTENSIONS } from '../domains/chat/files.ts'
+import { transcriptionEnabled, MEDIA_EXTENSIONS } from '../domains/chat/transcribe.ts'
+import { TOOL_GROUP_KEYS } from '../domains/chat/tools.ts'
 import { warmWebSearch as realWarmWebSearch, webSearchForTurn } from '../domains/web/webSearch/index.ts'
 import { webSearchEngine } from '../domains/web/webSearchEngine.ts'
 import { warmUserMcpConnections as realWarmMcp } from '../domains/mcp/mcpWarm.ts'
@@ -27,7 +27,7 @@ import { deriveModality, buildUserModels, listChatEndpoints, buildAdminCatalog, 
 import { appServiceToken } from '../db/pool.ts'
 import { getUserModels as realGetUserModels, reconcileSeededPrices, invalidateUserModels } from '../models.ts'
 import { getRoutingPolicy as realGetRoutingPolicy } from '../db/modelRouting.ts'
-import { DEFAULT_ROUTING_POLICY, resolveTiers, routingAvailable } from '../modelRoutingPolicy.ts'
+import { DEFAULT_ROUTING_POLICY, resolveTiers, routingAvailable } from '../domains/chat/modelRoutingPolicy.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { requireAdmin as realRequireAdmin } from '../middleware/requireAdmin.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'

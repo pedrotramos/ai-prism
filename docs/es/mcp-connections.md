@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/mcp-connections.md source-hash=95eb9959f33213aac81c40e04ae0cc0a9057f69f status=current -->
+<!-- i18n: source=docs/mcp-connections.md source-hash=a2d96e027a4aa3cb07fc66cc7806547a1a060075 status=current -->
 # Conectar MCPs a AI Prism
 
 [English](../mcp-connections.md) · [Português (Brasil)](../pt-BR/mcp-connections.md) · **Español**
@@ -190,5 +190,5 @@ que importan (paso 1, paso 4).
 - `server/domains/mcp/externalMcp.ts`: catálogo (curados + `app_mcp_catalog`), normalización de nombres,
   sondeo y sugerencias.
 - `server/domains/mcp/mcpClient.ts`: cliente Streamable HTTP (listar y llamar tools, caché).
-- `server/tools.ts`: tools MCP para el modelo (nombres, contexto, guía del turno).
+- `server/domains/chat/tools.ts`: tools MCP para el modelo (nombres, contexto, guía del turno).
 - `client/src/components/McpCatalogAdminTab.tsx` y `McpConnectionsTab.tsx`: las pestañas.

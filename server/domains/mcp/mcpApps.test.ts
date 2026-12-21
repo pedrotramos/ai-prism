@@ -337,7 +337,7 @@ test('structuredContent over 256 KiB is not kept (the View still gets the text c
 // ---- the tool path: buildToolDefs / invokeTool (AC1, AC2, AC3, AC7, AC9) ---------------------------------------
 
 process.env.DATABRICKS_HOST ||= 'https://adb-111.11.azuredatabricks.net'
-const { buildToolDefs, invokeTool } = await import('../../tools.ts')
+const { buildToolDefs, invokeTool } = await import('../chat/tools.ts')
 const { primeMcpServerCache } = await import('./mcpClient.ts')
 
 const A = 'ana@test.invalid'

@@ -9,8 +9,8 @@ import type { AddressInfo } from 'node:net'
 import { authed } from './authed.ts'
 import registerModelRoutingRoutes, { readEnabledChatModels } from './modelRouting.ts'
 import registerModelRoutes from './models.ts'
-import { DEFAULT_ROUTING_POLICY } from '../modelRoutingPolicy.ts'
-import type { ModelRoutingPolicy } from '../modelRoutingPolicy.ts'
+import { DEFAULT_ROUTING_POLICY } from '../domains/chat/modelRoutingPolicy.ts'
+import type { ModelRoutingPolicy } from '../domains/chat/modelRoutingPolicy.ts'
 
 const ADMIN = 'ana@example.com'
 const CATALOG = [

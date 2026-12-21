@@ -10,7 +10,7 @@
 //                                         [{name: colKey, data:[{label: rowKey, value|null}]}]
 //   scatter                               [{name: group, data:[{label, x, y}]}]
 // No geographic v1 kind: maps are the v2 types `choropleth` and `pointmap` (chartSpec.ts), laid out by shared/geo/layout.ts; a candidate only
-// carries a `geo` descriptor (server/analysis.ts) saying the data is geographic and how it matches.
+// carries a `geo` descriptor (server/domains/chat/analysis.ts) saying the data is geographic and how it matches.
 //
 // This file is the v1 chart vocabulary and stays valid forever: `CHART_KINDS` is the list of the 8 v1 kinds (NOT the list of chart types; the 21
 // types of spec v2 are `CHART_TYPES` in chartSpec.ts). A v1 block maps to and from a v2 spec in chartSpecUpgrade.ts; its Series/ValuePoint

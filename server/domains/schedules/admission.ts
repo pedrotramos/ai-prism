@@ -3,7 +3,7 @@
 // every run (an admin may have switched a group off, or reclassified a service, since the approval).
 //
 // The table below is the one place that maps an AgentToolRef (the definition's vocabulary) to the turn's tool-ref
-// vocabulary: the group keys of the org tool policy (server/tools.ts TOOL_GROUP_KEYS, what the ToolsPicker sends as
+// vocabulary: the group keys of the org tool policy (server/domains/chat/tools.ts TOOL_GROUP_KEYS, what the ToolsPicker sends as
 // `kind`), plus `artifact:*` (a capability the interactive turn infers from the prompt, here an explicit grant) and
 // `mcp-external:<service>` (the picker's { kind: 'mcp-external', connectionName }). parseTurnToolRefs is its inverse,
 // used by runTurnHeadless, so a ref cannot be admitted without being understood by the turn.

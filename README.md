@@ -122,7 +122,7 @@ dedicated database credential). In that mode, it listens only on `127.0.0.1`.
 ### Chat message flow
 
 1. The client sends `multipart/form-data` to `POST /api/chat` (the prompt plus optional attachments).
-2. The server extracts text from any attachment (`server/files.ts`) and builds the session history
+2. The server extracts text from any attachment (`server/domains/chat/files.ts`) and builds the session history
    from Postgres.
 3. The reply streams as **Server-Sent Events** (`text/event-stream`), token by token. The AI
    Gateway's streaming goes straight through to the browser.
@@ -256,7 +256,7 @@ ai-prism/
 ### Audio and video attachments (transcription)
 - The composer accepts **audio and video** (mp3, wav, m4a, mp4, mov, webm, and others) when the
   workspace has transcription enabled. A media file is **transcribed to text** in
-  `server/transcribe.ts`, and the transcript goes through the **same attachment pipeline** as a
+  `server/domains/chat/transcribe.ts`, and the transcript goes through the **same attachment pipeline** as a
   document. The **user's prompt** decides what to do with it: summarize a meeting, extract insights,
   list to-dos, draft a follow-up, and so on. Nothing is fixed to "summary".
 - Transcription is **pluggable** through environment variables. The default is an endpoint compatible
@@ -275,13 +275,13 @@ Besides Markdown, an assistant reply can carry **structured blocks** (`chart`, `
 They render inline in the chat, are saved with the message (`chat_messages.blocks`, JSONB), and are
 restored when you reopen the session.
 
-- When you attach a **spreadsheet (XLSX, XLS, or CSV)**, `server/analysis.ts` parses it and computes,
+- When you attach a **spreadsheet (XLSX, XLS, or CSV)**, `server/domains/chat/analysis.ts` parses it and computes,
   **deterministically** (never through the LLM, so no numbers are made up): the type of each column
   (numeric, categorical, or date), basic statistics, and a list of *chart candidates* (real
   aggregations: category × metric becomes a bar or pie chart, date × metric becomes a line chart).
 - The model receives only a compact description of those candidates (`describeCandidates`). If it
   finds them useful, it selects or narrates some of them, ending the reply with an internal fenced
-  block (` ```prism-blocks `, never shown to the user; `server/blocks.ts` extracts and validates it).
+  block (` ```prism-blocks `, never shown to the user; `server/domains/chat/blocks.ts` extracts and validates it).
   The backend resolves the references against the real data and sends an SSE event
   `{ type: 'blocks', blocks }` after the text finishes streaming.
 - The frontend renders each block in `client/src/components/blocks/`: `ChartBlock` (bar, line, area,

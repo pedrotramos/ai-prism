@@ -963,12 +963,12 @@ test('measure --fit re-fits after replaying a chart at its patched size', async 
   }
 })
 
-test('MODEL_LIMITS mirror the app: max_tokens of the benchmark model (server/llm.ts) and MAX_ROUNDS of the tool loop (server/modelToolLoop.ts)', () => {
+test('MODEL_LIMITS mirror the app: max_tokens of the benchmark model (server/llm.ts) and MAX_ROUNDS of the tool loop (server/domains/chat/modelToolLoop.ts)', () => {
   const root = dirname(dirname(fileURLToPath(import.meta.url)))
   const llm = readFileSync(join(root, 'server/llm.ts'), 'utf8')
   const row = llm.split('\n').find((l) => l.includes("id: 'databricks-claude-sonnet-5-5'"))
   assert.equal(Number(/maxOut:\s*(\d+)/.exec(row)[1]), MODEL_LIMITS.maxOutTokens)
-  assert.equal(Number(/const MAX_ROUNDS = (\d+)/.exec(readFileSync(join(root, 'server/modelToolLoop.ts'), 'utf8'))[1]), MODEL_LIMITS.maxRounds)
+  assert.equal(Number(/const MAX_ROUNDS = (\d+)/.exec(readFileSync(join(root, 'server/domains/chat/modelToolLoop.ts'), 'utf8'))[1]), MODEL_LIMITS.maxRounds)
 })
 
 test('CapGate: cumulative spend across ALL in-flight decks plus the settled spend aborts every request at the cap', () => {

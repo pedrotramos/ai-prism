@@ -1,5 +1,5 @@
 // The turn event stream (RS-2): every `data: {json}` frame that /api/chat, /api/sessions/:id/continue, /regenerate and GET /api/turns/:id/events write.
-// Inventory verified against the server emitters (server/turn.ts, modelToolLoop.ts, artifactTools.ts, turnLeases.ts, artifactRefusal.ts, turnRunner.ts,
+// Inventory verified against the server emitters (server/domains/chat/turn.ts, modelToolLoop.ts, artifactTools.ts, turnLeases.ts, artifactRefusal.ts, turnRunner.ts,
 // routes/turns.ts, routes/studioAgents.ts, deckReview.ts) and the client's own handler (useTurnStream.ts): the 25 types of the architecture note plus
 // `deck_slide_review` (deckReview.ts), `replay_end` (routes/turns.ts) and `artifact_edit_refused` (artifactRefusal.ts), which the note missed. Each schema names the fields every emitter sets and is `.passthrough()`, so a field added later never breaks a parser.
 import { z } from 'zod'

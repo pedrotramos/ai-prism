@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { sanitizeHtmlDeck, clientWorkingSlides } from './blocks.ts'
+import { sanitizeHtmlDeck, clientWorkingSlides } from './domains/chat/blocks.ts'
 import { capDeckSlide, canonicalizeDeckCharts, MAX_MAP_EXTRA_DECK_CHARS } from './deckCharts.ts'
 import { findChartFigures, encodeChartAttr, newCapStats } from '../shared/deckChartPlaceholders.ts'
 

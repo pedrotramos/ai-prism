@@ -1,7 +1,7 @@
 // AI Prism HTTP server: builds the Express app, installs the app-level
 // middleware, mounts the route modules in order, then the static frontend and
 // the final error handler, and listens. Route code lives in server/routes/ and
-// server/turn.js; see "Server module map" in CONTRIBUTING.md.
+// server/domains/chat/turn.ts; see "Server module map" in CONTRIBUTING.md.
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,8 +12,8 @@ import { listenHost } from './requestIdentity.ts'
 import { installMiddleware, finalErrorHandler } from './middleware/index.ts'
 import registerAdminRoutes from './routes/admins.ts'
 import registerModelRoutes from './routes/models.ts'
-import registerSessionRoutes from './routes/sessions.ts'
-import registerToolsSearchRoutes from './routes/toolsSearch.ts'
+import registerSessionRoutes from './domains/chat/routes/sessions.ts'
+import registerToolsSearchRoutes from './domains/chat/routes/toolsSearch.ts'
 import registerMcpConnectionRoutes from './domains/mcp/routes/mcpConnections.ts'
 import registerMcpCatalogRoutes from './domains/mcp/routes/mcpCatalog.ts'
 import registerUcSkillsRoutes from './domains/skills/routes/ucSkills.ts'
@@ -31,11 +31,11 @@ import registerDeckRoutes from './routes/decks.ts'
 import registerImageRoutes from './routes/images.ts'
 import registerSpreadsheetRoutes from './routes/spreadsheets.ts'
 import registerDocumentRoutes from './routes/documents.ts'
-import registerTurnRoutes from './turn.ts'
-import registerTurnRunRoutes from './routes/turns.ts'
+import registerTurnRoutes from './domains/chat/turn.ts'
+import registerTurnRunRoutes from './domains/chat/routes/turns.ts'
 import registerToolApprovalRoutes from './routes/toolApprovals.ts'
-import { drainTurns } from './turnRunner.ts'
-import registerMessageRoutes from './routes/messages.ts'
+import { drainTurns } from './domains/chat/turnRunner.ts'
+import registerMessageRoutes from './domains/chat/routes/messages.ts'
 import registerStaticRoutes from './routes/static.ts'
 import registerHealthRoutes from './routes/health.ts'
 import registerCostRoutes from './domains/costs/routes/costs.ts'
@@ -188,7 +188,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
-// (server/turnRunner.ts drain). Exactly ONE owner drains: under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, and the turnDrain
+// (server/domains/chat/turnRunner.ts drain). Exactly ONE owner drains: under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, and the turnDrain
 // plugin's shutdown() (server/appkit.ts) runs the drain inside its budget, so no handler is registered here; on the plain boot Node would not
 // exit once a listener exists, so this one drains and exits.
 if (!process.env.NODE_TEST_CONTEXT && process.env.APPKIT_BOOT !== '1') {

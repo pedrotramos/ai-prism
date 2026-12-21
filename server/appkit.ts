@@ -12,7 +12,7 @@ import { listenHost } from './requestIdentity.ts'
 import { requestIdHeader } from './middleware/requestId.ts'
 import { logger } from './log.ts'
 import { APPKIT_BODY_LIMIT } from './middleware/security.ts'
-import { drainTurns } from './turnRunner.ts'
+import { drainTurns } from './domains/chat/turnRunner.ts'
 import { eventHub } from './domains/events/hub.ts'
 
 // index.ts listens on its own unless APPKIT_BOOT=1. Set it before index.ts is

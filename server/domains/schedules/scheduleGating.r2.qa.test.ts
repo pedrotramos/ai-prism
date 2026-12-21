@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
-const { detectCapabilities, shouldClassifyIntent } = await import('../../blocks.ts')
+const { detectCapabilities, shouldClassifyIntent } = await import('../chat/blocks.ts')
 
 const recurring = [
   'a cada meia hora, confira o preço do ouro',

@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { splitTrailingNotice } from './logic.ts'
-import { applyImageFallbackNotice } from '../../../../server/turn.ts'
+import { applyImageFallbackNotice } from '../../../../server/domains/chat/turn.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 let dir: string | undefined

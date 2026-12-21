@@ -1,5 +1,5 @@
 // F4 parity (design-deck-generation §7 F4): the fitted slide is what the deck carries on EVERY path that reviews a deck, not only in the loop's unit tests.
-//   - the three turn routes (/chat, /continue, /regenerate) are tested through the real routes in server/turn.test.ts ('F4 fit parity'); the shared generator here
+//   - the three turn routes (/chat, /continue, /regenerate) are tested through the real routes in server/domains/chat/turn.test.ts ('F4 fit parity'); the shared generator here
 //   - the artifact tools (create_deck / update_deck) hand the same reviewer to the same generator
 //   - the Studio's AI edit (routes/decks.ts) is covered against the real app in deckReview.tweak.test.ts
 // The render host is a stub that fits when it is asked to (no Chromium); the model is the fake gateway. 0 fix calls are made: a fit-clean slide costs none.
@@ -25,7 +25,7 @@ before(async () => {
   review = await import('./deckReview.ts')
   tools = await import('./domains/artifacts/artifactTools.ts')
   persist = await import('./domains/artifacts/artifactPersist.ts')
-  blocks = await import('./blocks.ts')
+  blocks = await import('./domains/chat/blocks.ts')
 })
 after(async () => {
   await gw?.close()

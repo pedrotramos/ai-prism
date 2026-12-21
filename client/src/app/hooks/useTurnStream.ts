@@ -709,7 +709,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     }
   }
 
-  // /compactar: fold the conversation so far into a summary (server/compaction.js).
+  // /compactar: fold the conversation so far into a summary (server/domains/chat/compaction.ts).
   // Not a turn: no message is sent to the model; the divider appears in the thread.
   const compactCurrentConversation = useCallback(
     async (instructions: string = '') => {

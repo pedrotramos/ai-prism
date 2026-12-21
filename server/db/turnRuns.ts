@@ -295,7 +295,7 @@ export async function claimRunAnswerTx(
 }
 
 /**
- * The shutdown drain's last resort (server/turnRunner.ts drain): saves the partial answer of a run whose engine never finished it, ONCE per run.
+ * The shutdown drain's last resort (server/domains/chat/turnRunner.ts drain): saves the partial answer of a run whose engine never finished it, ONCE per run.
  * It writes under a savepoint and then claims `turn_runs.message_id` (claimRunAnswerTx's key): if the run already has an answer (the engine's commit
  * got there first, or another salvage), or any other assistant row of this chat appeared since the run began (a writer that does not claim; one run
  * per chat is live at a time), the savepoint is rolled back and that message is adopted, never doubled. It takes no lock before it writes, so a

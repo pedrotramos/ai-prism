@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readSqlName } from './sqlIdent.ts'
-import { genieSqlTableRefs, genieSqlTables } from './citations.ts'
+import { genieSqlTableRefs, genieSqlTables } from './domains/chat/citations.ts'
 
 const read = (s: string, at = 0) => readSqlName(s, at)
 

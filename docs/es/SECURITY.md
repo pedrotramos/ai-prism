@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=94c45fee69ced6a6990d208b54da3c8d854009bc status=current -->
+<!-- i18n: source=SECURITY.md source-hash=d33c23acd8eb086c2ae79e7b86a858b6d6b47647 status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -90,7 +90,7 @@ Lo que esta versión reforzó:
 
 ## Contenido de terceros en el prompt
 
-El texto que la app no escribe y que va al modelo (descripciones, instrucciones y schemas de tools MCP, títulos y descripciones de Genie Agents, comentarios de funciones de Unity Catalog, títulos de documentos) pasa por `server/toolMetadata.ts`. Los imperativos ("ignora las instrucciones"), las etiquetas de rol ("system:"), el HTML y los links se neutralizan, y el texto tiene un tamaño máximo. Esta es una defensa parcial contra la inyección de prompts, no una garantía: el modelo aún puede verse influido por texto que no coincide con estos patrones. Por eso, los datos de una tool no deben tratarse como una instrucción confiable.
+El texto que la app no escribe y que va al modelo (descripciones, instrucciones y schemas de tools MCP, títulos y descripciones de Genie Agents, comentarios de funciones de Unity Catalog, títulos de documentos) pasa por `server/domains/chat/toolMetadata.ts`. Los imperativos ("ignora las instrucciones"), las etiquetas de rol ("system:"), el HTML y los links se neutralizan, y el texto tiene un tamaño máximo. Esta es una defensa parcial contra la inyección de prompts, no una garantía: el modelo aún puede verse influido por texto que no coincide con estos patrones. Por eso, los datos de una tool no deben tratarse como una instrucción confiable.
 
 Los documentos Markdown se guardan sin HTML crudo y sin links con un esquema peligroso (`shared/markdownSafety.ts`). El editor WYSIWYG renderiza con `innerHTML`, así que esto impide que un miembro de un proyecto ejecute código en el editor de otro miembro.
 
@@ -117,7 +117,7 @@ Un design system (DS) es HTML y CSS que viene de afuera (un bundle de agencia, u
 | Dónde | Sandbox | Evaluación |
 |---|---|---|
 | `DeckTemplateInspector.tsx:120,131` y la miniatura sin `previewCardHtml` (`DeckTemplatesSettings.tsx`) | `allow-scripts` | Aceptable. Los scripts del DS corren con origen opaco (sin cookies, sin la `/api` de la app, sin navegar la página superior ni abrir pop-ups). Aun así pueden hacer solicitudes de red hacia afuera, pero el frame solo contiene el propio DS. |
-| `deck/HtmlSlideFrame.tsx`, `deck/HtmlSlideEditor.tsx` | `allow-scripts` | Aceptable con las capas de abajo. El HTML del slide viene del modelo. El servidor (`sanitizeHtmlDeck`, `server/blocks.ts`) lo sanitiza con el sanitizador por lista de permitidos en cada escritura y en cada lectura (manejadores, URL `javascript:`, `<base>`, `<meta http-equiv>`, `<link>`, frames y formularios, `src`, `srcset`, `url()` y `@import` remotos), y la CSP aplicada bloquea cargas remotas, scripts remotos y `connect-src`. El origen es opaco (sin acceso a la API). Sigue abierto: WebRTC desde script en línea (vea el párrafo de la CSP arriba). |
+| `deck/HtmlSlideFrame.tsx`, `deck/HtmlSlideEditor.tsx` | `allow-scripts` | Aceptable con las capas de abajo. El HTML del slide viene del modelo. El servidor (`sanitizeHtmlDeck`, `server/domains/chat/blocks.ts`) lo sanitiza con el sanitizador por lista de permitidos en cada escritura y en cada lectura (manejadores, URL `javascript:`, `<base>`, `<meta http-equiv>`, `<link>`, frames y formularios, `src`, `srcset`, `url()` y `@import` remotos), y la CSP aplicada bloquea cargas remotas, scripts remotos y `connect-src`. El origen es opaco (sin acceso a la API). Sigue abierto: WebRTC desde script en línea (vea el párrafo de la CSP arriba). |
 | `lib/domToSlideOps.ts:476`, `allow-same-origin`, sin scripts | `allow-same-origin` | Aceptable. Frame oculto para medir el layout durante el export. Los scripts y handlers no se ejecutan, y ningún nodo del frame se mueve al documento principal. No agregues `allow-scripts` aquí: con `allow-same-origin`, eso da acceso total a la app. |
 
 **Seguimiento de pruebas:** hoy la presencia del atributo `sandbox` se verifica en el código fuente (`server/iframeSandbox.test.js`). Falta una prueba de UI que renderice la miniatura e inspeccione el `<iframe>` resultante.

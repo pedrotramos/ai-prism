@@ -1,12 +1,12 @@
 // N7 item 19: the built-in ("system") skills carry pt-BR text from the server
-// (SYSTEM_SKILLS in server/blocks.js). The UI localizes them from its catalogs,
+// (SYSTEM_SKILLS in server/domains/chat/blocks.ts). The UI localizes them from its catalogs,
 // keyed by the skill's NAME, and keeps the server text as the fallback for a
 // skill the catalogs do not know (a newer server, an authored skill).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import catalogs from './locales/index.ts'
 import { localizedSkill, SYSTEM_SKILL_NAMES } from './systemSkills.ts'
-import { SYSTEM_SKILLS } from '../../../server/blocks.ts'
+import { SYSTEM_SKILLS } from '../../../server/domains/chat/blocks.ts'
 
 // the catalogs as the app's t() reads them: a missing key comes back as the key (lib/i18n.tsx)
 const tFor = (locale: 'pt' | 'en' | 'es') => (k: string) => catalogs[locale][k] ?? k

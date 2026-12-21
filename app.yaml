@@ -141,7 +141,7 @@ env:
   #   valueFrom: 'a2a-token-enc-key'
   # - name: A2A_OAUTH_REDIRECT_BASE
   #   value: 'https://<your app address>'
-  # Audio/video understanding (server/transcribe.js). Media attachments are read
+  # Audio/video understanding (server/domains/chat/transcribe.ts). Media attachments are read
   # by a MULTIMODAL LLM — Gemini via the gateway's `audio_url`/`video_url`
   # content parts — which transcribes audio and understands video (speech +
   # on-screen), then flows into the normal attachment pipeline so the user's own

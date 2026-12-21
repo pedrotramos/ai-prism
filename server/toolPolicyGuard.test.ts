@@ -4,8 +4,8 @@
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { readToolPolicy, failClosedPolicy, resetToolPolicyCache, FAIL_CLOSED_KEYS, POLICY_LKG_TTL_MS } from './toolPolicyGuard.ts'
-import { buildToolDefs, TOOL_GROUP_KEYS } from './tools.ts'
-import { applyToolPolicyNotice } from './turn.ts'
+import { buildToolDefs, TOOL_GROUP_KEYS } from './domains/chat/tools.ts'
+import { applyToolPolicyNotice } from './domains/chat/turn.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any

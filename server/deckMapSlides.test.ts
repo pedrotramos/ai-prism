@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { sanitizeHtmlDeck, clientWorkingSlides } from './blocks.ts'
+import { sanitizeHtmlDeck, clientWorkingSlides } from './domains/chat/blocks.ts'
 import { findChartFigures, encodeChartAttr } from '../shared/deckChartPlaceholders.ts'
 
 const GEO = new URL('../shared/geo/data/', import.meta.url)

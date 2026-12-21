@@ -3,8 +3,8 @@
 // server/assetVerify.ts confirms with the user's own token, and every URL we emit is rebuilt from a validated id or name,
 // never copied from the text. Design: .kilobrain/v2-scope/design-sources-attachments.md A.4.
 
-import { genieSqlTableRefs } from '../../citations.ts'
-import { sanitizeLabel } from '../../toolMetadata.ts'
+import { genieSqlTableRefs } from '../chat/citations.ts'
+import { sanitizeLabel } from '../chat/toolMetadata.ts'
 
 export interface GenieAssetRefs {
   agents: Array<{ spaceId: string; linkText: string }>

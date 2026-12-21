@@ -1,5 +1,5 @@
 // What GET /api/models publishes when ZIP and folder attachments are on (B31-2: archive_extensions + archive_policy).
-// A copy of server/archive/uploads.ts archivePolicy() for the e2e harness (the client unit test compares the real one).
+// A copy of server/domains/chat/archive/uploads.ts archivePolicy() for the e2e harness (the client unit test compares the real one).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
