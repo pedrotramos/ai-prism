@@ -24,9 +24,7 @@ import type { Loose } from './types.ts'
 // compaction save after its summary call): it runs fn only while the turn is
 // live, else rejects with the AbortError.
 // One controller per turn: a cancel never reaches the next turn on the session.
-const sessionDrains = new Map()
-
- // session id -> Promise of a cancelled turn's pending commit
+const sessionDrains = new Map() // session id -> Promise of a cancelled turn's pending commit
 
 /** Resolves once no cancelled turn of `sessionId` is still writing (at once in the common case). */
 export function awaitSessionDrain(sessionId: Loose) {

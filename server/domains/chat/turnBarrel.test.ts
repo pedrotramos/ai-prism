@@ -20,7 +20,7 @@ const PRE_SPLIT_EXPORTS = [
 ]
 
 test('the barrel exports exactly the pre-split names, and the default is registerTurnRoutes', async () => {
-  const turn: any = await import('./turn.ts')
+  const turn = await import('./turn.ts')
   assert.deepEqual(Object.keys(turn).sort(), PRE_SPLIT_EXPORTS)
   assert.equal(typeof turn.default, 'function')
   assert.equal(turn.default.name, 'registerTurnRoutes')

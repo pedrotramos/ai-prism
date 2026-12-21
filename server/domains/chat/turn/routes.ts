@@ -40,9 +40,9 @@ import { failTurn, finishTurn } from './finish.ts'
 // RS-13: /api/chat in two steps. parseChatRequest validates the request, takes the session lock and reads the attachments; every refusal is
 // answered inside it (HTTP status), and it returns the parsed turn, or nothing when the request already got its answer.
 // `st` is the handler's {release, sessionId}: its cancel and its `finally` read them, so both steps write through it.
-export interface ChatState { release: Loose; sessionId: Loose }
+interface ChatState { release: Loose; sessionId: Loose }
 
-export async function parseChatRequest(req: Loose, res: Loose, t: Loose, cancel: Loose, st: ChatState): Promise<Loose> {
+async function parseChatRequest(req: Loose, res: Loose, t: Loose, cancel: Loose, st: ChatState): Promise<Loose> {
   let sessionId: Loose = null
   let payload: Loose = {}
   try {
@@ -230,7 +230,7 @@ export async function parseChatRequest(req: Loose, res: Loose, t: Loose, cancel:
 }
 
 // runChat: opens the stream, writes the user message (creating the session on a first message), runs the turn and finishes it.
-export async function runChat(req: Loose, res: Loose, t: Loose, send: Loose, cancel: Loose, st: ChatState, p: Loose): Promise<void> {
+async function runChat(req: Loose, res: Loose, t: Loose, send: Loose, cancel: Loose, st: ChatState, p: Loose): Promise<void> {
   const { payload, prompt, opts, model, systemPrompt, enabledToolRefs, projectId, ephemeral, isEphemeral, attachNames, attachBlocks, imageAttachments, mediaProcessedFiles, mediaUsageTotal, fileCandidates, pptxDeckBrief, bundleManifests, archiveRefusal } = p
   let sessionId: Loose = p.sessionId
   // open SSE
