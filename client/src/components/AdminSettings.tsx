@@ -182,14 +182,14 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
     <div className="space-y-6">
       <div>
         <h3 className="text-title font-semibold">{t('admins.title')}</h3>
-        <p className="text-label text-[var(--muted)] mt-1 max-w-[62ch]">{t('admins.subtitle')}</p>
+        <p className="text-label text-[var(--muted)] mt-1 max-w-measure">{t('admins.subtitle')}</p>
       </div>
 
       <section aria-labelledby="admins-section">
         <h4 id="admins-section" className="text-body font-semibold">
           {t('admins.section')}
         </h4>
-        <p className="text-label text-[var(--muted)] mt-1 max-w-[62ch]">
+        <p className="text-label text-[var(--muted)] mt-1 max-w-measure">
           {data.owner ? t('admins.description', { owner: data.owner }) : t('admins.descriptionNoOwner')}
         </p>
 
@@ -307,7 +307,7 @@ export default function AdminSettings({ open }: AdminSettingsProps) {
             {error}
           </p>
         )}
-        <p className="text-caption text-[var(--muted)] mt-2 flex items-start gap-1.5 max-w-[62ch]">
+        <p className="text-caption text-[var(--muted)] mt-2 flex items-start gap-1.5 max-w-measure">
           <Icon.Shield size={13} className="shrink-0 mt-0.5" />
           <span>{t('admins.accessNote')}</span>
         </p>

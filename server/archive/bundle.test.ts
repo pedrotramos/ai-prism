@@ -34,7 +34,7 @@ describe('buildBundle', () => {
     assert.match(b.text, /### Arquivo: proj\.zip\/p\/a\.md\nAAA/)
     assert.match(b.text, /### Arquivo: proj\.zip\/p\/b\.py\nBBB/)
     assert.match(b.text, /Não lidos \(1\)/)
-    assert.match(b.text, /p\/c\.png.*unsupported_type/)
+    assert.match(b.text, /p\/c\.png \(Tipo de arquivo sem suporte\)/)
   })
   test('manifest: the object form of the stored attachment', () => {
     const b = buildBundle('proj.zip', res(), { origin: 'folder', textChars: 200_000 })

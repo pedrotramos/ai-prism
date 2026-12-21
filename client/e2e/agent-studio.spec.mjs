@@ -638,3 +638,31 @@ test('Run with unsaved changes saves them first as the next version and runs THA
   await page.evaluate(() => window.__run.end())
   await ctx.close()
 })
+
+test('a branching node places each output handle and its label at the same share of its height (28% + 34% per branch)', async ({ browser }) => {
+  const IF = {
+    nodes: [
+      { id: 'trigger_manual_1', type: 'trigger_manual', config: {}, position: { x: 40, y: 80 } },
+      { id: 'if_1', type: 'if', config: {}, position: { x: 340, y: 80 } },
+    ],
+    edges: [],
+  }
+  const { ctx, page } = await open(browser, LIGHT, { graph: IF })
+  const n = node(page, 'if_1')
+  await expect(n).toBeVisible()
+  const box = await n.boundingBox()
+  const share = async (loc) => {
+    const b = await loc.boundingBox()
+    return (b.y + b.height / 2 - box.y) / box.height
+  }
+  const handles = n.locator('.react-flow__handle.source')
+  await expect(handles).toHaveCount(2)
+  const labels = n.locator('.studio-handle-label')
+  await expect(labels).toHaveCount(2)
+  await shot(page, 'branching-node')
+  for (const [i, want] of [0.28, 0.62].entries()) {
+    expect(await share(handles.nth(i))).toBeCloseTo(want, 1)
+    expect(await share(labels.nth(i))).toBeCloseTo(want, 1)
+  }
+  await ctx.close()
+})

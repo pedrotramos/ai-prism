@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Icon from './Icons.tsx'
 import Logo from './Logo.tsx'
 import BlockRenderer from './blocks/BlockRenderer.tsx'
@@ -20,6 +20,7 @@ import NoticeCard from './message/NoticeCard.tsx'
 import AgentAuthCard from './message/AgentAuthCard.tsx'
 import { authCardFor } from '../lib/a2aOauth.ts'
 import ActionButton from './message/ActionButton.tsx'
+import { getSpeakingId, subscribeSpeech } from '../lib/speech.ts'
 import CopyButton from './message/CopyButton.tsx'
 import { coerceAttachmentItems, splitTrailingNotice, showThinkingRow, showActionToolbar, groupSegments, toolKindCounts } from './message/logic.ts'
 import BundleChip from './message/BundleChip.tsx'
@@ -111,6 +112,10 @@ interface MessageData {
   turn_overhead_usd?: number | null
   turn_unpriced_calls?: number | null
   created_at?: string
+  /** a stored answer of a turn the user stopped; the trailing ℹ️ notice marks the same */
+  status?: string
+  /** local: the user pressed Stop on this live turn */
+  stopRequested?: boolean
   error?: string | { message?: string; prompt?: string } | null
   reasoning?: string
   media_processing?: { model?: string; files?: string[]; usage?: MessageUsage }
@@ -134,7 +139,7 @@ interface MessageModel {
 interface MessageProps {
   msg: MessageData
   models: MessageModel[]
-  onSpeak: (text: string) => void
+  onSpeak: (text: string, id?: string) => void
   /** the footer's figure, reconciled with the other footers of the chat (ChatView): they add up to the chat's total */
   costText?: string
   onRegenerate: (id: number) => void
@@ -350,6 +355,9 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
   // useT() comes from i18n.jsx (untyped JS), which infers a one-argument `t`
   const t = useT() as Translate
   const assistantName = useAssistantName()
+  // boolean selector: only the bubble being read re-renders when speech starts/stops
+  const isSpeaking = () => getSpeakingId() === String(msg.id)
+  const speaking = useSyncExternalStore(subscribeSpeech, isSpeaking, isSpeaking)
   const { locale } = useI18n()
   const isUser = msg.role === 'user'
   const text = stripAttachments(msg.content)
@@ -358,6 +366,8 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
   const { body, notice } = isUser ? { body: text, notice: null } : splitTrailingNotice(text)
   const toolCalls = msg.toolCalls || msg.tool_calls
   const segments = isUser ? [] : splitSegments(body, msg.blocks, toolCalls, streaming)
+  // the turn was cut short (the user's Stop, a time or round limit): the stored answer says so with a status or its trailing ℹ️ notice
+  const stoppedEarly = Boolean(msg.stopRequested) || (!streaming && (msg.status === 'cancelled' || notice?.kind === 'stopped'))
   // what the chips, the strip and the uncertainty marks read: only sources this message really has
   const sources = useMemo(() => (Array.isArray(msg.sources) ? msg.sources.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string') : []), [msg.sources])
   const showConfidence = useShowConfidence()
@@ -566,7 +576,7 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
       const calls = item.calls as MessageToolCall[]
       return (
         <div key={`steps-${i}`}>
-          <ReasoningCard reasoning={item.lead ? msg.reasoning : null} calls={calls as StepToolCall[]} active={Boolean(streaming) && item.tail} />
+          <ReasoningCard reasoning={item.lead ? msg.reasoning : null} calls={calls as StepToolCall[]} active={Boolean(streaming) && item.tail} ended={i === lastSteps && stoppedEarly} />
           {calls.filter((tc) => tc.hasUi).map((tc, j) => (
             <McpAppFrame key={tc.id ?? j} tc={tc} />
           ))}
@@ -678,8 +688,12 @@ function Message({ msg, models, costText, onSpeak, onRegenerate, onRetry, onCont
                     <Icon.Regenerate size={15} />
                   </ActionButton>
                 )}
-                <ActionButton label={t('message.listenResponse')} onClick={() => onSpeak(plainText)}>
-                  <Icon.Speaker size={15} />
+                <ActionButton
+                  label={speaking ? t('message.stopListening') : t('message.listenResponse')}
+                  pressed={speaking}
+                  onClick={() => onSpeak(plainText, String(msg.id))}
+                >
+                  {speaking ? <Icon.Stop size={15} /> : <Icon.Speaker size={15} />}
                 </ActionButton>
                 <ActionButton label={t('message.exportPdf')} onClick={() => exportMessageToPdf(exportRef.current, t('message.pdfTitle', { name: assistantName }))}>
                   <Icon.FileText size={15} />

@@ -2,7 +2,7 @@
 // ARCHIVE_UPLOADS=off turns the whole feature off: the server answers a .zip with 400 unsupported_file and
 // /api/models stops inviting one. It also stays off when the worker entry is missing (fail closed).
 import { ARCHIVE_LIMITS } from './limits.ts'
-import { ARCHIVE_EXTENSIONS, HIDDEN_NAME_LIST, IGNORED_DIRS, MEMBER_EXTENSIONS, SECRET_EXTENSION_LIST } from './memberPolicy.ts'
+import { ARCHIVE_EXTENSIONS, HIDDEN_NAME_LIST, IMAGE_EXTENSIONS, IGNORED_DIRS, MEMBER_EXTENSIONS, SECRET_EXTENSION_LIST } from './memberPolicy.ts'
 import { archiveWorkerAvailable } from './pool.ts'
 
 export function archiveUploadsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -17,6 +17,9 @@ export function archivePolicy() {
   return {
     member_extensions: [...MEMBER_EXTENSIONS],
     nested_archive_extensions: [...ARCHIVE_EXTENSIONS],
+    image_extensions: [...IMAGE_EXTENSIONS],
+    max_images: ARCHIVE_LIMITS.maxImages,
+    max_image_bytes: ARCHIVE_LIMITS.maxImageBytes,
     ignored_dirs: [...IGNORED_DIRS],
     hidden_names: [...HIDDEN_NAME_LIST],
     secret_like: {

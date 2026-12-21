@@ -268,6 +268,12 @@ Always use `npm test` (or `node tests/run.mjs`), not a bare `node --test`. With 
 list, Node falls back to its default glob, which also matches `scripts/load-test.mjs`
 (`*-test.mjs`).
 
+`node tests/run.mjs` kills its `node --test` child when a watchdog expires, so a hung file cannot eat a whole
+job. The budget is 60 minutes for a full local run (the suite takes about 15 minutes on an idle machine and
+more than 30 on a busy one) and `60 / n` minutes, never under 15, for `--shard i/n` (CI uses 4 shards, so 15).
+Set `TEST_RUN_TIMEOUT_MS` (a positive number of milliseconds) to override it. A timeout is not proof of a
+hang: the runner names the file it was in, and a file that runs alone to its end is only slow.
+
 The route tests (`tests/routes.test.mjs`) start the real `app` on an ephemeral port
 (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`) with the fake gateway and two `*.test.invalid`
 users. The rows they create are deleted at the end.
