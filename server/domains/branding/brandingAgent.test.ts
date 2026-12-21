@@ -306,5 +306,5 @@ test('a relative href="./" home link keeps the logo eligible (home-link placemen
   }
   const res = await extractBrandingFromUrl('natura.com.br', { email: 'a@example.com', token: '', language: 'pt' }, { fetcher: fetcher as never })
   assert.equal(res.candidates.length, 1, 'relative href="./" must keep the homepage logo candidate eligible')
-  assert.equal(res.candidates[0].placement, 'home-link')
+  assert.equal(res.candidates[0]?.placement, 'home-link')
 })

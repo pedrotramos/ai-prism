@@ -4,8 +4,8 @@
 // plain-Node scripts, so it is the first folder written in TypeScript. Each
 // module's source is `<name>.ts`; `<name>.js` is a one-line re-export shim so
 // that no importer has to change its specifier. These tests pin that layout,
-// the strict compiler options that apply to `.ts` files, the public API the
-// shims expose, and a clean `tsc --noEmit` over the whole project.
+// the strict compiler options that apply to `.ts` files and the public API the
+// shims expose. The clean `tsc --noEmit` over the whole project is the CI `typecheck` job (`npm run typecheck`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -74,20 +74,6 @@ for (const name of MODULES) {
     assert.deepEqual(Object.keys(mod).sort(), [...PUBLIC_API[name]].sort())
   })
 }
-
-test('tsc --noEmit over tsconfig.json reports 0 errors and type-checks every shared/*.ts', () => {
-  const { options, fileNames } = loadTsconfig()
-  const program = ts.createProgram(fileNames, options)
-  const checked = new Set(program.getSourceFiles().map((f) => path.relative(ROOT, f.fileName)))
-  for (const name of MODULES) assert.ok(checked.has(`shared/${name}.ts`), `shared/${name}.ts not in the program`)
-  const diagnostics = ts.getPreEmitDiagnostics(program)
-  const text = ts.formatDiagnostics(diagnostics, {
-    getCanonicalFileName: (f) => f,
-    getCurrentDirectory: () => ROOT,
-    getNewLine: () => '\n',
-  })
-  assert.equal(diagnostics.length, 0, text)
-})
 
 test('the esbuild server bundle of a shared .ts module adds no "use strict" directive', async () => {
   // `strict` implies `alwaysStrict`, which esbuild reads from tsconfig and turns

@@ -4,6 +4,7 @@ import * as Icon from './Icons.tsx'
 import { useI18n } from '../lib/i18n.tsx'
 import { del } from '../api.ts'
 import { adminLine, budgetNotice, connectionRow, useOauthConnection } from '../lib/useOauthConnection.ts'
+import { useCssVars } from '../lib/cssVars.ts'
 import { pendingBadge } from '../lib/observabilityUi.ts'
 import type { CapabilityView } from '../../../shared/oauthConnection.ts'
 
@@ -165,7 +166,7 @@ export default function UserMenu({
   const { t } = useI18n() as { t: Translate }
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const subRef = useRef<HTMLDivElement>(null)
+  const subRef = useRef<HTMLDivElement | null>(null)
   const rowRefs = useRef<Record<SubKey, HTMLButtonElement | null>>({ appearance: null, language: null })
   const wasOpen = useRef(false)
   const [sub, setSub] = useState<SubKey | null>(null)
@@ -174,6 +175,7 @@ export default function UserMenu({
   const oauth = useOauthConnection(open)
   // distance from the wrapper's bottom edge, so the submenu's bottom lines up with its parent row
   const [subBottom, setSubBottom] = useState(0)
+  const subVars = useCssVars({ '--sub-bottom': `${subBottom}px` })
 
   const itemsOf = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
 
@@ -414,14 +416,16 @@ export default function UserMenu({
       )}
       {open && sub && (
         <div
-          ref={subRef}
+          ref={(el) => {
+            subRef.current = el
+            subVars(el)
+          }}
           id={`${menuId}-sub`}
           role="menu"
           aria-label={sub === 'appearance' ? t('personal.appearance') : t('personal.uiLangRow.title')}
           onKeyDown={onSubKeyDown}
-          style={{ bottom: subBottom }}
           // beside the parent on a desktop, over it on a phone (the drawer leaves no room at its side)
-          className="absolute z-popover left-full ml-2 w-56 max-[760px]:left-0 max-[760px]:right-0 max-[760px]:ml-0 max-[760px]:w-auto rounded-card border border-[var(--border)] bg-[var(--raised)] shadow-modal p-1.5 animate-fade-in"
+          className="absolute z-popover bottom-[var(--sub-bottom)] left-full ml-2 w-56 max-[760px]:left-0 max-[760px]:right-0 max-[760px]:ml-0 max-[760px]:w-auto rounded-card border border-[var(--border)] bg-[var(--raised)] shadow-modal p-1.5 animate-fade-in"
         >
           {subOptions.map((o) => (
             <button

@@ -6,7 +6,7 @@ import { seedChip } from '../share/shareLogic.ts'
 import { getSnapshot, subscribe } from '../../lib/secondClock.ts'
 import Markdown from './Markdown.tsx'
 import ToolResultView from './ToolResultView.tsx'
-import { artifactType, extractSql, formatSeconds, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
+import { artifactType, extractSql, formatSeconds, reasoningOutcome, stepKind, stepsSummary, stripSqlFence, toolCallView, toolKindCounts } from './logic.ts'
 import type { StepKind, ToolCallState } from './logic.ts'
 
 export interface StepToolCall extends ToolCallState {
@@ -72,6 +72,35 @@ function StepIcon({ kind, name, t }: { kind: StepKind; name?: string; t: Transla
 function LiveSeconds({ tc }: { tc: StepToolCall }) {
   const now = useSyncExternalStore(subscribe, getSnapshot)
   return <>{toolCallView(tc, now).seconds}</>
+}
+
+// The header icon says how the steps ended. Theme tokens only; the running pulse stops under prefers-reduced-motion (index.css).
+function OutcomeIcon({ outcome, t }: { outcome: ReturnType<typeof reasoningOutcome>; t: Translate }) {
+  if (outcome === 'ok')
+    return (
+      <span role="img" aria-label={t('message.tool.done')} className="inline-flex shrink-0 text-success">
+        <Icon.Check size={14} />
+      </span>
+    )
+  if (outcome === 'failed')
+    return (
+      <span role="img" aria-label={t('message.tool.failed')} className="inline-flex shrink-0 text-danger">
+        <Icon.AlertTriangle size={14} />
+      </span>
+    )
+  if (outcome === 'stopped')
+    return (
+      <span role="img" aria-label={t('reasoning.stopped')} className="inline-flex shrink-0 text-faint">
+        <Icon.Stop size={14} />
+      </span>
+    )
+  if (outcome === 'running')
+    return (
+      <span role="img" aria-label={t('message.tool.running')} className="reason-icon-running inline-flex shrink-0 text-faint">
+        <Icon.Sparkle size={14} />
+      </span>
+    )
+  return <Icon.Sparkle size={14} className="shrink-0 text-faint" />
 }
 
 const STATE_KEY = { running: 'message.tool.running', done: 'message.tool.done', failed: 'message.tool.failed' } as const
@@ -188,13 +217,15 @@ interface ReasoningCardProps {
   calls: StepToolCall[]
   /** The turn is still working in this card: it opens by itself and shows the sweep. */
   active?: boolean
+  /** The turn was stopped (or cut short) on this card: finished steps still read as stopped, not as a success. */
+  ended?: boolean
 }
 
 // The "reasoning card": one collapsible card per run of steps, spectrum sweep
 // on the top edge while the turn is working, the steps as a timeline. It opens
 // by itself while it is the live tail of the turn and folds once the answer
 // moves on; a click by the user wins over that.
-export default function ReasoningCard({ reasoning, calls, active = false }: ReasoningCardProps) {
+export default function ReasoningCard({ reasoning, calls, active = false, ended = false }: ReasoningCardProps) {
   const t = useT() as Translate
   const [manual, setManual] = useState<boolean | null>(null)
   const open = manual == null ? active : manual
@@ -217,11 +248,13 @@ export default function ReasoningCard({ reasoning, calls, active = false }: Reas
         ? t('reasoning.analyzed', { time, steps: stepsText })
         : t('reasoning.analyzedNoTime', { steps: stepsText })
   const kinds = toolKindCounts(calls)
+  const outcome = reasoningOutcome(calls, active, ended)
+  const failedText = (outcome === 'failed' || (outcome === 'stopped' && sum.failed > 0)) ? (sum.failed === 1 ? t('reasoning.failedOne') : t('reasoning.failedMany', { count: sum.failed })) : null
 
   return (
-    <div data-reasoning-card data-running={running ? 'true' : 'false'} data-open={open ? 'true' : 'false'} className="reason">
+    <div data-reasoning-card data-running={running ? 'true' : 'false'} data-open={open ? 'true' : 'false'} data-outcome={outcome} className="reason">
       <button type="button" onClick={() => setManual(!open)} aria-expanded={open} aria-controls={bodyId} className="reason-head tap-target">
-        <Icon.Sparkle size={14} className="shrink-0 text-faint" />
+        <OutcomeIcon outcome={outcome} t={t} />
         <span className="reason-label">{label}</span>
         {kinds.length > 0 && (
           <span className="reason-tools" aria-hidden>
@@ -232,6 +265,7 @@ export default function ReasoningCard({ reasoning, calls, active = false }: Reas
             ))}
           </span>
         )}
+        {failedText && <span className="text-caption font-medium text-danger whitespace-nowrap">{failedText}</span>}
         {!running && time && calls.length > 0 && <span className="reason-time tabular-nums">{time}</span>}
         <Icon.ChevronDown size={14} className="shrink-0 text-faint chev" />
       </button>
