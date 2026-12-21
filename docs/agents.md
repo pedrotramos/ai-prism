@@ -277,7 +277,7 @@ What follows for administrators:
 
 - **Upgrading from 2.0.x changes who the data is read as.** Before, scheduled agents read through the app's service
   principal. An agent that relied on data only the service principal could reach now fails with a clear error
-  (`sp_permission_denied` from the tool, or `grant_required` when the owner never authorized). Grant the owner the data,
+  (`owner_permission_denied` from the tool, or `grant_required` when the owner never authorized). Grant the owner the data,
   or have the owner authorize on **My schedules**, then enable the agent again. Past runs keep `run_as = app_sp` in
   the run history.
 - The approval screen lists each tool of the agent and marks the ones that read workspace data. Approve those
@@ -303,5 +303,5 @@ Administrators (`/api/admin/agents`): the review queue with the current hash and
 
 Errors carry a stable code in both `error` and `code`; the interface translates it. Run errors that switch a schedule
 off at once: `approval_expired`, `approval_changed`, `grant_required`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
-`sp_no_user_credentials`, `sp_permission_denied`. Three consecutive transient failures (`grant_unavailable`,
+`sp_no_user_credentials`, `owner_permission_denied`. Three consecutive transient failures (`grant_unavailable`,
 `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`) also switch it off.

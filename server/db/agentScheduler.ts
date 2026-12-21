@@ -309,11 +309,12 @@ export async function earliestNextRunAt(o: Now = {}): Promise<Date | null> {
   })
 }
 
-/** The lease heartbeat, as the run's owner. False when the run is no longer this holder's (recovered, finished, deleted). */
+/** The lease heartbeat, under the SCHEDULER identity like the claim (C-09, design 6.1: bookkeeping never runs as the owner). The owner filter stays in the WHERE. False when the run is no longer this holder's (recovered, finished, deleted). */
 export async function renewLease(ownerEmail: string, runId: string, instanceId: string, leaseMs: number, o: Now = {}): Promise<boolean> {
   if (!isId(runId)) return false
   const now = nowParam(o)
-  return withTx(ownerEmail, null, async (c: DbClient) => {
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
     const r = await c.query(
       `UPDATE agent_runs SET lease_expires_at = ${NOW(5)} + make_interval(secs => $4::double precision / 1000)
         WHERE id = $1::bigint AND owner_email = $2 AND lease_owner = $3 AND status = 'running'`,
@@ -333,14 +334,13 @@ export interface RunBookkeeping {
 }
 
 /**
- * Writes the run's outcome, as the owner, only while this instance still holds the run: a holder whose lease was
+ * Writes the run's outcome, under the scheduler identity (C-09: bookkeeping is never the owner's), only while this instance still holds the run: a holder whose lease was
  * recovered (failed/lease_expired) gets false and writes NOTHING (no row, no counter, no audit). Codes and ids only.
  *
  * With `o.bookkeeping` the agent's side (failure counter, auto-disable, next_run_at, the agent.run.finish audit row)
  * commits in the SAME transaction, so a run is never terminal without its bookkeeping. The guarded UPDATE of the run
- * row runs under the owner's identity (the first statement, as before); only after it matched does the transaction
- * switch to the scheduler identity (no user, app.scheduler on, both transaction-local) for the agent and the audit
- * row, which the owner identity may not write. The switch happens here and nowhere else.
+ * row, the agent and the audit row all run under the scheduler identity (no user, app.scheduler on, transaction-local);
+ * the owner and the lease holder are conditions of the WHERE, never the identity of the write.
  */
 export async function finishRun(
   ownerEmail: string,
@@ -351,7 +351,8 @@ export async function finishRun(
 ): Promise<boolean> {
   if (!isId(runId)) return false
   const now = nowParam(o)
-  return withTx(ownerEmail, null, async (c: DbClient) => {
+  return withTx('', null, async (c: DbClient) => {
+    await asScheduler(c)
     const r = await c.query(
       `UPDATE agent_runs SET status = $4, error_code = $5, finished_at = ${NOW(11)}, lease_expires_at = NULL,
               session_id = $6::bigint, message_id = $7::bigint, cost_usd = $8::numeric, unpriced = $9, tool_names = $10::text[]
@@ -361,8 +362,6 @@ export async function finishRun(
     if ((r.rowCount ?? 0) === 0) return false
     const b = o.bookkeeping
     if (b && isId(b.agentId)) {
-      await c.query(`SELECT set_config('app.user_email', '', true)`)
-      await asScheduler(c)
       await applyOutcome(c, b.agentId, out, { disable: b.disable, failureThreshold: b.failureThreshold, runId, trigger: b.trigger }, now)
     }
     return true

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=d311cff61c26141e77aeed4b21a6cfff2868a0eb status=current -->
+<!-- i18n: source=docs/agents.md source-hash=dc6e7e3d78df1fd9e14d1422c26439c67dfc3a4d status=current -->
 # Agentes
 
 [English](../agents.md) · [Português (Brasil)](../pt-BR/agents.md) · **Español**
@@ -298,7 +298,7 @@ Lo que se deduce para los administradores:
 
 - **Actualizar desde la 2.0.x cambia como quién se leen los datos.** Antes, los agentes programados leían mediante el
   service principal de la app. Un agente que dependía de datos que solo el service principal alcanzaba ahora falla con un
-  error claro (`sp_permission_denied` de la herramienta, o `grant_required` cuando el dueño nunca autorizó). Dé al dueño
+  error claro (`owner_permission_denied` de la herramienta, o `grant_required` cuando el dueño nunca autorizó). Dé al dueño
   acceso a los datos, o pídale que autorice en **Mis programaciones**, y active el agente de nuevo. Las ejecuciones
   pasadas conservan `run_as = app_sp` en el historial.
 - La pantalla de aprobación lista cada herramienta del agente y marca las que leen datos del workspace. Apruébelas con
@@ -324,6 +324,6 @@ Administradores (`/api/admin/agents`): la cola de revisión con el hash actual y
 
 Los errores llevan un código estable en `error` y en `code`; la interfaz lo traduce. Errores de ejecución que
 desactivan la programación de inmediato: `approval_expired`, `approval_changed`, `grant_required`, `tool_not_admitted`,
-`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Tres fallos transitorios
+`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Tres fallos transitorios
 seguidos (`grant_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`) también la
 desactivan.

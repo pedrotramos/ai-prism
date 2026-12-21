@@ -43,7 +43,7 @@ export interface ClaimedRun {
 }
 
 export interface RunOutcome {
-  status: 'succeeded' | 'failed' | 'cancelled'
+  status: 'succeeded' | 'failed' | 'cancelled' | 'skipped'
   errorCode: string | null
   sessionId: string | null
   messageId: string | null
@@ -63,7 +63,7 @@ export const PERMANENT_RUN_ERRORS: ReadonlySet<string> = new Set([
   'model_not_allowed',
   'sp_model_denied',
   'sp_no_user_credentials',
-  'sp_permission_denied',
+  'owner_permission_denied',
 ])
 /** count toward the consecutive-failure threshold */
 export const TRANSIENT_RUN_ERRORS: ReadonlySet<string> = new Set(['sp_unavailable', 'grant_unavailable', 'gateway_error', 'timeout', 'lease_lost', 'lease_expired', 'db_error'])
@@ -147,7 +147,7 @@ function codeOf(e: unknown): string {
   // a connection-level failure (refused, timed out, reset, a closed pool) is the database, not the gateway
   if (/^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EHOSTUNREACH)$/.test(code)) return 'db_error'
   if (/\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|connection terminated|Connection terminated|pool (is )?(closed|ended)|timeout exceeded when trying to connect)\b/i.test(String((e as { message?: unknown })?.message ?? ''))) return 'db_error'
-  if (/PERMISSION_DENIED/i.test(String((e as { message?: unknown })?.message ?? ''))) return 'sp_permission_denied'
+  if (/PERMISSION_DENIED/i.test(String((e as { message?: unknown })?.message ?? ''))) return 'owner_permission_denied'
   return 'gateway_error'
 }
 
@@ -230,7 +230,8 @@ export async function executeAgentRun(
       if (currentRunAs() !== 'user') throw new RunError('grant_unavailable') // unreachable: asserted for the identity contract
       // ---- the owner's token, from the offline grant: minted again ONCE when it would not outlive the run (fireRuns.ts); no SP fallback ----
       const minted = await mintForRun(run.ownerEmail, deps, o.timeoutMs)
-      if (!minted.ok) return { ...fail(minted.errorCode), grantCode: minted.grantCode }
+      // a held integration is not a failure of the run: it is skipped (neutral for the counters, nothing is paused)
+      if (!minted.ok) return { ...fail(minted.errorCode), status: minted.errorCode === 'grant_held' ? 'skipped' : 'failed', grantCode: minted.grantCode }
       const token = minted.token
       if (why) return finish(out, why)
 

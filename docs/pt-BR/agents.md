@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=d311cff61c26141e77aeed4b21a6cfff2868a0eb status=current -->
+<!-- i18n: source=docs/agents.md source-hash=dc6e7e3d78df1fd9e14d1422c26439c67dfc3a4d status=current -->
 # Agentes
 
 [English](../agents.md) · **Português (Brasil)** · [Español](../es/agents.md)
@@ -290,7 +290,7 @@ O que decorre disso para os administradores:
 
 - **Atualizar a partir da 2.0.x muda como quem os dados são lidos.** Antes, os agentes agendados liam pelo service
   principal do app. Um agente que dependia de dados que só o service principal alcançava agora falha com um erro claro
-  (`sp_permission_denied` da ferramenta, ou `grant_required` quando o dono nunca autorizou). Dê ao dono acesso aos
+  (`owner_permission_denied` da ferramenta, ou `grant_required` quando o dono nunca autorizou). Dê ao dono acesso aos
   dados, ou peça que ele autorize em **Meus agendamentos**, e ative o agente de novo. As execuções passadas mantêm
   `run_as = app_sp` no histórico.
 - A tela de aprovação lista cada ferramenta do agente e marca as que leem dados do workspace. Aprove essas com
@@ -316,5 +316,5 @@ Administradores (`/api/admin/agents`): a fila de revisão com o hash atual e a i
 
 Os erros trazem um código estável em `error` e em `code`; a interface o traduz. Erros de execução que desligam a agenda
 na hora: `approval_expired`, `approval_changed`, `grant_required`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
-`sp_no_user_credentials`, `sp_permission_denied`. Três falhas transitórias seguidas (`grant_unavailable`, `gateway_error`,
+`sp_no_user_credentials`, `owner_permission_denied`. Três falhas transitórias seguidas (`grant_unavailable`, `gateway_error`,
 `timeout`, `lease_lost`, `lease_expired`, `db_error`) também a desligam.

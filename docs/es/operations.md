@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=6554fb3db2135df39680c29a10bc3923dde3f571 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c89e657205cb4b40f7979c5a2f6552bf74eb34a6 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -996,7 +996,7 @@ se limita a 200.000 tokens en lugar de dólares y se marca `unpriced`.
 
 **Códigos de resultado.** Una ejecución guarda un código, nunca el texto de un mensaje. Permanentes (la
 programación se desactiva de inmediato): `approval_expired`, `approval_changed`, `tool_not_admitted`,
-`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Transitorios (tres
+`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Transitorios (tres
 seguidos la desactivan): `sp_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`.
 Ninguno de los dos: `cost_cap` y `shutdown`.
 

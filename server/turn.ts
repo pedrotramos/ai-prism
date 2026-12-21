@@ -1868,7 +1868,7 @@ function headlessErrorCode(e: Loose): string {
   if (/^[0-9A-Z]{5}$/.test(code) || /\b(ECONNREFUSED|ETIMEDOUT|connection terminated)\b/i.test(String(e?.message))) return 'db_error'
   const status = /\breturned (\d{3})\b/.exec(String(e?.message || ''))?.[1]
   if (status === '401' || status === '403') return 'sp_model_denied'
-  if (/PERMISSION_DENIED|permission denied/i.test(String(e?.message || ''))) return 'sp_permission_denied'
+  if (/PERMISSION_DENIED|permission denied/i.test(String(e?.message || ''))) return 'owner_permission_denied'
   return 'gateway_error'
 }
 
