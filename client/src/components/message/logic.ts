@@ -145,7 +145,8 @@ export function toolCallView(tc: ToolCallState | null | undefined, now: number =
     return { state: 'running', seconds: tc!.elapsedMs != null ? `${Math.round(tc!.elapsedMs / 1000)}s` : null, reason: null }
   }
   const seconds = tc?.durationMs != null ? `${(tc.durationMs / 1000).toFixed(1)}s` : null
-  if (status === 'error') {
+  // `uncertain` (C-07): a write that was sent and may have taken effect is never drawn as a success
+  if (status === 'error' || status === 'uncertain') {
     const first = String(tc!.result ?? '').split('\n').find((l) => l.trim()) || ''
     const line = first.trim()
     const reason = line.length > REASON_MAX ? line.slice(0, REASON_MAX - 1) + '…' : line

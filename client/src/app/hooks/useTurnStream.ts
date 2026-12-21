@@ -47,6 +47,7 @@ type TurnEvent =
   | { type: 'skill_active'; skills?: unknown[] }
   | { type: 'tool_call'; id: string; name?: string; label?: string; args?: unknown }
   | { type: 'tool_progress'; id: string; elapsedMs?: number }
+  | { type: 'tool_approval'; approvalId: string; nonce: string; toolCallId: string; server: string; tool: string; args?: string; argsTruncated?: boolean; expiresAt?: string }
   | { type: 'tool_result'; id: string; status?: string; result?: unknown; durationMs?: number; meta?: unknown }
   | { type: 'source'; toolCallId?: string | null; sources: StreamSource[] }
   | { type: 'blocks'; content: string; blocks: { type?: string; deckId?: Id }[]; sources?: StreamSource[] }
@@ -271,11 +272,20 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
           toolCalls: (m.toolCalls || []).map((tc) => (tc.id === ev.id ? { ...tc, elapsedMs: ev.elapsedMs } : tc)),
         }))
         break
+      case 'tool_approval':
+        // C-06: the call waits for the user: the card shows on its tool call until the result arrives
+        setTarget((m) => ({
+          ...m,
+          toolCalls: (m.toolCalls || []).map((tc) =>
+            tc.id === ev.toolCallId ? { ...tc, approval: { approvalId: ev.approvalId, nonce: ev.nonce, server: ev.server, tool: ev.tool, args: ev.args, argsTruncated: ev.argsTruncated, expiresAt: ev.expiresAt } } : tc
+          ),
+        }))
+        break
       case 'tool_result':
         setTarget((m) => ({
           ...m,
           toolCalls: (m.toolCalls || []).map((tc) =>
-            tc.id === ev.id ? { ...tc, status: ev.status, result: ev.result, durationMs: ev.durationMs, ...(ev.meta ? { meta: ev.meta } : {}) } : tc
+            tc.id === ev.id ? { ...tc, ...(tc.approval ? { approval: null } : {}), status: ev.status, result: ev.result, durationMs: ev.durationMs, ...(ev.meta ? { meta: ev.meta } : {}) } : tc
           ),
         }))
         break

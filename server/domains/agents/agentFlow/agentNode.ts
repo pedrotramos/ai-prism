@@ -114,6 +114,7 @@ async function runLoop(nodeId: string, system: string, prompt: string, toolDefs:
     lang: ctx.lang,
     signal: o.signal,
     sourceRegistry: null,
+    mcpWriteGate: 'delegated', // outward calls (every MCP tool but a read-only one) already go through approveCall
   }, { invokeTool: guardedInvoke(deps, o, nodeId) })
   if (out.error) throw out.error
   if (out.cancelled) throw new Error('cancelled')

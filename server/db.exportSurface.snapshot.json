@@ -95,6 +95,7 @@
   "setDeckTemplateScope",
   "setDefaultDeckTemplate",
   "setGenieConversationId",
+  "setMcpToolClass",
   "setMessageEmbedding",
   "setMessageModelRoute",
   "setSelectedImageModel",

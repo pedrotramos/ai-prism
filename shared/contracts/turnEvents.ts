@@ -33,6 +33,9 @@ export const turnEventSchema = z.discriminatedUnion('type', [
   obj({ type: z.literal('model_route'), model: z.string(), tier: z.string().optional(), reasoning: z.unknown().optional() }).passthrough(),
   obj({ type: z.literal('blocks'), blocks: z.array(z.unknown()), sources: z.array(z.unknown()).optional(), content: z.string().optional() }).passthrough(),
   obj({ type: z.literal('awaiting_approval'), stepId: z.string(), sends: z.array(z.unknown()), waitLeftMs: z.number().optional() }).passthrough(),
+  // C-06: a write MCP call waits for the owner. `nonce` is the one-time proof the decision request must carry; `args` is the arguments as pretty,
+  // truncated TEXT (never HTML); the answer is POST /api/tool-approvals/:approvalId/decision (shared/contracts/toolApprovals.ts).
+  obj({ type: z.literal('tool_approval'), approvalId: z.string(), nonce: z.string(), toolCallId: z.string(), server: z.string(), tool: z.string(), args: z.string().optional(), argsTruncated: z.boolean().optional(), expiresAt: z.string().optional() }).passthrough(),
   obj({ type: z.literal('artifact_version'), artifactKind: z.string(), artifactId: id, versionNo: z.number(), source: z.string().optional() }).passthrough(),
   obj({ type: z.literal('artifact_phase'), artifactKind: z.string().optional(), artifactId: id.nullable().optional(), phase: z.string().optional() }).passthrough(),
   obj({ type: z.literal('run'), runId: z.string(), seq: z.number() }).passthrough(),

@@ -9,6 +9,7 @@
 //
 // db.ts connects as ai_prism_app (scripts/ci/pg-roles.sql): no SUPERUSER, no BYPASSRLS, so the policies bind. No local Postgres with pgvector -> skipped.
 //   node --test server/db/schedules.rls.test.ts
+import { revertedAbove } from '../../tests/helpers/migrationVersions.mjs'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -691,7 +692,7 @@ test('AC7 the down migration round-trips: 0054 down drops its tables and the gua
   assert.deepEqual(await exists(), [...TABLES].sort())
   assert.equal(await guard(), 1)
   const down = await migrateDown(raw, { log: grantsLog, to: 53 })
-  assert.deepEqual(down.reverted, REVERTS_FROM(54), '0061, 0060, 0059, 0058, 0057, 0056 and 0055 sit above 0054 and go first')
+  assert.deepEqual(down.reverted, revertedAbove(53), 'every migration above 0053 (0061, 0060, 0059, 0058, 0057, 0056 and 0055 sit above 0054 and go first')
   assert.deepEqual(await exists(), [])
   assert.equal(await guard(), 0)
   await migrateUp(raw, { log: grantsLog })

@@ -25,6 +25,7 @@
 // curated ones; users see only the visible set and still connect OBO.
 import { listMcpServer, primeMcpServerCache } from './mcpClient.ts'
 import { listMcpCatalogRows, appServiceToken } from './db.ts'
+import { classifyMcpTool } from './mcpToolClass.ts'
 import { MANAGED_WEB_SEARCH_SERVICE } from './webSearch/mcpProviders.ts'
 import { classifyMcpService, catalogAdmits, catalogClass, MANAGED_MCP_CLASSES } from './mcpCredentials.ts'
 import { logger } from './log.ts'
@@ -36,6 +37,8 @@ interface CatalogRow {
   description?: string
   hidden?: boolean
   credentialClass?: string | null
+  /** C-06: the admin's per-tool class overrides ({ tool: 'read' | 'write' }) */
+  toolClasses?: Record<string, 'read' | 'write'>
 }
 // One catalog entry as buildMcpCatalog returns it.
 interface CatalogEntry {
@@ -46,6 +49,7 @@ interface CatalogEntry {
   hidden?: boolean
   overridden?: boolean
   credentialClass?: string | null
+  toolClasses?: Record<string, 'read' | 'write'>
 }
 // `catalog` given to the admission helpers: entries, or a thunk producing them.
 type CatalogInput = CatalogEntry[] | (() => CatalogEntry[] | Promise<CatalogEntry[]>) | null | undefined
@@ -63,7 +67,7 @@ interface Admission {
 }
 interface ProbeResult {
   status: 'connected' | 'needs_login' | 'forbidden' | 'unavailable'
-  tools: { name: string; description?: string }[]
+  tools: { name: string; description?: string; declaredClass?: 'read' | 'write' }[]
   loginUrl?: string
   error?: string
 }
@@ -147,7 +151,8 @@ async function probeMcpServiceTools(token: string, connectionName: string, { cac
     const { tools } = server
     return {
       status: 'connected',
-      tools: tools.map((t) => ({ name: t.name, description: (t.description || '').slice(0, 300) })),
+      // `declaredClass`: what the server's own annotations say (C-06); the admin's override is applied on top, at turn time
+      tools: tools.map((t) => ({ name: t.name, description: (t.description || '').slice(0, 300), declaredClass: classifyMcpTool(t.annotations) })),
     }
   } catch (e) {
     const msg = String((e as Error | undefined)?.message || '')
@@ -256,6 +261,7 @@ export function buildMcpCatalog(rows: CatalogRow[] | null | undefined, { include
       hidden: !!r?.hidden,
       overridden: !!r,
       credentialClass: MANAGED_MCP_CLASSES.get(s.name) || null,
+      toolClasses: r?.toolClasses || {},
     }
   })
   // credentialClass comes from the admin's verification when the catalog row
@@ -269,6 +275,7 @@ export function buildMcpCatalog(rows: CatalogRow[] | null | undefined, { include
       source: 'custom',
       hidden: !!r.hidden,
       credentialClass: r.credentialClass || null,
+      toolClasses: r.toolClasses || {},
     }))
   // Shared-credential services are refused by policy: never offered in the catalog.
   // The managed web search is the native engine's own backend (webSearch/): never an MCP of its own, not even as a custom row.

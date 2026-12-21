@@ -6,6 +6,7 @@
 //   DOWN   0055 down drops the table, up restores it; each file runs twice
 //
 //   PGPORT=<port> node --test server/db/scheduleGrants.rls.test.ts       (skipped without a local Postgres with pgvector)
+import { revertedAbove } from '../../tests/helpers/migrationVersions.mjs'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -324,7 +325,7 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   assert.deepEqual([await exists(), await seqExists()], [1, 1])
   assert.equal(await policies(), 2)
   const down = await migrateDown(raw, { log: quiet, to: 54 })
-  assert.deepEqual(down.reverted, REVERTS_FROM(55), '0061, 0060, 0059, 0058, 0057 and 0056 sit above 0055 and go first')
+  assert.deepEqual(down.reverted, revertedAbove(54), 'every migration above 0054 (0061, 0060, 0059, 0058, 0057 and 0056 sit above 0055 and go first')
   assert.deepEqual([await exists(), await seqExists()], [0, 0], 'the down file drops the sequence with the table: nothing is left behind')
   assert.equal((await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedules'`)).length, 1, '0054’s tables are untouched')
   await migrateUp(raw, { log: quiet })

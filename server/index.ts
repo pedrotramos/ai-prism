@@ -33,6 +33,7 @@ import registerSpreadsheetRoutes from './routes/spreadsheets.ts'
 import registerDocumentRoutes from './routes/documents.ts'
 import registerTurnRoutes from './turn.ts'
 import registerTurnRunRoutes from './routes/turns.ts'
+import registerToolApprovalRoutes from './routes/toolApprovals.ts'
 import { drainTurns } from './turnRunner.ts'
 import registerMessageRoutes from './routes/messages.ts'
 import registerStaticRoutes from './routes/static.ts'
@@ -120,6 +121,7 @@ const routes = [
   registerDocumentRoutes,
   registerTurnRoutes,
   registerTurnRunRoutes,
+  registerToolApprovalRoutes,
   registerMessageRoutes,
   registerHealthRoutes,
   registerCostRoutes,
