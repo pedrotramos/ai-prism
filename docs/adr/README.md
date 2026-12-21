@@ -27,6 +27,7 @@ reserved and no ADR will be backfilled under them.
 | [0026](./0026-offline-grant-for-schedules.md) | Offline schedules use a per-user refresh token, with an exact scope allowlist | Accepted | 2026-12-16 | `shared/schedulesOauth.ts`, `server/scheduler/offlineGrant.ts`, `server/routes/schedulesGrant.ts`, `scripts/schedules-oauth.sh` |
 | [0027](./0027-public-client-and-uc-key-ring.md) | A public OAuth client, and a token key ring rotated by the app (Unity Catalog secrets by default) | Accepted | 2026-12-16 | `server/tokenKeyStore.ts`, `server/domains/skills/ucSecrets.ts`, `server/scheduler/keyRotation.ts` |
 | [0031](./0031-scheduled-agents-act-as-their-owner.md) | Scheduled agents act as their owner through the offline grant | Accepted | 2026-12-20 | Migration `0065_agent_run_identity`, `server/domains/schedules/run.ts`, `server/turn.ts` |
+| [0032](./0032-per-user-push-event-log.md) | Per-user push is a durable event log plus per-instance polling | Accepted | 2026-12-20 | `server/db/userEvents.ts`, `server/domains/events/`, `server/migrations/0062_user_events.up.sql`, `client/src/lib/userEvents.ts` |
 
 Status values: **Proposed** (under review), **Accepted** (in force), **Superseded** (replaced by
 a later ADR, named in the file). To add one, copy the structure of the latest ADR and use the

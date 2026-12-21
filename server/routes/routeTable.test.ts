@@ -122,6 +122,7 @@ const EXPECTED_ROUTES = [
   'GET /api/decks/:id [auth,<anonymous>]',
   'GET /api/documents/:id [auth,<anonymous>]',
   'GET /api/documents/:id/export [auth,<anonymous>]',
+  'GET /api/events [auth,<anonymous>]',
   'GET /api/full-exports/:exportId [auth,<anonymous>]',
   'GET /api/full-exports/:exportId/file [auth,<anonymous>]',
   'GET /api/geo/:file [handler]',

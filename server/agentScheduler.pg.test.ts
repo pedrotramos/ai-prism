@@ -584,6 +584,21 @@ test('finishRun with bookkeeping from a stale holder writes nothing at all', { s
   assert.equal((await q(`SELECT 1 FROM admin_audit WHERE action = 'agent.run.finish' AND target = $1`, [`agent:${a.id}`])).length, 0)
 })
 
+test('F5: finishRun publishes ONE agent_run_finished (ids and status only) in the run transaction; a refused finish publishes nothing', { skip }, async () => {
+  await clean()
+  const a = await seedAgent({ dueInMs: -MIN })
+  const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
+  const events = () => q(`SELECT seq::int, kind, payload FROM user_events WHERE user_email = $1 ORDER BY seq`, [a.owner])
+  assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-2', OUT), false)
+  assert.deepEqual(await events(), [])
+  assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', OUT), true)
+  assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', OUT), false)
+  const ev = await events()
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'agent_run_finished')
+  assert.deepEqual(ev[0].payload, { agentId: String(a.id), runId: String(run.runId), sessionId: null, status: 'succeeded' })
+})
+
 // C-09 r1 (design 6.1 "Database bookkeeping is unchanged"): claim, lease renewal and the terminal write keep the SCHEDULER identity (app.scheduler on, no
 // app.user_email); only the data plane of a run is the owner's. A trigger on agent_runs records the identity every write ran under.
 test('C-09 r1: lease renewal and the terminal run write run under app.scheduler with NO user, never the owner', { skip }, async () => {

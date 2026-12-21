@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=6fda07cc2dd361e0cbd59c82aede7993dd8472fc status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c79172db09673579ae87461e07ab558a40d2b1db status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -1286,6 +1286,36 @@ outros lugares:
 Do que o pedido trazia, os compartilhamentos são a parte que a central lista e também permite agir hoje: o admin pode cancelar um
 compartilhamento ali.
 
+### 6.23 Eventos em tempo real (2.1.0): `EVENTS_PUSH`, `EVENTS_POLL_MS`
+
+Toda aba aberta e visível fica sabendo, sem recarregar, que uma execução de tarefa agendada, de agente agendado ou um turno de chat em segundo plano do seu
+usuário terminou: o ponto de não lido, a lista de chats e um toast. O fluxo é `GET /api/events` (server-sent events, atrás da mesma identidade do proxy do
+resto de `/api`).
+
+- **Como funciona.** O resultado da execução e uma linha de evento pequena (ids e um status; nunca texto nem títulos de chat) são gravados na mesma transação
+  (`user_events`, migração 0062). A instância que produziu avisa as próprias abas em menos de um segundo. Toda instância com ao menos uma aba conectada
+  também pergunta ao banco, a cada `EVENTS_POLL_MS` (padrão 3000 ms), quais dos seus usuários têm um evento mais novo; assim uma aba ligada à instância 1
+  fica sabendo o que a instância 2 produziu (ADR-0032). Sem ninguém conectado nada roda e o banco nunca é tocado, então o Lakebase ainda escala a zero.
+- **Reconectar não perde nada.** Cada evento tem um número de sequência por usuário, enviado como o `id:` do SSE. O navegador reconecta com `Last-Event-ID`,
+  em qualquer instância, e os eventos perdidos são reenviados da tabela. As linhas ficam 7 dias e no máximo as 500 mais novas por usuário (varredura
+  preguiçosa). Quem ficou para trás disso recebe `resync` e recarrega as listas.
+- **Configurações.**
+
+  | Variável | Padrão | Significado |
+  | --- | --- | --- |
+  | `EVENTS_PUSH` | ligado | `0` remove a rota (responde 404), para de gravar eventos e o cliente mantém os recarregamentos no foco. É o comportamento de hoje. |
+  | `EVENTS_POLL_MS` | `3000` | A consulta entre instâncias. `0` é o modo de instância única: sem consulta, só a instância que produziu o evento avisa as próprias abas. Com escala horizontal, deixe o padrão. |
+  | `EVENTS_MAX_CONN` | `2000` | Fluxos por instância. Acima disso a rota responde `503 events_busy`. |
+  | `RATE_LIMIT_EVENTS_PER_MIN` | `30` | Conexões por usuário por minuto, por instância (`429` com `Retry-After`). |
+
+- **Custos a conhecer.** Uma consulta pequena por instância a cada ciclo enquanto alguém está conectado. Um fluxo é rotacionado a cada 10 minutos (±20%) para
+  rebalancear as conexões entre instâncias; um usuário tem no máximo 4 fluxos (o mais antigo recebe `superseded`). A aba fecha o fluxo quando está oculta ou
+  parada por 10 minutos (a mesma regra do keep-alive).
+- **Logs.** A cada 5 minutos, enquanto há fluxos abertos, o hub registra `events hub stats` (assinantes, usuários, consultas, entregues, resyncs). Os logs
+  levam o hash do usuário, nunca um e-mail.
+- **Reversão.** `EVENTS_PUSH=0` e novo deploy, ou `EVENTS_POLL_MS=0`. A migração é aditiva; o arquivo down (`0062_user_events.down.sql`) apaga as duas tabelas e a
+  função de heads.
+
 ---
 
 ## 7. Escala e limites conhecidos
@@ -1309,6 +1339,5 @@ compartilhamento ali.
   [security-threat-model.md C11](security-threat-model.md#5-controles-presentes)).
 - **Rate limits:** por usuário e por processo, 120 requisições `/api`/min e 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` desliga). Com várias instâncias
-  do app o teto se multiplica, e ele não é um teto de gasto (G4).
-- **Orçamentos de upload:** os uploads do chat e dos projetos têm teto por requisição (os limites do multer de cada rota, arquivos x tamanho mais o enquadramento; `UPLOAD_MAX_REQUEST_MB` só pode reduzi-lo), por usuário durante o parse (`UPLOAD_MAX_PARSING_PER_USER`, 3) e por processo em memória (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` acima do teto da requisição, 503 + `Retry-After` acima dos demais; um upload é sempre admitido quando nenhum outro está em andamento. Por instância do app.
+  do app o teto se multiplica, e ele não é um teto de gasto (G4). O fluxo de eventos tem o próprio balde (`RATE_LIMIT_EVENTS_PER_MIN`, [§6.23](#623-eventos-em-tempo-real-210-events_push-events_poll_ms)).
 - **Varredura de retenção:** no máximo 100.000 conversas por execução, em instruções de 500 ([§6.8](#68-retenção-instruções-da-organização-e-trilha-de-auditoria-de-admin)).

@@ -2,6 +2,7 @@
 // request anyway, D52). Opening one of those chats tells the server, so the dot clears on the page, on the run and on the chat row.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { schedulesApi } from './schedulesApi.ts'
+import { onCatchUp, onUserEvent } from './userEvents.ts'
 
 export function useScheduleUnread(openChatId: string | number | null, view: string) {
   const [list, setList] = useState<string[]>([])
@@ -27,6 +28,13 @@ export function useScheduleUnread(openChatId: string | number | null, view: stri
     const onFocus = () => void reload()
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
+  }, [reload])
+
+  // F5: the server says a run finished (or the stream was away and is back): read the dots now, without waiting for a focus
+  useEffect(() => {
+    const go = () => void reload()
+    const offs = [onUserEvent('schedule_run_finished', go), onUserEvent('agent_run_finished', go), onUserEvent('resync', go), onCatchUp(go)]
+    return () => offs.forEach((off) => off())
   }, [reload])
 
   const open = openChatId == null ? null : String(openChatId)

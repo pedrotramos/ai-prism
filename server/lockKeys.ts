@@ -29,6 +29,8 @@ export const TURN_SWEEP_LOCK_KEY = 0x41505237
 export const SCHEDULE_CLAIM_LOCK_KEY = 0x41505238
 /** The token key ring's rotation leader (create k1 / k(N+1), retire, rotate now), transaction level (server/db/agentScheduler.ts withKeyRotationLeader). "APR9". */
 export const SCHEDULE_KEY_ROTATION_LOCK_KEY = 0x41505239
+/** The user-events retention sweep (server/db/userEvents.ts sweepUserEvents). "APRJ" (0x4A, not a digit: the digits are taken). */
+export const USER_EVENTS_SWEEP_LOCK_KEY = 0x4150524a
 /** The deploy's first-admin audit seed, transaction level (server/audit.ts recordBootstrapAdminSeeds). 'AIPR' + W2-17. */
 export const BOOTSTRAP_AUDIT_LOCK_KEY = 0x41495052_0817
 
@@ -43,6 +45,7 @@ export const LOCK_KEYS = {
   TURN_SWEEP_LOCK_KEY,
   SCHEDULE_CLAIM_LOCK_KEY,
   SCHEDULE_KEY_ROTATION_LOCK_KEY,
+  USER_EVENTS_SWEEP_LOCK_KEY,
   BOOTSTRAP_AUDIT_LOCK_KEY,
 } as const
 

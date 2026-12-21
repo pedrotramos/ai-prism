@@ -14,6 +14,8 @@ import AgentsTab from '../components/agentsHub/AgentsTab.tsx'
 import AgentsPanel from '../components/agents/AgentsPanel.tsx'
 import SchedulesPage from '../components/schedules/SchedulesPage.tsx'
 import { useScheduleUnread } from '../lib/useScheduleUnread.ts'
+import { useUserEvents } from '../lib/useUserEvents.ts'
+import { onCatchUp, onUserEvent } from '../lib/userEvents.ts'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
 import ProjectDetail from '../components/projects/ProjectDetail.tsx'
@@ -215,6 +217,28 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
     s.openProjects(projectId)
   }
   const t = useT()
+  // F5: one EventSource per tab (/api/events). A finished run puts its chat on the list and says so; the dots reload in their own hooks
+  useUserEvents()
+  const eventsRef = useRef({ loadSessions: s.loadSessions, notify: toasts.pushToast, t, openId: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null })
+  eventsRef.current = { loadSessions: s.loadSessions, notify: toasts.pushToast, t, openId: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null }
+  useEffect(() => {
+    const reloadList = () => void eventsRef.current.loadSessions()
+    const said = (e: { sessionId?: string | number | null; status: string }, done: string, failed: string) => {
+      reloadList()
+      const { notify, t: tt, openId } = eventsRef.current
+      if (e.sessionId != null && String(e.sessionId) === openId) return // she is looking at it
+      if (e.status === 'succeeded') notify(tt(done))
+      else if (e.status === 'failed') notify({ message: tt(failed), tone: 'error' })
+    }
+    const offs = [
+      onUserEvent('schedule_run_finished', (e) => said(e, 'shell.eventScheduleDone', 'shell.eventScheduleFailed')),
+      onUserEvent('agent_run_finished', (e) => said(e, 'shell.eventAgentDone', 'shell.eventAgentFailed')),
+      onUserEvent('turn_finished', (e) => said(e, 'shell.eventTurnDone', 'shell.eventTurnFailed')),
+      onUserEvent('resync', reloadList),
+      onCatchUp(reloadList),
+    ]
+    return () => offs.forEach((off) => off())
+  }, [])
   const act = (plan: ReturnType<typeof planShare>) => {
     // a chat already in a project goes to that project's members
     if (plan.kind === 'open-members') return openMembers(plan.projectId)

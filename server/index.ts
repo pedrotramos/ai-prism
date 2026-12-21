@@ -64,6 +64,8 @@ import registerAdminAgentShareRoutes from './domains/agents/routes/adminAgentSha
 import registerAdminAgentCatalogRoutes from './domains/agents/routes/adminAgentCatalog.ts'
 import registerA2aOauthRoutes from './domains/agents/routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
+import registerEventRoutes from './domains/events/routes.ts'
+import { eventHub } from './domains/events/hub.ts'
 import { startAgentScheduler, startScheduleEngine } from './domains/schedules/index.ts'
 import { schedulesEngineGuard } from './domains/schedules/engineGuard.ts'
 import { readNonProdMarker } from './db/agentScheduler.ts'
@@ -150,6 +152,7 @@ const routes = [
   registerAdminAgentCatalogRoutes,
   registerA2aOauthRoutes,
   registerNotificationRoutes,
+  registerEventRoutes,
   registerScheduleRoutes,
   registerScheduleProposalRoutes,
   registerScheduleGrantRoutes,
@@ -187,6 +190,8 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 // shutdown budget; on the plain boot Node would not exit once a listener exists, so this one exits when the drain is done.
 if (!process.env.NODE_TEST_CONTEXT) {
   process.once('SIGTERM', () => {
+    // F5: every open /api/events stream is told `bye shutdown` (its EventSource reconnects with Last-Event-ID, to whichever instance is up)
+    void eventHub.close('shutdown').catch(() => {})
     const drained = drainTurns(8000).catch(() => {})
     if (process.env.APPKIT_BOOT !== '1') drained.finally(() => process.exit(0))
   })
