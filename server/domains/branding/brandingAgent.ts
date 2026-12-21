@@ -508,7 +508,7 @@ function logoContext(html: string, idx: number, baseUrl: string): { homeLink: bo
   if (lastA && !before.slice((lastA.index || 0) + lastA[0].length).includes('</a>')) {
     const href = extractAttr(lastA[0], 'href').trim()
     linkLabel = extractAttr(lastA[0], 'aria-label') || extractAttr(lastA[0], 'title')
-    let isRoot = href === '/' || href === '../..' || href === '#' || href === ''
+    let isRoot = href === '/' || href === './' || href === '#' || href === ''
     if (!isRoot && /^https?:\/\//i.test(href)) {
       try {
         const u = new URL(href)

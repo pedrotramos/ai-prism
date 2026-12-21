@@ -5,7 +5,7 @@
 // database is a fake: no Postgres, no workspace. The policy itself is proven
 // against a real Postgres in server/domains/costs/adminUsage.test.js.
 //
-//   node --test server/routes/adminUsage.test.js
+//   node --test server/domains/costs/routes/adminUsage.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'

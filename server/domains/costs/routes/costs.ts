@@ -1,5 +1,5 @@
 // Admin Costs page API: billed cost of this installation from the system
-// tables (server/costs.js), run with the admin's own OBO token.
+// tables (server/domains/costs/costs.ts), run with the admin's own OBO token.
 //
 //   GET /api/costs/meta                       breakdowns, tag keys, default period (no warehouse call)
 //   GET /api/costs?by=resource|model|person|tag[&from=YYYY-MM-DD&to=YYYY-MM-DD][&tag=<key>]

@@ -293,3 +293,18 @@ test('candidate source URLs do not expose credential query data to the prompt or
   assert.equal(result.candidates[0]!.source, 'https://brand.example/logo.svg')
   assert.doesNotMatch(JSON.stringify({ result, seen }), /access_token|secret/)
 })
+
+test('a relative href="./" home link keeps the logo eligible (home-link placement)', async () => {
+  const paths = '<path d="M58.2 14.5C52.8 14.5 49.8 17.8 49.8 23V29.9H53.4V22.6Z"/><path d="M10 10H20V20H10Z"/>'
+  const html = `<html><head><title>Natal Natura 2026 | Presente para sempre</title></head><body>
+      <a href="./"><svg width="148" height="32" viewBox="0 0 148 32" fill="#EB6619" xmlns="http://www.w3.org/2000/svg">${paths}</svg></a>
+      <p>Natura</p></body></html>`
+  const fetcher = async (url: string | URL) => {
+    const s = String(url)
+    if (s.includes('favicon')) return { status: 404, headers: {}, body: Buffer.alloc(0), url: s }
+    return { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(html), url: 'https://www.natura.com.br/' }
+  }
+  const res = await extractBrandingFromUrl('natura.com.br', { email: 'a@example.com', token: '', language: 'pt' }, { fetcher: fetcher as never })
+  assert.equal(res.candidates.length, 1, 'relative href="./" must keep the homepage logo candidate eligible')
+  assert.equal(res.candidates[0].placement, 'home-link')
+})

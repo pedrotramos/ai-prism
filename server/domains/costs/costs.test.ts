@@ -1,9 +1,9 @@
-// Billed-cost queries for the admin Costs page (server/costs.js): period
+// Billed-cost queries for the admin Costs page (server/domains/costs/costs.ts): period
 // parsing, the parameterised statements over system.billing.usage and
 // system.serving.endpoint_usage, error classification and row shaping. No
 // warehouse: the statement executor is injected.
 //
-//   node --test server/costs.test.js
+//   node --test server/domains/costs/costs.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
