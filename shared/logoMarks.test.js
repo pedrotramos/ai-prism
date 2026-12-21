@@ -1,7 +1,7 @@
 // Brand logos picked by the admin among the uploaded DS assets (ui-polish-r2 T2).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { effectiveLogoMarks, pickLogoMark, legacyLogosFromMarks, sanitizeLogoMarkInput, LOGO_VARIANTS } from './logoMarks.js'
+import { effectiveLogoMarks, pickLogoMark, legacyLogosFromMarks, sanitizeLogoMarkInput, LOGO_VARIANTS } from './logoMarks.ts'
 
 const D = (n) => `data:image/png;base64,${n}`
 const marks = [

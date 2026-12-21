@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=e4816e2b78658a7a3291086e255b672aa9c378d0 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c79172db09673579ae87461e07ab558a40d2b1db status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -576,7 +576,7 @@ threat model; la mitad de aislamiento (row-level security) es la W2-1. Sin `prep
 
 **Por línea de comandos.** `scripts/migrate.mjs` usa las variables estándar de Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) y los mismos
-`PG_SSL_CA`/`PG_SSL_VERIFY` del app (`PG_SSL_REJECT_UNAUTHORIZED` es el nombre antiguo). En
+`PG_SSL_CA` y `PGSSL_ALLOW_UNVERIFIED` del app (la cadena se verifica por defecto; `PG_SSL_VERIFY=0` y `PG_SSL_REJECT_UNAUTHORIZED=0` son nombres antiguos de la excepción). En
 el Lakebase, use como `PGPASSWORD` una credencial de base del dueño de las tablas
 (`databricks postgres generate-database-credential <endpoint>`).
 El token de la CLI no se acepta. Cada comando imprime primero el destino
@@ -909,7 +909,7 @@ usuarios (`migrate.mjs backfill-usage`) se ejecutan solo como dueño, a mano.
 ### 6.12 Contexto del proyecto en el turno
 
 Cada turno de una conversación en un proyecto lleva las instrucciones del proyecto (siempre completas) y sus
-archivos, hasta un presupuesto de tokens (`server/projectContext.ts`, ADR 0013).
+archivos, hasta un presupuesto de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (por defecto `32000`, de `0` a `120000`): el presupuesto de archivos por
   turno. `0` apaga los archivos y mantiene las instrucciones. Es el interruptor de los archivos y la perilla
@@ -996,7 +996,7 @@ se limita a 200.000 tokens en lugar de dólares y se marca `unpriced`.
 
 **Códigos de resultado.** Una ejecución guarda un código, nunca el texto de un mensaje. Permanentes (la
 programación se desactiva de inmediato): `approval_expired`, `approval_changed`, `tool_not_admitted`,
-`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Transitorios (tres
+`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Transitorios (tres
 seguidos la desactivan): `sp_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`.
 Ninguno de los dos: `cost_cap` y `shutdown`.
 

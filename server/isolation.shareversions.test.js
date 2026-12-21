@@ -94,7 +94,7 @@ let app
 const fx = {}
 const { getArtifactState, listArtifactVersionMetas, getArtifactVersion } = await import('./db/artifactVersions.ts')
 const sv = await import('./db/shareVersions.ts')
-const { shareAccessOf } = await import('./shareAccess.ts')
+const { shareAccessOf } = await import('./domains/artifacts/shareAccess.ts')
 
 before(async () => {
   if (SKIP) return

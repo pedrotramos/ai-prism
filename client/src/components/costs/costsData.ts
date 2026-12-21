@@ -13,7 +13,7 @@ export const PERIOD_PRESETS = [7, 30, 90]
 export const MAX_PERIOD_DAYS = 366
 const DAY_MS = 86_400_000
 
-// Row columns per breakdown, in table order (same as server/costs.js).
+// Row columns per breakdown, in table order (same as server/domains/costs/costs.ts).
 export const COLUMNS: Record<Breakdown, string[]> = {
   resource: ['product', 'resource_id', 'dbus', 'usd'],
   model: ['endpoint_name', 'requests', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'dbus', 'usd'],

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=e4816e2b78658a7a3291086e255b672aa9c378d0 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c79172db09673579ae87461e07ab558a40d2b1db status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -569,7 +569,7 @@ no `public` e tenta de novo um minuto depois. Os roles e os comandos manuais est
 
 **Pela linha de comando.** `scripts/migrate.mjs` usa as variáveis padrão do Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) e os mesmos
-`PG_SSL_CA`/`PG_SSL_VERIFY` do app (`PG_SSL_REJECT_UNAUTHORIZED` é o nome antigo). No
+`PG_SSL_CA` e `PGSSL_ALLOW_UNVERIFIED` do app (a cadeia é verificada por padrão; `PG_SSL_VERIFY=0` e `PG_SSL_REJECT_UNAUTHORIZED=0` são nomes antigos da exceção). No
 Lakebase, use como `PGPASSWORD` uma credencial de banco do dono das tabelas
 (`databricks postgres generate-database-credential <endpoint>`).
 O token da CLI não é aceito. Todo comando imprime primeiro o alvo
@@ -898,7 +898,7 @@ backfill-usage`) rodam só como dono, à mão.
 ### 6.12 Contexto do projeto no turno
 
 Todo turno de uma conversa em um projeto leva as instruções do projeto (sempre por inteiro) e os arquivos
-dele, até um orçamento de tokens (`server/projectContext.ts`, ADR 0013).
+dele, até um orçamento de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (padrão `32000`, de `0` a `120000`): o orçamento de arquivos por turno.
   `0` desliga os arquivos e mantém as instruções. É a chave de desligamento dos arquivos e o botão do custo:
@@ -985,7 +985,7 @@ sem preço é limitado a 200.000 tokens em vez de dólares e marcado como `unpri
 
 **Códigos de resultado.** Uma execução guarda um código, nunca o texto de uma mensagem. Permanentes (o agendamento
 é desligado na hora): `approval_expired`, `approval_changed`, `tool_not_admitted`, `model_not_allowed`,
-`sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Transitórios (três seguidos desligam):
+`sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Transitórios (três seguidos desligam):
 `sp_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`. Nenhum dos dois:
 `cost_cap` e `shutdown`.
 

@@ -1,0 +1,5 @@
+### Security
+
+- **UC tool refs are resolved server-side (C-01)**: a Unity Catalog ref in `enabledTools` only names a function. The turn offers and calls what the catalog returns for it (exact, bound lookup with the caller's token); unknown, non-string and `system` refs are dropped. Identifiers are quoted with backticks doubled, and control, format, separator and lone-surrogate characters are refused. Resolutions are cached per workspace and user for 5 minutes (cleared on a policy change), so repeat turns cost no warehouse statement.
+- **The tool kind is derived before the org policy is checked (C-02)**: missing, forged or mismatched kinds can no longer bypass a disabled group; a kind-less UC-shaped ref (old sessions) is still treated as UC.
+- **The org tool policy fails closed (C-03)**: a rejected or timed-out read uses the last known policy for up to 5 minutes (per workspace), otherwise every admin-disableable group is withheld for the turn. One warning is logged per failed read and the user, in chat and in Studio agent flows, sees a short localized notice that some tools are temporarily unavailable.

@@ -1,0 +1,11 @@
+### Security
+
+- **Postgres TLS is verified by default (C-08)**: the connection to Lakebase now checks the server certificate chain against Node's system trust store (Lakebase presents a publicly trusted Let's Encrypt certificate, confirmed on a live endpoint and its pooler host), so a network-path attacker can no longer impersonate the database. Pin a private CA with `PG_SSL_CA`. The only way to turn verification off is an explicit opt-out: `PGSSL_ALLOW_UNVERIFIED=1`, or the legacy `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Each logs one warning when the server boots (`server/db/pool.ts`, [SECURITY.md](../../../SECURITY.md)).
+- **Group-membership cache is shorter and revalidated on privileged changes (C-10)**: SCIM groups are cached for 60 s instead of 5 min. Privileged mutations (attach or detach a chat, project members and files, editing or deleting a project, every sharing mutation, and admin routes that change data) drop the cache and revalidate fresh, and changing admins through the app clears it. Plain reads and posts in a project chat can still use the cache, so a revoked group member keeps read/post access for at most 60 s (documented in `SECURITY.md` and the threat model).
+- **HSTS (S-02)**: the app sends `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`), because the Databricks Apps proxy sends none (checked live).
+- **Audit hash key warning (S-03)**: without `APP_AUDIT_HASH_KEY` the server logs one warning at boot that actor hashes use the legacy unsalted scheme; the setup guide already sets the key before the first deploy. No default change: the secret wiring stays opt-in (`bundle/optional/audit-hash-key-secret.yml.example`).
+- **Identity-binding outage policy pinned (S-01)**: new unit and HTTP ingress tests with forged identity headers document that, in enforce mode, a request whose token cannot be verified during a SCIM outage is still allowed. The policy is unchanged and remains a pending decision.
+
+### Deploy notes
+
+- Operators: no action is needed on Lakebase. A deployment whose Postgres uses a private CA must set `PG_SSL_CA` (or, as a temporary diagnostic, `PGSSL_ALLOW_UNVERIFIED=1`) before upgrading, otherwise the connection fails with a certificate error.

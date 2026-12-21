@@ -9,7 +9,7 @@
 // Tier / RouterReasoning / RoutingMode / the policy shape mirror server/modelRoutingPolicy.ts (T2)
 // structurally; T4 can re-point them at that module once both are merged.
 import { modelById } from './llm.ts'
-import { systemOneRequest } from './systemOne.ts'
+import { systemOneRequest } from './domains/genie/systemOne.ts'
 import { startSpan, finishSpan } from './telemetry.ts'
 
 type ModelInfo = ReturnType<typeof modelById>

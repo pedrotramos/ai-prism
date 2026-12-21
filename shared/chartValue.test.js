@@ -16,7 +16,7 @@ import {
   heatColor,
   readableOn,
   formatChartValue,
-} from './chartValue.js'
+} from './chartValue.ts'
 
 test('the eight kinds: the four originals plus pivot, heatmap, scatter, histogram (no map)', () => {
   assert.deepEqual([...CHART_KINDS], ['bar', 'line', 'area', 'pie', 'pivot', 'heatmap', 'scatter', 'histogram'])

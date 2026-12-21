@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=5d67eaafaaf7fc11750dc45ff97eb59aaeee6c01 status=machine -->
+<!-- i18n: source=docs/agents.md source-hash=dc6e7e3d78df1fd9e14d1422c26439c67dfc3a4d status=current -->
 # Agentes
 
 [English](../agents.md) · [Português (Brasil)](../pt-BR/agents.md) · **Español**
@@ -14,10 +14,9 @@ Dos reglas valen para toda fuente, y son las que hay que leer antes que cualquie
 
 - **Una ejecución actúa como la persona que la inició, con sus credenciales.** Esto vale para los agentes de Studio, los
   agentes de Unity Gateway y los agentes A2A en `databricks-obo` o `oauth2-user`. Compartir un agente nunca comparte el
-  acceso a los datos: quien lo ejecuta usa su propio token, así que ve solo los datos que ya podía ver. Hay dos
-  excepciones, ambas visibles: un agente A2A en `app-credential` se ejecuta como la app (muestra **Se ejecuta como la
-  app**), y los [agentes programados](#agentes-programados) se ejecutan sin supervisión como el service principal de la
-  app.
+  acceso a los datos: quien lo ejecuta usa su propio token, así que ve solo los datos que ya podía ver. Hay una
+  excepción, y es visible: un agente A2A en `app-credential` se ejecuta como la app (muestra **Se ejecuta como la
+  app**). Un [agente programado](#agentes-programados) también actúa como su **dueño**, mediante la autorización offline de este.
 - **No se permite que un agente llame a otro agente.** La ejecución tiene un solo nivel: dentro de ella no se ofrece
   como herramienta ningún agente de Studio, A2A ni Unity.
 
@@ -252,12 +251,21 @@ al inicio que la aprobación siga vigente.
 
 | Parte de la ejecución | Identidad |
 |---|---|
-| El gateway de modelos, cada herramienta y cada llamada MCP | **El service principal de la app**, no el dueño |
+| El gateway de modelos, cada herramienta y cada llamada MCP | **El dueño**, mediante su autorización offline (la misma de las tareas programadas) |
 | El chat, sus mensajes y artefactos, el registro de uso | El **dueño**: las filas son suyas, como si hubiera enviado el mensaje |
-| El registro de que la ejecución empezó y terminó | Un actor de sistema en la auditoría de administración (solo códigos e ids, sin correo ni texto) |
+| Reclamar un horario, el lease y el registro del resultado | La identidad de sistema del planificador (solo contabilidad en la base; sin plano de datos) |
+| El registro de que la ejecución empezó y terminó | Un actor de sistema en la auditoría de administración (solo códigos e ids, sin correo ni texto), con `run_as: user` |
 
-La ejecución usa el service principal porque no hay nadie que inicie sesión: el token del usuario solo existe mientras
-está en la app.
+Nadie tiene la sesión abierta cuando empieza una ejecución, así que usa la **autorización offline** del dueño: la que dio
+en **Mis programaciones** (ADR-0026, ADR-0031). La app genera un token de corta duración para el dueño en cada ejecución y
+genera otro una vez si el token no durara hasta el final. **No hay respaldo al service principal de la app ni un
+interruptor para reactivarlo**; el interruptor del recurso sigue siendo `AGENTS_ENABLED`.
+
+Si la autorización del dueño no existe, expiró o fue revocada, la ejecución falla con `grant_required` y el agente se
+**desactiva** (la tarjeta dice que necesita autorización; el dueño autoriza de nuevo y lo activa). Si el endpoint de
+tokens solo no está disponible (`grant_unavailable`), la ejecución cuenta como fallo transitorio y el siguiente horario
+lo intenta de nuevo. Mientras el administrador no configure la integración (`grant_held`), las ejecuciones se omiten sin
+contar como fallo.
 
 #### Qué puede hacer
 
@@ -271,8 +279,8 @@ está en la app.
 - Leer los otros chats del dueño: la ejecución empieza en un chat nuevo y vacío, y la búsqueda en el historial entre
   chats no se usa.
 - Leer o escribir las memorias del dueño, ni usar el contexto de proyectos.
-- Usar cualquier credencial por usuario, como una conexión MCP personal. Una ejecución que la necesite falla con
-  `sp_no_user_credentials` y la programación se desactiva.
+- Usar las conexiones MCP adoptadas por el dueño que no estén en la lista del agente: una ejecución tiene exactamente las
+  herramientas que el administrador aprobó.
 - Usar servicios MCP cuya clase de credencial sea `per_user`, `shared` o `unverified`. Solo se admite la clase
   `databricks`, y solo servicios del catálogo MCP de los administradores.
 - Llamar a `web_search` mientras la política de herramientas de la organización la tenga desactivada.
@@ -282,25 +290,26 @@ está en la app.
 
 Este es el punto que hay que leer antes de aprobar.
 
-`genie_one` y las herramientas MCP de la clase `databricks` leen datos de Unity Catalog **con los permisos del service
-principal, no con los del dueño**. Por lo tanto, un agente programado puede ver datos que su dueño no ve, si el service
-principal recibió acceso a ellos, y no puede ver datos que el dueño sí ve, si el service principal no los recibió.
+`genie_one` y las herramientas MCP de clase `databricks` leen datos de Unity Catalog **con los permisos del dueño**,
+exactamente como si el dueño las ejecutara en el chat. Un agente programado nunca ve datos que su dueño no ve: una tabla
+que el dueño no puede leer hace fallar la llamada de la herramienta, como le fallaría al dueño.
 
-Lo que se desprende para los administradores:
+Lo que se deduce para los administradores:
 
-- **Otorgue al service principal solo datos que todo dueño de agente pueda ver.** Trate los permisos del service
-  principal como el techo de lo que cualquier agente programado puede leer.
-- La pantalla de aprobación lista cada herramienta del agente y marca las que leen datos del workspace. Apruébelas
-  con criterio.
+- **Actualizar desde la 2.0.x cambia como quién se leen los datos.** Antes, los agentes programados leían mediante el
+  service principal de la app. Un agente que dependía de datos que solo el service principal alcanzaba ahora falla con un
+  error claro (`owner_permission_denied` de la herramienta, o `grant_required` cuando el dueño nunca autorizó). Dé al dueño
+  acceso a los datos, o pídale que autorice en **Mis programaciones**, y active el agente de nuevo. Las ejecuciones
+  pasadas conservan `run_as = app_sp` en el historial.
+- La pantalla de aprobación lista cada herramienta del agente y marca las que leen datos del workspace. Apruébelas con
+  criterio: se ejecutan con el acceso del dueño.
 - Un agente que solo usa `web_search`, `generate_image` o las herramientas de deck, hoja de cálculo y documento no lee
   datos del workspace.
-- El resultado llega solo al chat del dueño. No existe canal de entrega por correo, webhook ni otro.
-- Trate la salida de las herramientas como no confiable: una página o una tabla puede contener texto que intente
-  conducir al agente. Por eso el conjunto de herramientas se fija en la aprobación, cada herramienta tiene el mínimo
-  privilegio y la ejecución no tiene credenciales por usuario.
+- El resultado va solo al chat del dueño. No existe canal de entrega por correo, webhook ni otro.
+- Trate la salida de las herramientas como no confiable: una página o una tabla puede contener texto que intente dirigir
+  al agente. Por eso el conjunto de herramientas se fija en la aprobación y cada herramienta tiene el mínimo de privilegio.
 
-AI Prism no cambia ningún permiso en el workspace. Dar acceso al service principal es una decisión del operador,
-tomada en Unity Catalog.
+AI Prism no cambia ningún permiso en el workspace.
 
 ### Referencia: API HTTP
 
@@ -314,7 +323,7 @@ Administradores (`/api/admin/agents`): la cola de revisión con el hash actual y
 `approve` (`expectedHash`, `days` opcional), `reject` (`reason`), `revoke` y `settings` (lectura y escritura).
 
 Los errores llevan un código estable en `error` y en `code`; la interfaz lo traduce. Errores de ejecución que
-desactivan la programación de inmediato: `approval_expired`, `approval_changed`, `tool_not_admitted`,
-`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Tres fallos transitorios
-seguidos (`sp_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`) también la
+desactivan la programación de inmediato: `approval_expired`, `approval_changed`, `grant_required`, `tool_not_admitted`,
+`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Tres fallos transitorios
+seguidos (`grant_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`) también la
 desactivan.

@@ -59,7 +59,7 @@ would touch every hot file at once.
 - `npm run qa` output is the same as on the base (the only varying line is the size of the
   generated `.xlsx`, which jitters by a byte between runs on either tree).
 - **Node floor for development is 22.18.0**, verified with real runs: on 22.17.0
-  `import('./shared/deckTheme.js')` fails with `ERR_UNKNOWN_FILE_EXTENSION` and
+  `import('./shared/deckTheme.ts')` fails with `ERR_UNKNOWN_FILE_EXTENSION` and
   `process.features.typescript` is `false`; on 22.18.0 it imports and reports `'strip'`, with
   no warning. `package.json` `engines` (and the lockfile's root entry) say `>=22.18.0`.
   `.nvmrc` says `22.23`, not `22.18`: every CI job installs Node from it, and the E2E job's

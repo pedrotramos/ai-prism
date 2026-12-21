@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-16
-- **Scope:** `server/keyStores.ts`, `server/tokenKeyStore.ts`, `server/ucSecrets.ts`, `server/secretScopes.ts`,
+- **Scope:** `server/keyStores.ts`, `server/tokenKeyStore.ts`, `server/domains/skills/ucSecrets.ts`, `server/secretScopes.ts`,
   `server/scheduler/keyRotation.ts`, `server/db/scheduleTokenKeys.ts`, `scripts/schedules-oauth.sh`
 
 ## Context
@@ -45,4 +45,4 @@ metastore on privilege model 1.0, which cannot grant `CREATE SECRET`, must still
 - A decrypted refresh token works on its own until it is used once or lapses (RFC 9700 §2.2.2 accepts this for rotating
   public-client refresh tokens). Compensating controls are in the [threat model](../security-threat-model.md#322-offline-schedules-the-offline-grant-edge).
 - Reads of a key are audited in `system.access.audit`: `service_name = 'unityCatalog'` for Unity Catalog secrets and `service_name = 'secrets'` for the scope (queries in [schedules.md](../schedules.md#audit)).
-- Assumptions about the platform that were not probed live are isolated in `shared/schedulesOauth.ts` and `server/ucSecrets.ts`.
+- Assumptions about the platform that were not probed live are isolated in `shared/schedulesOauth.ts` and `server/domains/skills/ucSecrets.ts`.

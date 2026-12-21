@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=c5ccfbc31a07fbb3ee986ab88dab4fdbb7ff66b9 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=406cc25a2c1bf6aebe6e9a89e1fa6141f32fe0d7 status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -458,4 +458,4 @@ configurou).
 - [Modelo de ameaças](security-threat-model.md#322-agendamentos-offline-a-aresta-da-autorização-offline): a aresta da autorização offline e as alternativas rejeitadas.
 - [Onboarding e implantação](onboarding-deployment.md): os pré-requisitos e o passo único.
 - [Tags e atribuição de custo](tags.md): as tags dos jobs bridge que sobraram.
-- [Agentes](agents.md): agentes agendados (outra funcionalidade: o agendador da plataforma, o service principal do app).
+- [Agentes](agents.md): agentes agendados (outra funcionalidade, com agendador próprio; elas também rodam como o dono, por esta autorização, ADR-0031).

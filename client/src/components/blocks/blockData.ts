@@ -1,10 +1,10 @@
 // Pure data rules behind the inline artifact blocks. Kept free of React so
 // node --test can pin them (blockData.test.js).
-import { CHART_KINDS, contrastRatio, heatColor, readableOn } from '../../../../shared/chartValue.js'
-import type { ChartKind } from '../../../../shared/chartValue.js'
-import type { ChartSpec } from '../../../../shared/chartSpec.js'
-import { upgradeChartBlock } from '../../../../shared/chartSpecUpgrade.js'
-import { validateChartSpec } from '../../../../shared/chartSpecValidate.js'
+import { CHART_KINDS, contrastRatio, heatColor, readableOn } from '../../../../shared/chartValue.ts'
+import type { ChartKind } from '../../../../shared/chartValue.ts'
+import type { ChartSpec } from '../../../../shared/chartSpec.ts'
+import { upgradeChartBlock } from '../../../../shared/chartSpecUpgrade.ts'
+import { validateChartSpec } from '../../../../shared/chartSpecValidate.ts'
 
 // One point of any chart kind: value charts read label/value, scatter x/y.
 export interface ChartPoint {

@@ -9,7 +9,7 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
 const code = (s: string) => s.replace(/^\s*(--|\/\/).*$/gm, '')
 
 test('the observability routes and db module never touch a deck, its meta, its review or its findings', () => {
-  for (const f of ['./routes/adminObservability.ts', './db/observability.ts', './db/adminShares.ts', './routes/adminShares.ts']) {
+  for (const f of ['./routes/adminObservability.ts', './db/observability.ts', './db/adminShares.ts', './domains/artifacts/routes/adminShares.ts']) {
     const src = code(read(f))
     assert.doesNotMatch(src, /chat_decks|\bfindings\b|meta\.review|\.review\b/, f)
   }

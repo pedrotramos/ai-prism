@@ -18,7 +18,7 @@
 //  - Append-only keeps turn_events at about the final HTML size. In the rare case the sanitizer's
 //    output for a longer input is not an extension of what was sent, one `reset` delta replaces
 //    the client's copy.
-import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { sanitizeDeckSlideHtml } from './domains/branding/sanitizeDsHtml.ts'
 
 export interface SlideDelta {
   chunk: string
