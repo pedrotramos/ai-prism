@@ -7,12 +7,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const SERVER = path.dirname(fileURLToPath(import.meta.url))
+const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'node_modules' ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]))
 const sources = walk(SERVER).filter((f) => /\.(ts|js)$/.test(f) && !/\.test\./.test(f))
 
 test('every prepareTurn call states `interactive`; only the three chat routes say true', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
+  const src = fs.readFileSync(path.join(SERVER, 'domains/chat/turn.ts'), 'utf8')
   // each call's argument block, read up to its closing `})` on the same nesting level
   const blocks: string[] = []
   for (const m of src.matchAll(/await prepareTurn\(\{/g)) {
@@ -37,7 +37,7 @@ test('the tool loop has no caller outside turn.ts (per-turn flag) and the agent 
 })
 
 test('the loop refuses by the flag alone: identity is not consulted', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'modelToolLoop.ts'), 'utf8')
+  const src = fs.readFileSync(path.join(SERVER, 'domains/chat/modelToolLoop.ts'), 'utf8')
   assert.match(src, /interactive !== true\) throw new McpWriteRefused\('mcp_write_headless'/)
   assert.doesNotMatch(src, /currentRunAs/)
 })

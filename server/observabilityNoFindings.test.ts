@@ -16,7 +16,7 @@ test('the observability routes and db module never touch a deck, its meta, its r
 })
 
 test('the aip_admin_* SQL functions never read a content or meta column or a deck table', () => {
-  for (const f of ['../server/migrations/0047_observability.up.sql', '../server/migrations/0046_admin_read_hardening.up.sql']) {
+  for (const f of ['./migrations/0047_observability.up.sql', './migrations/0046_admin_read_hardening.up.sql']) {
     const sql = code(read(f.replace('../server/', './')))
     assert.doesNotMatch(sql, /chat_decks|\bfindings\b|\.content\b|\.meta\b|\bv\.content\b/i, f)
   }

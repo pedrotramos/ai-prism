@@ -10,9 +10,9 @@ process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 delete process.env.MODEL_ROUTER_ENDPOINT
 const mr = await import('./modelRouter.ts')
 const { routerQuestions, startModelRoute, decideRoute, effectiveReasoning, ROUTER_TIMEOUT_MS, TIER_MIN_CONFIDENCE, REASONING_MIN_CONFIDENCE, ROUTER_QUESTIONS_VERSION, MODEL_ROUTER_DEFAULT_ENDPOINT } = mr
-const { resetSystemOneForTests } = await import('./systemOne.ts')
-const { MODELS, modelById } = await import('./llm.ts')
-const { setLogWriter } = await import('./log.ts')
+const { resetSystemOneForTests } = await import('../../systemOne.ts')
+const { MODELS, modelById } = await import('../../llm.ts')
+const { setLogWriter } = await import('../../log.ts')
 
 const realFetch = globalThis.fetch
 const calls: { url: string; init: Loose }[] = []

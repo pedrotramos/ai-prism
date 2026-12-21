@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import catalogs from './locales/index.ts'
 import { localizedSkill, SYSTEM_SKILL_NAMES } from './systemSkills.ts'
-import { SYSTEM_SKILLS } from '../../../server/blocks.ts'
+import { SYSTEM_SKILLS } from '../../../server/domains/chat/blocks.ts'
 
 // the catalogs as the app's t() reads them: a missing key comes back as the key (lib/i18n.tsx)
 const tFor = (locale: 'pt' | 'en' | 'es') => (k: string) => catalogs[locale][k] ?? k

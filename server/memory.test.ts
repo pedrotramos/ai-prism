@@ -136,8 +136,8 @@ if (!SKIP) {
 // pure modules load without a database
 const memory = await import('./memory.ts')
 const memoryDb = await import('./db/memory.ts')
-const turn = await import('./turn.ts')
-const tools = await import('./tools.ts')
+const turn = await import('./domains/chat/turn.ts')
+const tools = await import('./domains/chat/tools.ts')
 const { app } = await import('./index.js')
 if (!SKIP) {
   await new Promise((resolve) => {

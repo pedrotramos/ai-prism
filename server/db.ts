@@ -47,7 +47,7 @@ import { migrateUp } from './db/migrate.ts'
 import { actorHash, principalTarget, recordAdminAction, recordBootstrapAdminSeeds } from './audit.ts'
 import { logger } from './log.ts'
 import { MODEL_CATALOG_REMOVE_LOCK_NAME } from './lockKeys.ts'
-import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
+import { authorOfMessage, payloadHiddenFor } from './domains/chat/toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
 import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
 

@@ -25,7 +25,7 @@ before(async () => {
   review = await import('./deckReview.ts')
   tools = await import('./artifactTools.ts')
   persist = await import('./artifactPersist.ts')
-  blocks = await import('./blocks.ts')
+  blocks = await import('./domains/chat/blocks.ts')
 })
 after(async () => {
   await gw?.close()

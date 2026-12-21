@@ -30,7 +30,7 @@
 // Memory content is personal data: it is never logged (not even at debug).
 import { completeWithUsage, INTENT_MODEL } from './llm.ts'
 import { isEphemeralSession } from './db/ephemeral.ts'
-import { registerTurnCompletionHook, registerTurnContextProvider } from './turn.ts'
+import { registerTurnCompletionHook, registerTurnContextProvider } from './domains/chat/turn.ts'
 import {
   MEMORY_CATEGORIES,
   MEMORY_PER_USER_MAX,

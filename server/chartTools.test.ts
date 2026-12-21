@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { applyChartEdit, isChatChartId, knownCharts, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
 import { artifactToolDefs, invokeArtifactTool, knownArtifacts } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks } from './blocks.ts'
+import { extractPrismBlocks } from './domains/chat/blocks.ts'
 import type { ChartSpec } from '../shared/chartSpec.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

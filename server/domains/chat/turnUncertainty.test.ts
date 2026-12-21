@@ -7,20 +7,20 @@
 //   UPDATE_UNCERTAINTY_TURN=1 node --test server/turnUncertainty.test.ts   # rewrite the fixture
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import pg from 'pg'
 import JSZip from 'jszip'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -34,7 +34,7 @@ env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.CITATIONS
 for (const k of ['DATABRICKS_CLIENT_ID', 'DATABRICKS_CLIENT_SECRET', 'DATABRICKS_APP_NAME', 'DATABRICKS_APP_PORT', 'DATABRICKS_APP_URL', 'WEB_SEARCH_DISABLED', 'WEB_SEARCH_BACKEND', 'WEB_SEARCH_MCP_SERVICE', 'WEB_SEARCH_CONNECTION', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'SEARXNG_URL']) delete env[k]
 
-const FIXTURE = new URL('../client/e2e/fixtures/uncertainty-turn.json', import.meta.url)
+const FIXTURE = new URL('../../../client/e2e/fixtures/uncertainty-turn.json', import.meta.url)
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 async function skipReason() {
   if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
@@ -54,9 +54,9 @@ const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
 const turn = await import('./turn.ts')
-const db = await import('./db.ts')
-const usage = await import('./usage.ts')
-const { withRunIdentity } = await import('./runIdentity.ts')
+const db = await import('../../db.ts')
+const usage = await import('../../usage.ts')
+const { withRunIdentity } = await import('../../runIdentity.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `unc-${RUN}@test.invalid`
@@ -104,7 +104,7 @@ const chatWithPptx = async (payload: Loose, notes: string) => {
 const chatWithImage = async (payload: Loose) => {
   const form = new FormData()
   form.append('payload', JSON.stringify({ model: MODEL, enabledTools: [GENIE_REF], ...payload }))
-  form.append('files', new Blob([readFileSync(new URL('../client/e2e/fixtures/review-date.png', import.meta.url))], { type: 'image/png' }), 'review-date.png')
+  form.append('files', new Blob([readFileSync(new URL('../../../client/e2e/fixtures/review-date.png', import.meta.url))], { type: 'image/png' }), 'review-date.png')
   return fetch(`${base}/api/chat`, as({ method: 'POST', body: form })).then(readTurn)
 }
 async function query(sql: string, params?: unknown[]): Promise<Loose[]> {
@@ -156,7 +156,7 @@ const UNC_START = 'Incerteza: marque'
 
 describe('uncertainty turns', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('./index.js')
+    const { app }: Loose = await import('../../index.js')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

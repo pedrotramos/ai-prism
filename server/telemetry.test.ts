@@ -17,7 +17,7 @@ process.env.DATABRICKS_HOST = 'https://gateway.test'
 process.env.SQL_WAREHOUSE_ID = 'wh-test'
 
 const { streamChat, completeWithUsage, setUsageSink } = await import('./llm.ts')
-const { invokeTool, buildToolDefs } = await import('./tools.ts')
+const { invokeTool, buildToolDefs } = await import('./domains/chat/tools.ts')
 
 const LLM_ATTRS = ['cost_usd', 'gen_ai.request.model', 'gen_ai.usage.input_tokens', 'gen_ai.usage.output_tokens', 'status']
 const TOOL_ATTRS = ['duration_ms', 'status', 'tool.kind', 'tool.name']

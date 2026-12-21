@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { shouldClassifyIntent, detectCapabilities, hasDataIntent } from './blocks.ts'
 
-const held = readFileSync(new URL('./__fixtures__/intentRouter/heldout-eval-set.jsonl', import.meta.url), 'utf8')
+const held = readFileSync(new URL('../../__fixtures__/intentRouter/heldout-eval-set.jsonl', import.meta.url), 'utf8')
   .split('\n').filter(Boolean).map((l) => JSON.parse(l)) as { id: number; text: string; required: string[] }[]
 const item = (id: number) => held.find((i) => i.id === id)!
 

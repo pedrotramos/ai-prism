@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { parseSseEvents } from '../shared/sse.ts'
+import { parseSseEvents } from '../../../shared/sse.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any // the fakes and the HTTP/SSE replies here are untyped JSON that the assertions probe field by field
@@ -21,7 +21,7 @@ const MIGRATIONS = path.join(HERE, 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -91,8 +91,8 @@ async function scratch() {
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('./db/migrate.ts')
-    const { applyAppGrants } = await import('./db/grants.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../db/grants.ts')
     await migrateUp(c, { log: quiet })
     await applyAppGrants(c, { role: APP_ROLE, log: quiet } as Loose)
   } finally {
@@ -113,12 +113,12 @@ if (!SKIP) {
   await raw.query(`SET search_path TO ai_prism, public`)
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
-  const { startFakeGateway } = await import('../scripts/fake-gateway.mjs')
+  const { startFakeGateway } = await import('../../../scripts/fake-gateway.mjs')
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
 }
 // pure modules load without a database
-const { app } = await import('./index.js')
+const { app } = await import('../../index.js')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve as () => void)
@@ -548,7 +548,7 @@ test('TURN_RUNNER=0 restores today’s attached behaviour: a disconnect aborts t
 // ---- D52: the trigger of the lazy maintenance -----------------------------------------------------------------
 
 test('every authenticated request touches the lazy maintenance gate (only after the identity is accepted: see maintenance.test.ts); the gate is synchronous', { skip: SKIP }, async () => {
-  const { setMaintenanceForTest } = await import('./maintenance.ts')
+  const { setMaintenanceForTest } = await import('../../maintenance.ts')
   let touches = 0
   const prev = setMaintenanceForTest({ touch: () => void touches++ })
   try {

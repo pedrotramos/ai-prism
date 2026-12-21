@@ -599,7 +599,7 @@ test('R2: the next compaction in the project chat is written payload-free and is
   assert.equal((await call('POST', `/api/projects/${fx.p}/sessions`, A, { sessionId: s, acknowledge: true })).status, 200)
 
   // the replay builder sees no stale summary: it has nothing to fold into the new one
-  const { prepareCompactedReplay } = await import('./compaction.ts')
+  const { prepareCompactedReplay } = await import('./domains/chat/compaction.ts')
   const history = await db.listMessages(A, 'tok', s)
   assert.ok(history.every((m) => m.shared === true))
   let previousSeen = 'untouched'

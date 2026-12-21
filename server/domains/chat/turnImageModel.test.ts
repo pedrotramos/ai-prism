@@ -7,18 +7,18 @@
 //   - no image model is enabled            -> generate_image is NOT offered, no notice
 //
 //   node --test server/turnImageModel.test.ts          (SKIPPED with the reason when there is no Postgres)
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -144,7 +144,7 @@ async function viaEachRoute(imageModel: unknown): Promise<RouteRun[]> {
 
 describe('image model guard, per turn route', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('./index.js')
+    const { app }: Loose = await import('../../index.js')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

@@ -15,7 +15,7 @@ import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 
 import { buildGenieOneRefs, columnsMatch, createExportService, GenieExportError, linkFullResults } from './genieExport.ts'
-import { fitRefsToBudget } from './resultRefsBudget.ts'
+import { fitRefsToBudget } from './domains/chat/resultRefsBudget.ts'
 import { setLogWriter } from './log.ts'
 import registerGenieExportRoutes from './routes/genieExport.ts'
 

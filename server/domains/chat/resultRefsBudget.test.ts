@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 import fs from 'node:fs'
 import { fitRefsToBudget, REFS_DB_MAX_BYTES, REFS_MAX_BYTES, REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS, refsBytes } from './resultRefsBudget.ts'
-import { insertOwnedToolCalls } from './ownerScopedWrites.ts'
+import { insertOwnedToolCalls } from '../../ownerScopedWrites.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- fakes
 
@@ -150,7 +150,7 @@ test('insertOwnedToolCalls: a ref that is not an object of the expected shape is
 })
 
 test('the app budget and the database CHECK of 0035 agree: the migration text carries the same limit, with headroom for the jsonb text form', () => {
-  const up = fs.readFileSync(new URL('./migrations/0035_tool_call_result_refs.up.sql', import.meta.url), 'utf8')
+  const up = fs.readFileSync(new URL('../../migrations/0035_tool_call_result_refs.up.sql', import.meta.url), 'utf8')
   assert.match(up, new RegExp(`octet_length\\(result_refs::text\\) <= ${REFS_DB_MAX_BYTES}\\)`))
   // the text form adds one space per `:` or `,`; with 4 items, 1,000 columns each and a handful of keys that is far under what is left
   const spaces = 4 * (REFS_MAX_COLUMNS * 3 + 20)

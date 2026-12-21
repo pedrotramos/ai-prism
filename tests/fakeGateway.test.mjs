@@ -14,7 +14,7 @@ before(async () => {
   gw = await startFakeGateway({ port: 0 })
   process.env.DATABRICKS_HOST = gw.url
   llm = await import('../server/llm.ts')
-  blocks = await import('../server/blocks.ts')
+  blocks = await import('../server/domains/chat/blocks.ts')
 })
 
 after(async () => {

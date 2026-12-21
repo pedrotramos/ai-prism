@@ -19,9 +19,9 @@ const router = await import('./intentRouter.ts')
 const { resolveRoutes, resetIntentRouterForTests } = router
 const routeIntent: (...a: Loose[]) => Promise<Loose> = router.routeIntent
 const classifyIntentOpenJev: (...a: Loose[]) => Promise<Loose> = router.classifyIntentOpenJev
-const llm = await import('./llm.ts')
-const { setLogWriter } = await import('./log.ts')
-const { resolvePrice } = await import('./serving.ts')
+const llm = await import('../../llm.ts')
+const { setLogWriter } = await import('../../log.ts')
+const { resolvePrice } = await import('../../serving.ts')
 
 const exporter = new InMemorySpanExporter()
 trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] }))

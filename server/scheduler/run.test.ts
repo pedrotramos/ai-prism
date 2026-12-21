@@ -9,7 +9,7 @@ import { approvalHash } from '../agents/definition.ts'
 import type { AgentDefinition } from '../agents/definition.ts'
 import { currentRunAs } from '../runIdentity.ts'
 import { currentUsageTags, recordUsage } from '../usage.ts'
-import type { HeadlessTurnInput, HeadlessTurnResult } from '../turn.ts'
+import type { HeadlessTurnInput, HeadlessTurnResult } from '../domains/chat/turn.ts'
 
 // an id no real session has: the usage rows of these unit tests (no database in the loop) can never attach to one
 const NO_SESSION = '9007199254740000'

@@ -12,7 +12,7 @@ import { analyzeSpreadsheet, chartCandidatesFromRows, describeCandidates } from 
 // `any`: loosely-typed fixtures, the tests assert shapes at runtime.
 type Json = any
 
-const CSV_PATH = fileURLToPath(new URL('../scripts/fixtures/analysis-sales.golden.csv', import.meta.url))
+const CSV_PATH = fileURLToPath(new URL('../../../scripts/fixtures/analysis-sales.golden.csv', import.meta.url))
 const CSV = readFileSync(CSV_PATH)
 const ROWS = CSV.toString('utf8')
   .trim()

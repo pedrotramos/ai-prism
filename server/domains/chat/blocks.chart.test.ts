@@ -5,8 +5,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { extractPrismBlocks, sanitizeSpreadsheet } from './blocks.ts'
-import { validateChartSpec } from '../shared/chartSpecValidate.ts'
-import { CHART_TYPES } from '../shared/chartSpec.ts'
+import { validateChartSpec } from '../../../shared/chartSpecValidate.ts'
+import { CHART_TYPES } from '../../../shared/chartSpec.ts'
 
 // `any`: loosely-typed fixtures, the tests assert shapes at runtime.
 type Json = any

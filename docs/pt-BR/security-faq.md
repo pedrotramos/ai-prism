@@ -174,7 +174,7 @@ Há três camadas, e nenhuma é suficiente sozinha:
 página da web pode trazer instruções no conteúdo, e hoje:
 
 - Descrições, instruções e schemas de tools MCP, títulos de salas Genie e comentários de
-  funções UC são neutralizados antes de chegar ao prompt (`server/toolMetadata.ts`, G7
+  funções UC são neutralizados antes de chegar ao prompt (`server/domains/chat/toolMetadata.ts`, G7
   mitigada). Isso reduz o risco; não o elimina.
 - Os resultados da busca na web vão dentro de um envelope fixo de "conteúdo externo, não
   confiável" (G12, mitigada para `web_search`). Anexos e o texto do `web_fetch` ainda

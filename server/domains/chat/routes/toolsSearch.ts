@@ -1,12 +1,12 @@
 // Search for tools the user can attach to a chat (UC Functions, Genie
 // Spaces, Vector Search indexes, external MCP connections).
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, RequestHandler } from 'express'
 import { searchUcFunctions } from '../tools.ts'
-import { searchGenieSpaces } from '../genie.ts'
+import { searchGenieSpaces } from '../../../genie.ts'
 import { searchVectorIndexes } from '../vectorSearch.ts'
-import { searchExternalMcpConnections } from '../domains/mcp/externalMcp.ts'
-import { auth as realAuth } from '../middleware/auth.ts'
+import { searchExternalMcpConnections } from '../../mcp/externalMcp.ts'
+import { auth as realAuth } from '../../../middleware/auth.ts'
 
 interface ToolsSearchDeps {
   auth?: RequestHandler

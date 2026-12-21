@@ -4,18 +4,18 @@
 // agent that is not the caller's. Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/turnAgents.test.ts
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -52,10 +52,10 @@ const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
 const turn = await import('./turn.ts')
-const db = await import('./db.ts')
-const usage = await import('./usage.ts')
-const { withRunIdentity } = await import('./runIdentity.ts')
-const { createStudioStore } = await import('./db/studioAgentsApi.ts')
+const db = await import('../../db.ts')
+const usage = await import('../../usage.ts')
+const { withRunIdentity } = await import('../../runIdentity.ts')
+const { createStudioStore } = await import('../../db/studioAgentsApi.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `agt-user-${RUN}@test.invalid`
@@ -105,7 +105,7 @@ const toolResult = (events: Loose[]) => events.find((e) => e.type === 'tool_resu
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('../../index.js')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

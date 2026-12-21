@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import zlib from 'node:zlib'
 import JSZip from 'jszip'
 import { ArchiveError, assertSafeOoxml, assertSafeZip } from './zipGuard.ts'
-import { craftZip } from '../../tests/helpers/zipcraft.mjs'
+import { craftZip } from '../../../../tests/helpers/zipcraft.mjs'
 
 function insertAt(buffer: Buffer, offset: number, bytes: Buffer): Buffer {
   return Buffer.concat([buffer.subarray(0, offset), bytes, buffer.subarray(offset)])

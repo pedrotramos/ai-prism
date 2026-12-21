@@ -95,14 +95,14 @@ frontend estático e instala o tratador de erro final.
 | `server/middleware/ensureReady.ts` | `ensureReady`: cria o schema uma vez por processo (latch de promise: requisições simultâneas esperam o mesmo DDL) e tenta os grants do SP a cada requisição. |
 | `server/middleware/{requestId,security}.js` | Pontos de extensão que hoje só passam a requisição adiante. |
 | `server/sse.ts` | `openSse(res)` e `makeSend(res)`: cabeçalhos e escrita de eventos SSE das rotas de turno. |
-| `server/turn.ts` | As três rotas que geram uma resposta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) e o que elas compartilham: janela de histórico, ferramentas, `runAssistantTurn`, avisos, deck por outline e persistência de artefatos. |
+| `server/domains/chat/turn.ts` | As três rotas que geram uma resposta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) e o que elas compartilham: janela de histórico, ferramentas, `runAssistantTurn`, avisos, deck por outline e persistência de artefatos. |
 | `server/models.ts` | Catálogo de modelos do usuário em cache, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilitários dos "tweaks" de IA (deck, planilha, documento). |
 | `server/lib/embeddings.ts` | Embeddings de sessão e de mensagem, e o backfill do histórico. |
 | `server/routes/admins.js` | `/api/me` e administradores do app. |
 | `server/routes/models.js` | Modelos de chat e de imagem, política de ferramentas, resumo de custo, catálogo de modelos do admin. |
-| `server/routes/sessions.js` | Sessões: lista, busca, keep-alive, mensagens, compactação, edição e exclusão. |
-| `server/routes/toolsSearch.js` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
+| `server/domains/chat/routes/sessions.js` | Sessões: lista, busca, keep-alive, mensagens, compactação, edição e exclusão. |
+| `server/domains/chat/routes/toolsSearch.js` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
 | `server/domains/mcp/routes/mcpConnections.js` | Conexões MCP do usuário. |
 | `server/domains/mcp/routes/mcpCatalog.js` | Catálogo MCP do admin. |
 | `server/routes/skills.js` | Skills autorais. |
@@ -111,7 +111,7 @@ frontend estático e instala o tratador de erro final.
 | `server/routes/images.js` | Bytes das imagens geradas. |
 | `server/routes/spreadsheets.js` | Estúdio de planilhas. |
 | `server/routes/documents.js` | Estúdio de documentos. |
-| `server/routes/messages.js` | Variante ativa, edição de prompt, respostas de `deck-questions`. |
+| `server/domains/chat/routes/messages.js` | Variante ativa, edição de prompt, respostas de `deck-questions`. |
 | `server/routes/static.js` | `client/dist` e o fallback da SPA; registrado depois de todas as rotas de API. |
 
 Regras:
@@ -124,7 +124,7 @@ Regras:
 - O guarda CSRF fica **antes** de qualquer parser de corpo; não mude a ordem de
   `installMiddleware`.
 - Pós-processamento de turno (blocos, deck, custo, título) vale para **as três** rotas de
-  `server/turn.ts`; o stream SSE sai sempre de `server/sse.ts`.
+  `server/domains/chat/turn.ts`; o stream SSE sai sempre de `server/sse.ts`.
 - `server/routes/routeTable.test.ts` fixa a tabela de rotas (método, caminho e cadeia de
   middleware). Ao adicionar ou mudar uma rota, atualize a lista esperada no mesmo PR.
 

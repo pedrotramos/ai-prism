@@ -18,15 +18,15 @@
 //
 // It never throws into the turn: a lease that cannot be taken reads as busy / null, a release that fails is logged and left to expire (120 s). The claim UUID
 // never leaves the server: the stream carries the phase and the version only.
-import { claimArtifact, keepLease, releaseArtifact, LEASE_RENEW_MS } from './artifactLease.ts'
-import type { ArtifactLease } from './artifactLease.ts'
-import { refusalEvent } from './artifactRefusal.ts'
-import type { RefusedEdit } from './artifactRefusal.ts'
-import { classifyRefusal } from './db/artifactRevise.ts'
-import { withTx } from './db/pool.ts'
-import type { Ident } from './db/pool.ts'
-import { logger } from './log.ts'
-import type { ArtifactPhase, VersionedKind } from '../shared/artifactVersions.ts'
+import { claimArtifact, keepLease, releaseArtifact, LEASE_RENEW_MS } from '../../artifactLease.ts'
+import type { ArtifactLease } from '../../artifactLease.ts'
+import { refusalEvent } from '../../artifactRefusal.ts'
+import type { RefusedEdit } from '../../artifactRefusal.ts'
+import { classifyRefusal } from '../../db/artifactRevise.ts'
+import { withTx } from '../../db/pool.ts'
+import type { Ident } from '../../db/pool.ts'
+import { logger } from '../../log.ts'
+import type { ArtifactPhase, VersionedKind } from '../../../shared/artifactVersions.ts'
 
 export type AcquireResult = { lease: ArtifactLease } | { busy: true; phase: Exclude<ArtifactPhase, 'idle'>; retryAfterMs: number } | null
 

@@ -8,8 +8,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { artifactToolDefs, invokeArtifactTool, knownArtifacts, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks } from './blocks.ts'
-import { buildToolDefs } from './tools.ts'
+import { extractPrismBlocks } from './domains/chat/blocks.ts'
+import { buildToolDefs } from './domains/chat/tools.ts'
 
 type Deps = NonNullable<Parameters<typeof invokeArtifactTool>[4]>
 type Ctx = NonNullable<Parameters<typeof invokeArtifactTool>[3]>

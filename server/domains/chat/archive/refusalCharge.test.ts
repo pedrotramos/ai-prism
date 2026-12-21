@@ -4,11 +4,11 @@
 //   node --test server/archive/refusalCharge.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { craftZip, benignZip } from '../../tests/helpers/zipcraft.mjs'
+import { craftZip, benignZip } from '../../../../tests/helpers/zipcraft.mjs'
 import { ARCHIVE_LIMITS, MiB } from './limits.ts'
 import { ArchiveError, extractZip } from './zipGuard.ts'
 import { createPool, runExtraction } from './pool.ts'
-import { createArchiveQuota } from '../middleware/rateLimit.ts'
+import { createArchiveQuota } from '../../../middleware/rateLimit.ts'
 import { refusalCharge } from '../turn.ts'
 
 const opts = { limits: ARCHIVE_LIMITS, maxMembers: 50, textChars: 200_000 }

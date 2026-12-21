@@ -8,7 +8,7 @@ import zlib from 'node:zlib'
 import crypto from 'node:crypto'
 import { ArchiveError, assertSafeOoxml, assertSafeZip, extractZip, readZipEntryText } from './zipGuard.ts'
 import { ARCHIVE_LIMITS, OOXML_LIMITS, archiveLimits } from './limits.ts'
-import { benignZip, bombZip, craftZip } from '../../tests/helpers/zipcraft.mjs'
+import { benignZip, bombZip, craftZip } from '../../../../tests/helpers/zipcraft.mjs'
 
 const MiB = 1024 * 1024
 

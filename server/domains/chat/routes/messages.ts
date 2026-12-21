@@ -1,12 +1,12 @@
 // Per-message actions outside a turn: switch the active variant, edit a sent
 // prompt, persist deck-questions answers.
-import { authed } from './authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, Response } from 'express'
-import { addMessage, getMessageRaw, activateVariant, getMessageBlocks, setDeckQuestionsAnswers } from '../db.ts'
-import { historyRewriteAccess } from '../db/projects.ts'
+import { addMessage, getMessageRaw, activateVariant, getMessageBlocks, setDeckQuestionsAnswers } from '../../../db.ts'
+import { historyRewriteAccess } from '../../../db/projects.ts'
 import { sanitizeQuestionAnswers } from '../blocks.ts'
-import { auth } from '../middleware/auth.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
 
 // In a project chat these rewrite what members already see, so they need manage
 // or owner (D4: view reads and posts new turns only); 404 when the chat is not

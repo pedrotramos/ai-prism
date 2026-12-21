@@ -10,7 +10,7 @@
 // kind of data whose read UC audits under the first person, and which another member of a project then reads through the chat
 // without UC ever seeing it. A web page or an attachment is not OBO data. The move into a project needs an acknowledgment when any
 // source is OBO.
-import type { SourceKind } from './citations.ts'
+import type { SourceKind } from './domains/chat/citations.ts'
 
 export type DataSourceKind = SourceKind | 'genie-one' | 'vector-search'
 

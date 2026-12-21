@@ -194,5 +194,5 @@ MCP Service só as tools que importam (etapa 1, passo 4).
 - `server/domains/mcp/externalMcp.ts`: catálogo (curados + `app_mcp_catalog`), normalização
   de nomes, probe e sugestões.
 - `server/domains/mcp/mcpClient.ts`: cliente Streamable HTTP (list/call tools, cache).
-- `server/tools.ts`: tools MCP para o modelo (nomes, contexto, guia do turno).
+- `server/domains/chat/tools.ts`: tools MCP para o modelo (nomes, contexto, guia do turno).
 - `client/src/components/McpCatalogAdminTab.tsx` e `McpConnectionsTab.tsx`: as abas.

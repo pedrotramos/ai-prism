@@ -5,9 +5,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
-const { buildToolDefs, invokeTool, TOOL_GROUP_KEYS } = await import('../tools.ts')
+const { buildToolDefs, invokeTool, TOOL_GROUP_KEYS } = await import('../domains/chat/tools.ts')
 const { createAgentRegistry } = await import('./sources.ts')
-const { runModelToolLoop } = await import('../modelToolLoop.ts')
+const { runModelToolLoop } = await import('../domains/chat/modelToolLoop.ts')
 const llm = await import('../llm.ts')
 import type { AgentCard, AgentKey, AgentToolResult } from '../../shared/agents.ts'
 import type { AgentSourceAdapter } from './sources.ts'
@@ -176,7 +176,7 @@ test('tool_progress and tool_result carry meta.source / meta.key (and the steps)
 })
 
 test('the chip of an agent call reads @name · what was asked', async () => {
-  const { toolCallLabel } = await import('../toolLabels.ts')
+  const { toolCallLabel } = await import('../domains/chat/toolLabels.ts')
   assert.equal(toolCallLabel({ kind: 'agent', label: 'Relatório' }, { message: 'resuma a semana' }, 'agent_s_1', 'pt'), '@Relatório · resuma a semana')
   assert.equal(toolCallLabel({ kind: 'agent' }, {}, 'agent_s_1', 'en'), '@agent')
 })

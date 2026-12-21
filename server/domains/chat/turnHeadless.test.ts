@@ -4,18 +4,18 @@
 //   node --test server/turnHeadless.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -52,15 +52,15 @@ const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
 const turn = await import('./turn.ts')
-const db = await import('./db.ts')
-const usage = await import('./usage.ts')
-const { withRunIdentity } = await import('./runIdentity.ts')
+const db = await import('../../db.ts')
+const usage = await import('../../usage.ts')
+const { withRunIdentity } = await import('../../runIdentity.ts')
 const tools = await import('./tools.ts')
-const mcpWarm = await import('./domains/mcp/mcpWarm.ts')
-const { primeMcpServerCache } = await import('./domains/mcp/mcpClient.ts')
-const ext = await import('./domains/mcp/externalMcp.ts')
-const { executeAgentRun } = await import('./scheduler/run.ts')
-const { approvalHash } = await import('./agents/definition.ts')
+const mcpWarm = await import('../mcp/mcpWarm.ts')
+const { primeMcpServerCache } = await import('../mcp/mcpClient.ts')
+const ext = await import('../mcp/externalMcp.ts')
+const { executeAgentRun } = await import('../../scheduler/run.ts')
+const { approvalHash } = await import('../../agents/definition.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `headless-${RUN}@test.invalid`
@@ -133,7 +133,7 @@ function shape(msgs: Loose[]) {
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('../../index.js')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
@@ -307,7 +307,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
   })
 
   test('P5 AC3: an approved agent whose saved model was removed uses the app default', async () => {
-    const models = await import('./models.ts')
+    const models = await import('../../models.ts')
     const previous = (await query(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [MODEL]))[0]
     const auditFloor = String((await query(`SELECT COALESCE(MAX(id), 0)::text AS n FROM admin_audit`))[0]!.n) // undo the audit row the removal writes
     await db.removeModelOverride(OWNER, SP, MODEL, { hide: true }, { admin: true })

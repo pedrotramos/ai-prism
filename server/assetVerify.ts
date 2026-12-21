@@ -5,8 +5,8 @@
 // description is user-authored text and must never reach the model this way. Design: A.4 "Verifier".
 
 import type { GenieAssetRefs } from './genieProvenance.ts'
-import { sanitizeLabel } from './toolMetadata.ts'
-import { workspaceHostOf } from './citations.ts'
+import { sanitizeLabel } from './domains/chat/toolMetadata.ts'
+import { workspaceHostOf } from './domains/chat/citations.ts'
 
 export type VerifiedTable = { fullName: string; kind: 'uc-table' | 'uc-view' | 'uc-metric-view'; visible: boolean }
 export type VerifiedAgent = { spaceId: string; title: string; visible: boolean }

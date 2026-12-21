@@ -3,19 +3,19 @@
 // the chat turn (all three routes and the headless run) calls it through runAssistantTurn, and the Studio agent node
 // (server/agentFlow/agentNode.ts) calls it with its own message list and a response that never ends.
 // `deps` is a test seam and the way turn.ts keeps its `turnDeps.invokeTool` indirection; production passes nothing else.
-import { streamChat as defaultStreamChat } from './llm.ts'
-import { logger } from './log.ts'
+import { streamChat as defaultStreamChat } from '../../llm.ts'
+import { logger } from '../../log.ts'
 import { invokeTool as defaultInvokeTool } from './tools.ts'
-import { askMcpWriteApproval, DECLINED_MESSAGE, HEADLESS_MESSAGE, McpWriteRefused } from './domains/mcp/mcpApproval.ts'
-import type { ApprovalStore } from './domains/mcp/mcpApproval.ts'
-import { dbApprovalStore } from './db/mcpApprovals.ts'
+import { askMcpWriteApproval, DECLINED_MESSAGE, HEADLESS_MESSAGE, McpWriteRefused } from '../mcp/mcpApproval.ts'
+import type { ApprovalStore } from '../mcp/mcpApproval.ts'
+import { dbApprovalStore } from '../../db/mcpApprovals.ts'
 import { toolCallLabel } from './toolLabels.ts'
 import { buildNewCandidatesHint } from './blocks.ts'
-import { allocateCandidateIds } from './chartCandidateIds.ts'
+import { allocateCandidateIds } from '../../chartCandidateIds.ts'
 import { registerToolSources, sourcesTag, stripForgedStructural } from './citations.ts'
-import { buildUrlProvenance } from './domains/web/web.ts'
-import { makeSlideStreamScanner } from './deckHtmlStream.ts'
-import { createArtifactStage } from './artifactPersist.ts'
+import { buildUrlProvenance } from '../web/web.ts'
+import { makeSlideStreamScanner } from '../../deckHtmlStream.ts'
+import { createArtifactStage } from '../../artifactPersist.ts'
 import { createTurnLeases } from './turnLeases.ts'
 import { turnToolBudgetMs } from './toolRouting.ts'
 

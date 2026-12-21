@@ -173,7 +173,7 @@ test('sched-obs: the model router / system one request carries usage_context.app
 })
 
 test('sched-obs: the intent router (OpenJev) request carries usage_context.application = ai-prism', async () => {
-  const { classifyIntentOpenJev, resetIntentRouterForTests } = await import('./intentRouter.ts')
+  const { classifyIntentOpenJev, resetIntentRouterForTests } = await import('./domains/chat/intentRouter.ts')
   resetIntentRouterForTests()
   const f = stubFetch(OK)
   try {

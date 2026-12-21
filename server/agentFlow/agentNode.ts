@@ -10,8 +10,8 @@
 // events, not the chat stream.
 import { isOutwardSend } from '../../shared/agentGraph.ts'
 import type { ApprovalSend, RunCtx, RunDeps } from './runner.ts'
-import { runModelToolLoop as realLoop } from '../modelToolLoop.ts'
-import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../tools.ts'
+import { runModelToolLoop as realLoop } from '../domains/chat/modelToolLoop.ts'
+import { buildToolDefs as realBuildToolDefs, invokeTool as realInvokeTool } from '../domains/chat/tools.ts'
 import { readToolPolicy, TOOL_POLICY_NOTICE } from '../toolPolicyGuard.ts'
 import { getHiddenMcpNames, getMcpCatalog } from '../domains/mcp/externalMcp.ts'
 

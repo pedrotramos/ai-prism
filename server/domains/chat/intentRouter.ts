@@ -16,10 +16,10 @@
 // Everything here degrades: classifyIntentOpenJev never throws, a workspace without the endpoint
 // falls back to haiku with one log line, and the turn only ever sees the same shape classifyIntent
 // returns ({ intents, usage }, plus optional source/hints).
-import { classifyIntent, fetchTagged, host, reportUsage } from './llm.ts'
+import { classifyIntent, fetchTagged, host, reportUsage } from '../../llm.ts'
 import { detectCapabilities, hasDataIntent, hasScheduleSignal } from './blocks.ts'
-import { logger } from './log.ts'
-import { startSpan, finishSpan, withSpan } from './telemetry.ts'
+import { logger } from '../../log.ts'
+import { startSpan, finishSpan, withSpan } from '../../telemetry.ts'
 
 type Loose = any
 

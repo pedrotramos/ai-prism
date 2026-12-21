@@ -1,8 +1,8 @@
 // Chat sessions: list, semantic search, keep-alive, one session (with its busy
 // state), messages, compaction, update and delete.
-import { parseSkillModes } from '../ucSkills/modes.ts'
-import { cleanStoredBlocks } from '../sanitizeDsHtml.ts'
-import { authed } from './authed.ts'
+import { parseSkillModes } from '../../../ucSkills/modes.ts'
+import { cleanStoredBlocks } from '../../../sanitizeDsHtml.ts'
+import { authed } from '../../../routes/authed.ts'
 import type { Express } from 'express'
 import {
   getSession,
@@ -14,23 +14,23 @@ import {
   listCompactions,
   searchSessionsByVector,
   listSessionImagePaths,
-} from '../db.ts'
-import { embed } from '../llm.ts'
-import { setUsageSession } from '../usage.ts'
-import { deleteImageFile } from '../imageStore.ts'
+} from '../../../db.ts'
+import { embed } from '../../../llm.ts'
+import { setUsageSession } from '../../../usage.ts'
+import { deleteImageFile } from '../../../imageStore.ts'
 import { manualCompaction, withCompactionMarkers, CompactionError } from '../compaction.ts'
-import { getUserModels, resolveModelId } from '../models.ts'
-import { auth } from '../middleware/auth.ts'
-import { requireAdmin } from '../middleware/requireAdmin.ts'
-import { countEphemeralChats } from '../db/ephemeral.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { backfillUserMessageEmbeddings } from '../lib/embeddings.ts'
+import { getUserModels, resolveModelId } from '../../../models.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { requireAdmin } from '../../../middleware/requireAdmin.ts'
+import { countEphemeralChats } from '../../../db/ephemeral.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { backfillUserMessageEmbeddings } from '../../../lib/embeddings.ts'
 import { turnLock } from '../turnLock.ts'
-import { activeTurnForSession, recoverExpired, turnRunMeta } from '../db/turnRuns.ts'
+import { activeTurnForSession, recoverExpired, turnRunMeta } from '../../../db/turnRuns.ts'
 import { runnerEnabled } from '../turnRunner.ts'
-import { historyRewriteAccess } from '../db/projects.ts'
-import { logger } from '../log.ts'
-import { admit, sendRefusal, SHARE_READ_ONLY } from '../lib/liveAdmission.ts'
+import { historyRewriteAccess } from '../../../db/projects.ts'
+import { logger } from '../../../log.ts'
+import { admit, sendRefusal, SHARE_READ_ONLY } from '../../../lib/liveAdmission.ts'
 
 /**
  * `busy` from the database (runner-t2): a live run of the caller's on this chat in ANOTHER process (the in-process lock only knows this one).

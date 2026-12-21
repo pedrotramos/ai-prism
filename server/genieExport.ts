@@ -31,7 +31,7 @@ import type { CsvColumn } from './csvStream.ts'
 import { actorHash } from './audit.ts'
 import { logger } from './log.ts'
 import { queryTagsFor } from './resourceTags.ts'
-import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS } from './resultRefsBudget.ts'
+import { REFS_MAX_COLUMNS, REFS_MAX_ITEMS, REFS_MAX_LINK_CHARS, REFS_MAX_NAME_CHARS, REFS_MAX_SQL_CHARS, REFS_MAX_TYPE_CHARS } from './domains/chat/resultRefsBudget.ts'
 
 // ---- the switch ----------------------------------------------------------------------------------------------------------------------
 

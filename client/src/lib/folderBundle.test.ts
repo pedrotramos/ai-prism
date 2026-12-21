@@ -19,8 +19,8 @@ import {
   setBundleMeta,
   UNSAFE_NAME_CHARS,
 } from './folderBundle.ts'
-import { archivePolicy } from '../../../server/archive/uploads.ts'
-import { UNSAFE_NAME_CHARS as SERVER_UNSAFE, classifyPath } from '../../../server/archive/memberPolicy.ts'
+import { archivePolicy } from '../../../server/domains/chat/archive/uploads.ts'
+import { UNSAFE_NAME_CHARS as SERVER_UNSAFE, classifyPath } from '../../../server/domains/chat/archive/memberPolicy.ts'
 
 const policy = parseArchivePolicy(archivePolicy())!
 const fake = (path: string, size = 10) => ({ path, file: { size, name: path.split('/').pop()! } as unknown as File })

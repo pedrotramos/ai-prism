@@ -11,7 +11,7 @@ import zlib from 'node:zlib'
 import { ArchiveError, assertSafeOoxml, assertSafeZip, extractZip } from './zipGuard.ts'
 import { ARCHIVE_LIMITS } from './limits.ts'
 import { extractText } from '../files.ts'
-import { craftZip } from '../../tests/helpers/zipcraft.mjs'
+import { craftZip } from '../../../../tests/helpers/zipcraft.mjs'
 
 const MiB = 1024 * 1024
 const isRefusal = (code: string) => (e: unknown) => e instanceof ArchiveError && e.code === code

@@ -6,9 +6,9 @@
 // hold. Model text can never create, rename or re-URL a source, and the server is the only writer of canonical
 // placeholders. Design: .megabrain/ui-polish-r2/design-citations.md.
 
-import { badMarkText, codeRanges, scanBadUncMarks, scanMarks, type MarkToken } from '../shared/citations.ts'
+import { badMarkText, codeRanges, scanBadUncMarks, scanMarks, type MarkToken } from '../../../shared/citations.ts'
 import { sanitizeLabel } from './toolMetadata.ts'
-import { blankSqlNoise, maskQuoted, quotePart, readSqlName } from './sqlIdent.ts'
+import { blankSqlNoise, maskQuoted, quotePart, readSqlName } from '../../sqlIdent.ts'
 
 export type SourceKind =
   | 'uc-table' | 'uc-view' | 'uc-metric-view' // a UC asset typed by tables/get.table_type

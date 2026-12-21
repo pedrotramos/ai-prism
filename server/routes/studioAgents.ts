@@ -210,7 +210,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
   // ---- catalog and validation ------------------------------------------------------------------------------------------------------
   app.get('/api/studio-agents/node-catalog', auth, route('node-catalog', 'studio', async (_req, res, { who }) => {
     const policy = await (deps.toolPolicy ?? defaultToolPolicy)(who).catch(() => ({}) as Record<string, boolean>)
-    const { TOOL_GROUP_KEYS } = await import('../tools.ts')
+    const { TOOL_GROUP_KEYS } = await import('../domains/chat/tools.ts')
     const tools = (TOOL_GROUP_KEYS as string[]).map((key) => ({ key, disabled: policy[key] === false }))
     const nodes = Object.fromEntries(Object.entries(NODE_CATALOG.nodes).map(([type, n]) => [type, type === 'agent' && tools.every((t) => t.disabled) ? { ...n, disabled: true } : n]))
     res.setHeader('Cache-Control', 'private, no-store')

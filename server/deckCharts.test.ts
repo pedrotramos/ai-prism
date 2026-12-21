@@ -3,7 +3,7 @@
 //   node --test server/deckCharts.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sanitizeHtmlDeck } from './blocks.ts'
+import { sanitizeHtmlDeck } from './domains/chat/blocks.ts'
 import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
 import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 import { SLIDE_MATERIALIZE_POLICY } from './deckHtmlPolicy.ts'

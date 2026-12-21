@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 
 type Loose = any
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
-const { detectCapabilities, shouldClassifyIntent } = (await import('./blocks.ts')) as Loose
-const router = await import('./intentRouter.ts')
+const { detectCapabilities, shouldClassifyIntent } = (await import('./domains/chat/blocks.ts')) as Loose
+const router = await import('./domains/chat/intentRouter.ts')
 const llm = await import('./llm.ts')
 
 const fake = (schedule: boolean | undefined) => ({ intents: { deck: false, spreadsheet: false, image: false, document: false, data: false, ...(schedule === undefined ? {} : { schedule }) } })

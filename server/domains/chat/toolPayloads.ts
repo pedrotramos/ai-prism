@@ -6,7 +6,7 @@
 // `sharing.sharedToolPayloads = 'all'` lifts the rule. The call itself (name, label, status) is always listed.
 //
 // Application-level on purpose: row-level security cannot hide a column, and the app is the only reader of these tables.
-import { readSharingPolicy } from './sharingPolicy.ts'
+import { readSharingPolicy } from '../../sharingPolicy.ts'
 
 interface Queryable {
   query(sql: string, params?: unknown[]): Promise<{ rows: any[] }> // any: pg rows are untyped

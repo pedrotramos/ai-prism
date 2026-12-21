@@ -16,7 +16,7 @@
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/turn.test.js
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -24,9 +24,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import pg from 'pg'
 import { trace, context, ROOT_CONTEXT } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 import { provisionalTitle } from './provisionalTitle.ts'
-import { benignZip } from '../tests/helpers/zipcraft.mjs'
+import { benignZip } from '../../../tests/helpers/zipcraft.mjs'
 
 // Loose: express/db/gateway payloads are untyped JS; this conversion adds types without changing runtime.
 type Loose = any
@@ -59,7 +59,7 @@ trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new Sim
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -107,7 +107,7 @@ const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
 const turn = await import('./turn.ts')
-const { logger } = await import('./log.ts')
+const { logger } = await import('../../log.ts')
 const { toolCallLabel } = turn
 
 // ---------------------------------------------------------------- unit: labels
@@ -331,7 +331,7 @@ describe('turn routes', { skip: SKIP }, () => {
     delete env.TURN_RUNNER
   })
   before(async () => {
-    const { app } = await import('./index.js')
+    const { app } = await import('../../index.js')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })
@@ -899,7 +899,7 @@ describe('turn routes', { skip: SKIP }, () => {
   })
 
   test('A30-2 3-route parity: a Genie One answer stores the same typed sources (tables from every query item, knowledge count) on /chat, /continue and /regenerate', async () => {
-    const { startGenieOneFixture } = await import('../tests/helpers/genieOneFixture.mjs')
+    const { startGenieOneFixture } = await import('../../../tests/helpers/genieOneFixture.mjs')
     const fixture = await startGenieOneFixture({
       text: 'Resposta.\n[Knowledge snippet](#snippet-11111111-1111-4111-8111-111111111111) [Knowledge snippet](#snippet-22222222-2222-4222-8222-222222222222)',
       state: { conversation_id: 'c'.repeat(32), response_id: 'r1', query_items: [{ item_id: 'q1', sql: 'SELECT * FROM cat.sch.um' }, { item_id: 'q2', sql: 'SELECT * FROM cat.sch.dois' }] },
@@ -968,7 +968,7 @@ describe('turn routes', { skip: SKIP }, () => {
   })
 
   test('visual review parity (T7): chat, continue and regenerate each review the deck (outline and create_deck tool), announce `reviewing`, persist meta.review; off is the T6 turn', async () => {
-    const { reviewDeps } = await import('./deckReview.ts')
+    const { reviewDeps } = await import('../../deckReview.ts')
     const prevHost = reviewDeps.getHost
     const prevMode = env.DECK_VISUAL_REVIEW
     const lintOf = (bad: boolean) => ({ v: 1, stage: { w: 1280, h: 720 }, findings: bad ? [{ rule: 'text_overflow', severity: 'error', path: 'section>h2', text: 't', box: { x: 0, y: 0, w: 1, h: 1 }, detail: {} }] : [], metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 }, contrastIncomplete: 0, ms: 1, work: 1 })
@@ -1017,7 +1017,7 @@ describe('turn routes', { skip: SKIP }, () => {
   })
 
   test('F4 fit parity: /chat, /continue and /regenerate each stream AND store the FITTED slides when the host fits (outline and create_deck tool); DECK_FIT=off is the unfitted turn', async () => {
-    const { reviewDeps } = await import('./deckReview.ts')
+    const { reviewDeps } = await import('../../deckReview.ts')
     const prevHost = reviewDeps.getHost
     const prevMode = env.DECK_VISUAL_REVIEW
     const prevFit = env.DECK_FIT
@@ -1922,7 +1922,7 @@ describe('turn routes', { skip: SKIP }, () => {
   // ------------------------------------------------------------ W3-7: reasoning effort
 
   describe('W3-7 reasoning effort', async () => {
-    const llm = await import('./llm.ts')
+    const llm = await import('../../llm.ts')
     const entry: Loose = llm.MODELS.find((m: Loose) => m.id === MODEL)
     const FLAG = { param: 'openai', levels: ['low', 'medium', 'high'] }
     const withFlag = async (fn: Loose) => {

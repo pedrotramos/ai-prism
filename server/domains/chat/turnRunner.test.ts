@@ -8,8 +8,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 
 import { createTurnRunner, runnerEnabled, TURN_FLUSH_MS, TURN_MAX_MS_DEFAULT, type RunStore } from './turnRunner.ts'
-import { SSE_PING_MS } from './sse.ts'
-import { parseSseEvents } from '../shared/sse.ts'
+import { SSE_PING_MS } from '../../sse.ts'
+import { parseSseEvents } from '../../../shared/sse.ts'
 
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any -- fakes and parsed frames are untyped JSON probed field by field
 const quiet = { info() {}, warn() {}, error() {}, debug() {} }

@@ -65,7 +65,7 @@ test('a bundled renderXlsx from a deploy-shaped folder writes the picture into t
     mkdirSync(dist, { recursive: true })
     const entry = path.join(work, 'entry.ts')
     writeFileSync(entry, `import { renderXlsx } from ${JSON.stringify(path.join(ROOT, 'server/xlsx-export.ts'))}
-import { sanitizeSpreadsheet } from ${JSON.stringify(path.join(ROOT, 'server/blocks.ts'))}
+import { sanitizeSpreadsheet } from ${JSON.stringify(path.join(ROOT, 'server/domains/chat/blocks.ts'))}
 import JSZip from 'jszip'
 const book = { title: 'T', sheets: [{ name: 'Vendas', blocks: [{ kind: 'title', text: 'Vendas' }, { kind: 'table', columns: [{ header: 'Região' }, { header: 'Receita' }], rows: [['Sul', 10], ['Norte', 40], ['Leste', 25]] }], charts: [{ kind: 'funnel', tableBlock: 1, categoryColumn: 0, valueColumns: [1], title: 'Funil' }] }] }
 const buf = await renderXlsx(sanitizeSpreadsheet(book)!)

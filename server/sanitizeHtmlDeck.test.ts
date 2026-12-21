@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 // the egress log has a per-user token bucket (60/min); this file sanitizes hundreds of slides, so turn it off before the
 // modules read the env (the logging tests below assert on the lines)
 process.env.EGRESS_LOG_PER_MIN = '0'
-const { sanitizeHtmlDeck } = await import('./blocks.ts')
+const { sanitizeHtmlDeck } = await import('./domains/chat/blocks.ts')
 const { stripRemoteCssUrls } = await import('./sanitizeDsHtml.ts')
 
 const one = (html: string): string => {

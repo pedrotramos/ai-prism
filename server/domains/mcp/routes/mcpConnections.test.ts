@@ -140,7 +140,7 @@ test("POST /api/mcp/connections/:name/probe still probes a per-user service", as
 
 test("GET /api/tools/mcp/external/search (tool picker) never offers a refused by-name service", async () => {
   const { default: registerToolsSearchRoutes } =
-    await import("../../../routes/toolsSearch.ts");
+    await import("../../chat/routes/toolsSearch.ts");
   const { searchExternalMcpConnections } = await import("../externalMcp.ts");
   resetMcpAdmissionCache();
   const app = express();

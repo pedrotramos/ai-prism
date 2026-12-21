@@ -8,7 +8,7 @@
 // a telemetry event with no prompt or answer text. Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
 //   node --test server/turnModelRouting.test.ts
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import pg from 'pg'
 import { trace, context, ROOT_CONTEXT } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
@@ -44,7 +44,7 @@ trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new Sim
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -82,9 +82,9 @@ const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
 const turn = await import('./turn.ts')
-const db = await import('./db.ts')
-const usage = await import('./usage.ts')
-const { withRunIdentity } = await import('./runIdentity.ts')
+const db = await import('../../db.ts')
+const usage = await import('../../usage.ts')
+const { withRunIdentity } = await import('../../runIdentity.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `route-a-${RUN}@test.invalid`
@@ -229,7 +229,7 @@ async function newSession(): Promise<string> {
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('../../index.js')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

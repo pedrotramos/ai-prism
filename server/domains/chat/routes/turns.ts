@@ -10,14 +10,14 @@
 // Owner-scoped like everything else: row-level security plus `owner_email` in every statement (server/db/turnRuns.ts); another user's run is a 404.
 import type { Express } from 'express'
 
-import { authed } from './authed.ts'
-import { auth } from '../middleware/auth.ts'
-import { ensureReady } from '../middleware/ensureReady.ts'
-import { getSession } from '../db.ts'
-import { activeTurnForSession, markBackgrounded, markOpened, recoverExpired, turnRunMeta, unreadTurns } from '../db/turnRuns.ts'
-import { openSse, sendRetry, sendWithId, startPing } from '../sse.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth } from '../../../middleware/auth.ts'
+import { ensureReady } from '../../../middleware/ensureReady.ts'
+import { getSession } from '../../../db.ts'
+import { activeTurnForSession, markBackgrounded, markOpened, recoverExpired, turnRunMeta, unreadTurns } from '../../../db/turnRuns.ts'
+import { openSse, sendRetry, sendWithId, startPing } from '../../../sse.ts'
 import { turnRunner } from '../turnRunner.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** how long after it ended an unsuccessful run is still reported (so the client can say "interrupted") */

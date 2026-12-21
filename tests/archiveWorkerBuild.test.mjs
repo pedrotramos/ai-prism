@@ -30,7 +30,7 @@ before(async () => {
 after(() => rmSync(work, { recursive: true, force: true }))
 
 const MiB = 1024 * 1024
-// the shape server/archive/limits.ts hands the worker
+// the shape server/domains/chat/archive/limits.ts hands the worker
 const LIMITS = {
   maxCompressedBytes: 50 * MiB, maxEntries: 1000, maxMembersRead: 50, maxEntryBytes: 20 * MiB, maxTotalBytes: 200 * MiB,
   maxRatio: 100, methods: [0, 8], maxPathChars: 512, maxDepth: 16, bundleTextChars: 200_000, timeoutMs: 30_000,

@@ -190,5 +190,5 @@ que importan (paso 1, paso 4).
 - `server/domains/mcp/externalMcp.ts`: catálogo (curados + `app_mcp_catalog`), normalización de nombres,
   sondeo y sugerencias.
 - `server/domains/mcp/mcpClient.ts`: cliente Streamable HTTP (listar y llamar tools, caché).
-- `server/tools.ts`: tools MCP para el modelo (nombres, contexto, guía del turno).
+- `server/domains/chat/tools.ts`: tools MCP para el modelo (nombres, contexto, guía del turno).
 - `client/src/components/McpCatalogAdminTab.tsx` y `McpConnectionsTab.tsx`: las pestañas.

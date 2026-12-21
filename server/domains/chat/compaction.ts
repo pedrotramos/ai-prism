@@ -13,10 +13,10 @@
 // regenerate window identically): automatic (when the replay outgrows the budget
 // or the replay window), manual (POST /api/sessions/:id/compact, the /compactar
 // command), and the pure helpers used by both.
-import { completeWithUsage } from './llm.ts'
-import { insertCompaction, listCompactions } from './db.ts'
+import { completeWithUsage } from '../../llm.ts'
+import { insertCompaction, listCompactions } from '../../db.ts'
 import { buildToolRecap, withheldCalls } from './toolRecap.ts'
-import { logger } from './log.ts'
+import { logger } from '../../log.ts'
 
 export const COMPACTION_TYPE = 'compaction'
 

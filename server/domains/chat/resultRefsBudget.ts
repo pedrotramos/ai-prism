@@ -13,7 +13,7 @@
 //   2. what is left is measured against REFS_MAX_BYTES, and the LAST items go until it fits (the first ones are the answer's main results);
 //   3. if it STILL does not fit, the deep link goes, and then nothing is stored (null).
 // A reason is logged without any SQL. server/resultRefsBudget.test.ts ties the two constants to the migration text and runs the worst inputs.
-import { logger } from './log.ts'
+import { logger } from '../../log.ts'
 
 export const REFS_MAX_BYTES = 512 * 1024
 export const REFS_DB_MAX_BYTES = 1024 * 1024

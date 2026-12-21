@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildBlocksInstruction, detectCapabilities, SYSTEM_SKILLS, activeSystemSkills } from './blocks.ts'
-import { CHART_TYPES } from '../shared/chartSpec.ts'
+import { CHART_TYPES } from '../../../shared/chartSpec.ts'
 
 // `any`: loosely-typed fixtures.
 type Json = any

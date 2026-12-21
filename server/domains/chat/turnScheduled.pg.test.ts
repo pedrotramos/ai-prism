@@ -8,18 +8,18 @@
 //   node --test server/turnScheduled.pg.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -57,10 +57,10 @@ if (gw) env.DATABRICKS_HOST = gw.url
 
 
 const turn = await import('./turn.ts')
-const db = await import('./db.ts')
+const db = await import('../../db.ts')
 const { turnRunner } = await import('./turnRunner.ts')
-const offlineGw = await import('./scheduler/offlineGateway.ts')
-const offlineCopy = await import('../shared/schedulesOffline.ts')
+const offlineGw = await import('../../scheduler/offlineGateway.ts')
+const offlineCopy = await import('../../../shared/schedulesOffline.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `sched-${RUN}@test.invalid`
@@ -84,7 +84,7 @@ const modelCalls = (before: number) => gw.requests.slice(before).filter((r: Loos
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('../../index.js')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
@@ -213,7 +213,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
   test('sched-g-t4: a schedule recorded with web-search and genie-one OFFERS both tools and calls each gateway MCP service exactly once, with the OFFLINE bearer (never the SP token)', async () => {
     gw.mcpServices(true)
     // earlier turns probed the managed service while it was off (a cached `down`): start from a cold cache, as a schedule's first run does
-    ;(await import('./domains/web/webSearch/index.ts')).resetWebSearchForTests()
+    ;(await import('../web/webSearch/index.ts')).resetWebSearchForTests()
     const before = gw.requests.length
     const prompt = `Pesquise e consulte [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}] [fake:tool:ask_genie_one][fake:args:${Buffer.from('{"question":"vendas"}').toString('base64url')}]`
     const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('tools', { prompt, tools: ['web-search', 'genie-one'], language: 'pt' }) })).done
@@ -258,7 +258,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
   })
 
   test('sched-g-journey-fix: a schedule ACCEPTED from a card that used web search + Genie One records both, and its run offers web_search and makes one search call; a tool in the accept body is ignored', async () => {
-    const sched = await import('./db/schedules.ts')
+    const sched = await import('../../db/schedules.ts')
     const pid = randomUUID()
     const sid = (await query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, 'proposal', 'm') RETURNING id`, [OWNER]))[0]!.id
     const block = { type: 'schedule-proposal', proposalId: pid, name: `Bitcoin ${RUN}`, prompt: 'x', cadence: { freq: 'hourly', minute: 0, tz: 'America/Sao_Paulo' }, language: 'pt', stagedBy: OWNER, tools: ['web_search', 'genie_one'] }
@@ -271,7 +271,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
       const rec = (await query(`SELECT tools FROM schedules WHERE id = $1::bigint`, [id]))[0]!.tools
       assert.deepEqual([...rec].sort(), ['genie-one', 'web-search'])
       gw.mcpServices(true)
-      ;(await import('./domains/web/webSearch/index.ts')).resetWebSearchForTests()
+      ;(await import('../web/webSearch/index.ts')).resetWebSearchForTests()
       const before = gw.requests.length
       const prompt = `Pesquise [fake:tool:web_search][fake:args:${Buffer.from('{"query":"bitcoin"}').toString('base64url')}]`
       const r = await (await turn.startScheduledTurn({ ownerEmail: OWNER, token: USER_TOKEN, run: run('accepted', { prompt, tools: rec, language: 'pt' }) })).done
@@ -287,7 +287,7 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
 
   test('sched-g-t4: a scheduled turn does not offer web search when its recorded tools omit it, even with a warm availability cache', async () => {
     gw.mcpServices(true)
-    const webSearch = await import('./domains/web/webSearch/index.ts')
+    const webSearch = await import('../web/webSearch/index.ts')
     webSearch.resetWebSearchForTests()
     try {
       await webSearch.warmWebSearch({ token: USER_TOKEN, email: OWNER })

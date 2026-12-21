@@ -36,7 +36,7 @@
 // message; the caller (index.js) turns it into an attachment note so the turn
 // still runs on the prompt + other attachments — same pattern as extractText().
 
-import { fetchTagged, reportUsage } from './llm.ts'
+import { fetchTagged, reportUsage } from '../../llm.ts'
 
 // Audio/video container + codec extensions we accept. Gemini decodes the common
 // containers itself (it extracts the audio track from video), so no local

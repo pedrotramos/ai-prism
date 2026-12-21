@@ -9,7 +9,7 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 // Loose: express/db/gateway payloads are untyped JS; this conversion adds types without changing runtime.
 type Loose = any
@@ -27,9 +27,9 @@ let turn: Loose
 before(async () => {
   gw = await startFakeGateway({ port: 0 })
   process.env.DATABRICKS_HOST = gw.url
-  llm = await import('./llm.ts')
+  llm = await import('../../llm.ts')
   tools = await import('./tools.ts')
-  deck = await import('./deckHtmlGenerate.ts')
+  deck = await import('../../deckHtmlGenerate.ts')
   turn = await import('./turn.ts')
 })
 

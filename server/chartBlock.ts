@@ -12,7 +12,7 @@ import { downgradeChartBlock, upgradeChartBlock } from '../shared/chartSpecUpgra
 import { isChartKind } from '../shared/chartValue.js'
 import { matchGeoRows } from '../shared/geo/match.ts'
 import { loadGeoKeyIndex } from './geoKeys.ts'
-import { candidateData } from './analysis.ts'
+import { candidateData } from './domains/chat/analysis.ts'
 import { fatalTableSeries } from '../shared/chartTable.ts'
 
 type Rec = Record<string, unknown>

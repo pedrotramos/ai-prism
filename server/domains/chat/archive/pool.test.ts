@@ -6,7 +6,7 @@ import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { ArchiveError } from './zipGuard.ts'
 import { createPool, runExtraction } from './pool.ts'
-import { benignZip } from '../../tests/helpers/zipcraft.mjs'
+import { benignZip } from '../../../../tests/helpers/zipcraft.mjs'
 
 const fx = (n: string) => new URL(`./__fixtures__/${n}`, import.meta.url)
 const job = (extra: Record<string, unknown> = {}) => ({ buf: Buffer.from('x'), maxMembers: 5, textChars: 1000, email: 'u@test.invalid', ...extra })

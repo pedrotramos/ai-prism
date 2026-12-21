@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { renderXlsx } from './xlsx-export.ts'
-import { sanitizeSpreadsheet } from './blocks.ts'
+import { sanitizeSpreadsheet } from './domains/chat/blocks.ts'
 
 // `any`: the sanitizer and the model spec are untyped JSON
 type Json = any

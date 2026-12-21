@@ -5,7 +5,7 @@
 //                           chunks server-dist/appkit-*.mjs (our Express app is one of them)
 //   server-dist/legacy.cjs  legacy Express listener (server/index.js), CJS — the rollback path,
 //                           plus server-dist/legacy-vendor-*.cjs (heavy deps it require()s, see LEGACY_VENDOR)
-//   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/archive/worker.ts)
+//   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/domains/chat/archive/worker.ts)
 //
 //   node scripts/build-appkit.mjs [outdir]       (default: server-dist)
 //
@@ -146,13 +146,13 @@ function buildAppkit(outdir) {
   })
 }
 
-// server-dist/archive-worker.mjs: the archive extraction worker (server/archive/worker.ts). A
+// server-dist/archive-worker.mjs: the archive extraction worker (server/domains/chat/archive/worker.ts). A
 // worker_thread loads a FILE, so it cannot live inside a chunk; it is one self-contained ESM
-// file (no splitting) beside the chunks. The pool (server/archive/pool.ts) finds it next to
+// file (no splitting) beside the chunks. The pool (server/domains/chat/archive/pool.ts) finds it next to
 // itself. Same aliases/externals as the AppKit bundle: it pulls pdf-parse, mammoth, xlsx, jszip.
 function buildArchiveWorker(outdir) {
   return build({
-    entryPoints: { 'archive-worker': path.join(root, 'server/archive/worker.ts') },
+    entryPoints: { 'archive-worker': path.join(root, 'server/domains/chat/archive/worker.ts') },
     outdir,
     outExtension: { '.js': '.mjs' },
     bundle: true,

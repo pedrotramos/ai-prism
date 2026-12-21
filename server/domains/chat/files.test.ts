@@ -5,7 +5,7 @@
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { extractText } from './files.ts'
-import { bombZip, craftZip, minimalDocx, minimalPptx, minimalXlsx } from '../tests/helpers/zipcraft.mjs'
+import { bombZip, craftZip, minimalDocx, minimalPptx, minimalXlsx } from '../../../tests/helpers/zipcraft.mjs'
 
 const MiB = 1024 * 1024
 

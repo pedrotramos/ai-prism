@@ -14,11 +14,11 @@ import {
   explorerUrlFor,
   generateImageStaged,
   SOURCE_TOOL_KINDS,
-} from './tools.ts'
+} from './domains/chat/tools.ts'
 import { webSearchSourceSeeds } from './domains/web/webSearch/index.ts'
-import { queryVectorIndexRows } from './vectorSearch.ts'
-import { stripBlockPlaceholders } from './blocks.ts'
-import { registerToolSources, createSourceRegistry, type SourceSeed } from './citations.ts'
+import { queryVectorIndexRows } from './domains/chat/vectorSearch.ts'
+import { stripBlockPlaceholders } from './domains/chat/blocks.ts'
+import { registerToolSources, createSourceRegistry, type SourceSeed } from './domains/chat/citations.ts'
 import type { GenieAssetRefs } from './genieProvenance.ts'
 import type { verifyAssets } from './assetVerify.ts'
 
@@ -235,7 +235,7 @@ test('history replay: stripBlockPlaceholders removes {{cite:…}} and reduces {{
 })
 
 test('stripForgedStructural and resolveCitations leave fenced code and code spans byte-for-byte as written', async () => {
-  const { stripForgedStructural, createSourceRegistry, resolveCitations } = await import('./citations.ts')
+  const { stripForgedStructural, createSourceRegistry, resolveCitations } = await import('./domains/chat/citations.ts')
   const raw = [
     'Texto `{{block:0}}` e `{{toolcall:x}}` e `[[S1]]` e `{{cite:1}}`.',
     '',

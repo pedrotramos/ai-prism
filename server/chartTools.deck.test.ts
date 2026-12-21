@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { isDeckChartId, knownCharts, applyDeckChartEdit, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
 import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks, sanitizeHtmlDeck } from './blocks.ts'
+import { extractPrismBlocks, sanitizeHtmlDeck } from './domains/chat/blocks.ts'
 import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -67,8 +67,8 @@ if (!SKIP) {
   await c.connect()
   const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
   if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-  const { migrateUp } = await import('./db/migrate.ts')
-  const { applyAppGrants } = await import('./db/grants.ts')
+  const { migrateUp } = await import('../../db/migrate.ts')
+  const { applyAppGrants } = await import('../../db/grants.ts')
   await migrateUp(c, { log: quiet })
   await applyAppGrants(c, { role: APP_ROLE, log: quiet } as any) // any: the JS option bag is typed only from its destructure defaults
   await c.end()
@@ -78,9 +78,9 @@ if (!SKIP) {
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
 }
-const lease = await import('./artifactLease.ts')
-const dbmod = await import('./db.ts')
-const { withTx } = await import('./db/pool.ts')
+const lease = await import('../../artifactLease.ts')
+const dbmod = await import('../../db.ts')
+const { withTx } = await import('../../db/pool.ts')
 
 after(async () => {
   await raw?.end().catch(() => {})

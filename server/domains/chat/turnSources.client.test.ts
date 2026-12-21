@@ -6,19 +6,19 @@
 //
 //   node --test server/turnSources.client.test.ts                       # check
 //   UPDATE_REAL_TURN=1 node --test server/turnSources.client.test.ts    # rewrite the fixture
-import { sseData } from '../shared/sse.ts'
+import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import pg from 'pg'
-import { startFakeGateway } from '../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -32,7 +32,7 @@ env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.CITATIONS
 for (const k of ['DATABRICKS_CLIENT_ID', 'DATABRICKS_CLIENT_SECRET', 'DATABRICKS_APP_NAME', 'DATABRICKS_APP_PORT', 'DATABRICKS_APP_URL', 'WEB_SEARCH_DISABLED', 'WEB_SEARCH_BACKEND', 'WEB_SEARCH_MCP_SERVICE', 'WEB_SEARCH_CONNECTION', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'SEARXNG_URL']) delete env[k]
 
-const FIXTURE = new URL('../client/e2e/fixtures/real-turn.json', import.meta.url)
+const FIXTURE = new URL('../../../client/e2e/fixtures/real-turn.json', import.meta.url)
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 async function skipReason() {
   if (!LOCAL_HOSTS.has(env.PGHOST!) && env.ISOLATION_TEST_ANY_HOST !== '1') return `PGHOST=${env.PGHOST} is not local`
@@ -85,7 +85,7 @@ async function query(sql: string, params?: unknown[]) {
 
 describe('C4 against the real C2 server', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('./index.js')
+    const { app }: Loose = await import('../../index.js')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

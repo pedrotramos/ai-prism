@@ -20,10 +20,10 @@
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 
-import * as dbRuns from './db/turnRuns.ts'
-import type { SeqEvent, TurnEvent, TurnRoute, TurnFinalStatus, TurnRunStatus, TurnBatch } from './db/turnRuns.ts'
-import { sendRetry, sendWithId, startPing, SSE_PING_MS } from './sse.ts'
-import { logger } from './log.ts'
+import * as dbRuns from '../../db/turnRuns.ts'
+import type { SeqEvent, TurnEvent, TurnRoute, TurnFinalStatus, TurnRunStatus, TurnBatch } from '../../db/turnRuns.ts'
+import { sendRetry, sendWithId, startPing, SSE_PING_MS } from '../../sse.ts'
+import { logger } from '../../log.ts'
 
 export const TURN_FLUSH_MS = 250
 export const TURN_FLUSH_MAX_BYTES = 64 * 1024

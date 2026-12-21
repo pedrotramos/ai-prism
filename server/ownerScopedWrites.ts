@@ -10,7 +10,7 @@
 // projeto (sessionWritableSql); aqui é sessionAccessSql (abaixo). Os helpers
 // recebem um `client` com `query()` (pg Client/PoolClient ou um fake nos testes)
 // e não importam db.js, então não há ciclo.
-import { fitRefsToBudget } from './resultRefsBudget.ts'
+import { fitRefsToBudget } from './domains/chat/resultRefsBudget.ts'
 import { persistableAgentMeta } from './agents/agentMeta.ts'
 import { stampChartIds } from './chartIds.ts'
 

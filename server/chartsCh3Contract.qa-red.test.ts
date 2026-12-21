@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { describeCandidates } from './analysis.ts'
-import { extractPrismBlocks } from './blocks.ts'
+import { describeCandidates } from './domains/chat/analysis.ts'
+import { extractPrismBlocks } from './domains/chat/blocks.ts'
 
 type Json = any
 

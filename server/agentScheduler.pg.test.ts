@@ -449,7 +449,7 @@ async function until<T>(fn: () => Promise<T | null | false | undefined>, ms = 50
 }
 
 // executeAgentRun with every external dependency stubbed except the one under test: the lease heartbeat the scheduler passes
-function runnerWith(turn: (signal: AbortSignal) => Promise<import('./turn.ts').HeadlessTurnResult>) {
+function runnerWith(turn: (signal: AbortSignal) => Promise<import('./domains/chat/turn.ts').HeadlessTurnResult>) {
   const seen: { started: boolean; aborted: boolean } = { started: false, aborted: false }
   const future = new Date(Date.now() + 86_400_000).toISOString()
   const execute: typeof runMod.executeAgentRun = (run, o) =>
@@ -476,7 +476,7 @@ function runnerWith(turn: (signal: AbortSignal) => Promise<import('./turn.ts').H
 const enableFeature = () =>
   q(`INSERT INTO app_settings (key, value, updated_by_hash) VALUES ('agents_enabled', 'true'::jsonb, 'test') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
 const holdUntilAbort = (signal: AbortSignal) =>
-  new Promise<import('./turn.ts').HeadlessTurnResult>((res) =>
+  new Promise<import('./domains/chat/turn.ts').HeadlessTurnResult>((res) =>
     signal.addEventListener('abort', () => res({ status: 'aborted', messageId: null, finishReason: null, stoppedEarly: null, toolNames: [], errorCode: null }))
   )
 

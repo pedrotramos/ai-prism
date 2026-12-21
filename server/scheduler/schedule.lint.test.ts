@@ -53,7 +53,7 @@ test('AC5 the fire route reaches neither the headless turn nor the agent runner 
 })
 
 test('AC5 the scheduled turn itself (turn.ts, between its markers) runs under the caller\'s token: no SP, no headless', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
+  const src = fs.readFileSync(path.join(SERVER, 'domains/chat/turn.ts'), 'utf8')
   const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(src)
   assert.ok(m, 'turn.ts must wrap startScheduledTurn in // <schedule-turn> ... // </schedule-turn>')
   const body = code(m![1]!)
@@ -139,7 +139,7 @@ test('G-T4 no server code calls PATCH, PUT or DELETE on /api/2.0/genie/spaces: t
 
 test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space writer, and offline-tool admission is by shared/schedulesOffline.ts', () => {
   for (const f of closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))) assert.doesNotMatch(read(f), /genie\/spaces[\s\S]{0,200}(PATCH|PUT|DELETE)/, f)
-  const turn = fs.readFileSync(path.join(SERVER, 'turn.ts'), 'utf8')
+  const turn = fs.readFileSync(path.join(SERVER, 'domains/chat/turn.ts'), 'utf8')
   const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(turn)
   assert.ok(m)
   assert.match(m![1]!, /splitOfflineTools/)

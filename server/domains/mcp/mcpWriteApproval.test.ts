@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startFakeMcp } from '../../../tests/helpers/fakeMcpServer.ts'
 import type { FakeMcp } from '../../../tests/helpers/fakeMcpServer.ts'
-import { runModelToolLoop } from '../../modelToolLoop.ts'
+import { runModelToolLoop } from '../chat/modelToolLoop.ts'
 import { classifyMcpTool } from './mcpToolClass.ts'
 import { memoryApprovalStore } from './mcpApproval.ts'
 import type { ApprovalStore } from './mcpApproval.ts'
@@ -218,7 +218,7 @@ test('C-07 abort AFTER the reply arrived: a normal result, not uncertain', async
 })
 
 test('C-06: buildToolDefs classifies each listed tool from its annotations; an admin override wins; no annotation = write', async () => {
-  const { buildToolDefs } = await import('../../tools.ts')
+  const { buildToolDefs } = await import('../chat/tools.ts')
   const { primeMcpServerCache } = await import('./mcpClient.ts')
   const { externalMcpUrl } = await import('./externalMcp.ts')
   const NAME = 'main.default.fake_mcp'
