@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=230257139f0ed6a87a2197e516aa1e7044ff03bc status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=e9c514577b49f37905c1a5e3cf9933204f050165 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -85,42 +85,45 @@ build. De un clon limpio a una app funcionando: [docs/setup.md](setup.md).
 
 ## Mapa de módulos del servidor
 
-El servidor Express (`server/`) está dividido por responsabilidad. `server/index.js` solo arma
+El servidor Express (`server/`) está dividido por responsabilidad. `server/index.ts` solo arma
 la app: instala el middleware, registra los módulos de rutas en el orden de la lista `routes`,
 sirve el frontend estático e instala el manejador de errores final.
 
 | Módulo | Qué contiene |
 | --- | --- |
-| `server/index.js` | Crea la `app`, `installMiddleware(app)`, la lista `routes`, el frontend estático, el manejador de errores final y el `listen` (se omite con `APPKIT_BOOT=1`). |
+| `server/index.ts` | Crea la `app`, `installMiddleware(app)`, la lista `routes`, el frontend estático, el manejador de errores final y el `listen` (se omite con `APPKIT_BOOT=1`). |
 | `server/middleware/index.ts` | `installMiddleware(app)` en este orden: request id, encabezados de seguridad, `security`, guarda CSRF en `/api`, validación numérica de `:id`/`:messageId`, `express.json`. También exporta `upload` (multer) y `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: identidad del proxy, vínculo correo↔token y alcance del taxímetro. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 para quien no es administrador. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: crea el schema una vez por proceso (latch de promesa: las solicitudes simultáneas esperan el mismo DDL) e intenta los grants del SP en cada solicitud. |
 | `server/middleware/{requestId,security}.js` | Puntos de extensión que, por ahora, solo pasan la solicitud al siguiente paso. |
+| `server/domains/schedules/` | El dominio de programaciones: el motor y el programador de agentes (`index.ts`, también la superficie pública del dominio), grants y rotación de claves, la tool y la directiva de programación, `routes/` (dueño, propuestas, grant, rotate-key, admin) y los lints de identidad. |
+| `server/domains/agents/` | El dominio de agentes: definiciones, fuentes y flujo de agentes (`agents/`, `agentFlow/`), el cliente, el guard, los secrets y el OAuth de A2A, `routes/` (agentes, studio, catálogo, comparticiones, admin, OAuth A2A). Otro dominio solo lo importa por `index.ts`. |
+| `server/domains/artifacts/` | El dominio de artefactos y comparticiones: acceso, cabeceras, lease, persistencia, rechazo, tools y lista de artefactos, acceso, auditoría, expiración y snapshot de comparticiones, la política de compartición, `thumbnails/`, `routes/` (artefactos, versiones, miniaturas, comparticiones, versiones de compartición, admin) e `index.ts`, la superficie pública del dominio. |
 | `server/sse.ts` | `openSse(res)` y `makeSend(res)`: encabezados y escritura de eventos SSE de las rutas de turno. |
 | `server/turn.ts` | Las tres rutas que generan una respuesta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) y lo que comparten: ventana de historial, herramientas, `runAssistantTurn`, avisos, deck por outline y persistencia de artefactos. |
 | `server/models.ts` | Caché del catálogo de modelos del usuario, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilidades de los "tweaks" de IA (deck, hoja de cálculo, documento). |
 | `server/lib/embeddings.ts` | Embeddings de sesión y de mensaje, y el backfill del historial. |
-| `server/routes/admins.js` | `/api/me` y los administradores de la app. |
-| `server/routes/models.js` | Modelos de chat e imagen, política de herramientas, resumen de costos y catálogo de modelos del admin. |
-| `server/routes/sessions.js` | Sesiones: lista, búsqueda, keep-alive, mensajes, compactación, edición y eliminación. |
-| `server/routes/toolsSearch.js` | Búsqueda de herramientas adjuntables (UC Functions, Genie, Vector Search, MCP externo). |
-| `server/routes/mcpConnections.js` | Conexiones MCP del usuario. |
-| `server/routes/mcpCatalog.js` | Catálogo MCP del admin. |
-| `server/routes/skills.js` | Skills de autor. |
-| `server/routes/deckTemplates.js` | Design systems (plantillas de presentación). |
-| `server/routes/decks.js` | Deck Studio: lectura, edición, tweak y exportación `.pptx`. |
-| `server/routes/images.js` | Bytes de las imágenes generadas. |
-| `server/routes/spreadsheets.js` | Estudio de hojas de cálculo. |
-| `server/routes/documents.js` | Estudio de documentos. |
-| `server/routes/messages.js` | Variante activa, edición de prompt y respuestas de `deck-questions`. |
-| `server/routes/static.js` | `client/dist` y el fallback de la SPA; se registra después de todas las rutas de API. |
+| `server/routes/admins.ts` | `/api/me` y los administradores de la app. |
+| `server/routes/models.ts` | Modelos de chat e imagen, política de herramientas, resumen de costos y catálogo de modelos del admin. |
+| `server/routes/sessions.ts` | Sesiones: lista, búsqueda, keep-alive, mensajes, compactación, edición y eliminación. |
+| `server/routes/toolsSearch.ts` | Búsqueda de herramientas adjuntables (UC Functions, Genie, Vector Search, MCP externo). |
+| `server/routes/mcpConnections.ts` | Conexiones MCP del usuario. |
+| `server/routes/mcpCatalog.ts` | Catálogo MCP del admin. |
+| `server/routes/skills.ts` | Skills de autor. |
+| `server/routes/deckTemplates.ts` | Design systems (plantillas de presentación). |
+| `server/routes/decks.ts` | Deck Studio: lectura, edición, tweak y exportación `.pptx`. |
+| `server/routes/images.ts` | Bytes de las imágenes generadas. |
+| `server/routes/spreadsheets.ts` | Estudio de hojas de cálculo. |
+| `server/routes/documents.ts` | Estudio de documentos. |
+| `server/routes/messages.ts` | Variante activa, edición de prompt y respuestas de `deck-questions`. |
+| `server/routes/static.ts` | `client/dist` y el fallback de la SPA; se registra después de todas las rutas de API. |
 
 Reglas:
 
 - **Endpoint nuevo** = archivo nuevo `server/routes/<nombre>.js` que exporta `register(app)` +
-  **una línea** al final de la lista `routes` en `server/index.js`.
+  **una línea** al final de la lista `routes` en `server/index.ts`.
 - Las rutas se registran **directamente en `app`**, no en un `express.Router`: `app.param(['id', 'messageId'])`
   no aplica dentro de un router, y las rutas perderían la validación numérica de los ids.
 - El guarda CSRF va **antes** de cualquier parser de cuerpo; no cambies el orden de `installMiddleware`.
@@ -314,7 +317,7 @@ El mismo script del post-despliegue, contra el servidor local y el gateway falso
 ```bash
 npm run fake-gateway -- --port 8787 &
 LOCAL_DEV_MODE=1 DATABRICKS_HOST=http://127.0.0.1:8787 PGHOST=127.0.0.1 PGPORT=55432 \
-  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.js &
+  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.ts &
 APP_URL=http://127.0.0.1:8000 SMOKE_SKIP_ARTIFACT=0 npm run smoke
 ```
 

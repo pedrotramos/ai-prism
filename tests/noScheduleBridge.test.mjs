@@ -30,7 +30,7 @@ const JUSTIFIED = {
   'shared/chart/testFixtures.ts': 'the waterfall (bridge) chart fixture',
   'client/src/components/blocks/ChartBlock.test.ts': 'the waterfall (bridge) chart fixture',
   // the env-ignore test feeds the retired value
-  'server/scheduler/schedulesIdentityIgnored.test.ts': 'the retired SCHEDULES_IDENTITY value as test input',
+  'server/domains/schedules/schedulesIdentityIgnored.test.ts': 'the retired SCHEDULES_IDENTITY value as test input',
   // the migration tests name the dropped table
   'server/db/scheduleBridgesRetired.rls.test.ts': 'the migration test of 0061 (the dropped table)',
   'server/db/schedules.rls.test.ts': 'the 0054 down/up round trip drops the table 0054 up still creates',
@@ -66,7 +66,7 @@ test('every justified exception still has the word (the list does not rot)', () 
 test('the retired files and routes are gone', async () => {
   const { existsSync } = await import('node:fs')
   for (const f of [
-    'bundle/schedules', 'server/scheduler/spJobs.ts', 'server/scheduler/bridgeVerify.ts', 'server/scheduler/bridgeStore.ts', 'server/scheduler/dispatch.ts',
+    'bundle/schedules', 'server/domains/schedules/spJobs.ts', 'server/domains/schedules/bridgeVerify.ts', 'server/domains/schedules/bridgeStore.ts', 'server/domains/schedules/dispatch.ts',
     'client/src/components/schedules/ActivationDialog.tsx', 'client/src/components/schedules/BridgeBanners.tsx',
   ]) assert.equal(existsSync(`${root}${f}`), false, `${f} must be deleted`)
   const { readFileSync } = await import('node:fs')

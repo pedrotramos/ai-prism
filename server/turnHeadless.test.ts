@@ -59,8 +59,8 @@ const tools = await import('./tools.ts')
 const mcpWarm = await import('./mcpWarm.ts')
 const { primeMcpServerCache } = await import('./mcpClient.ts')
 const ext = await import('./externalMcp.ts')
-const { executeAgentRun } = await import('./scheduler/run.ts')
-const { approvalHash } = await import('./agents/definition.ts')
+const { executeAgentRun } = await import('./domains/schedules/run.ts')
+const { approvalHash } = await import('./domains/agents/agents/definition.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `headless-${RUN}@test.invalid`
@@ -133,7 +133,7 @@ function shape(msgs: Loose[]) {
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('./index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

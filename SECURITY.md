@@ -121,7 +121,7 @@ A design system (DS) is HTML and CSS that comes from outside (an agency bundle, 
 
 What this **does not** cover: the DS itself is still trusted content for the prompt (a global DS influences every user's decks), and the app's CSP (above) blocks remote scripts, images, fonts, styles and `connect-src` in these frames but still allows inline script, so WebRTC stays open (navigating the frame to an outside host is blocked by `frame-src`).
 
-When the app fetches a URL chosen by the model (the web page tool), the connection follows only public addresses. Loopback, private networks, CGNAT, link-local (including the cloud metadata endpoint), ULA, and reserved addresses are blocked at every redirect hop. The same rule is in `server/a2aGuard.ts`, which will be used by A2A.
+When the app fetches a URL chosen by the model (the web page tool), the connection follows only public addresses. Loopback, private networks, CGNAT, link-local (including the cloud metadata endpoint), ULA, and reserved addresses are blocked at every redirect hop. The same rule is in `server/domains/agents/a2aGuard.ts`, which will be used by A2A.
 
 ## Data leaving through model output (2.0.0)
 

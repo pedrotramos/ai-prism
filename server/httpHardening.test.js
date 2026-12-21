@@ -72,7 +72,7 @@ let captured = [] // req.usageScope.sessionId of every finished request (F5)
 before(async () => {
   if (SKIP) return
   env.PGDATABASE = SCRATCH_DB
-  ;({ app } = await import('./index.js'))
+  ;({ app } = await import('./index.ts'))
   db = await import('./db.ts')
   await db.ensureSchema(ALICE, 'tok-a')
   // an outer app sees the same req object the inner app's routes see, so it can

@@ -35,7 +35,7 @@ export interface OauthConnectionRouteDeps {
   oauth?: ReturnType<typeof createOauthConnection>
   supported?: FeatureFlags
   db?: OauthConnectionDb
-  /** the zero-ops card's `schedules` block (server/scheduler/schedulesAdminView.ts); default: the production wiring */
+  /** the zero-ops card's `schedules` block (server/domains/schedules/schedulesAdminView.ts); default: the production wiring */
   schedules?: (who: { email: string; token: string | null }) => Promise<unknown>
 }
 
@@ -74,7 +74,7 @@ export default function registerOauthConnectionRoutes(app: Express, deps: OauthC
   const schedulesBlock = async (who: { email: string; token: string | null }): Promise<unknown> => {
     try {
       // production passes no deps and gets the real wiring; a caller that injects its own database (the tests) gets a block only if it injects the source too
-      const source = deps.schedules ?? (deps.db ? null : await (await import('../scheduler/schedulesAdminView.ts')).realSchedulesAdminView(() => ({ configured: orgFromConfig(env).state === 'ready', clientId: String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim() })))
+      const source = deps.schedules ?? (deps.db ? null : await (await import('../domains/schedules/schedulesAdminView.ts')).realSchedulesAdminView(() => ({ configured: orgFromConfig(env).state === 'ready', clientId: String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim() })))
       return source ? await source(who) : undefined
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code

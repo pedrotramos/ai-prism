@@ -1,5 +1,5 @@
 // Editable cross-conversation memory (W2-4): extraction after a turn, injection
-// into the next ones. Data layer: server/db/memory.js; routes: server/routes/memory.js.
+// into the next ones. Data layer: server/db/memory.js; routes: server/routes/memory.ts.
 //
 // Injection — one system message per turn through the context-provider registry
 // (registerTurnContextProvider, server/turn.js), on all three turn routes. The

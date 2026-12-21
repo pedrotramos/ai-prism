@@ -315,7 +315,7 @@ after a deploy. The step:
 1. starts `scripts/fake-gateway.mjs` on `127.0.0.1:8787`. It is a fake AI Gateway whose
    shapes (streaming, `tool_calls`, `usage`, embeddings) are pinned to a recording of a
    real gateway (`tests/fixtures/gateway-shapes.live.json`);
-2. starts `node server/index.js` with `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` pointing at
+2. starts `node server/index.ts` with `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` pointing at
    the fake and the CI service's pgvector Postgres;
 3. runs `npm run smoke` with `SMOKE_SKIP_ARTIFACT=0` and `SMOKE_EXPECT_EMAIL`. It checks
    the SPA, identity, models, a chat turn over SSE, persistence, listing, the artifact and
@@ -688,7 +688,7 @@ The turn has several parts with different costs:
 - **During the response:** tools. Each recorded tool has `duration_ms` in `chat_tool_calls`
   (query below). The `tool_call` and `tool_progress` SSE events show progress.
 - **After the last token:** the `done` event only goes out after embedding, indexing and
-  title (`Promise.all` in `server/index.js`). A late `done` with a complete response almost
+  title (`Promise.all` in `server/index.ts`). A late `done` with a complete response almost
   always comes from there, not from the model.
 
 **Which tools are slow.** Prefer the traces: with telemetry export on ([§3](#3-telemetry-opentelemetry)), every `tool.call` span carries its `duration_ms`, and reading them needs no access to user rows (see *By trace* below).
@@ -935,7 +935,7 @@ grows with how much the caller has written (about 0.5 s at 70,000 vectors).
 ### 6.14 Unattended runs: identity
 
 A scheduled agent runs one chat turn with nobody at the keyboard. This subsection says whose identity each part of
-that run uses. The scheduler (`server/scheduler/index.ts`) starts the run core (`server/scheduler/run.ts`,
+that run uses. The scheduler (`server/domains/schedules/index.ts`) starts the run core (`server/domains/schedules/run.ts`,
 `runTurnHeadless` in `server/turn.ts`) only when `AGENTS_ENABLED=1`; with the variable absent nothing starts it, the
 agent routes answer 404 `agents_disabled` and the UI is hidden. The three interactive turn routes behave exactly as
 before. Enabling, monitoring and rolling back: [6.15](#615-scheduled-agents-enable-grants-monitor-disable-roll-back).

@@ -1,8 +1,8 @@
-// What the artifact routes (server/routes/artifactVersions.ts) and the share routes of a `versions` share (server/routes/shareVersions.ts) both do with one
+// What the artifact routes (server/domains/artifacts/routes/artifactVersions.ts) and the share routes of a `versions` share (server/domains/artifacts/routes/shareVersions.ts) both do with one
 // version once it has been READ under the caller's RLS: render it through the existing renderers and send it, or refuse with the same localized error.
 // The read gate (and its 404) stays in each route; nothing here touches the database, so the two callers cannot drift in what they render.
 import type { Request, Response } from 'express'
-import { setArtifactHeaders } from '../artifactHeaders.ts'
+import { setArtifactHeaders } from '../domains/artifacts/artifactHeaders.ts'
 import { sendVersionError } from './versionErrors.ts'
 import type { getSelectedDeckTemplate as realGetTemplate } from '../db.ts'
 import type { renderXlsx as realRenderXlsx } from '../xlsx-export.ts'

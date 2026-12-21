@@ -27,7 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { SHARING_DEFAULTS } from './sharingPolicy.ts'
+import { SHARING_DEFAULTS } from './domains/artifacts/sharingPolicy.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')
@@ -145,7 +145,7 @@ if (!SKIP) {
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
 }
-const { app } = await import('./index.js')
+const { app } = await import('./index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)

@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=e31674e12a3bfd7ed27c38722ca5bbb1d593817a status=current -->
+<!-- i18n: source=SECURITY.md source-hash=a94ec6eaf04648fc8d18d2d96bfeb20a9de8dce6 status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -253,7 +253,7 @@ scripts remotos, imagens, fontes, estilos e `connect-src` nesses iframes, mas ai
 Quando o app busca uma URL escolhida pelo modelo (ferramenta de página web), a conexão
 só segue para endereços públicos: loopback, redes privadas, CGNAT, link-local (incluindo o
 endpoint de metadados de nuvem), ULA e reservados ficam bloqueados, em cada salto de
-redirecionamento. A mesma regra está em `server/a2aGuard.ts`, que será usado pelo A2A.
+redirecionamento. A mesma regra está em `server/domains/agents/a2aGuard.ts`, que será usado pelo A2A.
 
 ## Dados saindo pela saída do modelo (2.0.0)
 

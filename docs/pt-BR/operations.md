@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=b05b4d3f6ece8c946dfb012f76cf3d045c20e740 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=21d8954a4c45f2a3bd3e6125585e61199874d421 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -318,7 +318,7 @@ merge, e não só depois do deploy. O passo:
 1. sobe `scripts/fake-gateway.mjs` em `127.0.0.1:8787`. É um AI Gateway falso cujos
    formatos (streaming, `tool_calls`, `usage`, embeddings) estão fixados numa gravação de
    um gateway real (`tests/fixtures/gateway-shapes.live.json`);
-2. sobe `node server/index.js` com `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` apontando para o
+2. sobe `node server/index.ts` com `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` apontando para o
    fake e o Postgres com pgvector do serviço da CI;
 3. roda `npm run smoke` com `SMOKE_SKIP_ARTIFACT=0` e `SMOKE_EXPECT_EMAIL`: SPA, identidade,
    modelos, turno de chat com SSE, persistência, listagem, artefato (o fake responde ao
@@ -694,7 +694,7 @@ O turno tem várias partes com custos diferentes:
 - **Durante a resposta:** tools. Cada tool gravada tem `duration_ms` em `chat_tool_calls`
   (consulta abaixo). Os eventos `tool_call` e `tool_progress` do SSE mostram o andamento.
 - **Depois do último token:** o evento `done` só sai depois de embedding, indexação e
-  título (`Promise.all` em `server/index.js`). Um `done` tardio com resposta completa
+  título (`Promise.all` em `server/index.ts`). Um `done` tardio com resposta completa
   quase sempre vem daí, não do modelo.
 
 **Quais tools estão lentas.** Prefira os traces: com a exportação de telemetria ligada ([§3](#3-telemetria-opentelemetry)), cada span `tool.call` carrega seu `duration_ms`, e lê-los não exige acesso às linhas dos usuários (veja *Pelo trace* abaixo).
@@ -945,7 +945,7 @@ chama, sob a RLS, e cresce com o quanto a pessoa já escreveu (cerca de 0,5 s co
 ### 6.14 Execuções sem supervisão: identidade
 
 Um agente agendado roda um turno de chat sem ninguém ao teclado. Esta subseção diz de quem é a identidade de cada
-parte dessa execução. O agendador (`server/scheduler/index.ts`) inicia o núcleo da execução (`server/scheduler/run.ts`,
+parte dessa execução. O agendador (`server/domains/schedules/index.ts`) inicia o núcleo da execução (`server/domains/schedules/run.ts`,
 `runTurnHeadless` em `server/turn.ts`) somente com `AGENTS_ENABLED=1`; sem a variável nada o inicia, as rotas de
 agentes respondem 404 `agents_disabled` e a interface fica oculta. As três rotas interativas de turno se comportam
 exatamente como antes. Ativar, monitorar e reverter: [6.15](#615-agentes-agendados-ativar-permissões-monitorar-desativar-reverter).

@@ -132,7 +132,7 @@ if (!SKIP) {
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
 }
-const { app } = await import('./index.js')
+const { app } = await import('./index.ts')
 eph = await import('./db/ephemeral.ts')
 memory = await import('./memory.ts')
 embeddings = await import('./lib/embeddings.ts')

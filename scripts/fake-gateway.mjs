@@ -60,7 +60,7 @@
 // app cancelled its gateway call.
 //
 //   node scripts/fake-gateway.mjs [--port 8787]     # prints the base URL
-//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/index.js
+//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/index.ts
 //
 // Never use it as DATABRICKS_HOST for a deployed app: it answers every caller.
 import http from 'node:http'
@@ -145,7 +145,7 @@ function documentAnswer(prompt) {
   return `Here is the document.\n\n\`\`\`prism-block\n${JSON.stringify(block)}\n\`\`\`\n`
 }
 
-// Canned arguments for the artifact tools (server/artifactTools.js), so a test can
+// Canned arguments for the artifact tools (server/domains/artifacts/artifactTools.js), so a test can
 // drive a tool-created artifact with a short prompt.
 export const FAKE_TOOL_ARGS = {
   create_deck: {
