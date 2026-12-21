@@ -233,3 +233,9 @@ test('C-09: a paused agent whose grant is gone needs authorization; no other sta
   assert.equal(needsAuthorization({ enabled: false, disabledReason: null }), false)
   for (const c of ['grant_required', 'grant_unavailable', 'grant_held']) assert.equal(errorKey(c), `agents.errors.${c}`)
 })
+
+test('C-09 r1: owner_permission_denied has its own catalog key, and the historical sp_permission_denied code still resolves (stored run rows)', () => {
+  assert.equal(errorKey('owner_permission_denied'), 'agents.errors.owner_permission_denied')
+  assert.equal(errorKey('sp_permission_denied'), 'agents.errors.sp_permission_denied')
+  assert.ok(AGENT_ERROR_CODES.includes('owner_permission_denied') && AGENT_ERROR_CODES.includes('sp_permission_denied'))
+})

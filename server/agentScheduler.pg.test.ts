@@ -583,3 +583,30 @@ test('finishRun with bookkeeping from a stale holder writes nothing at all', { s
   assert.deepEqual([ag.enabled, ag.consecutive_failures, ag.last_run_at], [true, 0, null])
   assert.equal((await q(`SELECT 1 FROM admin_audit WHERE action = 'agent.run.finish' AND target = $1`, [`agent:${a.id}`])).length, 0)
 })
+
+// C-09 r1 (design 6.1 "Database bookkeeping is unchanged"): claim, lease renewal and the terminal write keep the SCHEDULER identity (app.scheduler on, no
+// app.user_email); only the data plane of a run is the owner's. A trigger on agent_runs records the identity every write ran under.
+test('C-09 r1: lease renewal and the terminal run write run under app.scheduler with NO user, never the owner', { skip }, async () => {
+  await clean()
+  await raw.query(`CREATE TABLE IF NOT EXISTS ident_log (op text, sched text, usr text)`)
+  await raw.query(`GRANT ALL ON ident_log TO ${APP_ROLE}`)
+  await raw.query(`CREATE OR REPLACE FUNCTION log_ident() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    INSERT INTO ident_log VALUES (TG_OP || ':' || NEW.status, coalesce(current_setting('app.scheduler', true), ''), coalesce(current_setting('app.user_email', true), '')); RETURN NEW; END $$`)
+  await raw.query(`DROP TRIGGER IF EXISTS log_ident ON agent_runs`)
+  await raw.query(`CREATE TRIGGER log_ident AFTER INSERT OR UPDATE ON agent_runs FOR EACH ROW EXECUTE FUNCTION log_ident()`)
+  try {
+    const a = await seedAgent({ dueInMs: -MIN })
+    const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
+    await raw.query(`DELETE FROM ident_log`)
+    assert.equal(await sched.renewLease(a.owner, run.runId, 'inst-1', 120_000), true)
+    assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', OUT), true)
+    const log = await q(`SELECT * FROM ident_log ORDER BY op`)
+    assert.deepEqual(log.map((r) => r.op), ['UPDATE:running', 'UPDATE:succeeded'], 'one lease write and one terminal write')
+    for (const r of log) assert.deepEqual([r.sched, r.usr], ['on', ''], `${r.op} ran under the scheduler identity, not the owner`)
+    // the guards survive the identity switch: a stranger or a non-holder still writes nothing
+    assert.equal(await sched.renewLease('someone-else@test.invalid', run.runId, 'inst-1', 1), false)
+    assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-9', OUT), false)
+  } finally {
+    await raw.query(`DROP TRIGGER IF EXISTS log_ident ON agent_runs`)
+  }
+})

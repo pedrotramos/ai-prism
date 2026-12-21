@@ -81,7 +81,6 @@ test('AC8: the code of every failure is one of the §1.8 vocabulary, and no mess
     ['never authorized (permanent)', { mintOwner: async () => ({ ok: false, code: 'not_authorized', transient: false }) }, 'grant_required'],
     ['token endpoint down (transient)', { mintOwner: async () => ({ ok: false, code: 'token_endpoint_unavailable', transient: true }) }, 'grant_unavailable'],
     ['mint throws', { mintOwner: async () => { throw new Error(SECRET) } }, 'grant_unavailable'],
-    ['integration held (neutral)', { mintOwner: async () => ({ ok: false, code: 'oauth_not_configured', transient: false }) }, 'grant_held'],
     ['agent row gone', { readAgent: async () => null }, 'approval_changed'],
     ['revoked', { readAgent: async () => ({ status: 'revoked', approvalExpiresAt: FUTURE, definition: DEF }) }, 'approval_changed'],
     ['expired', { readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() - 1000).toISOString(), definition: DEF }) }, 'approval_expired'],
@@ -91,7 +90,7 @@ test('AC8: the code of every failure is one of the §1.8 vocabulary, and no mess
     ['readiness read fails', { readAgent: async () => { throw new Error(SECRET) } }, 'db_error'],
     ['personal credential', { runTurn: async () => { throw Object.assign(new Error(SECRET), { code: 'sp_no_user_credentials' }) } }, 'sp_no_user_credentials'],
     ['sql state', { runTurn: async () => { throw Object.assign(new Error(SECRET), { code: '08006' }) } }, 'db_error'],
-    ['permission denied', { runTurn: async () => { throw new Error(`${SECRET} PERMISSION_DENIED`) } }, 'sp_permission_denied'],
+    ['permission denied', { runTurn: async () => { throw new Error(`${SECRET} PERMISSION_DENIED`) } }, 'owner_permission_denied'],
     ['unknown throw', { runTurn: async () => { throw new Error(SECRET) } }, 'gateway_error'],
     ['unknown code', { runTurn: async () => { throw Object.assign(new Error(SECRET), { code: 'ECONNRESET_X' }) } }, 'gateway_error'],
     ['turn error result', { runTurn: async () => ({ ...OK_TURN, status: 'error', errorCode: 'sp_model_denied' }) }, 'sp_model_denied'],
@@ -144,7 +143,7 @@ test('a refused run creates no session and calls no model', async () => {
 test('the three code sets are disjoint', () => {
   for (const c of PERMANENT_RUN_ERRORS) assert.ok(!TRANSIENT_RUN_ERRORS.has(c) && !NEUTRAL_RUN_ERRORS.has(c), c)
   for (const c of TRANSIENT_RUN_ERRORS) assert.ok(!NEUTRAL_RUN_ERRORS.has(c), c)
-  assert.deepEqual([...PERMANENT_RUN_ERRORS].sort(), ['approval_changed', 'approval_expired', 'grant_required', 'model_not_allowed', 'sp_model_denied', 'sp_no_user_credentials', 'sp_permission_denied', 'tool_not_admitted'])
+  assert.deepEqual([...PERMANENT_RUN_ERRORS].sort(), ['approval_changed', 'approval_expired', 'grant_required', 'model_not_allowed', 'owner_permission_denied', 'sp_model_denied', 'sp_no_user_credentials', 'tool_not_admitted'])
 })
 
 test('timeout: the turn is aborted and the run fails as timeout', async () => {
@@ -253,14 +252,14 @@ test('C-09 RED: the owner without access to table T gets the denial, never the S
     mintOwner: async (owner) => (owner === RUN.ownerEmail ? { ok: true, token: 'owner-token', expiresAt: Date.now() + 3_600_000 } : { ok: false, code: 'not_authorized', transient: false }),
     runTurn: async (input) => {
       queried.push(input.token)
-      if (!(ACCESS[input.token] ?? []).includes('T')) throw Object.assign(new Error('PERMISSION_DENIED: table T'), { code: 'sp_permission_denied' })
+      if (!(ACCESS[input.token] ?? []).includes('T')) throw Object.assign(new Error('PERMISSION_DENIED: table T'), { code: 'owner_permission_denied' })
       return OK_TURN
     },
   })
   const out = await exec(s)
   assert.deepEqual(queried, ['owner-token'])
   assert.equal(out.status, 'failed')
-  assert.equal(out.errorCode, 'sp_permission_denied')
+  assert.equal(out.errorCode, 'owner_permission_denied')
 })
 
 test('C-09 RED: every dependency of the run gets the owner token and the SP token is never asked for', async () => {
@@ -303,4 +302,21 @@ test('C-09 RED: a token that would expire mid-run is re-minted ONCE; a second sh
 test('C-09 RED: the outcome records the grant code (never a message) for the audit row', async () => {
   const out = await exec(spy({ mintOwner: async () => ({ ok: false, code: 'grant_revoked', transient: false }) }))
   assert.equal((out as { grantCode?: string }).grantCode, 'grant_revoked')
+})
+
+test('C-09 r1 RED: a held owner grant (integration off or not configured) ends the run as SKIPPED with grant_held: no session, no turn, no failure', async () => {
+  for (const code of ['admin_off', 'oauth_not_configured'] as const) {
+    const s = spy({ mintOwner: async () => ({ ok: false, code, transient: false }) })
+    const out = await exec(s)
+    assert.equal(out.status, 'skipped', code)
+    assert.equal(out.errorCode, 'grant_held', code)
+    assert.equal(out.grantCode, code)
+    assert.equal(s.calls.sessions + s.calls.turns.length, 0, code)
+  }
+})
+
+test('C-09 r1 RED: a permission denial is the OWNER\'s (owner_permission_denied); the old sp_ code is not produced and is not in the live vocabulary', async () => {
+  const out = await exec(spy({ runTurn: async () => { throw new Error(`${SECRET} PERMISSION_DENIED`) } }))
+  assert.equal(out.errorCode, 'owner_permission_denied')
+  assert.ok(PERMANENT_RUN_ERRORS.has('owner_permission_denied') && !PERMANENT_RUN_ERRORS.has('sp_permission_denied'))
 })
