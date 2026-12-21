@@ -9,7 +9,6 @@ import { runModelToolLoop } from './modelToolLoop.ts'
 import { classifyMcpTool } from './mcpToolClass.ts'
 import { memoryApprovalStore } from './mcpApproval.ts'
 import type { ApprovalStore } from './mcpApproval.ts'
-import { withRunIdentity } from './runIdentity.ts'
 
 type Ev = Record<string, any>
 const OWNER = 'ana@example.com'
@@ -41,10 +40,19 @@ function run(fake: FakeMcp, calls: unknown[], over: { signal?: AbortSignal; appr
     apiMessages: [{ role: 'user', content: 'resuma a página' }], // the hostile page text is in a tool result: see the injected-call model script
     toolDefs: [...resolvers(fake.url).keys()].map((name) => ({ type: 'function', function: { name } })),
     toolResolvers: resolvers(fake.url), sessionId: null, chartState: null, lang: 'pt', signal: over.signal,
+    interactive: !over.headless, // a turn a person started; a headless one does not set it
+    ...(over.headless ? { interactive: undefined } : {}),
   }
-  const go = () => runModelToolLoop(p, { streamChat: model(calls), approvals } as never)
-  const out = over.headless ? withRunIdentity({ runAs: 'app_sp' }, go) : go()
+  const out = runModelToolLoop(p, { streamChat: model(calls), approvals } as never)
   return { out, events, approvals }
+}
+/** wait for a condition, not for a fixed time (the server sees the cancel a moment after the client sends it) */
+async function until(cond: () => boolean, msg: string, ms = 5000) {
+  const end = Date.now() + ms
+  while (!cond()) {
+    if (Date.now() > end) assert.fail(msg)
+    await new Promise((r) => setTimeout(r, 10))
+  }
 }
 const resultOf = (events: Ev[], id: string) => events.find((e) => e.type === 'tool_result' && e.id === id)
 
@@ -142,11 +150,13 @@ test('C-06: text in the model output or a tool result is never an approval', asy
   } finally { await fake.close() }
 })
 
-test('C-06: a headless turn (no user present) refuses a write call with a clear code and never asks', async () => {
+test('C-06: a turn that was not started by a person (flag absent: fails closed) refuses a write call at once, with a clear code, and never asks', async () => {
   const fake = await startFakeMcp()
   try {
-    const h = run(fake, [call('w1', 'mcp_x__create_issue', { title: 'x' }), call('r1', 'mcp_x__read_page', {})], { headless: true })
+    const h = run(fake, [call('w1', 'mcp_x__create_issue', { title: 'x' }), call('r1', 'mcp_x__read_page', {})], { headless: true, approvals: memoryApprovalStore({ timeoutMs: 60_000 }) })
+    const t0 = Date.now()
     const out = await h.out
+    assert.ok(Date.now() - t0 < 3000, 'refused at once: it did not sit in the approval wait')
     assert.ok(!out.error)
     assert.ok(!h.events.some((e) => e.type === 'tool_approval'))
     assert.deepEqual(fake.commits, [])
@@ -185,7 +195,7 @@ test('C-07 abort DURING dispatch, after the remote committed: the call is record
     assert.equal(r.status, 'uncertain')
     assert.ok(h.events.some((e) => e.type === 'notice' && e.code === 'mcp_call_uncertain'), 'a notice says the outcome is unknown')
     assert.equal(out.toolTrace.find((t: Ev) => t.id === 'w1')!.status, 'uncertain')
-    await new Promise((r2) => setTimeout(r2, 200))
+    await until(() => fake.cancelled.length > 0, 'the fake server never saw the cancellation')
     assert.deepEqual(fake.cancelled, ['slow_write'], 'the turn signal reached the MCP transport')
   } finally { await fake.close() }
 })

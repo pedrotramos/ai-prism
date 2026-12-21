@@ -9,7 +9,6 @@ import { invokeTool as defaultInvokeTool } from './tools.ts'
 import { askMcpWriteApproval, DECLINED_MESSAGE, HEADLESS_MESSAGE, McpWriteRefused } from './mcpApproval.ts'
 import type { ApprovalStore } from './mcpApproval.ts'
 import { dbApprovalStore } from './db/mcpApprovals.ts'
-import { currentRunAs } from './runIdentity.ts'
 import { toolCallLabel } from './toolLabels.ts'
 import { buildNewCandidatesHint } from './blocks.ts'
 import { allocateCandidateIds } from './chartCandidateIds.ts'
@@ -70,6 +69,9 @@ export async function runModelToolLoop({
   // C-06: 'ask' (default) = a write MCP call waits for the owner's approval; 'delegated' = the caller gates outward calls itself (an agent graph's
   // approval node, server/agentFlow/agentNode.ts), so they are not asked twice
   mcpWriteGate = 'ask',
+  // C-06: true only for a turn a person started from the chat (chat, continue, regenerate). How the turn STARTED decides, never which identity it
+  // runs as. Absent or false = nobody can approve: a write MCP call is refused at once, never waited on.
+  interactive = false,
 }: Loose, deps: ModelToolLoopDeps = {}) {
   let approvalStore: ApprovalStore | null = deps.approvals ?? null
   const invokeTool = deps.invokeTool ?? defaultInvokeTool
@@ -266,7 +268,7 @@ export async function runModelToolLoop({
           // C-06: a WRITE external MCP call (anything not proven read-only, decided on the server) needs the owner's approval first. Headless: refused.
           // Nothing the model or a tool result says takes part: the answer is a separate authenticated request carrying a one-time nonce.
           if (resolver.kind === 'mcp-external' && resolver.toolClass !== 'read' && mcpWriteGate === 'ask') {
-            if (currentRunAs() === 'app_sp') throw new McpWriteRefused('mcp_write_headless', HEADLESS_MESSAGE)
+            if (interactive !== true) throw new McpWriteRefused('mcp_write_headless', HEADLESS_MESSAGE)
             approvalStore ??= dbApprovalStore()
             const waitStarted = Date.now()
             const outcome = await askMcpWriteApproval({

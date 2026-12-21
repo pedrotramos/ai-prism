@@ -1330,7 +1330,7 @@ function reportRouterUsage(r: TurnRouting): void {
   reportUsage('model_route', endpoint, { prompt_tokens: u.input_tokens, completion_tokens: u.output_tokens })
 }
 
-async function prepareTurn({ req, res, send, sessionId, history, userText, opts, chartState, classifyOpts = {}, pptxDeckBrief = null, imageAttachments = [], signal, cancel = NEVER_CANCELLED, headless = null, route = 'chat' }: Loose) {
+async function prepareTurn({ req, res, send, sessionId, history, userText, opts, chartState, classifyOpts = {}, pptxDeckBrief = null, imageAttachments = [], signal, cancel = NEVER_CANCELLED, headless = null, route = 'chat', interactive = false }: Loose) {
   const { systemPrompt } = opts
   // the model and effort are the request's until a routing decision replaces them (below, before anything reads them)
   let model: string = opts.model
@@ -1535,6 +1535,8 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
 
   return {
     // runAssistantTurn arguments
+    // C-06: how the turn STARTED decides whether a person can approve a write MCP call; absent = nobody (fails closed)
+    interactive: interactive === true,
     req,
     res,
     send,
@@ -1929,6 +1931,7 @@ export async function runTurnHeadless(input: HeadlessTurnInput): Promise<Headles
       guard: (fn: Loose) => fn(),
     }
     const ctx = await prepareTurn({
+      interactive: false, // a headless run: nobody is there to approve
       req,
       res,
       send,
@@ -2051,7 +2054,7 @@ async function runScheduledBody(a: { req: Loose; res: RunnerResponse; run: Fired
       await addMessage(req.email, req.token, { sessionId, role: 'user', content: run.prompt, attachments: null })
       send({ type: 'meta', sessionId: String(sessionId), isNew: true, title, request_id: String(req.id || '') })
       const history = await listMessages(req.email, req.token, sessionId)
-      const ctx = await prepareTurn({ route: 'chat', req, res, send, sessionId, history, userText: run.prompt, opts, chartState: { nextId: 1, items: [] }, signal: cancel.signal, cancel })
+      const ctx = await prepareTurn({ route: 'chat', interactive: false, req, res, send, sessionId, history, userText: run.prompt, opts, chartState: { nextId: 1, items: [] }, signal: cancel.signal, cancel })
       const result = await runAssistantTurn(ctx)
       if (result.error) t.failed = result.error
       const finished = await finishTurn(ctx, result, { cancel, blocksEvent: { sessionId: String(sessionId) } })
@@ -2395,6 +2398,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       const ctx = await prepareTurn({
         route: 'chat',
+        interactive: true, // a person started this turn from the chat
         req,
         res,
         send,
@@ -2517,6 +2521,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       const ctx = await prepareTurn({
         route: 'continue',
+        interactive: true, // a person started this turn from the chat
         req,
         res,
         send,
@@ -2603,6 +2608,7 @@ export default function registerTurnRoutes(app: Loose) {
 
       const ctx = await prepareTurn({
         route: 'regenerate',
+        interactive: true, // a person started this turn from the chat
         req,
         res,
         send,
