@@ -2,13 +2,13 @@
 // (own PG17 + pgvector), the production write/read path (addMessage / listMessages / getMessageBlocks).
 //
 //   PGPORT=<port> node --test server/storedV1Charts.pg.test.ts
-import test, { after } from 'node:test'
+import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 
-type Loose = any
+type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
@@ -43,6 +43,10 @@ const OWNER = `v1chart-${randomUUID().slice(0, 8)}@test.invalid`
 const stored: Loose[] = JSON.parse(readFileSync(new URL('../tests/fixtures/storedV1ChartMessages.json', import.meta.url), 'utf8'))
 let session = ''
 
+before(async () => {
+  if (SKIP) return
+  await db.ensureSchema(OWNER, 'x')
+})
 after(async () => {
   if (SKIP) return
   const c = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
@@ -54,7 +58,7 @@ after(async () => {
   }
 })
 
-test('the 8 stored v1 chart messages read back with their blocks byte-identical', { skip: SKIP }, async () => {
+test('the 8 stored v1 chart messages read back with their blocks intact (the write only adds the chartId)', { skip: SKIP }, async () => {
   session = String(await db.createSession(OWNER, 'x', 'v1 charts', 'm1'))
   const ids: Record<string, string> = {}
   for (const m of stored) {
@@ -65,9 +69,9 @@ test('the 8 stored v1 chart messages read back with their blocks byte-identical'
   for (const m of stored) {
     const row = read.find((r) => r.content === m.content)
     assert.ok(row, `${m.kind} is listed`)
-    assert.deepEqual(row.blocks, m.blocks, `${m.kind} block unchanged by the read`)
+    assert.deepEqual(row.blocks, [{ ...m.blocks[0], chartId: `c:${row.id}:0` }], `${m.kind} block unchanged by the read, bar the stamped chartId`)
     assert.equal(row.blocks[0].v, undefined, 'still a v1 block: the client upgrades it, the server does not')
   }
   const one = (await db.getMessageBlocks(OWNER, 'x', ids.bar)) as Loose[]
-  assert.deepEqual(one, stored.find((m) => m.kind === 'bar').blocks)
+  assert.deepEqual(one, [{ ...stored.find((m) => m.kind === 'bar').blocks[0], chartId: `c:${ids.bar}:0` }])
 })
