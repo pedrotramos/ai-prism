@@ -68,6 +68,24 @@ test('AC5 TurnRunner.start refuses the app SP on the schedule route', () => {
   assert.match(src, /schedule[\s\S]{0,200}app_sp|app_sp[\s\S]{0,200}schedule/, 'turnRunner.ts must guard route schedule against runAs app_sp')
 })
 
+test('AC5 TurnRunner.start refuses a schedule turn that does not run as the user (runtime, before any run or store access)', async () => {
+  const { createTurnRunner } = await import('../chat/turnRunner.ts')
+  const touched: string[] = []
+  // a store that records any access: the refusal must come before the run is created
+  const store: any = new Proxy({}, { get: (_t, k) => (...a: unknown[]) => { touched.push(String(k)); throw new Error(`store.${String(k)} touched`) } })
+  const runner = createTurnRunner({ store })
+  let ran = 0
+  for (const runAs of ['app_sp', undefined, 'USER', 'sp'] as const) {
+    await assert.rejects(
+      () => runner.start({ ownerEmail: 'a@test.invalid', token: 't', sessionId: '1', route: 'schedule', runAs: runAs as any }, async () => { ran++ }),
+      /a scheduled turn runs only as the user/,
+      `runAs=${String(runAs)} must be refused`,
+    )
+  }
+  assert.equal(ran, 0, 'the body never ran')
+  assert.deepEqual(touched, [], 'the store was never touched')
+})
+
 test('AC5 (C-09) no scheduler module holds the app SP token, run.ts included (the agent runner runs as its owner through the offline grant)', () => {
   const users = fs
     .readdirSync(path.join(SERVER, 'domains', 'schedules'))
