@@ -114,6 +114,7 @@
   "upsertModelOverride",
   "upsertSkill",
   "usageTotals",
+  "warnIfUnverifiedTls",
   "withSchemaClient",
   "withTx"
 ]
