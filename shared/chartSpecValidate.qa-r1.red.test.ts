@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { validateChartSpec } from './chartSpecValidate.js'
+import { validateChartSpec } from './chartSpecValidate.ts'
 
 const validate = (type: string, data: unknown, format: unknown = {}) =>
   validateChartSpec({ v: 2, type, data, format } as never, { locale: 'en' })

@@ -96,7 +96,7 @@ before(async () => {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
   const { default: express } = await import('express')
-  const { default: registerAdminShareRoutes } = await import('../../server/routes/adminShares.ts')
+  const { default: registerAdminShareRoutes } = await import('../../server/domains/artifacts/routes/adminShares.ts')
   const app = express()
   app.use(express.json())
   registerAdminShareRoutes(app, { requireAdmin: (req, res, next) => (req.headers['x-test-admin'] === '1' ? next() : res.status(403).json({ error: 'forbidden' })) })

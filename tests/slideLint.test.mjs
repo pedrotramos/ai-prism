@@ -16,7 +16,7 @@ import { lintInPage, score } from '../shared/slideLint/index.ts'
 import { dsBaselineOf } from '../shared/slideLint/dsBaseline.ts'
 import { buildDeckTokenStyle } from '../shared/deckTokenStyle.ts'
 import { importDesignSystemBundle } from '../client/src/lib/dsImport.ts'
-import { attachDsStylesheet } from '../server/dsStylesheet.ts'
+import { attachDsStylesheet } from '../server/domains/branding/dsStylesheet.ts'
 
 const ROOT = fileURLToPath(new URL('../scripts/fixtures/slide-lint/', import.meta.url))
 const RULES = ['text_overflow', 'out_of_bounds', 'text_overlap', 'misalignment', 'spacing', 'contrast', 'font_fallback', 'broken_asset', 'unknown_token', 'empty_slide', 'text_too_small']

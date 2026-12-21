@@ -7,9 +7,9 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { auditHash, KEYED_HASH_PREFIX, recordAdminAction } from '../audit.ts'
-import type { ReleaseCandidate } from '../ucSkills/releases.ts'
-import { effectiveMode, isSkillMode } from '../ucSkills/modes.ts'
-import type { SkillMode } from '../ucSkills/modes.ts'
+import type { ReleaseCandidate } from '../domains/skills/ucSkills/releases.ts'
+import { effectiveMode, isSkillMode } from '../domains/skills/ucSkills/modes.ts'
+import type { SkillMode } from '../domains/skills/ucSkills/modes.ts'
 import { sessionAccessSql } from '../ownerScopedWrites.ts'
 
 export const UC_SKILL_SOURCES_KEY = 'uc_skill_sources'

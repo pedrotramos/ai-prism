@@ -3,7 +3,7 @@
 //
 // Every function takes the caller's transaction client (the identity is already set: the owner, or the scheduler acting for the claimed owner) and filters by
 // owner_email as well as by RLS. The module never logs and no error carries a token, a key or an envelope: a failed decrypt is one generic message.
-// What this file does NOT do (later tasks): talk to the token endpoint, check the identity, decide who may mint (server/scheduler/offlineGrant.ts).
+// What this file does NOT do (later tasks): talk to the token endpoint, check the identity, decide who may mint (server/domains/schedules/offlineGrant.ts).
 import { createHash } from 'node:crypto'
 
 import { decryptToken, encryptToken } from './agentCatalog.ts'

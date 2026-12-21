@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
-import registerArtifactVersionRoutes from './artifactVersions.ts'
+import registerArtifactVersionRoutes from '../domains/artifacts/routes/artifactVersions.ts'
 
 async function withApp(fn: (url: string, calls: unknown[][]) => Promise<void>) {
   const calls: unknown[][] = []

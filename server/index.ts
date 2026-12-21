@@ -16,16 +16,16 @@ import registerSessionRoutes from './routes/sessions.ts'
 import registerToolsSearchRoutes from './routes/toolsSearch.ts'
 import registerMcpConnectionRoutes from './routes/mcpConnections.ts'
 import registerMcpCatalogRoutes from './routes/mcpCatalog.ts'
-import registerUcSkillsRoutes from './routes/ucSkills.ts'
-import registerUcSkillsUserRoutes from './routes/ucSkillsUser.ts'
+import registerUcSkillsRoutes from './domains/skills/routes/ucSkills.ts'
+import registerUcSkillsUserRoutes from './domains/skills/routes/ucSkillsUser.ts'
 import registerPreferencesRoutes from './routes/preferences.ts'
 import registerOauthConnectionRoutes from './routes/oauthConnection.ts'
-import registerSchedulesRotateKeyRoutes from './routes/schedulesRotateKey.ts'
+import registerSchedulesRotateKeyRoutes from './domains/schedules/routes/schedulesRotateKey.ts'
 import registerTourRoutes from './routes/tour.ts'
-import registerScheduleRoutes from './routes/schedules.ts'
-import registerScheduleProposalRoutes from './routes/scheduleProposals.ts'
-import registerScheduleGrantRoutes from './routes/schedulesGrant.ts'
-import registerSkillRoutes from './routes/skills.ts'
+import registerScheduleRoutes from './domains/schedules/routes/schedules.ts'
+import registerScheduleProposalRoutes from './domains/schedules/routes/scheduleProposals.ts'
+import registerScheduleGrantRoutes from './domains/schedules/routes/schedulesGrant.ts'
+import registerSkillRoutes from './domains/skills/routes/skills.ts'
 import registerDeckTemplateRoutes from './routes/deckTemplates.ts'
 import registerDeckRoutes from './routes/decks.ts'
 import registerImageRoutes from './routes/images.ts'
@@ -37,38 +37,40 @@ import { drainTurns } from './turnRunner.ts'
 import registerMessageRoutes from './routes/messages.ts'
 import registerStaticRoutes from './routes/static.ts'
 import registerHealthRoutes from './routes/health.ts'
-import registerCostRoutes from './routes/costs.ts'
+import registerCostRoutes from './domains/costs/routes/costs.ts'
 import registerWebSearchRoutes from './routes/webSearch.ts'
 import registerAdminSettingsRoutes from './routes/admin.ts'
-import registerProjectRoutes from './routes/projects.ts'
-import registerMemoryRoutes from './routes/memory.ts'
-import registerAdminUsageRoutes from './routes/adminUsage.ts'
-import registerAgentRoutes from './routes/agents.ts'
-import registerAdminAgentRoutes from './routes/adminAgents.ts'
-import registerAdminScheduleRoutes from './routes/adminSchedules.ts'
+import registerProjectRoutes from './domains/projects/routes/projects.ts'
+import registerMemoryRoutes from './domains/memory/routes/memory.ts'
+import registerAdminUsageRoutes from './domains/costs/routes/adminUsage.ts'
+import registerAgentRoutes from './domains/agents/routes/agents.ts'
+import registerAdminAgentRoutes from './domains/agents/routes/adminAgents.ts'
+import registerAdminScheduleRoutes from './domains/schedules/routes/adminSchedules.ts'
 import registerMcpAppsRoutes from './routes/mcpApps.ts'
 import registerEgressRoutes from './routes/egress.ts'
 import registerGeoRoutes from './routes/geo.ts'
 import registerModelRoutingRoutes from './routes/modelRouting.ts'
-import registerShareRoutes from './routes/shares.ts'
-import registerArtifactRoutes from './routes/artifacts.ts'
-import registerArtifactVersionRoutes from './routes/artifactVersions.ts'
-import registerArtifactThumbnailRoutes from './routes/artifactThumbnails.ts'
-import registerAdminShareRoutes from './routes/adminShares.ts'
+import registerShareRoutes from './domains/artifacts/routes/shares.ts'
+import registerArtifactRoutes from './domains/artifacts/routes/artifacts.ts'
+import registerArtifactVersionRoutes from './domains/artifacts/routes/artifactVersions.ts'
+import registerArtifactThumbnailRoutes from './domains/artifacts/routes/artifactThumbnails.ts'
+import registerAdminShareRoutes from './domains/artifacts/routes/adminShares.ts'
 import registerAdminObservabilityRoutes from './routes/adminObservability.ts'
-import registerGenieExportRoutes from './routes/genieExport.ts'
-import registerBrandingRoutes from './routes/branding.ts'
-import registerStudioAgentRoutes from './routes/studioAgents.ts'
-import registerAgentCatalogRoutes from './routes/agentCatalog.ts'
-import registerAdminAgentShareRoutes from './routes/adminAgentShares.ts'
-import registerAdminAgentCatalogRoutes from './routes/adminAgentCatalog.ts'
-import registerA2aOauthRoutes from './routes/a2aOauth.ts'
+import registerGenieExportRoutes from './domains/genie/routes/genieExport.ts'
+import registerBrandingRoutes from './domains/branding/routes/branding.ts'
+import registerStudioAgentRoutes from './domains/agents/routes/studioAgents.ts'
+import registerAgentCatalogRoutes from './domains/agents/routes/agentCatalog.ts'
+import registerAdminAgentShareRoutes from './domains/agents/routes/adminAgentShares.ts'
+import registerAdminAgentCatalogRoutes from './domains/agents/routes/adminAgentCatalog.ts'
+import registerA2aOauthRoutes from './domains/agents/routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
-import { startAgentScheduler, startScheduleEngine } from './scheduler/index.ts'
-import { schedulesEngineGuard } from './scheduler/engineGuard.ts'
+import registerEventRoutes from './domains/events/routes.ts'
+import { eventHub } from './domains/events/hub.ts'
+import { startAgentScheduler, startScheduleEngine } from './domains/schedules/index.ts'
+import { schedulesEngineGuard } from './domains/schedules/engineGuard.ts'
 import { readNonProdMarker } from './db/agentScheduler.ts'
-import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation, wireScheduleFire } from './scheduler/fireWiring.ts'
-import { noteLegacySchedulesIdentity } from './scheduler/grantDispatch.ts'
+import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation, wireScheduleFire } from './domains/schedules/fireWiring.ts'
+import { noteLegacySchedulesIdentity } from './domains/schedules/grantDispatch.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -150,6 +152,7 @@ const routes = [
   registerAdminAgentCatalogRoutes,
   registerA2aOauthRoutes,
   registerNotificationRoutes,
+  registerEventRoutes,
   registerScheduleRoutes,
   registerScheduleProposalRoutes,
   registerScheduleGrantRoutes,
@@ -164,7 +167,7 @@ app.use(finalErrorHandler())
 
 // No retention timer (D52): the retention, ephemeral, share and turn sweeps run lazily, started by the first authenticated request after an hour
 // (server/maintenance.ts, touched by the auth middleware; RETENTION_SWEEP=off disables them), so an idle app never wakes its database.
-// scheduled agents (server/scheduler/index.ts; off unless AGENTS_ENABLED=1, which also needs the admin's setting).
+// scheduled agents (server/domains/schedules/index.ts; off unless AGENTS_ENABLED=1, which also needs the admin's setting).
 // No stop() on SIGTERM: this boot has no shutdown hook; a run cut off by a redeploy is failed as lease_expired by the
 // next tick of any instance and never re-run (ADR-0018).
 if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
@@ -175,7 +178,7 @@ if (!process.env.NODE_TEST_CONTEXT) noteLegacySchedulesIdentity()
 if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
   wireScheduleFire()
   // the engine (and with it the keep-alive and the key rotation) starts only inside the deployment of record: a local process sharing the database must never mint
-  // against real grants (server/scheduler/engineGuard.ts, design §15.19.3)
+  // against real grants (server/domains/schedules/engineGuard.ts, design §15.19.3)
   void schedulesEngineGuard({ nonProd: readNonProdMarker }).then((guard) => {
     if (!guard.ok) return logger.warn('schedule engine: not started', { code: guard.reason })
     startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate, keepAlive: scheduleKeepAlive, rotation: scheduleRotation })
@@ -188,6 +191,8 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 // exit once a listener exists, so this one drains and exits.
 if (!process.env.NODE_TEST_CONTEXT && process.env.APPKIT_BOOT !== '1') {
   process.once('SIGTERM', () => {
+    // F5: every open /api/events stream is told `bye shutdown` (its EventSource reconnects with Last-Event-ID, to whichever instance is up)
+    void eventHub.close('shutdown').catch(() => {})
     void drainTurns(8000)
       .catch(() => {})
       .finally(() => process.exit(0))

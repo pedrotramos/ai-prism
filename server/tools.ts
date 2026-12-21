@@ -11,10 +11,11 @@
 // network/filesystem-isolated serverless sandbox, so no extra sandboxing is
 // layered on top here — that isolation is the platform's job, not this app's.
 import { execStatement, warehouseId } from './warehouse.ts'
+import { ucResolveCacheGet, ucResolveCachePut } from './ucResolveCache.ts'
 import { withToolSpan } from './telemetry.ts'
-import { askGenie, askGenieOne } from './genie.ts'
+import { askGenie, askGenieOne } from './domains/genie/genie.ts'
 import { getGenieConversationId, setGenieConversationId } from './db.ts'
-import { askGenieSeeded } from './genieSeed.ts'
+import { askGenieSeeded } from './domains/genie/genieSeed.ts'
 import { chartCandidatesFromRows } from './analysis.ts'
 import { listMcpServerCached, callMcpTool } from './mcpClient.ts'
 import { fetchUiResource, isModelVisible, toolUiMeta, uiHostsFromEnv, MCP_APPS_LIMITS } from './mcpApps.ts'
@@ -24,9 +25,9 @@ import { externalMcpUrl, mcpAdmissionForTurn } from './externalMcp.ts'
 import { assertUserCredentialsAllowed, currentRunAs } from './runIdentity.ts'
 import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch.ts'
 import { workspaceHostOf, type SourceSeed } from './citations.ts'
-import { parseGenieAssets, type GenieAssetRefs } from './genieProvenance.ts'
+import { parseGenieAssets, type GenieAssetRefs } from './domains/genie/genieProvenance.ts'
 import { verifyAssets } from './assetVerify.ts'
-import { pythonUdfDDL } from '../shared/pythonUdf.js'
+import { pythonUdfDDL } from '../shared/pythonUdf.ts'
 import { randomUUID } from 'node:crypto'
 import { generateImage } from './llm.ts'
 import { putImageDataUrl, deleteImageFile } from './imageStore.ts'
@@ -35,10 +36,10 @@ import { logEgress } from './egressLog.ts'
 import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
-import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
-import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
-import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './agents/sources.ts'
-import type { AgentRegistry } from './agents/sources.ts'
+import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './domains/artifacts/artifactTools.ts'
+import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './domains/schedules/scheduleTool.ts'
+import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './domains/agents/agents/sources.ts'
+import type { AgentRegistry } from './domains/agents/agents/sources.ts'
 import { agentToolFnName } from '../shared/agents.ts'
 import type { AgentKey } from '../shared/agents.ts'
 
@@ -121,6 +122,8 @@ interface BuildToolOpts {
   // agents (T5): the registry the `agent` refs resolve through (default: the process one) and the language of the call's own texts
   agents?: AgentRegistry
   agentLang?: 'pt' | 'en' | 'es'
+  // C-01: resolves a client UC ref against the catalog (default: resolveUcFunctionRef); null = unknown, the ref is dropped
+  ucResolve?: (token: string, ref: Json) => Promise<Json | null>
 }
 interface ImageDeps {
   generateImage: (token: string, model: string, input: { prompt?: string; baseImages?: unknown[]; signal?: AbortSignal }) => Promise<{ dataUrls: string[]; usage: Json }>
@@ -227,7 +230,7 @@ function imageErrMsgs(lang: string) {
 let builtinReady = false
 export async function ensureBuiltinPythonTool(token: string): Promise<void> {
   if (builtinReady) return
-  // The DDL lives in shared/pythonUdf.js so the deploy-time bundle job and this
+  // The DDL lives in shared/pythonUdf.ts so the deploy-time bundle job and this
   // lazy runtime provisioning stay byte-for-byte identical.
   await execStatement(token, pythonUdfDDL(pythonFqName()))
   builtinReady = true
@@ -416,44 +419,100 @@ export async function searchUcFunctions(token: string, query: string, limit = 20
   )
   if (!routineRows.length) return []
 
-  const results = await Promise.all(
-    routineRows.map(async (row) => {
-      const [cat, sch, name, comment] = row as [string | null, string | null, string | null, string | null]
-      const { rows: paramRows } = await execStatement(
-        token,
-        `SELECT parameter_name, full_data_type, comment
-         FROM system.information_schema.parameters
-         WHERE specific_catalog = :cat AND specific_schema = :sch AND specific_name = :name
-           AND parameter_mode = 'IN'
-         ORDER BY ordinal_position`,
-        [
-          { name: 'cat', type: 'STRING', value: cat },
-          { name: 'sch', type: 'STRING', value: sch },
-          { name: 'name', type: 'STRING', value: name },
-        ]
-      )
-      const params = paramRows.map((prow) => {
-        const [pname, ptype, pcomment] = prow as [string | null, string | null, string | null, string | null]
-        return {
-        name: pname,
-        type: ptype,
-        comment: pcomment || '',
-        jsonSchema: sqlTypeToJsonSchema(ptype),
-        }
-      })
-      return {
-        kind: 'uc',
-        catalog: cat,
-        schema: sch,
-        name,
-        fullName: `${cat}.${sch}.${name}`,
-        comment: comment || '',
-        params,
-        supported: params.every((p) => p.jsonSchema),
-      }
-    })
-  )
+  const results = await Promise.all(routineRows.map((row) => ucFunctionFromRow(token, row as [string | null, string | null, string | null, string | null])))
   return results.filter((r) => r.supported)
+}
+
+async function ucFunctionFromRow(token: string, row: [string | null, string | null, string | null, string | null]) {
+  const [cat, sch, name, comment] = row
+  const { rows: paramRows } = await execStatement(
+    token,
+    `SELECT parameter_name, full_data_type, comment
+     FROM system.information_schema.parameters
+     WHERE specific_catalog = :cat AND specific_schema = :sch AND specific_name = :name
+       AND parameter_mode = 'IN'
+     ORDER BY ordinal_position`,
+    [
+      { name: 'cat', type: 'STRING', value: cat },
+      { name: 'sch', type: 'STRING', value: sch },
+      { name: 'name', type: 'STRING', value: name },
+    ]
+  )
+  const params = paramRows.map((prow) => {
+    const [pname, ptype, pcomment] = prow as [string | null, string | null, string | null, string | null]
+    return { name: pname, type: ptype, comment: pcomment || '', jsonSchema: sqlTypeToJsonSchema(ptype) }
+  })
+  return {
+    kind: 'uc',
+    catalog: cat,
+    schema: sch,
+    name,
+    fullName: `${cat}.${sch}.${name}`,
+    comment: comment || '',
+    params,
+    supported: params.every((p) => p.jsonSchema),
+  }
+}
+
+/**
+ * Server-side resolution of ONE client-supplied UC ref (security C-01): the exact function (bound parameters, no pattern) is looked up with the
+ * caller's own token, and the ref the turn uses is rebuilt from what the catalog returned. Nothing the client sent (names, params, types, comment)
+ * survives; an unknown or unsupported function is null.
+ */
+export async function resolveUcFunctionRef(token: string, ref: { catalog?: unknown; schema?: unknown; name?: unknown }) {
+  if (typeof ref?.catalog !== 'string' || typeof ref.schema !== 'string' || typeof ref.name !== 'string') return null
+  if (!ref.catalog || !ref.schema || !ref.name || ref.catalog.toLowerCase() === 'system') return null
+  const { rows } = await execStatement(
+    token,
+    `SELECT specific_catalog, specific_schema, specific_name, comment
+     FROM system.information_schema.routines
+     WHERE routine_type = 'FUNCTION'
+       AND specific_catalog NOT IN ('system')
+       AND specific_catalog = :cat AND specific_schema = :sch AND specific_name = :name
+     LIMIT 1`,
+    [
+      { name: 'cat', type: 'STRING', value: ref.catalog },
+      { name: 'sch', type: 'STRING', value: ref.schema },
+      { name: 'name', type: 'STRING', value: ref.name },
+    ]
+  )
+  if (!rows.length) return null
+  const fn = await ucFunctionFromRow(token, rows[0] as [string | null, string | null, string | null, string | null])
+  // the catalog is the authority, but the identifiers it returns still go through quoteIdent at call time
+  return fn.supported ? fn : null
+}
+
+/** resolveUcFunctionRef behind the per-user short-TTL cache (server/ucResolveCache.ts): repeat turns of a session cost no statement. */
+export async function resolveUcFunctionRefCached(email: string, token: string, ref: Json) {
+  if (typeof ref?.catalog !== 'string' || typeof ref.schema !== 'string' || typeof ref.name !== 'string') return null
+  const hit = ucResolveCacheGet(email, ref.catalog, ref.schema, ref.name)
+  if (hit) return hit as Awaited<ReturnType<typeof resolveUcFunctionRef>>
+  const fn = await resolveUcFunctionRef(token, ref)
+  if (fn) ucResolveCachePut(email, ref.catalog, ref.schema, ref.name, fn)
+  return fn
+}
+
+/** A UC identifier as a backtick-quoted SQL identifier (security C-01): control characters are refused (Unicode Cc incl. C0/C1/DEL, Cf incl. bidi and zero-width, lone surrogates, line/paragraph separators), an embedded backtick is doubled. */
+export function quoteIdent(id: unknown): string {
+  if (typeof id !== 'string' || !id.length) throw new Error('invalid identifier')
+  // eslint-disable-next-line no-control-regex
+  if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(id)) throw new Error('invalid identifier')
+  return `\`${id.replace(/`/g, '``')}\``
+}
+
+const TOOL_REF_KINDS = new Set(['uc', 'genie', 'genie-one', 'vector-search', 'mcp-external', 'agent'])
+const MAX_UC_REFS = 20
+
+/**
+ * The ONE kind of a client-supplied tool ref (security C-02). A ref that names a kind keeps it only when it is a known kind (a forged or unknown
+ * one, `python` included, is null); a ref with no kind is a UC function only by its shape; anything else is null. The org policy and the
+ * branches of buildToolDefs both use this kind, so they cannot disagree.
+ */
+export function canonicalRefKind(ref: Json): string | null {
+  if (!ref || typeof ref !== 'object') return null
+  const k = ref.kind
+  if (k === undefined || k === null || k === '') return ref.catalog && ref.schema && ref.name && Array.isArray(ref.params) ? 'uc' : null
+  return typeof k === 'string' && TOOL_REF_KINDS.has(k) ? k : null
 }
 
 function coerceArg(value: unknown, sqlType: string | null | undefined): string {
@@ -573,7 +632,7 @@ function buildMcpToolGuide(servers: McpGuideServer[]): string {
 // built-in/attachable tool maps to one of these; a policy value of false hides
 // the whole group from users and blocks it server-side.
 // 'web-search' covers both web_search and web_fetch (W2-11a). 'memory' (W2-4) is
-// not a tool: off, it stops memory extraction, injection and listing (server/memory.js).
+// not a tool: off, it stops memory extraction, injection and listing (server/domains/memory/memory.ts).
 // 'agents' (T5): Studio, A2A and Unity agents as tools; `agents.studio`, `agents.a2a` and `agents.unity` switch one source off.
 export const TOOL_GROUP_KEYS = ['python', 'genie-one', 'image-gen', 'web-search', 'genie', 'vector-search', 'uc', 'mcp-external', 'memory', 'agents']
 
@@ -600,7 +659,7 @@ export async function buildToolDefs(
     mcpInfo = new Map(),
     suppressDataTools = false,
     // the turn's artifact capabilities ({ deck, spreadsheet, document }): offers
-    // create_/update_ tools for each (server/artifactTools.js, W2-12)
+    // create_/update_ tools for each (server/domains/artifacts/artifactTools.js, W2-12)
     artifacts = null,
     schedule = null,
     // turn-time credential admission of an MCP ref (W2-11d): name → { ok }.
@@ -609,6 +668,7 @@ export async function buildToolDefs(
     mcpApps,
     agents,
     agentLang = 'pt',
+    ucResolve = (t: string, r: Json) => resolveUcFunctionRefCached(email, t, r),
   }: BuildToolOpts = {}
 ) {
   const tools: ToolDef[] = []
@@ -656,13 +716,16 @@ export async function buildToolDefs(
       })()
     : []
 
+  let ucSeen = 0
   for (const ref of enabledRefs || []) {
     // agent refs are placed after the loop, with the policy keys of their own (`agents`, `agents.<source>`)
-    if (ref?.kind === 'agent') continue
-    // skip any ref whose group the admin disabled for the org
-    if (ref?.kind && !allowed(ref.kind)) continue
+    // the kind is derived here, never trusted from the client (C-02): no kind and not UC-shaped, or a forged kind, is not a tool
+    const kind = canonicalRefKind(ref)
+    if (!kind || kind === 'agent') continue
+    // skip any ref whose group the admin disabled for the org (on the canonical kind)
+    if (!allowed(kind)) continue
     // skip company-data tools on an artifact-only turn (see suppressDataTools)
-    if (suppressDataTools && DATA_TOOL_KINDS.has(ref?.kind)) continue
+    if (suppressDataTools && DATA_TOOL_KINDS.has(kind)) continue
     if (ref?.kind === 'genie' && ref.spaceId) {
       const toolName = genieToolName(ref.spaceId)
       tools.push({
@@ -803,11 +866,16 @@ export async function buildToolDefs(
       continue
     }
 
-    if (!ref?.catalog || !ref?.schema || !ref?.name || !Array.isArray(ref.params)) continue
-    const toolName = sanitizeToolName(`uc__${ref.catalog}__${ref.schema}__${ref.name}`)
+    if (kind !== 'uc' || !ref?.catalog || !ref?.schema || !ref?.name) continue
+    // C-01: the client's ref only NAMES a function; what the turn offers and calls is what the catalog says it is (unknown = dropped)
+    if (ucSeen >= MAX_UC_REFS) continue
+    ucSeen++
+    const ucRef = await ucResolve(token, ref).catch(() => null)
+    if (!ucRef || !Array.isArray(ucRef.params)) continue
+    const toolName = sanitizeToolName(`uc__${ucRef.catalog}__${ucRef.schema}__${ucRef.name}`)
     const properties: Record<string, unknown> = {}
     const required: string[] = []
-    for (const p of ref.params) {
+    for (const p of ucRef.params) {
       if (!p.jsonSchema) continue
       properties[p.name] = { ...p.jsonSchema, description: sanitizeMetadata(p.comment, 300) || undefined }
       required.push(p.name)
@@ -816,11 +884,11 @@ export async function buildToolDefs(
       type: 'function',
       function: {
         name: toolName,
-        description: sanitizeMetadata(ref.comment, 1000) || `Unity Catalog function ${ref.fullName}`,
+        description: sanitizeMetadata(ucRef.comment, 1000) || `Unity Catalog function ${ucRef.fullName}`,
         parameters: { type: 'object', properties, required },
       },
     })
-    resolvers.set(toolName, { kind: 'uc', ref })
+    resolvers.set(toolName, { kind: 'uc', ref: ucRef })
   }
   // Agent tools sit after every other ref and before the artifact tools. The function name comes from the key (deterministic, <= 64 chars) and is
   // made unique against every tool already offered. The name and description are third-party text: neutralised like any tool metadata.
@@ -1311,7 +1379,7 @@ async function invokeToolRaw(token: string, resolver: ToolResolver, args: Json, 
 
   const { ref } = resolver
   const paramNames = ref.params.map((_: unknown, i: number) => `p${i}`)
-  const stmt = `SELECT \`${ref.catalog}\`.\`${ref.schema}\`.\`${ref.name}\`(${paramNames.map((n: string) => `:${n}`).join(', ')})`
+  const stmt = `SELECT ${quoteIdent(ref.catalog)}.${quoteIdent(ref.schema)}.${quoteIdent(ref.name)}(${paramNames.map((n: string) => `:${n}`).join(', ')})`
   const parameters = ref.params.map((p: Json, i: number) => ({
     name: paramNames[i],
     type: p.type,

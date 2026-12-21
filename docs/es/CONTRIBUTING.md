@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=fce2914fbdc4e597b397751e792fb744aa26677e status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=93f6ea97185b091f5af50f6d1024aca4a828d70d status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -97,6 +97,9 @@ sirve el frontend estático e instala el manejador de errores final.
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 para quien no es administrador. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: crea el schema una vez por proceso (latch de promesa: las solicitudes simultáneas esperan el mismo DDL) e intenta los grants del SP en cada solicitud. |
 | `server/middleware/{requestId,security}.js` | Puntos de extensión que, por ahora, solo pasan la solicitud al siguiente paso. |
+| `server/domains/schedules/` | El dominio de programaciones: el motor y el programador de agentes (`index.ts`, también la superficie pública del dominio), grants y rotación de claves, la tool y la directiva de programación, `routes/` (dueño, propuestas, grant, rotate-key, admin) y los lints de identidad. |
+| `server/domains/agents/` | El dominio de agentes: definiciones, fuentes y flujo de agentes (`agents/`, `agentFlow/`), el cliente, el guard, los secrets y el OAuth de A2A, `routes/` (agentes, studio, catálogo, comparticiones, admin, OAuth A2A). Otro dominio solo lo importa por `index.ts`. |
+| `server/domains/artifacts/` | El dominio de artefactos y comparticiones: acceso, cabeceras, lease, persistencia, rechazo, tools y lista de artefactos, acceso, auditoría, expiración y snapshot de comparticiones, la política de compartición, `thumbnails/`, `routes/` (artefactos, versiones, miniaturas, comparticiones, versiones de compartición, admin) e `index.ts`, la superficie pública del dominio. |
 | `server/sse.ts` | `openSse(res)` y `makeSend(res)`: encabezados y escritura de eventos SSE de las rutas de turno. |
 | `server/turn.ts` | Las tres rutas que generan una respuesta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) y lo que comparten: ventana de historial, herramientas, `runAssistantTurn`, avisos, deck por outline y persistencia de artefactos. |
 | `server/models.ts` | Caché del catálogo de modelos del usuario, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
@@ -108,7 +111,9 @@ sirve el frontend estático e instala el manejador de errores final.
 | `server/routes/toolsSearch.ts` | Búsqueda de herramientas adjuntables (UC Functions, Genie, Vector Search, MCP externo). |
 | `server/routes/mcpConnections.ts` | Conexiones MCP del usuario. |
 | `server/routes/mcpCatalog.ts` | Catálogo MCP del admin. |
-| `server/routes/skills.ts` | Skills de autor. |
+| `server/domains/projects/` | El dominio de proyectos: contexto del proyecto en el turno (`projectContext.ts`) y `routes/projects.ts`. |
+| `server/domains/memory/` | El dominio de memoria: extracción e inyección de las memorias del usuario (`memory.ts`) y `routes/memory.ts`. |
+| `server/domains/skills/` | El dominio de skills: skills de autor (`skills.ts`), skills de Unity Catalog (`ucSkills/`) y secretos (`ucSecrets.ts`), y `routes/` (skills, admin y usuario de las UC skills). |
 | `server/routes/deckTemplates.ts` | Design systems (plantillas de presentación). |
 | `server/routes/decks.ts` | Deck Studio: lectura, edición, tweak y exportación `.pptx`. |
 | `server/routes/images.ts` | Bytes de las imágenes generadas. |
@@ -147,7 +152,7 @@ forma relevante se convierte en `.ts` en el mismo PR. La decisión y sus motivos
   4. Actualiza cada importador a la extensión real (`./foo.ts`, `../foo.ts` y el
      `import('./foo.ts')` dinámico). Conserva un shim `foo.js` de una línea
      (`export * from './foo.ts'`, más `export { default } from './foo.ts'` si hay default) solo
-     cuando algún importador no pueda importar `.ts`. `shared/**` conserva sus shims.
+     cuando algún importador no pueda importar `.ts`. `shared/**` ya no tiene shims (eliminados en RS-3).
   5. Revisa los tres consumidores: `npm run typecheck`, `node tests/run.mjs --list` (aparece
      `foo.test.ts`) y `npm run bundle` (esbuild compila el `.ts` hacia `server-dist`; nunca
      hagas commit de `client/dist` ni `server-dist`).
@@ -268,6 +273,13 @@ o fallan.
 Usa siempre `npm test` (o `node tests/run.mjs`), no `node --test` sin argumentos. Sin
 lista de archivos, Node usa su glob por defecto, que también coincide con
 `scripts/load-test.mjs` (`*-test.mjs`).
+
+`node tests/run.mjs` mata su hijo `node --test` cuando vence un watchdog, para que un archivo colgado no
+consuma un job entero. El presupuesto es de 60 minutos para una ejecución local completa (la suite tarda unos
+15 minutos en una máquina libre y más de 30 en una ocupada) y `60 / n` minutos, nunca menos de 15, para
+`--shard i/n` (el CI usa 4 shards, es decir, 15). Define `TEST_RUN_TIMEOUT_MS` (un número positivo de
+milisegundos) para sobrescribirlo. Un timeout no prueba que haya un cuelgue: el runner indica en qué archivo
+estaba, y un archivo que corre solo hasta el final solo está lento.
 
 Las pruebas de rutas (`tests/routes.test.mjs`) levantan la `app` real en un puerto
 efímero (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`), con el gateway falso y dos usuarios

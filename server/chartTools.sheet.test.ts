@@ -4,8 +4,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { isSheetChartId, knownCharts, applySheetChartEdit, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
-import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
-import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
+import { artifactToolDefs, invokeArtifactTool } from './domains/artifacts/artifactTools.ts'
+import { createArtifactStage, applyStagedArtifacts } from './domains/artifacts/artifactPersist.ts'
 import { extractPrismBlocks, sanitizeSpreadsheet } from './blocks.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

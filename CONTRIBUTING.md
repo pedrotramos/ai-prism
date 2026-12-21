@@ -94,6 +94,9 @@ serves the static frontend, and installs the final error handler.
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 for anyone who is not an admin. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: creates the schema once per process (a promise latch, so simultaneous requests wait for the same DDL) and tries the SP grants on every request. |
 | `server/middleware/{requestId,security}.js` | Extension points that, for now, only pass the request along. |
+| `server/domains/schedules/` | The schedules domain: the engine and the agent scheduler (`index.ts`, also the domain's public surface), grants and key rotation, the schedule tool and directive, `routes/` (owner, proposals, grant, rotate-key, admin) and the identity lints. |
+| `server/domains/agents/` | The agents domain: agent definitions, sources and flow (`agents/`, `agentFlow/`), the A2A client, guard, secrets and OAuth, `routes/` (agents, studio, catalog, shares, admin, A2A OAuth). Another domain imports it only through `index.ts`. |
+| `server/domains/artifacts/` | The artifacts and shares domain: artifact access, headers, lease, persist, refusal, tools and list, share access, audit, expiry and snapshot, the sharing policy, `thumbnails/`, `routes/` (artifacts, versions, thumbnails, shares, share versions, admin shares) and `index.ts`, the domain's public surface. |
 | `server/sse.ts` | `openSse(res)` and `makeSend(res)`: headers and SSE event writing for the turn routes. |
 | `server/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
@@ -105,7 +108,9 @@ serves the static frontend, and installs the final error handler.
 | `server/routes/toolsSearch.ts` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
 | `server/routes/mcpConnections.ts` | The user's MCP connections. |
 | `server/routes/mcpCatalog.ts` | The admin's MCP catalog. |
-| `server/routes/skills.ts` | Authored skills. |
+| `server/domains/projects/` | The projects domain: project context for the turn (`projectContext.ts`) and `routes/projects.ts`. |
+| `server/domains/memory/` | The memory domain: extraction and injection of user memories (`memory.ts`) and `routes/memory.ts`. |
+| `server/domains/skills/` | The skills domain: authored skills (`skills.ts`), Unity Catalog skills (`ucSkills/`) and secrets (`ucSecrets.ts`), and `routes/` (skills, UC skills admin and user). |
 | `server/routes/deckTemplates.ts` | Design systems (presentation templates). |
 | `server/routes/decks.ts` | Deck Studio: read, edit, tweak, and `.pptx` export. |
 | `server/routes/images.ts` | Bytes of the generated images. |
@@ -145,7 +150,7 @@ The code moves to TypeScript **by ownership**: a file you own and materially cha
   4. Update every importer to the real extension (`./foo.ts`, `../foo.ts`, and dynamic
      `import('./foo.ts')`). Keep a one-line `foo.js` shim (`export * from './foo.ts'`, plus
      `export { default } from './foo.ts'` for a default export) only when some importer cannot
-     import `.ts`. `shared/**` keeps its shims.
+     import `.ts`. `shared/**` no longer has shims (deleted in RS-3).
   5. Check the three consumers: `npm run typecheck`, `node tests/run.mjs --list` (the
      `foo.test.ts` is listed) and `npm run bundle` (esbuild compiles the `.ts` into
      `server-dist`; never commit `client/dist` or `server-dist`).
@@ -265,6 +270,12 @@ tests serve `client/dist`, which the repository does not carry, and skip or fail
 Always use `npm test` (or `node tests/run.mjs`), not a bare `node --test`. With no file
 list, Node falls back to its default glob, which also matches `scripts/load-test.mjs`
 (`*-test.mjs`).
+
+`node tests/run.mjs` kills its `node --test` child when a watchdog expires, so a hung file cannot eat a whole
+job. The budget is 60 minutes for a full local run (the suite takes about 15 minutes on an idle machine and
+more than 30 on a busy one) and `60 / n` minutes, never under 15, for `--shard i/n` (CI uses 4 shards, so 15).
+Set `TEST_RUN_TIMEOUT_MS` (a positive number of milliseconds) to override it. A timeout is not proof of a
+hang: the runner names the file it was in, and a file that runs alone to its end is only slow.
 
 The route tests (`tests/routes.test.mjs`) start the real `app` on an ephemeral port
 (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`) with the fake gateway and two `*.test.invalid`

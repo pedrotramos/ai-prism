@@ -1,8 +1,8 @@
-// An in-memory fake of the Unity Catalog secrets API as server/ucSecrets.ts exposes it (UcSecretsApi): list / getValue / create / remove, nothing real.
+// An in-memory fake of the Unity Catalog secrets API as server/domains/skills/ucSecrets.ts exposes it (UcSecretsApi): list / getValue / create / remove, nothing real.
 // Every call is recorded in `calls` (op, name) in order, so a test can assert "the successor was created before the predecessor was deleted".
 // Failures are injected per operation: failOn('create', 'uc_unavailable') makes the next create throw that code (times = how many calls).
 // The error is the real UcSecretsError class, so code under test sees what the real client throws.
-import { UcSecretsError } from '../../server/ucSecrets.ts'
+import { UcSecretsError } from '../../server/domains/skills/ucSecrets.ts'
 
 /**
  * @param {{ now?: () => Date, initial?: { name: string, value: string, createdAt?: Date | null }[] }} [cfg]

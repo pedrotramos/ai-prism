@@ -2,7 +2,7 @@
 // site is either an IDOR or a broken write. The route classification test is the gate").
 //
 // Every HTTP route that reaches a chat (a session and what hangs off it) or an artifact (a deck, spreadsheet, document or image) is listed
-// here with the LIVE rank it needs. The ranks are the ones of the share roles (server/shareAccess.ts), plus the owner:
+// here with the LIVE rank it needs. The ranks are the ones of the share roles (server/domains/artifacts/shareAccess.ts), plus the owner:
 //
 //   1  read             view, edit, manage and the owner       the thread, an artifact, an export
 //   2  post / edit      edit, manage and the owner             a new turn, a studio save, an AI edit (all with the caller's OWN token)
@@ -16,8 +16,8 @@
 //
 // `how` names the helper that enforces the rank in the SQL (server/ownerScopedWrites.ts), so a reviewer can tell the call site from the table:
 //   access   sessionAccessSql (1)       post   sessionPostSql (2)       history   historyWriteSql (3)       settings   sessionSettingsSql (3)
-//   owner    ownSessionSql (4)          artifact   artifactReadSql / artifactWriteSql (server/artifactAccess.ts)
-//   share    shareRank (the share's own ranks: server/shareAccess.ts)      own   the caller's own rows only (user_email = me)
+//   owner    ownSessionSql (4)          artifact   artifactReadSql / artifactWriteSql (server/domains/artifacts/artifactAccess.ts)
+//   share    shareRank (the share's own ranks: server/domains/artifacts/shareAccess.ts)      own   the caller's own rows only (user_email = me)
 
 export type Rank = 0 | 1 | 2 | 3 | 4
 export type How = 'access' | 'post' | 'history' | 'settings' | 'owner' | 'artifact' | 'share' | 'own' | 'project'
@@ -93,7 +93,7 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'POST /api/artifacts/:kind/:id/versions': { rank: 2, how: 'artifact', below: 'artifact_read_only', note: 'save version: seals the draft as vN+1 of the SAME artifact; If-Match; no lease; 409 <kind>_busy under a foreign lease' },
   'POST /api/artifacts/:kind/:id/versions/:n/restore': { rank: 2, how: 'artifact', below: 'artifact_read_only', note: 'restore: vN+1 = vK on the SAME artifact (never a new row); If-Match; no lease; 409 <kind>_busy under a foreign lease' },
 
-  // ---- shares: the rank is the SHARE's own (shareRank), not the source's (sourceRank); see server/shareAccess.ts ----------------------
+  // ---- shares: the rank is the SHARE's own (shareRank), not the source's (sourceRank); see server/domains/artifacts/shareAccess.ts ----------------------
   'POST /api/shares': { rank: 4, how: 'share', note: 'the owner of the source (live: also the maxRole policy and 409 use_project_membership)' },
   'GET /api/shares/preview': { rank: 4, how: 'share' },
   'GET /api/shares': { rank: 0, how: 'share', note: 'the shares the caller made or received' },
@@ -130,6 +130,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|DELETE|PATCH) \/api\/schedules(\/[:\w]+(\/(runs|pause|resume|run))?)?$/, // "Meus agendamentos": the caller's own schedules and runs (user_email / owner_email = me on every query; a run's chat is only read to mark it opened, by the owner's own run row)
   /^POST \/api\/schedules\/proposals\/accept$/, // the click on a proposal card saves a schedule of the caller's OWN (owner-scoped insert; no chat, no artifact)
   /^(GET|POST) \/api\/notifications(\/|$)/, // the caller's own notifications
+  /^GET \/api\/events$/, // F5: the caller's own event stream (ids and statuses of her own runs)
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/deck-templates(\/|$)/, // design systems, not chats
   /^(GET|POST|DELETE) \/api\/mcp\/connections(\/|$)/,
   /^GET \/api\/mcp-apps\/status$/,

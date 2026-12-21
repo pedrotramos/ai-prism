@@ -2,7 +2,7 @@
 // (sRGB-linearized relative luminance), not a BT.601 luminance threshold.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { relativeLuminance, contrastRatio, contrastOn, resolveDeckTheme } from './deckTheme.js'
+import { relativeLuminance, contrastRatio, contrastOn, resolveDeckTheme } from './deckTheme.ts'
 
 const WHITE = '#FFFFFF'
 const INK = '#1A1A1A'

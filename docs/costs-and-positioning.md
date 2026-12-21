@@ -97,10 +97,24 @@ allowed to `SELECT`, and nobody else can open it (non-admins get "Admins only").
 (`SQL_WAREHOUSE_ID`). Without the grants the page says so ("No access to the
 billing system tables") instead of failing. Data lags about 1 h.
 
-The app **does not enforce spending limits**. For budgets, alerts, and consumption
-caps, use the **native Databricks budgets** (account console, under *Usage →
-Budgets*, and serverless budget policies; see your cloud's documentation). Combine
-them with the app's usage tags (`usage_context['application']='ai-prism'`). For a
+The app **does not enforce spending limits**, and it builds no budget or rate-limit
+controls of its own. They are configured in Databricks:
+
+- **Budgets** live in the account console (*Usage → Budgets*; see
+  [Create and monitor budgets](https://docs.databricks.com/aws/en/admin/account-settings/budgets)
+  and, for the gateway's own spend limits,
+  [Set budgets and spend limits for Unity Gateway](https://docs.databricks.com/aws/en/ai-gateway/budgets)).
+  Attribute the spend with
+  [serverless usage policies](https://docs.databricks.com/aws/en/admin/usage/budget-policies)
+  and the app's usage tags (`usage_context['application']='ai-prism'`).
+- **Rate limits and policies** live in Unity Gateway (AI Gateway); see
+  [Apply rate limits to model and MCP services](https://docs.databricks.com/aws/en/ai-gateway/rate-limits).
+- The cost dashboard and the meter **show** usage; they do not enforce it. The app's
+  own rate limit (120 requests/min and 12 turns/min per user, per process) protects the
+  process and is not a cost cap
+  ([security-threat-model.md, C17](security-threat-model.md#5-controls-in-place)).
+
+For a
 lightweight per-person alert, create a **Databricks SQL alert** on the
 `ai_prism_detail` dataset in the [cost dashboard](../dashboards/README.md). It
 flags spend per user above a USD amount. The dashboard lags by about 1 h.
@@ -163,7 +177,7 @@ your account**. It is the difference between *renting a closed product* and
 - **Prompt caching**: Claude endpoints honor caching of the stable prompt prefix.
   The cost dashboard shows the *cached tokens*, which cost much less.
 - **Workspace budgets**: spending limits and alerts live in the native Databricks
-  budgets, not in the app. Each person tracks their own usage on the cost meter.
+  budgets (account console) and in Unity Gateway, not in the app. Each person tracks their own usage on the cost meter.
 - **Model curation**: admins can enable only the models they want in the catalog,
   which avoids accidental use of the most expensive ones. The default list is the
   current generation. The previous one stays off, but it is one click away in

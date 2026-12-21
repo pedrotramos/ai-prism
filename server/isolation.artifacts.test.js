@@ -99,7 +99,7 @@ let DB
 let raw
 let app
 const fx = {}
-const { parseArtifactsQuery } = await import('./artifactsList.ts')
+const { parseArtifactsQuery } = await import('./domains/artifacts/artifactsList.ts')
 const { listArtifactsTx, deleteArtifactTx } = await import('./db/artifacts.ts')
 
 before(async () => {

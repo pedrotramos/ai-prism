@@ -13,6 +13,7 @@ import { requestIdHeader } from './middleware/requestId.ts'
 import { logger } from './log.ts'
 import { APPKIT_BODY_LIMIT } from './middleware/security.ts'
 import { drainTurns } from './turnRunner.ts'
+import { eventHub } from './domains/events/hub.ts'
 
 // index.ts listens on its own unless APPKIT_BOOT=1. Set it before index.ts is
 // evaluated (hence the dynamic import: static imports are hoisted), or the legacy
@@ -57,6 +58,8 @@ class TurnDrainPlugin extends Plugin {
   } as never
 
   async shutdown() {
+    // F5: every open /api/events stream is told `bye shutdown` (index.ts registers no SIGTERM handler under AppKit, so the hub is closed here)
+    void eventHub.close('shutdown').catch(() => {})
     // 8 s of stop-and-commit, then the runner force-ends what is left (cancelled, partial saved) in at most 1.5 s: inside AppKit's 10 s plugin budget
     await drainTurns(8000).catch((e: unknown) => logger.warn('appkit: turn drain failed at shutdown', { err: e }))
   }

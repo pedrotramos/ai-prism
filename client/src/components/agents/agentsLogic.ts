@@ -89,11 +89,11 @@ export const AGENT_ERROR_CODES: readonly string[] = [
   'agents_disabled', 'agents_limit', 'agents_setting_off', 'approval_expired', 'not_approved', 'bad_state', 'busy', 'conflict', 'revision_required',
   'no_schedule', 'invalid_setting', 'not_found', 'bad_query', 'admin_required', 'internal_error', 'stale', 'reason_required', 'expected_hash_required',
   'invalid_days', 'bad_status',
-  // validateAgentInput (server/agents/definition.ts)
+  // validateAgentInput (server/domains/agents/agents/definition.ts)
   'field_invalid', 'field_required', 'field_too_long', 'model_not_in_catalog', 'tools_too_many', 'tool_unknown', 'tool_duplicate', 'mcp_not_in_catalog',
   'mcp_class_refused', 'schedule_invalid', 'schedule_too_frequent', 'timezone_invalid',
   // run history: the codes a finished or skipped run can carry (design-w4 §1.8; the run core lands in W4-4b/4c)
-  'approval_changed', 'tool_not_admitted', 'model_not_allowed', 'sp_model_denied', 'sp_no_user_credentials', 'sp_permission_denied', 'sp_unavailable',
+  'approval_changed', 'tool_not_admitted', 'model_not_allowed', 'sp_model_denied', 'sp_no_user_credentials', 'sp_permission_denied', 'owner_permission_denied', 'sp_unavailable', 'grant_required', 'grant_unavailable', 'grant_held',
   'gateway_error', 'timeout', 'lease_lost', 'lease_expired', 'db_error', 'cost_cap', 'shutdown', 'missed', 'overlap',
   // the browser could not reach the server
   'network',
@@ -101,6 +101,11 @@ export const AGENT_ERROR_CODES: readonly string[] = [
 const KNOWN = new Set(AGENT_ERROR_CODES)
 
 /** The catalog key for an error code. Anything not in the list (raw server text included) reads as internal_error. */
+/** The agent was paused because its owner's offline grant is gone (C-09): the card offers the same "authorize again" the schedules page does. */
+export function needsAuthorization(a: { enabled: boolean; disabledReason: string | null }): boolean {
+  return !a.enabled && a.disabledReason === 'grant_required'
+}
+
 export function errorKey(code: string | null | undefined): string {
   return `agents.errors.${code && KNOWN.has(code) ? code : 'internal_error'}`
 }

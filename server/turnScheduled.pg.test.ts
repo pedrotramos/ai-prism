@@ -59,7 +59,7 @@ if (gw) env.DATABRICKS_HOST = gw.url
 const turn = await import('./turn.ts')
 const db = await import('./db.ts')
 const { turnRunner } = await import('./turnRunner.ts')
-const offlineGw = await import('./scheduler/offlineGateway.ts')
+const offlineGw = await import('./domains/schedules/offlineGateway.ts')
 const offlineCopy = await import('../shared/schedulesOffline.ts')
 
 const RUN = randomUUID().slice(0, 8)

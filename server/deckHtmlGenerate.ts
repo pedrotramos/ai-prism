@@ -204,7 +204,7 @@ async function genOneSlide(
  * are aborted, no new one starts, no further slide is emitted, and the result
  * has cancelled: true (the caller then persists nothing). `usageKind` names the
  * ledger rows of the slide calls (default 'chat'; the artifact tools pass
- * 'artifact', server/artifactTools.js).
+ * 'artifact', server/domains/artifacts/artifactTools.js).
  */
 export async function generateDeckFromOutline(
   token: string | null | undefined, // the caller's token; absent in local mode

@@ -31,8 +31,8 @@ import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { reviseOwnedArtifact } from './artifactRevise.ts'
 import { claimRunAnswerTx } from './turnRuns.ts'
-import { dropBlocks, refusalNotices } from '../artifactRefusal.ts'
-import type { RefusedEdit } from '../artifactRefusal.ts'
+import { dropBlocks, refusalNotices } from '../domains/artifacts/artifactRefusal.ts'
+import type { RefusedEdit } from '../domains/artifacts/artifactRefusal.ts'
 import {
   insertOwnedDeck,
   insertOwnedDocument,

@@ -62,7 +62,7 @@ export interface BrandFontSpec {
 
 // Curated safe font catalog. IBM Plex Sans / Serif ship with the app (client/src/index.css), so they
 // need no download. The others are Google Fonts, served same-origin through GET /api/branding/fonts.css
-// (server/brandingFonts.ts): the egress CSP allows fonts and stylesheets from 'self' only.
+// (server/domains/branding/brandingFonts.ts): the egress CSP allows fonts and stylesheets from 'self' only.
 export const CURATED_BRAND_FONTS: readonly BrandFontSpec[] = [
   { name: 'IBM Plex Sans', category: 'sans', fallback: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
   { name: 'IBM Plex Serif', category: 'serif', fallback: "Georgia, 'Times New Roman', serif" },
@@ -369,7 +369,7 @@ export function redactUrlsDeep<T>(value: T, depth = 0): T {
   return out as T
 }
 
-// ---- SVG: reject-only gate (the server cleaner in server/sanitizeDsHtml.ts parses and allowlists) ---------------------
+// ---- SVG: reject-only gate (the server cleaner in server/domains/branding/sanitizeDsHtml.ts parses and allowlists) ---------------------
 
 /** Elements a branding SVG may contain (case-exact: it is an XML document). */
 export const BRAND_SVG_TAGS: readonly string[] = [
