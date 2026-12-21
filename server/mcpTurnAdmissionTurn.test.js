@@ -106,7 +106,7 @@ const offeredFor = (tag) =>
 
 describe('turn-time MCP admission', { skip: SKIP }, () => {
   before(async () => {
-    const { app } = await import('./index.js')
+    const { app } = await import('./index.ts')
     await new Promise((resolve) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

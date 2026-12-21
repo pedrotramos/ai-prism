@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=856601720102cacf8623a83ec88dae5ff4d6a222 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c591e1c793f5e34356630441367a10ed22f02856 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -322,7 +322,7 @@ antes del merge y no solo después del despliegue. El paso:
 1. levanta `scripts/fake-gateway.mjs` en `127.0.0.1:8787`. Es un AI Gateway falso cuyos
    formatos (streaming, `tool_calls`, `usage`, embeddings) están fijados a una grabación de
    un gateway real (`tests/fixtures/gateway-shapes.live.json`);
-2. levanta `node server/index.js` con `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` apuntando al
+2. levanta `node server/index.ts` con `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` apuntando al
    gateway falso y el Postgres con pgvector del servicio de la CI;
 3. ejecuta `npm run smoke` con `SMOKE_SKIP_ARTIFACT=0` y `SMOKE_EXPECT_EMAIL`. Verifica
    la SPA, la identidad, los modelos, un turno de chat por SSE, la persistencia, el
@@ -703,7 +703,7 @@ El turno tiene varias partes con costos distintos:
   `chat_tool_calls` (consulta abajo). Los eventos SSE `tool_call` y `tool_progress` muestran
   el avance.
 - **Después del último token:** el evento `done` solo sale después de embedding, indexación
-  y título (`Promise.all` en `server/index.js`). Un `done` tardío con la respuesta completa
+  y título (`Promise.all` en `server/index.ts`). Un `done` tardío con la respuesta completa
   casi siempre viene de ahí, no del modelo.
 
 **Qué tools son lentas.** Prefiere los traces: con la exportación de telemetría activada ([§3](#3-telemetría-opentelemetry)), cada span `tool.call` lleva su `duration_ms`, y leerlos no requiere acceso a filas de usuarios (ver *Por trace* más abajo).

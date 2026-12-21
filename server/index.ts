@@ -10,12 +10,12 @@ import { setUsageSink } from './llm.ts'
 import { recordUsage } from './usage.ts'
 import { listenHost } from './requestIdentity.ts'
 import { installMiddleware, finalErrorHandler } from './middleware/index.ts'
-import registerAdminRoutes from './routes/admins.js'
-import registerModelRoutes from './routes/models.js'
-import registerSessionRoutes from './routes/sessions.js'
-import registerToolsSearchRoutes from './routes/toolsSearch.js'
-import registerMcpConnectionRoutes from './routes/mcpConnections.js'
-import registerMcpCatalogRoutes from './routes/mcpCatalog.js'
+import registerAdminRoutes from './routes/admins.ts'
+import registerModelRoutes from './routes/models.ts'
+import registerSessionRoutes from './routes/sessions.ts'
+import registerToolsSearchRoutes from './routes/toolsSearch.ts'
+import registerMcpConnectionRoutes from './routes/mcpConnections.ts'
+import registerMcpCatalogRoutes from './routes/mcpCatalog.ts'
 import registerUcSkillsRoutes from './routes/ucSkills.ts'
 import registerUcSkillsUserRoutes from './routes/ucSkillsUser.ts'
 import registerPreferencesRoutes from './routes/preferences.ts'
@@ -25,28 +25,28 @@ import registerTourRoutes from './routes/tour.ts'
 import registerScheduleRoutes from './routes/schedules.ts'
 import registerScheduleProposalRoutes from './routes/scheduleProposals.ts'
 import registerScheduleGrantRoutes from './routes/schedulesGrant.ts'
-import registerSkillRoutes from './routes/skills.js'
-import registerDeckTemplateRoutes from './routes/deckTemplates.js'
-import registerDeckRoutes from './routes/decks.js'
-import registerImageRoutes from './routes/images.js'
-import registerSpreadsheetRoutes from './routes/spreadsheets.js'
-import registerDocumentRoutes from './routes/documents.js'
+import registerSkillRoutes from './routes/skills.ts'
+import registerDeckTemplateRoutes from './routes/deckTemplates.ts'
+import registerDeckRoutes from './routes/decks.ts'
+import registerImageRoutes from './routes/images.ts'
+import registerSpreadsheetRoutes from './routes/spreadsheets.ts'
+import registerDocumentRoutes from './routes/documents.ts'
 import registerTurnRoutes from './turn.ts'
 import registerTurnRunRoutes from './routes/turns.ts'
 import { drainTurns } from './turnRunner.ts'
-import registerMessageRoutes from './routes/messages.js'
-import registerStaticRoutes from './routes/static.js'
-import registerHealthRoutes from './routes/health.js'
-import registerCostRoutes from './routes/costs.js'
-import registerWebSearchRoutes from './routes/webSearch.js'
-import registerAdminSettingsRoutes from './routes/admin.js'
-import registerProjectRoutes from './routes/projects.js'
-import registerMemoryRoutes from './routes/memory.js'
-import registerAdminUsageRoutes from './routes/adminUsage.js'
-import registerAgentRoutes from './routes/agents.js'
-import registerAdminAgentRoutes from './routes/adminAgents.js'
-import registerAdminScheduleRoutes from './routes/adminSchedules.js'
-import registerMcpAppsRoutes from './routes/mcpApps.js'
+import registerMessageRoutes from './routes/messages.ts'
+import registerStaticRoutes from './routes/static.ts'
+import registerHealthRoutes from './routes/health.ts'
+import registerCostRoutes from './routes/costs.ts'
+import registerWebSearchRoutes from './routes/webSearch.ts'
+import registerAdminSettingsRoutes from './routes/admin.ts'
+import registerProjectRoutes from './routes/projects.ts'
+import registerMemoryRoutes from './routes/memory.ts'
+import registerAdminUsageRoutes from './routes/adminUsage.ts'
+import registerAgentRoutes from './routes/agents.ts'
+import registerAdminAgentRoutes from './routes/adminAgents.ts'
+import registerAdminScheduleRoutes from './routes/adminSchedules.ts'
+import registerMcpAppsRoutes from './routes/mcpApps.ts'
 import registerEgressRoutes from './routes/egress.ts'
 import registerGeoRoutes from './routes/geo.ts'
 import registerModelRoutingRoutes from './routes/modelRouting.ts'
@@ -76,7 +76,7 @@ import { APP_VERSION } from './version.ts'
 // build, Node's native __dirname is the bundle's folder (server-dist/); in ESM
 // dev we derive it from import.meta.url. `typeof __dirname` is safe in both.
 // Kept in this entry file: both bundles (server-dist/index.cjs and the AppKit
-// server-dist/appkit.mjs) sit one level below the root, like server/index.js.
+// server-dist/appkit.mjs) sit one level below the root, like server/index.ts.
 function baseDir() {
   if (typeof __dirname !== 'undefined') return __dirname
   return path.dirname(fileURLToPath(import.meta.url))
@@ -85,11 +85,13 @@ const DIST = path.join(baseDir(), '..', 'client', 'dist')
 const PORT = parseInt(process.env.PORT || '8000', 10)
 
 // every gateway call made while serving a request is priced into the cost
-// ledger (taxímetro) — see server/usage.js
-setUsageSink(recordUsage)
+// ledger (taxímetro) — see server/usage.ts
+setUsageSink(recordUsage as Parameters<typeof setUsageSink>[0])
 
 // which build is running: the first thing to check in an incident
 logger.info(`AI Prism version ${APP_VERSION ?? 'unknown'}`)
+// the runtime the process actually got (Node version, which OTEL_* variables exist: names only, never values)
+logger.info(`runtime ${JSON.stringify({ node: process.versions.node, otelVars: Object.keys(process.env).filter((k) => k.startsWith('OTEL_')).sort() })}`)
 
 const app = express()
 installMiddleware(app)
@@ -190,7 +192,7 @@ if (!process.env.NODE_TEST_CONTEXT) {
   })
 }
 
-// APPKIT_BOOT=1: server/appkit.js (AppKit `createApp`) mounts this app inside
+// APPKIT_BOOT=1: server/appkit.ts (AppKit `createApp`) mounts this app inside
 // AppKit's server plugin instead of listening here. Default boot path unchanged.
 if (process.env.APPKIT_BOOT !== '1') {
   app.listen(PORT, listenHost(), () => {

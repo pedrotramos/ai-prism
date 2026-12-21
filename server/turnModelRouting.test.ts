@@ -229,7 +229,7 @@ async function newSession(): Promise<string> {
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('./index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

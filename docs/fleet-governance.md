@@ -99,7 +99,7 @@ It is the basis for decommissioning (§7). Items to record besides the table abo
 ### 3.4 Versions
 
 `GET /api/health` (behind the same authentication as the rest of `/api`) answers
-`{ status, db, version, commit, uptime_s }` (`server/routes/health.js`, `server/version.ts`):
+`{ status, db, version, commit, uptime_s }` (`server/routes/health.ts`, `server/version.ts`):
 `version` is the `package.json` version stamped at build time. Record the commit SHA in the
 inventory (§3.3) on every `apps deploy` as well, because `version` changes only on a release.
 

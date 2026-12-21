@@ -401,7 +401,7 @@ test('worst measured deck tweak (4 x 6 MiB images + a 9 MiB speaker note + 40 fu
 })
 
 // W2-16: the studio inputs are capped (9 MiB per note, 4 attachments of 6 MiB,
-// server/routes/decks.js), so the honest maximum of a studio-media body is the
+// server/routes/decks.ts), so the honest maximum of a studio-media body is the
 // AI edit at those caps — larger than the 25.6 MB native export. The class is
 // that body plus a small headroom (JSON escaping of the slides' attribute
 // quotes, a selection's outerHTML), not a round number far above it.

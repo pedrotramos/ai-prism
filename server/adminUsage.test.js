@@ -149,7 +149,7 @@ if (!SKIP) {
   env.DATABRICKS_HOST = gw.url
 }
 adminUsage = await import('./db/adminUsage.ts')
-const { app: expressApp } = await import('./index.js')
+const { app: expressApp } = await import('./index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = expressApp.listen(0, '127.0.0.1', resolve)

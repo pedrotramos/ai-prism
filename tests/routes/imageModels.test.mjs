@@ -88,7 +88,7 @@ before(async () => {
   const { startFakeGateway } = await import('../../scripts/fake-gateway.mjs')
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
-  const { app } = await import('../../server/index.js')
+  const { app } = await import('../../server/index.ts')
   await new Promise((r) => (server = app.listen(0, '127.0.0.1', r)))
   base = `http://127.0.0.1:${server.address().port}`
   await call('GET', '/api/image-models') // ensureReady: creates the schema on a fresh database

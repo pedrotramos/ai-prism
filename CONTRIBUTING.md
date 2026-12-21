@@ -82,13 +82,13 @@ to a running app: [docs/setup.md](docs/setup.md).
 
 ## Server module map
 
-The Express server (`server/`) is split by responsibility. `server/index.js` only assembles the
+The Express server (`server/`) is split by responsibility. `server/index.ts` only assembles the
 app: it installs the middleware, registers the route modules in the order of the `routes` list,
 serves the static frontend, and installs the final error handler.
 
 | Module | What it contains |
 | --- | --- |
-| `server/index.js` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler, and the `listen` (skipped with `APPKIT_BOOT=1`). |
+| `server/index.ts` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler, and the `listen` (skipped with `APPKIT_BOOT=1`). |
 | `server/middleware/index.ts` | `installMiddleware(app)` in this order: request id, security headers, `security`, CSRF guard on `/api`, numeric validation of `:id`/`:messageId`, `express.json`. It also exports `upload` (multer) and `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: proxy identity, email-to-token binding, and the cost meter scope. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 for anyone who is not an admin. |
@@ -99,25 +99,25 @@ serves the static frontend, and installs the final error handler.
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilities for the AI "tweaks" (deck, spreadsheet, document). |
 | `server/lib/embeddings.ts` | Session and message embeddings, and the history backfill. |
-| `server/routes/admins.js` | `/api/me` and the app administrators. |
-| `server/routes/models.js` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
-| `server/routes/sessions.js` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
-| `server/routes/toolsSearch.js` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
-| `server/routes/mcpConnections.js` | The user's MCP connections. |
-| `server/routes/mcpCatalog.js` | The admin's MCP catalog. |
-| `server/routes/skills.js` | Authored skills. |
-| `server/routes/deckTemplates.js` | Design systems (presentation templates). |
-| `server/routes/decks.js` | Deck Studio: read, edit, tweak, and `.pptx` export. |
-| `server/routes/images.js` | Bytes of the generated images. |
-| `server/routes/spreadsheets.js` | Spreadsheet studio. |
-| `server/routes/documents.js` | Document studio. |
-| `server/routes/messages.js` | Active variant, prompt editing, and `deck-questions` answers. |
-| `server/routes/static.js` | `client/dist` and the SPA fallback; registered after all the API routes. |
+| `server/routes/admins.ts` | `/api/me` and the app administrators. |
+| `server/routes/models.ts` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
+| `server/routes/sessions.ts` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
+| `server/routes/toolsSearch.ts` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
+| `server/routes/mcpConnections.ts` | The user's MCP connections. |
+| `server/routes/mcpCatalog.ts` | The admin's MCP catalog. |
+| `server/routes/skills.ts` | Authored skills. |
+| `server/routes/deckTemplates.ts` | Design systems (presentation templates). |
+| `server/routes/decks.ts` | Deck Studio: read, edit, tweak, and `.pptx` export. |
+| `server/routes/images.ts` | Bytes of the generated images. |
+| `server/routes/spreadsheets.ts` | Spreadsheet studio. |
+| `server/routes/documents.ts` | Document studio. |
+| `server/routes/messages.ts` | Active variant, prompt editing, and `deck-questions` answers. |
+| `server/routes/static.ts` | `client/dist` and the SPA fallback; registered after all the API routes. |
 
 Rules:
 
 - **New endpoint** = a new file `server/routes/<name>.js` that exports `register(app)` + **one
-  line** at the end of the `routes` list in `server/index.js`.
+  line** at the end of the `routes` list in `server/index.ts`.
 - Routes are registered **directly on the `app`**, not on an `express.Router`: the
   `app.param(['id', 'messageId'])` does not apply inside a router, and the routes would lose the
   numeric validation of the ids.
@@ -310,7 +310,7 @@ The same script as post-deploy, against the local server and the fake:
 ```bash
 npm run fake-gateway -- --port 8787 &
 LOCAL_DEV_MODE=1 DATABRICKS_HOST=http://127.0.0.1:8787 PGHOST=127.0.0.1 PGPORT=55432 \
-  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.js &
+  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.ts &
 APP_URL=http://127.0.0.1:8000 SMOKE_SKIP_ARTIFACT=0 npm run smoke
 ```
 

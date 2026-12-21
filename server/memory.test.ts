@@ -138,7 +138,7 @@ const memory = await import('./memory.ts')
 const memoryDb = await import('./db/memory.ts')
 const turn = await import('./turn.ts')
 const tools = await import('./tools.ts')
-const { app } = await import('./index.js')
+const { app } = await import('./index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve as () => void)

@@ -1,23 +1,23 @@
 // AppKit bootstrap — the default boot path (docs/adr/0001-appkit.md).
 //
 // Strangler seam: AppKit's server plugin owns the HTTP listener, /health and the
-// request-metrics/error middleware; our existing Express app (server/index.js) is
+// request-metrics/error middleware; our existing Express app (server/index.ts) is
 // mounted as a sub-application through `appkit.server.extend`, so no route is
 // rewritten.
 //
 // Production: server-dist/index.cjs (server/boot.cjs) imports the bundled copy of
-// this file unless APPKIT_BOOT=0. Dev: `node server/appkit.js`.
+// this file unless APPKIT_BOOT=0. Dev: `node server/appkit.ts`.
 import { createApp, server } from '@databricks/appkit'
 import { listenHost } from './requestIdentity.ts'
 import { requestIdHeader } from './middleware/requestId.ts'
 import { logger } from './log.ts'
 import { APPKIT_BODY_LIMIT } from './middleware/security.ts'
 
-// index.js listens on its own unless APPKIT_BOOT=1. Set it before index.js is
+// index.ts listens on its own unless APPKIT_BOOT=1. Set it before index.ts is
 // evaluated (hence the dynamic import: static imports are hoisted), or the legacy
 // listener and AppKit would both try to bind PORT (ADR 0001 E11).
 process.env.APPKIT_BOOT = '1'
-const { app: legacyApp } = await import('./index.js')
+const { app: legacyApp } = await import('./index.ts')
 
 const PORT = parseInt(process.env.PORT || '8000', 10)
 
@@ -25,17 +25,21 @@ const PORT = parseInt(process.env.PORT || '8000', 10)
 // Express's own query/init layers). AppKit offers no hook that runs before its
 // routes; tests/appkit-boot.test.mjs asserts the header on AppKit's /health, so
 // an AppKit upgrade that changes this layout fails the boot gate, not silently.
-export function prependMiddleware(expressApp, fn) {
+type Layer = { name: string; handle: unknown }
+// the slice of an Express 4 app this seam touches; `_router` is not in the public typings
+type LooseExpressApp = { use(fn: unknown): unknown; _router?: { stack?: Layer[] } }
+
+export function prependMiddleware(expressApp: LooseExpressApp, fn: unknown) {
   expressApp.use(fn)
   const stack = expressApp._router?.stack
   const i = stack ? stack.findIndex((l) => l.handle === fn) : -1
-  if (i < 0) {
+  if (!stack || i < 0) {
     logger.warn('appkit: could not move the request-id layer ahead of AppKit routes; its own responses lack x-request-id')
     return
   }
   const [layer] = stack.splice(i, 1)
   const at = stack.findIndex((l) => l.name !== 'query' && l.name !== 'expressInit')
-  stack.splice(at < 0 ? stack.length : at, 0, layer)
+  stack.splice(at < 0 ? stack.length : at, 0, layer as Layer)
 }
 
 await createApp({
