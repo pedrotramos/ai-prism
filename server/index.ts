@@ -22,6 +22,7 @@ import registerPreferencesRoutes from './routes/preferences.ts'
 import registerOauthConnectionRoutes from './routes/oauthConnection.ts'
 import registerSchedulesRotateKeyRoutes from './domains/schedules/routes/schedulesRotateKey.ts'
 import registerTourRoutes from './routes/tour.ts'
+import { registerPinRoutes } from './domains/pins/index.ts'
 import registerScheduleRoutes from './domains/schedules/routes/schedules.ts'
 import registerScheduleProposalRoutes from './domains/schedules/routes/scheduleProposals.ts'
 import registerScheduleGrantRoutes from './domains/schedules/routes/schedulesGrant.ts'
@@ -110,6 +111,7 @@ const routes = [
   registerUcSkillsRoutes,
   registerUcSkillsUserRoutes,
   registerTourRoutes,
+  registerPinRoutes,
   registerSkillRoutes,
   registerDeckTemplateRoutes,
   registerDeckRoutes,

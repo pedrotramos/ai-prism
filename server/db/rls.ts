@@ -155,6 +155,9 @@ export const RLS_0055_TABLES = Object.freeze(['schedule_grants'])
 // material, which lives in UC secrets). The scheduler identity reads and writes it (the rotation leader), an admin reads it (the admin card). ENABLE + FORCE.
 export const RLS_0056_TABLES = Object.freeze(['schedule_token_keys'])
 
+// created with its policy by 0063_user_pins (F1 pins): what each user pinned (chats, projects, agents, artifacts). Direct family: own rows only.
+export const RLS_0063_TABLES = Object.freeze(['user_pins'])
+
 export const RLS_TABLES = Object.freeze([
   ...RLS_PER_USER_TABLES,
   ...RLS_MIXED_TABLES,
@@ -178,4 +181,5 @@ export const RLS_TABLES = Object.freeze([
   ...RLS_0054_TABLES,
   ...RLS_0055_TABLES,
   ...RLS_0056_TABLES,
+  ...RLS_0063_TABLES,
 ])

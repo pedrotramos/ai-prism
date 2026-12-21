@@ -1,5 +1,5 @@
 // Portuguese (pt-BR) UI catalog — sidebar: sidebar and history page.
-// Namespaces owned by this file: sidebar.*, history.*.
+// Namespaces owned by this file: sidebar.*, history.*, pins.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 import type en from '../en/sidebar.ts'
 
@@ -60,6 +60,18 @@ const catalog: Record<keyof typeof en, string> = {
   'sidebar.spendRetry': 'Tentar de novo',
   'sidebar.sharedWithMe': 'Compartilhados comigo',
   'sidebar.sharedFrom': 'de {name}',
+  // pins (F1)
+  'pins.pin': 'Fixar',
+  'pins.unpin': 'Desafixar',
+  'pins.pinAria': 'Fixar {title}',
+  'pins.unpinAria': 'Desafixar {title}',
+  'pins.group': 'Fixados',
+  'pins.filter': 'Fixados',
+  'pins.emptyFilter': 'Nada fixado ainda',
+  'pins.emptyFilterHint': 'Use o alfinete de um cartão para mantê-lo aqui.',
+  'pins.errorLimit': 'Você pode fixar até 50 de cada tipo. Desafixe um antes.',
+  'pins.errorGeneric': 'Não foi possível atualizar o item fixado. Tente de novo.',
+  'pins.kindProject': 'Projeto',
 }
 
 export default catalog

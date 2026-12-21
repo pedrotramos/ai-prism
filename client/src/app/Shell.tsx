@@ -31,6 +31,7 @@ import { mergeProjectChats, useProjectChats } from '../components/projects/usePr
 import { useMonthSpend, type UsageSummary } from '../components/CostMeter.tsx'
 import CostDialog from '../components/CostDialog.tsx'
 import { getJSON } from '../api.ts'
+import { onPinFailure } from '../hooks/usePins.ts'
 import { firstNameFromEmail } from '../components/welcome/suggestions.ts'
 import ChatView from './ChatView.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -215,6 +216,12 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
     s.openProjects(projectId)
   }
   const t = useT()
+  // a pin the server refused was already put back: say why (the cap, or any other failure)
+  const pushPinToast = toasts.pushToast
+  useEffect(() => {
+    onPinFailure((f) => pushPinToast({ message: t(f === 'limit' ? 'pins.errorLimit' : 'pins.errorGeneric'), tone: 'error' }))
+    return () => onPinFailure(null)
+  }, [pushPinToast, t])
   const act = (plan: ReturnType<typeof planShare>) => {
     // a chat already in a project goes to that project's members
     if (plan.kind === 'open-members') return openMembers(plan.projectId)
