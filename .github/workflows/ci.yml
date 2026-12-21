@@ -124,6 +124,8 @@ jobs:
           DATABRICKS_HOST: http://127.0.0.1:8787
           DATABRICKS_USER_EMAIL: smoke@example.com
           DATABRICKS_USER_TOKEN: fake-token
+          # AppKit's boot authenticates against DATABRICKS_HOST (the fake answers SCIM /Me) before it serves
+          DATABRICKS_TOKEN: fake-token
           PGHOST: 127.0.0.1
           PGPORT: '55432'
           PGUSER: ai_prism
