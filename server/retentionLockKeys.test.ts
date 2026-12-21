@@ -179,7 +179,7 @@ test('the guard accepts imported keys and imported hash helpers, and ignores com
   assert.deepEqual(bad("await c.query('SELECT pg_advisory_xact_lock($1)', [OK_LOCK_KEY])"), [])
   assert.deepEqual(bad('await c.query(`SELECT pg_try_advisory_xact_lock($1) AS ok`, [OK_LOCK_KEY])'), [])
   assert.deepEqual(bad('await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [lockName(email)])'), [])
-  assert.deepEqual(bad("import { A as OK2 } from './lockKeys.ts'\nawait c.query('SELECT pg_advisory_unlock($1)', [OK2])"), [])
+  assert.deepEqual(bad("import { A as OK2 } from '../lockKeys.ts'\nawait c.query('SELECT pg_advisory_unlock($1)', [OK2])"), [])
   assert.deepEqual(bad('// pg_advisory_lock(1) is mentioned here\n/* and pg_try_advisory_lock(2)\n here */\nconst x = 1'), [])
 })
 

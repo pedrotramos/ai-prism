@@ -94,7 +94,7 @@ test('the esbuild server bundle of a shared .ts module adds no "use strict" dire
 
 // The first Node release that runs `.ts` without a flag (type stripping on by
 // default). Verified with real runs, not taken from release notes: on 22.17.0
-// `import('./deckTheme.ts')` fails with ERR_UNKNOWN_FILE_EXTENSION and
+// `import('./shared/deckTheme.ts')` fails with ERR_UNKNOWN_FILE_EXTENSION and
 // `process.features.typescript` is false; on 22.18.0 it imports and is 'strip'.
 const TYPE_STRIPPING_FLOOR = [22, 18, 0]
 
