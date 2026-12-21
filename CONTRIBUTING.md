@@ -103,8 +103,8 @@ serves the static frontend, and installs the final error handler.
 | `server/routes/models.js` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
 | `server/routes/sessions.js` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
 | `server/routes/toolsSearch.js` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
-| `server/routes/mcpConnections.js` | The user's MCP connections. |
-| `server/routes/mcpCatalog.js` | The admin's MCP catalog. |
+| `server/domains/mcp/routes/mcpConnections.js` | The user's MCP connections. |
+| `server/domains/mcp/routes/mcpCatalog.js` | The admin's MCP catalog. |
 | `server/routes/skills.js` | Authored skills. |
 | `server/routes/deckTemplates.js` | Design systems (presentation templates). |
 | `server/routes/decks.js` | Deck Studio: read, edit, tweak, and `.pptx` export. |

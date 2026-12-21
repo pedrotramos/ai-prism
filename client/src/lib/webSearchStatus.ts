@@ -1,4 +1,4 @@
-// Pure mapping from GET /api/admin/web-search/status (server/webSearch/index.js
+// Pure mapping from GET /api/admin/web-search/status (server/domains/web/webSearch/index.js
 // webSearchStatus) to the admin card's states (W2-11b). Counts and fixed codes
 // only: the payload never carries a key value or a query, and nothing here
 // reads anything but the documented fields.

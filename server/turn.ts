@@ -1393,7 +1393,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // skip the fetch entirely. Deck turns still get it (cached across turns).
   const selectedTemplate = caps.deck ? await turnDeps.getSelectedDeckTemplate(req.email, req.token) : null
   // web search: ONE decision per turn from cached availability (never awaits a
-  // probe — server/webSearch). The same object names the tool in the grounding
+  // probe — server/domains/web/webSearch). The same object names the tool in the grounding
   // directive and registers it in buildToolDefs, so the directive mentions
   // web_search iff the tool is offered in this turn.
   const { policy: toolPolicy, degraded: toolPolicyDegraded } = await toolPolicyP

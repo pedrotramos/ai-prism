@@ -9,7 +9,7 @@
 //   fx.calls / fx.reads          recorded tools/call and resources/read
 //   await fx.close()
 //
-// Used by server/mcpApps.test.ts and server/routes/mcpApps.test.ts. No Databricks workspace, no network beyond loopback.
+// Used by server/domains/mcp/mcpApps.test.ts and server/domains/mcp/routes/mcpApps.test.ts. No Databricks workspace, no network beyond loopback.
 import http from 'node:http'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'

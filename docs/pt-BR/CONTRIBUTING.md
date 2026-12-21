@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=0a3f0fc3655d06894df9ef323bd2af1f2c5ec1f6 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=334c4afe13ee730bec9793794f8a01300c024782 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -103,8 +103,8 @@ frontend estático e instala o tratador de erro final.
 | `server/routes/models.js` | Modelos de chat e de imagem, política de ferramentas, resumo de custo, catálogo de modelos do admin. |
 | `server/routes/sessions.js` | Sessões: lista, busca, keep-alive, mensagens, compactação, edição e exclusão. |
 | `server/routes/toolsSearch.js` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
-| `server/routes/mcpConnections.js` | Conexões MCP do usuário. |
-| `server/routes/mcpCatalog.js` | Catálogo MCP do admin. |
+| `server/domains/mcp/routes/mcpConnections.js` | Conexões MCP do usuário. |
+| `server/domains/mcp/routes/mcpCatalog.js` | Catálogo MCP do admin. |
 | `server/routes/skills.js` | Skills autorais. |
 | `server/routes/deckTemplates.js` | Design systems (modelos de apresentação). |
 | `server/routes/decks.js` | Deck Studio: leitura, edição, tweak e export `.pptx`. |

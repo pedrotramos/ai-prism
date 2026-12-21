@@ -64,7 +64,7 @@ const shown = (v: unknown): string => {
 
 /**
  * EXTERNAL_ASSET_ORIGINS (space- or comma-separated) or the admin list -> validated entries, lowercased, deduped, in order.
- * Same rules as sanitizeCspDomains (server/mcpApps.ts) with wildcards refused: https only, no userinfo, path, query or
+ * Same rules as sanitizeCspDomains (server/domains/mcp/mcpApps.ts) with wildcards refused: https only, no userinfo, path, query or
  * fragment, no IP literal, at least two labels, at most 32 entries, never the app, workspace or Databricks hosts.
  * Invalid entries (and those past the cap) are returned in `rejected`, for a startup warning.
  */

@@ -1,6 +1,6 @@
 // AI Branding Agent: extracts a company's visual identity (brand name, palette,
 // typography, logos, theme, button shape, copy) from either:
-//   1. A public website URL (SSRF-hardened via server/web.ts `safeGet`), or
+//   1. A public website URL (SSRF-hardened via server/domains/web/web.ts `safeGet`), or
 //   2. A local brand folder / files bundle (CSS/JSON tokens, brand guide, .pptx
 //      summary, logos, screenshots).
 //

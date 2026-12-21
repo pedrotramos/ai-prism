@@ -31,7 +31,7 @@ export function fixtureKey(method, url) {
   return `${method.toUpperCase()} ${u.pathname}${u.search}`
 }
 
-// MCP Apps (W4-5): the View route with the headers of the REAL builder (server/mcpApps.ts), a context answer, a recording tool-call
+// MCP Apps (W4-5): the View route with the headers of the REAL builder (server/domains/mcp/mcpApps.ts), a context answer, a recording tool-call
 // endpoint and the feature status. The View is client/e2e/fixtures/mcp-app-view.html; every id serves it.
 const MCP_APP_VIEW = path.join(HERE, 'fixtures', 'mcp-app-view.html')
 const MCP_APP_CSP = { connectDomains: ['https://api.example.com'], resourceDomains: [], frameDomains: [], baseUriDomains: [] }

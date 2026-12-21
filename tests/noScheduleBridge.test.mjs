@@ -12,7 +12,7 @@ const JUSTIFIED = {
   'client/src/lib/mcpAppHost.ts': 'MCP Apps AppBridge',
   'client/src/lib/mcpAppHost.test.ts': 'MCP Apps AppBridge',
   'client/src/components/McpAppFrame.tsx': 'MCP Apps AppBridge',
-  'server/routes/mcpApps.ts': 'MCP Apps host bridge (a comment)',
+  'server/domains/mcp/routes/mcpApps.ts': 'MCP Apps host bridge (a comment)',
   'client/e2e/mcp-apps.spec.mjs': 'MCP Apps host bridge',
   // the design system's "token bridges" (a CSS technique)
   'client/src/index.css': 'CSS token bridges',

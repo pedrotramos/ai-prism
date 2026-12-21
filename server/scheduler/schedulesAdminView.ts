@@ -22,7 +22,7 @@ export interface SchedulesAdminView {
 }
 
 export interface SchedulesAdminDeps {
-  /** the deploy config verdict (the route passes server/oauthConnection.ts orgFromConfig: only the routes import the capability) and the client id (not a secret: a public client) */
+  /** the deploy config verdict (the route passes server/domains/mcp/oauthConnection.ts orgFromConfig: only the routes import the capability) and the client id (not a secret: a public client) */
   integration(): { configured: boolean; clientId: string }
   ring(): Promise<TokenKeyRing>
   /** the key store as the provider last saw it; absent for an older caller */

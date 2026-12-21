@@ -167,7 +167,7 @@ export const WEB_SEARCH_TOOL_FN_NAME = 'web_search'
 export const WEB_FETCH_TOOL_FN_NAME = 'web_fetch'
 
 // Web grounding has a stable model-facing contract (`web_search` + `web_fetch`)
-// whatever backend answers (server/webSearch: managed MCP → designated external
+// whatever backend answers (server/domains/web/webSearch: managed MCP → designated external
 // MCP → keyed APIs). Page retrieval is always native (web.js) so a search
 // snippet can never be mistaken for the source's actual contents. Whether the
 // pair is registered on a turn is decided ONCE per turn by webSearchForTurn

@@ -9,7 +9,7 @@ reserved and no ADR will be backfilled under them.
 |---|---|---|---|---|
 | [0001](./0001-appkit.md) | Databricks AppKit as the default boot, adopted incrementally | Accepted | 2026-11-18 | Server bootstrap, packaging, Lakebase, telemetry, AppKit plugins |
 | [0006](./0006-typescript.md) | TypeScript by ownership, strict for `.ts` only | Accepted | 2026-11-17 | `tsconfig.json`, `shared/**`, the rule for later conversions |
-| [0007](./0007-web-search-backend.md) | Web search backend, MCP-first | Accepted | 2026-11-18 | `server/webSearch/**`, `web_search` / `web_fetch` |
+| [0007](./0007-web-search-backend.md) | Web search backend, MCP-first | Accepted | 2026-11-18 | `server/domains/web/webSearch/**`, `web_search` / `web_fetch` |
 | [0008](./0008-fixed-cost-ledger-rows.md) | Fixed-cost usage ledger rows | Accepted | 2026-11-18 | `server/usage.ts`, `usage_ledger` |
 | [0013](./0013-project-context.md) | Project context through the turn context-provider registry, inline under a token budget | Accepted | 2026-11-20 | `server/projectContext.ts`, `server/db/projects.ts`, migration `0009_project_context` |
 | [0014](./0014-message-authorship.md) | Message authorship stamped by the database | Accepted | 2026-11-20 | Migration `0009_project_context` (`chat_messages.sent_by`), `server/db.ts` |
@@ -17,7 +17,7 @@ reserved and no ADR will be backfilled under them.
 | [0016](./0016-project-membership-set.md) | Project membership as a per-statement set | Accepted | 2026-11-20 | Migration `0008_project_member_set`, the `aipj_*` policies, `server/ownerScopedWrites.ts`, `server/db/projects.ts` |
 | [0017](./0017-agent-definitions-approval.md) | Agent definitions with database-enforced admin approval | Accepted | 2026-11-21 | Migration `0015_agents`, `server/agents/**`, `server/db/agents.ts`, `server/db/rls.ts` |
 | [0018](./0018-unattended-agent-runs.md) | Unattended agent runs: SP identity, leaderless claim with per-run leases | Accepted | 2026-11-22 | `server/scheduler/**`, `server/db/agentScheduler.ts`, `server/index.js` |
-| [0019](./0019-mcp-apps-host.md) | MCP Apps host: an opaque-origin View route with a header CSP; ext-apps pinned at 1.7.5 | Accepted | 2026-11-22 | Migration `0016_tool_call_ui_resource`, `server/mcpApps.ts`, `server/routes/mcpApps.ts`, `client/src/lib/mcpAppHost.ts`, `@modelcontextprotocol/ext-apps` |
+| [0019](./0019-mcp-apps-host.md) | MCP Apps host: an opaque-origin View route with a header CSP; ext-apps pinned at 1.7.5 | Accepted | 2026-11-22 | Migration `0016_tool_call_ui_resource`, `server/domains/mcp/mcpApps.ts`, `server/domains/mcp/routes/mcpApps.ts`, `client/src/lib/mcpAppHost.ts`, `@modelcontextprotocol/ext-apps` |
 | [0020](./0020-agents-unified-catalog.md) | One agent catalog, three sources, one tool kind | Accepted | 2026-12-10 | `server/agents/**`, `server/routes/agentCatalog.ts`, `shared/agents.ts`, `client/src/components/agentsHub/**` |
 | [0021](./0021-agent-studio-versioned-graphs-shared-by-role.md) | Studio agents are versioned graphs, shared by role | Accepted | 2026-12-10 | Migrations `0043_studio_agents`, `0044_agent_sharing`, `shared/agentGraph.ts`, `server/routes/studioAgents.ts`, `server/routes/adminAgentShares.ts` |
 | [0022](./0022-agent-runs-act-as-the-invoker.md) | Agent runs act as the invoker | Accepted | 2026-12-10 | `server/agentFlow/**`, `server/routes/studioAgents.ts` |
