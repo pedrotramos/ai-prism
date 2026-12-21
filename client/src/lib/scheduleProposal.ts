@@ -10,7 +10,7 @@ export interface ProposalCadence {
   monthday?: number
 }
 
-/** The `schedule-proposal` block the server stages (server/scheduleTool.ts). `refusal` is set when the envelope or the input refused it. */
+/** The `schedule-proposal` block the server stages (server/domains/schedules/scheduleTool.ts). `refusal` is set when the envelope or the input refused it. */
 export interface ProposalBlock {
   type: 'schedule-proposal'
   proposalId: string

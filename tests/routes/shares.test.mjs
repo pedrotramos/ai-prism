@@ -122,7 +122,7 @@ before(async () => {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
   const { default: express } = await import('express')
-  const { default: registerShareRoutes } = await import('../../server/routes/shares.ts')
+  const { default: registerShareRoutes } = await import('../../server/domains/artifacts/routes/shares.ts')
   const app = express()
   app.use(express.json())
   registerShareRoutes(app, deps)
@@ -811,7 +811,7 @@ test('preview (SH8): carries the admin policy the dialog needs: live only while 
 })
 
 test('audit: counts and kinds only (never an address or content); a view is recorded once per recipient, share and day; denials are rate-limited', { skip: SKIP }, async () => {
-  const { resetShareAuditState } = await import('../../server/shareAudit.ts')
+  const { resetShareAuditState } = await import('../../server/domains/artifacts/shareAudit.ts')
   resetShareAuditState()
   const chat = await seedChat(OWNER)
   await q(`DELETE FROM admin_audit WHERE action LIKE 'share.%'`)

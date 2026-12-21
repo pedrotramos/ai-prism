@@ -5,7 +5,7 @@
 //   node --test server/authz.test.ts
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { fetchScimMe, groupCheckStatus, isAdmin, isOwner, ownerEmail, userGroups, workspaceHost } from './authz.ts'
+import { fetchScimMe, groupCheckStatus, invalidateAdminsCache, isAdmin, isOwner, ownerEmail, userGroups, setAdminsSource, workspaceHost, GROUPS_TTL_MS } from './authz.ts'
 
 const KEYS = ['APP_OWNER_EMAIL', 'DATABRICKS_USER_EMAIL', 'DATABRICKS_HOST'] as const
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]))
@@ -91,4 +91,49 @@ test('userGroups: lowercases group names, caches per email, and flips groupCheck
 test('isAdmin: the owner is an admin without touching the admins table', async () => {
   process.env.APP_OWNER_EMAIL = 'boss@example.com'
   assert.equal(await isAdmin('Boss@Example.com', 'tok'), true)
+})
+
+// C-10: a revoked group membership must not outlive a privileged operation.
+test('GROUPS_TTL_MS is 60 s', () => {
+  assert.equal(GROUPS_TTL_MS, 60_000)
+})
+
+test('userGroups({ fresh }) bypasses and refreshes the cache; invalidateAdminsCache drops cached groups too', async () => {
+  process.env.DATABRICKS_HOST = 'https://h.example'
+  let groups = [{ display: 'Admins-C10' }]
+  let n = 0
+  globalThis.fetch = (async () => {
+    n++
+    return new Response(JSON.stringify({ groups }))
+  }) as typeof fetch
+  assert.deepEqual([...(await userGroups('c10@example.com', 'tok'))], ['admins-c10'])
+  groups = []
+  assert.deepEqual([...(await userGroups('c10@example.com', 'tok'))], ['admins-c10'], 'cached')
+  assert.equal((await userGroups('c10@example.com', 'tok', { fresh: true })).size, 0, 'fresh sees the revocation')
+  assert.equal((await userGroups('c10@example.com', 'tok')).size, 0, 'and refreshed the cache')
+  groups = [{ display: 'Back' }]
+  assert.equal((await userGroups('c10@example.com', 'tok')).size, 0)
+  invalidateAdminsCache()
+  assert.deepEqual([...(await userGroups('c10@example.com', 'tok'))], ['back'])
+  assert.equal(n, 3, "initial read, fresh read, post-invalidate read")
+})
+
+test('isAdmin({ fresh }): a group admin removed from the group loses admin at once on a privileged check', async () => {
+  process.env.DATABRICKS_HOST = 'https://h.example'
+  delete process.env.APP_OWNER_EMAIL
+  delete process.env.DATABRICKS_USER_EMAIL
+  // the admins list comes from the database: stub through the injection seam
+  setAdminsSource(async () => [{ kind: 'group', principal: 'ops-c10' }])
+  let member = true
+  globalThis.fetch = (async () => new Response(JSON.stringify({ groups: member ? [{ display: 'Ops-C10' }] : [] }))) as typeof fetch
+  try {
+    invalidateAdminsCache()
+    assert.equal(await isAdmin('x10@example.com', 'tok'), true)
+    member = false
+    assert.equal(await isAdmin('x10@example.com', 'tok'), true, 'a plain read check may use the cache (<= 60 s)')
+    assert.equal(await isAdmin('x10@example.com', 'tok', { fresh: true }), false, 'a privileged check revalidates')
+  } finally {
+    setAdminsSource(null)
+    invalidateAdminsCache()
+  }
 })

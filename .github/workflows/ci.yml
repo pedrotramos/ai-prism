@@ -72,6 +72,21 @@ jobs:
         # `|| true`: the checker's exit code is the step's exit code.
         run: node scripts/check-docs-i18n.mjs --ci
 
+      - name: Lint (oxlint, report-only)
+        # RS-4: AppKit's correctness rule set (.oxlintrc.json). Reports, never gates:
+        # the count ratchet below is the gate. `npm run lint` already exits 0.
+        run: npm run lint
+        continue-on-error: true
+
+      - name: Dead code (knip, report-only)
+        run: npm run knip
+        continue-on-error: true
+
+      - name: Lint and dead-code ratchet
+        # Fails only if an oxlint or knip count GREW past tests/ci/lintBaseline.json.
+        # After a cleanup lowers a count: node scripts/lint-ratchet.mjs --update.
+        run: node scripts/lint-ratchet.mjs
+
       - name: QA (checagens offline de deck/planilha/documento)
         run: npm run qa
 
@@ -98,7 +113,7 @@ jobs:
           APPKIT_BOOT_DIST: server-dist
         run: node --test tests/appkit-boot.test.mjs
 
-      - name: Smoke (G-smoke) against node server/index.js + fake AI Gateway
+      - name: Smoke (G-smoke) against node server/index.ts + fake AI Gateway
         # The real server, the CI Postgres and the fake gateway (scripts/fake-gateway.mjs,
         # shapes pinned to a live recording in tests/fixtures/gateway-shapes.live.json).
         # Same script as the post-deploy smoke (docs/operations.md §5), including the
@@ -124,7 +139,7 @@ jobs:
         run: |
           set -u
           node scripts/fake-gateway.mjs --port 8787 > /tmp/fake-gateway.log 2>&1 &
-          node server/index.js > /tmp/server.log 2>&1 &
+          node server/index.ts > /tmp/server.log 2>&1 &
           ready=0
           for i in $(seq 1 60); do
             if curl -fsS -o /dev/null http://127.0.0.1:8787/api/2.0/serving-endpoints && curl -fsS -o /dev/null "$APP_URL/api/me"; then
@@ -233,7 +248,7 @@ jobs:
         # FORCE ROW LEVEL SECURITY) must pass all 27 cases (the last one added: keep this number equal to the file's case count), the RLS suite all 23.
         env:
           PGPORT: '55432' # the service container's published port; tests never default it
-        run: node tests/run.mjs --shard ${{ matrix.shard }}/4 --fail-on-skip --expect server/isolation.test.js=27 --expect server/rls.test.js=23 --expect server/studioAgents.rls.test.ts=7 --expect server/agentSharing.rls.test.ts=10 --expect server/agentCatalog.rls.test.ts=6 --expect server/db/oauthConnection.rls.test.ts=2 --expect server/db/schedules.rls.test.ts=29 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3 --expect server/isolation.charts.test.js=4 --expect server/isolation.observability.test.js=9 --expect server/isolation.thumbnails.test.js=8 --expect server/isolation.thumbnailUrls.test.js=3
+        run: node tests/run.mjs --shard ${{ matrix.shard }}/4 --fail-on-skip --expect server/isolation.test.js=27 --expect server/rls.test.js=23 --expect server/studioAgents.rls.test.ts=7 --expect server/agentSharing.rls.test.ts=10 --expect server/agentCatalog.rls.test.ts=6 --expect server/db/oauthConnection.rls.test.ts=2 --expect server/db/schedules.rls.test.ts=30 --expect server/db/artifactVersions.rls.test.ts=16 --expect server/isolation.versions.test.js=15 --expect server/isolation.shareversions.test.js=11 --expect tests/routes/shares.versions.test.mjs=9 --expect server/isolation.artifactsAll.test.js=12 --expect tests/routes/artifacts.state.test.mjs=3 --expect server/isolation.charts.test.js=4 --expect server/isolation.observability.test.js=9 --expect server/isolation.thumbnails.test.js=8 --expect server/isolation.thumbnailUrls.test.js=3
 
   typecheck:
     name: Typecheck (tsc --noEmit)

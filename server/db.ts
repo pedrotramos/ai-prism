@@ -23,6 +23,7 @@ export {
   PG_POOL_IDLE_TIMEOUT_DEFAULT_MS,
   pgPoolIdleTimeoutMs,
   pgSslOptions,
+  warnIfUnverifiedTls,
   rememberGrantsCaller,
   runAppGrantsFromApp,
   withSchemaClient,

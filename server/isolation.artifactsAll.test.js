@@ -103,7 +103,7 @@ let DB
 let raw
 let app
 const fx = {}
-const { parseArtifactsQuery } = await import('./artifactsList.ts')
+const { parseArtifactsQuery } = await import('./domains/artifacts/artifactsList.ts')
 const { listArtifactsTx, ACCESS_RANK } = await import('./db/artifacts.ts')
 const { getArtifactState } = await import('./db/artifactVersions.ts')
 

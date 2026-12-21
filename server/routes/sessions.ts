@@ -1,7 +1,7 @@
 // Chat sessions: list, semantic search, keep-alive, one session (with its busy
 // state), messages, compaction, update and delete.
-import { parseSkillModes } from '../ucSkills/modes.ts'
-import { cleanStoredBlocks } from '../sanitizeDsHtml.ts'
+import { parseSkillModes } from '../domains/skills/ucSkills/modes.ts'
+import { cleanStoredBlocks } from '../domains/branding/sanitizeDsHtml.ts'
 import { authed } from './authed.ts'
 import type { Express } from 'express'
 import {

@@ -10,8 +10,10 @@
 // Each function comes twice: `fooTx(c, owner, ...)` runs on a client already inside an identity transaction (the unit the tests use, and how a
 // caller composes several steps atomically) and `foo(owner, token, ...)` opens that transaction with withTx.
 import { withTx } from './pool.ts'
+import { publishUserEventSafe, userEventCommitted } from './userEvents.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { turnAdmissionLockName } from '../lockKeys.ts'
+import { insertOwnedMessage } from '../ownerScopedWrites.ts'
 
 export type TurnRoute = 'chat' | 'continue' | 'regenerate' | 'schedule'
 export type TurnRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
@@ -245,13 +247,112 @@ export async function finishTurnRunTx(c: DbClient, ownerEmail: string, runId: st
   if (!isUuid(runId)) return false
   const r = await c.query(
     `UPDATE turn_runs SET status = $4, error_code = $5, message_id = $6::bigint, finished_at = COALESCE($7::timestamptz, now())
-      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'`,
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'
+      RETURNING session_id::text AS session_id, (backgrounded_at IS NOT NULL AND opened_at IS NULL) AS unseen`,
     [runId, ownerEmail, instanceId, f.status, f.errorCode, f.messageId ?? null, nowParam(f.now)]
   )
-  return (r.rowCount ?? 0) === 1
+  if ((r.rowCount ?? 0) !== 1) return false
+  // F5: only a run the user left (backgrounded) and has not opened is news for her other tabs; a run she watched needs no push (ids and status only)
+  if (r.rows[0].unseen === true) {
+    await publishUserEventSafe(c, ownerEmail, { kind: 'turn_finished', payload: { runId, sessionId: r.rows[0].session_id, status: f.status === 'interrupted' ? 'failed' : f.status } })
+  }
+  return true
 }
-export function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, f: FinishTurnRunInput): Promise<boolean> {
-  return withTx(ownerEmail, token, (c) => finishTurnRunTx(c, String(ownerEmail), runId, instanceId, f)) as Promise<boolean>
+export async function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, f: FinishTurnRunInput): Promise<boolean> {
+  const done = (await withTx(ownerEmail, token, (c) => finishTurnRunTx(c, String(ownerEmail), runId, instanceId, f))) as boolean
+  if (done) userEventCommitted(String(ownerEmail))
+  return done
+}
+
+// ---- salvageTurnRun ---------------------------------------------------------------------------------------------------
+
+/**
+ * The ONE arbiter between the engine's normal commit (commitTurnAnswer) and the shutdown salvage: `turn_runs.message_id` of the engine's OWN run
+ * (its id, this instance, still `running`; never "the chat's current run": a late commit from an interrupted run must not claim its successor).
+ * Whoever sets it first wins; the other sees it set and adopts that message. The conditional UPDATE row-locks the run, so a second writer waits for
+ * the first one's transaction to end and then reads its outcome (never two rows, whichever order or interleaving).
+ *   claimed  this message is the run's answer
+ *   lost     another writer's message already is the run's answer: roll yours back and adopt `messageId`
+ *   dropped  the run is no longer this engine's (ended, held by another instance, unknown) and records no answer: write nothing, whether or not the
+ *            chat has a newer run. Without a fence a late row could land after a successor or a regenerate completed and become the newest answer
+ */
+export async function claimRunAnswerTx(
+  c: DbClient,
+  ownerEmail: string,
+  run: { id: string; instanceId: string },
+  messageId: string | number
+): Promise<{ state: 'claimed' | 'lost' | 'dropped'; messageId: string }> {
+  if (!isUuid(run.id)) return { state: 'dropped', messageId: String(messageId) }
+  const u = await c.query(
+    `UPDATE turn_runs SET message_id = $4::bigint
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running' AND message_id IS NULL RETURNING id`,
+    [run.id, ownerEmail, run.instanceId, messageId]
+  )
+  if (u.rows.length) return { state: 'claimed', messageId: String(messageId) }
+  const e = await c.query(`SELECT message_id FROM turn_runs WHERE id = $1::uuid AND owner_email = $2`, [run.id, ownerEmail])
+  if (e.rows[0]?.message_id != null) return { state: 'lost', messageId: String(e.rows[0].message_id) }
+  return { state: 'dropped', messageId: String(messageId) }
+}
+
+/**
+ * The shutdown drain's last resort (server/turnRunner.ts drain): saves the partial answer of a run whose engine never finished it, ONCE per run.
+ * It writes under a savepoint and then claims `turn_runs.message_id` (claimRunAnswerTx's key): if the run already has an answer (the engine's commit
+ * got there first, or another salvage), or any other assistant row of this chat appeared since the run began (a writer that does not claim; one run
+ * per chat is live at a time), the savepoint is rolled back and that message is adopted, never doubled. It takes no lock before it writes, so a
+ * late engine commit is never held up by a salvage in flight. `saved` is true only for the caller whose row stayed.
+ */
+export async function salvageTurnRunTx(
+  c: DbClient,
+  ownerEmail: string,
+  runId: string,
+  instanceId: string,
+  o: { content: string }
+): Promise<{ messageId: string | null; saved: boolean }> {
+  if (!isUuid(runId)) return { messageId: null, saved: false }
+  const r = await c.query(
+    `SELECT session_id, started_at, message_id FROM turn_runs WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running'`,
+    [runId, ownerEmail, instanceId]
+  )
+  const run = r.rows[0]
+  if (!run) return { messageId: null, saved: false }
+  if (run.message_id != null) return { messageId: String(run.message_id), saved: false }
+  /** records `id` as the run's answer unless one is recorded already; returns the one that stands */
+  const adopt = async (id: string) => {
+    const u = await c.query(
+      `UPDATE turn_runs SET message_id = COALESCE(message_id, $2::bigint) WHERE id = $1::uuid AND status = 'running' RETURNING message_id`,
+      [runId, id]
+    )
+    return { messageId: u.rows.length ? String(u.rows[0].message_id) : id, saved: false }
+  }
+  const others = (except: string | null) =>
+    c.query(
+      `SELECT id FROM chat_messages WHERE session_id = $1 AND role = 'assistant' AND created_at >= $2 AND ($3::bigint IS NULL OR id <> $3::bigint) ORDER BY id LIMIT 1`,
+      [run.session_id, run.started_at, except]
+    )
+  const had = await others(null)
+  if (had.rows.length) return adopt(String(had.rows[0].id))
+  await c.query('SAVEPOINT salvage_answer')
+  const m = await insertOwnedMessage(c, ownerEmail, { sessionId: run.session_id, role: 'assistant', content: o.content })
+  const mine = String(m.id)
+  const other = await others(mine) // a fresh statement: it sees an answer committed while this INSERT waited
+  if (other.rows.length) {
+    await c.query('ROLLBACK TO SAVEPOINT salvage_answer')
+    return adopt(String(other.rows[0].id))
+  }
+  const claim = await c.query(
+    `UPDATE turn_runs SET message_id = $2::bigint WHERE id = $1::uuid AND instance_id = $3 AND status = 'running' AND message_id IS NULL RETURNING id`,
+    [runId, mine, instanceId]
+  )
+  if (!claim.rows.length) {
+    await c.query('ROLLBACK TO SAVEPOINT salvage_answer')
+    const cur = await c.query(`SELECT message_id FROM turn_runs WHERE id = $1::uuid`, [runId])
+    return { messageId: cur.rows[0]?.message_id != null ? String(cur.rows[0].message_id) : null, saved: false }
+  }
+  await c.query('RELEASE SAVEPOINT salvage_answer')
+  return { messageId: mine, saved: true }
+}
+export function salvageTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, o: { content: string }) {
+  return withTx(ownerEmail, token, (c) => salvageTurnRunTx(c, String(ownerEmail), runId, instanceId, o)) as Promise<{ messageId: string | null; saved: boolean }>
 }
 
 // ---- requestCancel ---------------------------------------------------------------------------------------------------

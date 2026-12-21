@@ -1,9 +1,9 @@
 // Helpers shared by the server/db/<feature>.ts files cut out of server/db.ts (RS-9).
 import { sessionPostSql } from '../ownerScopedWrites.ts'
-import { artifactWriteSql, liveSharedArtifactSql } from '../artifactAccess.ts'
-import { claimArtifact, releaseArtifact, withLeaseWrite } from '../artifactLease.ts'
+import { artifactWriteSql, liveSharedArtifactSql } from '../domains/artifacts/artifactAccess.ts'
+import { claimArtifact, releaseArtifact, withLeaseWrite } from '../domains/artifacts/artifactLease.ts'
 import type { VersionedKind } from '../../shared/artifactVersions.ts'
-import type { ArtifactKind } from '../artifactAccess.ts'
+import type { ArtifactKind } from '../domains/artifacts/artifactAccess.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 

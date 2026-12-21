@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { app } = await import('../index.js')
+const { app } = await import('../index.ts')
 const { JSON_ROUTE_LIMITS } = await import('../middleware/security.ts')
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'dist')
@@ -122,6 +122,7 @@ const EXPECTED_ROUTES = [
   'GET /api/decks/:id [auth,<anonymous>]',
   'GET /api/documents/:id [auth,<anonymous>]',
   'GET /api/documents/:id/export [auth,<anonymous>]',
+  'GET /api/events [auth,<anonymous>]',
   'GET /api/full-exports/:exportId [auth,<anonymous>]',
   'GET /api/full-exports/:exportId/file [auth,<anonymous>]',
   'GET /api/geo/:file [handler]',
@@ -233,7 +234,7 @@ const EXPECTED_ROUTES = [
   'POST /api/artifacts/:kind/:id/versions [auth,<anonymous>]',
   'POST /api/artifacts/:kind/:id/versions/:n/export [auth,<anonymous>]',
   'POST /api/artifacts/:kind/:id/versions/:n/restore [auth,<anonymous>]',
-  'POST /api/chat [auth,multerMiddleware,rebindUsageScope,<anonymous>]',
+  'POST /api/chat [auth,uploadGuard,rebindUsageScope,<anonymous>]',
   'POST /api/deck-templates [auth,<anonymous>]',
   'POST /api/deck-templates/:id/scope [auth,requireAdmin,<anonymous>]',
   'POST /api/deck-templates/:id/select [auth,<anonymous>]',

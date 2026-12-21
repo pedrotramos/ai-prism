@@ -1,5 +1,5 @@
 import { insertOwnedImage } from '../ownerScopedWrites.ts'
-import { artifactReadSql } from '../artifactAccess.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { readOnlyOf, liveSharedOf } from './_internal.ts'

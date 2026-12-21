@@ -13,9 +13,9 @@
 import { execStatement, warehouseId } from './warehouse.ts'
 import { ucResolveCacheGet, ucResolveCachePut } from './ucResolveCache.ts'
 import { withToolSpan } from './telemetry.ts'
-import { askGenie, askGenieOne } from './genie.ts'
+import { askGenie, askGenieOne } from './domains/genie/genie.ts'
 import { getGenieConversationId, setGenieConversationId } from './db.ts'
-import { askGenieSeeded } from './genieSeed.ts'
+import { askGenieSeeded } from './domains/genie/genieSeed.ts'
 import { chartCandidatesFromRows } from './analysis.ts'
 import { listMcpServerCached, callMcpTool } from './mcpClient.ts'
 import { fetchUiResource, isModelVisible, toolUiMeta, uiHostsFromEnv, MCP_APPS_LIMITS } from './mcpApps.ts'
@@ -25,9 +25,9 @@ import { externalMcpUrl, mcpAdmissionForTurn } from './externalMcp.ts'
 import { assertUserCredentialsAllowed, currentRunAs } from './runIdentity.ts'
 import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch.ts'
 import { workspaceHostOf, type SourceSeed } from './citations.ts'
-import { parseGenieAssets, type GenieAssetRefs } from './genieProvenance.ts'
+import { parseGenieAssets, type GenieAssetRefs } from './domains/genie/genieProvenance.ts'
 import { verifyAssets } from './assetVerify.ts'
-import { pythonUdfDDL } from '../shared/pythonUdf.js'
+import { pythonUdfDDL } from '../shared/pythonUdf.ts'
 import { randomUUID } from 'node:crypto'
 import { generateImage } from './llm.ts'
 import { putImageDataUrl, deleteImageFile } from './imageStore.ts'
@@ -36,10 +36,10 @@ import { logEgress } from './egressLog.ts'
 import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
-import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
-import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
-import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './agents/sources.ts'
-import type { AgentRegistry } from './agents/sources.ts'
+import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './domains/artifacts/artifactTools.ts'
+import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './domains/schedules/scheduleTool.ts'
+import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './domains/agents/agents/sources.ts'
+import type { AgentRegistry } from './domains/agents/agents/sources.ts'
 import { agentToolFnName } from '../shared/agents.ts'
 import type { AgentKey } from '../shared/agents.ts'
 
@@ -230,7 +230,7 @@ function imageErrMsgs(lang: string) {
 let builtinReady = false
 export async function ensureBuiltinPythonTool(token: string): Promise<void> {
   if (builtinReady) return
-  // The DDL lives in shared/pythonUdf.js so the deploy-time bundle job and this
+  // The DDL lives in shared/pythonUdf.ts so the deploy-time bundle job and this
   // lazy runtime provisioning stay byte-for-byte identical.
   await execStatement(token, pythonUdfDDL(pythonFqName()))
   builtinReady = true
@@ -632,7 +632,7 @@ function buildMcpToolGuide(servers: McpGuideServer[]): string {
 // built-in/attachable tool maps to one of these; a policy value of false hides
 // the whole group from users and blocks it server-side.
 // 'web-search' covers both web_search and web_fetch (W2-11a). 'memory' (W2-4) is
-// not a tool: off, it stops memory extraction, injection and listing (server/memory.js).
+// not a tool: off, it stops memory extraction, injection and listing (server/domains/memory/memory.ts).
 // 'agents' (T5): Studio, A2A and Unity agents as tools; `agents.studio`, `agents.a2a` and `agents.unity` switch one source off.
 export const TOOL_GROUP_KEYS = ['python', 'genie-one', 'image-gen', 'web-search', 'genie', 'vector-search', 'uc', 'mcp-external', 'memory', 'agents']
 
@@ -659,7 +659,7 @@ export async function buildToolDefs(
     mcpInfo = new Map(),
     suppressDataTools = false,
     // the turn's artifact capabilities ({ deck, spreadsheet, document }): offers
-    // create_/update_ tools for each (server/artifactTools.js, W2-12)
+    // create_/update_ tools for each (server/domains/artifacts/artifactTools.js, W2-12)
     artifacts = null,
     schedule = null,
     // turn-time credential admission of an MCP ref (W2-11d): name → { ok }.

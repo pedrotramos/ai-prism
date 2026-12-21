@@ -42,8 +42,8 @@
 //   detail goes to the server log only. Express's default page carries the stack
 //   trace whenever NODE_ENV isn't "production".
 import { logger } from './log.ts'
-import { EMPTY_EGRESS_POLICY, parseAllowedOrigins } from '../shared/urlEgressPolicy.js'
-import type { EgressPolicy } from '../shared/urlEgressPolicy.js'
+import { EMPTY_EGRESS_POLICY, parseAllowedOrigins } from '../shared/urlEgressPolicy.ts'
+import type { EgressPolicy } from '../shared/urlEgressPolicy.ts'
 import { currentExternalAssetOrigins } from './egressSetting.ts'
 
 export type CspEgressMode = 'enforce' | 'report'
@@ -154,6 +154,8 @@ export function securityHeaders({ env = process.env, origins = originsForRequest
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'same-origin')
     res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+    // S-02: the Apps proxy sends none (checked live). One year, no includeSubDomains, no preload.
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000')
     res.setHeader('Content-Security-Policy', lastCsp)
     next()
   }

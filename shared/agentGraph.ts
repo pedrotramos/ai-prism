@@ -68,7 +68,7 @@ export const NODE_CONFIG = {
   trigger_manual: z.strictObject({}),
   trigger_chat: z.strictObject({}),
   llm: z.strictObject({ prompt: Text.min(1), system: Text.optional(), model: Model.optional(), temperature: Temperature.optional() }),
-  agent: z.strictObject({ instructions: Text, prompt: Text.min(1), model: Model.optional(), temperature: Temperature.optional(), tools: z.array(ToolRef).default([]) }),
+  agent: z.strictObject({ instructions: Text, prompt: Text.min(1), model: Model.optional(), temperature: Temperature.optional(), tools: z.array(ToolRef).max(MAX_AGENT_TOOLS).default([]) }),
   if: z.strictObject({ left: Text, op: z.enum(IF_OPS), right: Text.optional() }),
   merge: z.strictObject({ mode: z.enum(['concat', 'first']).optional() }),
   approval: z.strictObject({ message: z.string().max(500).optional() }),
@@ -173,6 +173,9 @@ export function validateGraph(graph: unknown, opts: { trigger: RunTrigger }): Gr
     if (!(NODE_TYPES as readonly string[]).includes(raw.type)) return add('node_type_unknown', `${path}.type`, id)
     const type = raw.type as NodeType
     types.set(id, type)
+    // an oversized tools list is refused by its length alone, before zod visits a single item (the cap is also in the
+    // schema, as a second line); the detailed code stays tools_too_many
+    if (type === 'agent' && isObj(raw.config) && Array.isArray(raw.config.tools) && raw.config.tools.length > MAX_AGENT_TOOLS) return add('tools_too_many', `${path}.config.tools`, id)
     const parsed = NODE_CONFIG[type].safeParse(raw.config ?? {})
     if (!parsed.success) return add('config_invalid', `${path}.config`, id)
     if (type === 'agent') {

@@ -1,5 +1,5 @@
-import { sanitizeDsHtml } from '../sanitizeDsHtml.ts'
-import { attachDsStylesheet } from '../dsStylesheet.ts'
+import { sanitizeDsHtml } from '../domains/branding/sanitizeDsHtml.ts'
+import { attachDsStylesheet } from '../domains/branding/dsStylesheet.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import type { DeckTemplate } from '../../shared/deckTheme.js'

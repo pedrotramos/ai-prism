@@ -105,6 +105,9 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
   const port = await freePort()
   const home = path.join(work, `home-${port}`)
   mkdirSync(home, { recursive: true })
+  // AppKit >= 0.115 (Databricks SDK) throws ProfileError when DATABRICKS_CONFIG_FILE names a
+  // missing file, so isolate from ~/.databrickscfg with an EMPTY file, not an absent one.
+  writeFileSync(path.join(home, 'empty-databrickscfg'), '')
   // Clean env on purpose: no PG*, no LOCAL_DEV_MODE, no ~/.databrickscfg — only
   // what the Apps runtime would hand the process (host + credentials + PORT).
   const env = {
@@ -115,7 +118,7 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
     DATABRICKS_APP_NAME: 'ai-prism',
     DATABRICKS_HOST: workspaceUrl,
     DATABRICKS_TOKEN: 'fake-token',
-    DATABRICKS_CONFIG_FILE: path.join(home, 'no-databrickscfg'),
+    DATABRICKS_CONFIG_FILE: path.join(home, 'empty-databrickscfg'),
     ...extraEnv,
   }
   const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -265,8 +268,18 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
     assert.equal(r.status, 413)
   })
 
+  // AppKit's terminal errorHandlerMiddleware (plugins/server/index.js:414): errors that reach it (the JSON parser's, since it runs before our
+  // app) answer {error: <message>} with the error's own 4xx status and carry x-request-id (our layer sits ahead of AppKit's)
+  void test('malformed JSON is a JSON 400 {error} from AppKit\'s error handler, with x-request-id', async () => {
+    const res = await fetch(`${srv.base}/api/deck-templates`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name": ' })
+    assert.equal(res.status, 400)
+    assert.match(res.headers.get('content-type') || '', /json/)
+    assert.match(res.headers.get('x-request-id') || '', UUID)
+    assert.equal(typeof (await res.json()).error, 'string')
+  })
+
   test('our app resolved client/dist from its chunk: unknown /api path is its JSON 404', async () => {
-    // registerStaticRoutes (server/routes/static.js) is only mounted when the
+    // registerStaticRoutes (server/routes/static.ts) is only mounted when the
     // DIST path computed inside the bundled index.js exists; AppKit's own static
     // server would serve the SPA either way, so `/` alone cannot prove it.
     const r = await fetch(`${srv.base}/api/does-not-exist`)
@@ -394,7 +407,7 @@ describe('artifacts', () => {
   })
 
   test("app.yaml never sets APPKIT_BOOT to '1'", () => {
-    // '1' is the internal "embedded, do not listen" signal of server/index.js. The
+    // '1' is the internal "embedded, do not listen" signal of server/index.ts. The
     // committed server-dist/index.cjs can be the pre-launcher legacy bundle until a
     // release PR rebuilds it, and with '1' that bundle never listens. Unset boots
     // AppKit in the launcher and listens in the old bundle, so every commit deploys.
@@ -417,18 +430,18 @@ describe('artifacts', () => {
   // AppKit's JSON parser runs before our per-route limits, so it takes the shared
   // constant that server/middleware/security.test.js keeps above every class
   test('AppKit body parser uses the shared APPKIT_BODY_LIMIT', () => {
-    const src = readFileSync(path.join(ROOT, 'server/appkit.js'), 'utf8').replace(/\/\/.*$/gm, '')
+    const src = readFileSync(path.join(ROOT, 'server/appkit.ts'), 'utf8').replace(/\/\/.*$/gm, '')
     assert.match(src, /bodyLimit:\s*APPKIT_BODY_LIMIT\b/)
     assert.match(src, /import\s*\{[^}]*\bAPPKIT_BODY_LIMIT\b[^}]*\}\s*from\s*'\.\/middleware\/security\.ts'/)
   })
 
   test('AppKit internal telemetry stays off', () => {
-    const src = readFileSync(path.join(ROOT, 'server/appkit.js'), 'utf8')
+    const src = readFileSync(path.join(ROOT, 'server/appkit.ts'), 'utf8')
     assert.match(src, /disableInternalTelemetry:\s*true/)
   })
 
   test('the lakebase() plugin is not in the plugin list', () => {
-    const src = readFileSync(path.join(ROOT, 'server/appkit.js'), 'utf8').replace(/\/\/.*$/gm, '')
+    const src = readFileSync(path.join(ROOT, 'server/appkit.ts'), 'utf8').replace(/\/\/.*$/gm, '')
     assert.doesNotMatch(src, /\blakebase\s*\(/)
   })
 })

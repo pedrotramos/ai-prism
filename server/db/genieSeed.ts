@@ -1,4 +1,4 @@
-import { GENIE_CLAIM_LEASE_SECONDS } from '../genie.ts'
+import { GENIE_CLAIM_LEASE_SECONDS } from '../domains/genie/genie.ts'
 import { getOwnedGenieConversationId, claimGenieSeed as claimOwnedGenieSeed, renewGenieSeedClaim as renewOwnedGenieSeedClaim, releaseGenieSeedClaim as releaseOwnedGenieSeedClaim, hasPriorGenieUse as hasOwnedPriorGenieUse, setOwnedGenieConversation, sessionAccessSql } from '../ownerScopedWrites.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'

@@ -1,9 +1,9 @@
 import { activateOwnedVariantGroup, insertOwnedMessage, insertOwnedToolCalls, setOwnedMessageModelRoute, historyWriteSql, sessionAccessSql, sessionPostSql } from '../ownerScopedWrites.ts'
-import { persistableAgentMeta } from '../agents/agentMeta.ts'
+import { persistableAgentMeta } from '../domains/agents/agents/agentMeta.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { authorOfMessage, payloadHiddenFor } from '../toolPayloads.ts'
-import { summarizeRefs, genieFullExportEnabled } from '../genieExport.ts'
+import { summarizeRefs, genieFullExportEnabled } from '../domains/genie/genieExport.ts'
 import type { Id, Row } from './_internal.ts'
 
 /**

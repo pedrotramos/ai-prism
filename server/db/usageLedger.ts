@@ -1,5 +1,5 @@
-import { artifactReadSql } from '../artifactAccess.ts'
-import type { ArtifactKind } from '../artifactAccess.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
+import type { ArtifactKind } from '../domains/artifacts/artifactAccess.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import type { Id, Row } from './_internal.ts'

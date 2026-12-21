@@ -19,7 +19,7 @@ import { webSearchSourceSeeds } from './webSearch/index.ts'
 import { queryVectorIndexRows } from './vectorSearch.ts'
 import { stripBlockPlaceholders } from './blocks.ts'
 import { registerToolSources, createSourceRegistry, type SourceSeed } from './citations.ts'
-import type { GenieAssetRefs } from './genieProvenance.ts'
+import type { GenieAssetRefs } from './domains/genie/genieProvenance.ts'
 import type { verifyAssets } from './assetVerify.ts'
 
 const HOST = { DATABRICKS_HOST: 'adb-123.4.azuredatabricks.net' }

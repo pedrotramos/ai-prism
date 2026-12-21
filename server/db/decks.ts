@@ -1,6 +1,6 @@
 import { insertOwnedDeck } from '../ownerScopedWrites.ts'
-import { artifactReadSql, artifactWriteSql } from '../artifactAccess.ts'
-import { claimArtifact, readArtifactBusy, releaseArtifact } from '../artifactLease.ts'
+import { artifactReadSql, artifactWriteSql } from '../domains/artifacts/artifactAccess.ts'
+import { claimArtifact, readArtifactBusy, releaseArtifact } from '../domains/artifacts/artifactLease.ts'
 import type { VersionedKind } from '../../shared/artifactVersions.ts'
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'

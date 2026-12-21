@@ -10,8 +10,8 @@
 // Nothing here runs an agent: the scheduler, the claim and the headless turn are W4-4b/4c. The scheduler's own
 // identity (app.scheduler) is set only by server/db/agentScheduler.ts, never here.
 import { recordAdminAction, actorHash } from '../audit.ts'
-import { AGENT_LIMITS, approvalHash } from '../agents/definition.ts'
-import type { AgentDefinition } from '../agents/definition.ts'
+import { AGENT_LIMITS, approvalHash } from '../domains/agents/agents/definition.ts'
+import type { AgentDefinition } from '../domains/agents/agents/definition.ts'
 import { withTx } from './pool.ts'
 import { agentsLockName } from '../lockKeys.ts'
 import type { DbClient, Ident } from './pool.ts'
