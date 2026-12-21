@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/fleet-governance.md source-hash=5131b414cb6814a5c872a0bd13e078e4f79757e8 status=machine -->
+<!-- i18n: source=docs/fleet-governance.md source-hash=513958201e34d76b305652a92a8e982732687d61 status=current -->
 # Gobernanza de varias instalaciones de AI Prism
 
 [English](../fleet-governance.md) · [Português (Brasil)](../pt-BR/fleet-governance.md) · **Español**
@@ -103,7 +103,7 @@ del retiro (§7). Elementos que conviene registrar además de la tabla anterior:
 ### 3.4 Versiones
 
 `GET /api/health` (detrás de la misma autenticación que el resto de `/api`) responde
-`{ status, db, version, commit, uptime_s }` (`server/routes/health.js`, `server/version.ts`):
+`{ status, db, version, commit, uptime_s }` (`server/routes/health.ts`, `server/version.ts`):
 `version` es la versión de `package.json` estampada en el build. Registra también el SHA del commit
 en el inventario (§3.3) en cada `apps deploy`, porque `version` cambia solo en un release.
 

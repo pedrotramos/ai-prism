@@ -1,6 +1,6 @@
 import { DECK_OUTLINE_POLICY } from './deckHtmlPolicy.ts'
-import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
-import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { stripUnsafeMarkdownHtml } from '../shared/markdownSafety.ts'
+import { sanitizeDeckSlideHtml } from './domains/branding/sanitizeDsHtml.ts'
 import { effectiveLogoMarks } from '../shared/logoMarks.ts'
 import { stripMarks } from '../shared/citations.ts'
 import { stripXmlInvalid, stripXmlInvalidDeep } from '../shared/xmlText.ts'
@@ -13,7 +13,7 @@ import { canonicalizeDeckCharts, capDeckSlide, MAX_MAP_EXTRA_DECK_CHARS } from '
 import type { CapStats } from '../shared/deckChartPlaceholders.ts'
 import { logger } from './log.ts'
 import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
-import { sanitizeScheduleProposal } from './scheduleTool.ts'
+import { sanitizeScheduleProposal } from './domains/schedules/scheduleTool.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -1821,7 +1821,7 @@ export function sanitizeDocument(raw: Json) {
         (markdown.match(/^#{1,3}\s+(.+)$/m)?.[1] || 'Documento').trim().slice(0, 200)
   // cap at ~200k chars — a very long report, but bounded so one block can't be
   // unbounded. Longer content is truncated with a visible marker.
-  // raw HTML and script-bearing link destinations are neutralized here (shared/markdownSafety.js):
+  // raw HTML and script-bearing link destinations are neutralized here (shared/markdownSafety.ts):
   // the WYSIWYG editor renders this markdown with innerHTML, so a tag written by one
   // member would run in every other member's editor
   const MAX = 200_000

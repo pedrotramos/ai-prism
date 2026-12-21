@@ -1,4 +1,4 @@
-// The key store block of the admin card (sched-k4 QA r1; the view is server/scheduler/schedulesAdminView.ts, the field names are the docs' of PR #384): where the keys live
+// The key store block of the admin card (sched-k4 QA r1; the view is server/domains/schedules/schedulesAdminView.ts, the field names are the docs' of PR #384): where the keys live
 // (keyStore.backend and .location: a scope or schema NAME, never a key), why (keyStore.reason) and what the ring's state means with the action for it. Pure, so it is tested
 // without a browser; the card only renders it.
 

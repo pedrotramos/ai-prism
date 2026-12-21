@@ -2,7 +2,7 @@
 // states a GET /api/schedules/grant answer means, builds the start URL, and waits for the small window's answer (BroadcastChannel first, localStorage as the fallback, a
 // closed window as "not finished"). The clock, the channel and the storage are injected, so the tests count messages, not wall time.
 //
-// The window page is the server's (server/routes/schedulesGrant.ts): it posts {type, tabId, ok, code} on BroadcastChannel('aiprism-grant') and writes
+// The window page is the server's (server/domains/schedules/routes/schedulesGrant.ts): it posts {type, tabId, ok, code} on BroadcastChannel('aiprism-grant') and writes
 // localStorage['aiprism-grant-result'] = {tabId, ok, code, at}. `code` is always a fixed word from a fixed set; nothing the platform said ever reaches this file.
 import type { GrantView } from '../../../shared/schedulesOauth.ts'
 

@@ -27,7 +27,7 @@ env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 env.SCHEDULES_ENABLED = '1'
 // sched-intent: the turn offers the tool (and says so in the prompt) only while the admin's envelope is on; the engine's cache is what answers, so the test stands in for it
-const { setEnvelopeProvider } = await import('./scheduler/envelope.ts')
+const { setEnvelopeProvider } = await import('./domains/schedules/envelope.ts')
 setEnvelopeProvider(() => true)
 for (const k of ['DATABRICKS_CLIENT_ID', 'DATABRICKS_CLIENT_SECRET', 'DATABRICKS_APP_NAME', 'DATABRICKS_APP_PORT', 'DATABRICKS_APP_URL']) delete env[k]
 
@@ -129,7 +129,7 @@ const scheduleCount = async () => Number((await query(`SELECT count(*)::int AS n
 
 describe('schedule proposal card, per turn route', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('./index.js')
+    const { app }: Loose = await import('./index.ts')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

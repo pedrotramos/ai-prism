@@ -105,7 +105,7 @@ const toolResult = (events: Loose[]) => events.find((e) => e.type === 'tool_resu
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('./index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
@@ -187,7 +187,7 @@ describe('agent tools on every turn route', { skip: SKIP }, () => {
     const sessionId = String(await db.createSession(USER, SP, `agent · ${RUN}`, MODEL, '', []))
     await db.addMessage(USER, SP, { sessionId, role: 'user', content: prompt(tag, 'cinco'), attachments: null })
     const events: Loose[] = []
-    const result = await withRunIdentity({ runAs: 'app_sp' }, () =>
+    const result = await withRunIdentity({ runAs: 'user' }, () =>
       usage.runWithUsageScope({ email: USER, token: SP, kind: 'scheduled', sessionId }, () =>
         turn.runTurnHeadless({ email: USER, token: SP, requestId: `req-${tag}`, sessionId, userText: prompt(tag, 'cinco'), opts: { model: MODEL, systemPrompt: '', reasoningEffort: null, toolRefs: [`agent:${key}`], lang: 'en' }, signal: new AbortController().signal, onEvent: (e: Loose) => events.push(e) })
       )
@@ -203,7 +203,7 @@ describe('agent tools on every turn route', { skip: SKIP }, () => {
     const sessionId = String(await db.createSession(STRANGER, SP, `agent · ${RUN}`, MODEL, '', []))
     await db.addMessage(STRANGER, SP, { sessionId, role: 'user', content: prompt(tag, 'seis'), attachments: null })
     const before = Number((await query(`SELECT count(*) AS n FROM studio_agent_runs WHERE agent_id = $1`, [agentId]))[0].n)
-    const result = await withRunIdentity({ runAs: 'app_sp' }, () =>
+    const result = await withRunIdentity({ runAs: 'user' }, () =>
       usage.runWithUsageScope({ email: STRANGER, token: SP, kind: 'scheduled', sessionId }, () =>
         turn.runTurnHeadless({ email: STRANGER, token: SP, requestId: `req-${tag}`, sessionId, userText: prompt(tag, 'seis'), opts: { model: MODEL, systemPrompt: '', reasoningEffort: null, toolRefs: [`agent:${key}`], lang: 'en' }, signal: new AbortController().signal })
       )

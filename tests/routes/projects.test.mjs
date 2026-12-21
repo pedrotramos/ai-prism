@@ -11,12 +11,13 @@
 //
 //   node --test tests/routes/projects.test.mjs
 import { sseData } from '../../shared/sse.ts'
-import test, { after, before } from 'node:test'
+import test, { after, before, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { GROUPS_TTL_MS } from '../../server/access.ts'
 import { benignZip, craftZip } from '../helpers/zipcraft.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -120,7 +121,7 @@ before(async () => {
   env.DATABRICKS_HOST = gw.url
   pool = await import('../../server/db/pool.ts')
   turnLock = (await import('../../server/turnLock.ts')).turnLock
-  const { app } = await import('../../server/index.js')
+  const { app } = await import('../../server/index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
@@ -372,6 +373,88 @@ test('SCIM groups: a group member reads the project; a SCIM error or a missing g
     assert.equal((await call('GET', '/api/projects', GROUPIE)).status, 200, 'and the app keeps working')
   } finally {
     pool.setTxGroupsResolver(previous)
+  }
+})
+
+test('C-10 revocation: attaching a personal session revalidates group membership', { skip: SKIP }, async () => {
+  const fx = await projectWithChat('group-revoke-attach')
+  assert.equal((await call('POST', `/api/projects/${fx.pid}/members`, OWNER, { kind: 'group', principal: GROUP, role: 'view' })).status, 201)
+  const personal = await chat(GROUPIE, { prompt: 'personal before group revocation' })
+  assert.equal(personal.status, 200)
+  const sessionId = personal.events.find((e) => e.type === 'meta')?.sessionId
+  assert.ok(sessionId)
+
+  const { createServer } = await import('node:http')
+  const { projectGroups } = await import('../../server/access.ts')
+  let groups = [{ display: GROUP }]
+  const scim = createServer((req, res) => {
+    if (!req.url?.startsWith('/api/2.0/preview/scim/v2/Me')) {
+      res.statusCode = 404
+      return res.end()
+    }
+    res.setHeader('content-type', 'application/json')
+    res.setHeader('connection', 'close')
+    res.end(JSON.stringify({ userName: GROUPIE, emails: [{ value: GROUPIE }], groups }))
+  })
+  await new Promise((resolve) => scim.listen(0, '127.0.0.1', resolve))
+  const previousHost = env.DATABRICKS_HOST
+  env.DATABRICKS_HOST = `http://127.0.0.1:${scim.address().port}`
+  projectGroups.invalidate(GROUPIE)
+  try {
+    assert.equal((await call('GET', `/api/projects/${fx.pid}`, GROUPIE)).status, 200, 'prime the group cache')
+    groups = []
+    const attached = await call('POST', `/api/projects/${fx.pid}/sessions`, GROUPIE, { sessionId, acknowledge: true })
+    assert.equal(attached.status, 404, 'a revoked group member must not share a personal chat')
+    assert.equal((await q(`SELECT project_id FROM chat_sessions WHERE id = $1`, [sessionId]))[0].project_id, null)
+  } finally {
+    projectGroups.invalidate(GROUPIE)
+    if (previousHost === undefined) delete env.DATABRICKS_HOST
+    else env.DATABRICKS_HOST = previousHost
+    scim.close(() => {})
+    scim.closeAllConnections()
+  }
+})
+
+// C-10 ruling (D20, recommended option): read/post use the cached SCIM groups, so a revoked group member may
+// still post for at most GROUPS_TTL_MS (60 s); privileged mutations revalidate fresh (the attach test above).
+test('C-10 bound: a revoked group member may post inside the 60 s cache window and is refused after it', { skip: SKIP }, async () => {
+  const fx = await projectWithChat('group-revoke-post')
+  assert.equal((await call('POST', `/api/projects/${fx.pid}/members`, OWNER, { kind: 'group', principal: GROUP, role: 'view' })).status, 201)
+
+  const { createServer } = await import('node:http')
+  const { projectGroups } = await import('../../server/access.ts')
+  let groups = [{ display: GROUP }]
+  const scim = createServer((req, res) => {
+    if (!req.url?.startsWith('/api/2.0/preview/scim/v2/Me')) {
+      res.statusCode = 404
+      return res.end()
+    }
+    res.setHeader('content-type', 'application/json')
+    res.setHeader('connection', 'close')
+    res.end(JSON.stringify({ userName: GROUPIE, emails: [{ value: GROUPIE }], groups }))
+  })
+  await new Promise((resolve) => scim.listen(0, '127.0.0.1', resolve))
+  const previousHost = env.DATABRICKS_HOST
+  env.DATABRICKS_HOST = `http://127.0.0.1:${scim.address().port}`
+  projectGroups.invalidate(GROUPIE)
+  try {
+    assert.equal((await call('GET', `/api/projects/${fx.pid}`, GROUPIE)).status, 200, 'prime the group cache')
+    groups = []
+    mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const inside = await chat(GROUPIE, { sessionId: fx.sid, prompt: 'post inside the window' })
+    assert.equal(inside.status, 200, 'inside the 60 s window the cached groups still authorize a post (the documented bound)')
+    mock.timers.tick(GROUPS_TTL_MS - 1000)
+    assert.equal((await chat(GROUPIE, { sessionId: fx.sid, prompt: 'post just before expiry' })).status, 200)
+    mock.timers.tick(2000)
+    const after = await chat(GROUPIE, { sessionId: fx.sid, prompt: 'post after the window' })
+    assert.ok([403, 404].includes(after.status), `past the cache TTL a revoked group member can no longer post (got ${after.status})`)
+  } finally {
+    mock.timers.reset()
+    projectGroups.invalidate(GROUPIE)
+    if (previousHost === undefined) delete env.DATABRICKS_HOST
+    else env.DATABRICKS_HOST = previousHost
+    scim.close(() => {})
+    scim.closeAllConnections()
   }
 })
 

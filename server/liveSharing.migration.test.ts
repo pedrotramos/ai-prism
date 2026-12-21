@@ -1,6 +1,6 @@
 // Migration 0030_live_sharing (ui-polish-r3 SH7): up adds the maxRole cap, the F1 policies and the per-rank column guard on top of 0027; down
 // removes exactly those and gives 0027 its policies, functions and guard back; up again is the identity; the body is idempotent. The
-// switch parity (F4 of the SH5 review): the SQL functions and server/sharingPolicy.ts normalizeSharing read the same defaults.
+// switch parity (F4 of the SH5 review): the SQL functions and server/domains/artifacts/sharingPolicy.ts normalizeSharing read the same defaults.
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { normalizeSharing } from './sharingPolicy.ts'
+import { normalizeSharing } from './domains/artifacts/sharingPolicy.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')

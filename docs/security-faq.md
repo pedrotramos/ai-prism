@@ -67,7 +67,7 @@ The OBO scopes are in `user_api_scopes` in `databricks.yml`. They must be in the
 ### 6. Who is an administrator?
 
 - **Owner:** the email in `APP_OWNER_EMAIL`, when set. The bundle does **not** set this variable.
-- **Admins:** the `app_admins` table, by email or by workspace group (the group list comes from SCIM, using the user's own token; if SCIM fails, groups grant no access).
+- **Admins:** the `app_admins` table, by email or by workspace group (the group list comes from SCIM, using the user's own token; if SCIM fails, groups grant no access). Group membership is cached for 60 s: after a group revocation a member may still read or post in a project chat for up to 60 s, while privileged changes (attach/detach, members, files, shares, admin changes) revalidate fresh.
 - **Bootstrap:** the auto-config job (`bundle/auto_config.py`) records the person who deployed the app as the first admin.
 
 Admin routes go through `requireAdmin`. There is no two-person approval for changing admins.
@@ -146,13 +146,13 @@ Yes, in the web fetch (`server/domains/web/web.ts`): it blocks `localhost`, priv
 
 ### 14. Is the database connection verified?
 
-**Partially, and off by default (G3, open).** TLS is on by default (`PGSSLMODE=require`, set in `app.yaml`); `PGSSLMODE=disable` turns it off and is for a local database only. The server certificate is verified only when you opt in: set `PG_SSL_CA` (a PEM or a file path; it pins the CA and turns verification on) or `PG_SSL_VERIFY=1` (verifies against Node's trust store); an explicit `0` turns it off (`pgSslOptions` in `server/db/pool.ts`, `SECURITY.md`, tests in `server/pgSsl.test.ts`). Without either, the connection is encrypted but the server's identity is not validated, which leaves it exposed to an intermediary who can intercept traffic inside the workspace network. It is not the default because the Lakebase chain has not yet been confirmed against the runtime trust store in a real deployment (G-live-6). Until then, set the variable in your deployment or formally accept the risk.
+**Yes, verified by default since 2.1.0 (G3, C-08).** TLS is on by default (`PGSSLMODE=require`, set in `app.yaml`; `PGSSLMODE=disable` turns it off and is for a local database only) and the server certificate is verified against Node's trust store: Lakebase presents a publicly trusted certificate (Let's Encrypt, checked on a live Autoscaling endpoint and its pooler host). `PG_SSL_CA` pins a CA instead. Verification is turned off only by an explicit opt-out: `PGSSL_ALLOW_UNVERIFIED=1`, or the legacy `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Each one logs a warning at boot (`pgSslOptions` in `server/db/pool.ts`, `SECURITY.md`, tests in `server/pgSsl.test.ts`, including a local fake TLS endpoint with an untrusted certificate).
 
 ---
 
 ### 15. Does the application set security headers (CSP, HSTS)?
 
-**Yes for the headers (G6); HSTS and TLS stay with the Apps proxy.** On every response the app sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` and `Permissions-Policy: microphone=(self), camera=()` (the microphone only for the app's own dictation), removes `X-Powered-By`, and sends two CSPs:
+**Yes for the headers (G6); TLS stays with the Apps proxy, HSTS is sent by the app (S-02).** On every response the app sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` and `Permissions-Policy: microphone=(self), camera=()` (the microphone only for the app's own dictation), `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`; the Apps proxy sends none, checked live), removes `X-Powered-By`, and sends two CSPs:
 
 - **Enforced** (`server/securityHeaders.ts`): `frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; default-src 'self'; script-src 'self' 'unsafe-inline'` plus the egress directives `img-src`, `font-src`, `style-src`, `media-src`, `connect-src` and `frame-src` (the app itself, `data:`, `blob:`, and the origins an admin allowed for images, fonts and styles). Since 2.0.0. `CSP_EGRESS=report` removes the egress and script directives (see [question 21](#21-can-the-model-leak-data-through-an-image-or-a-link-in-an-answer)).
 - **Report-only**, the stricter target policy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'` (`server/middleware/security.ts`). The browser blocks nothing under it; it only reports to `/api/csp-report`, which logs `csp_violation` with the directive and the blocked origin, never a path or a query.

@@ -23,8 +23,6 @@ const isSource = (p: string) => /\.(tsx?|jsx?|css)$/.test(p) && !/\.test\.[tj]sx
 const CHROME = new Set(['components/deck/HtmlSlideInspector.tsx', 'components/deck/SlideDesignPanel.tsx', 'components/deck/SlideGridOverlay.tsx'])
 const TARGETS = [
   ...walk(join(root, 'components/deck')).filter(isSource),
-  join(root, 'components/HtmlDeckPreview.tsx'),
-  join(root, 'components/TemplateSlidePreview.tsx'),
   join(root, 'lib/themePreview.ts'),
 ].filter((f) => !CHROME.has(f.slice(root.length)))
 

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from '@playwright/test'
-import { deriveDsStylesheet } from '../server/dsStylesheet.ts'
+import { deriveDsStylesheet } from '../server/domains/branding/dsStylesheet.ts'
 import { buildSlideDocument } from '../shared/slideDocument.ts'
 
 test('selector-list overlap chooses one whole effective variant per selector', async () => {

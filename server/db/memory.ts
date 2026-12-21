@@ -93,7 +93,7 @@ export async function listMemories(userEmail: Ident, userToken: Ident) {
  * time of this read (the turn's extraction may write only if no "forget
  * everything" happened since) — or null when the kill-switch is off. One statement: the policy check and the
  * sensitive opt-in gate are in the WHERE clause, so a sensitive row without
- * consent never leaves the database for a prompt (server/memory.js filters
+ * consent never leaves the database for a prompt (server/domains/memory/memory.ts filters
  * again before rendering).
  */
 export async function loadInjectableMemories(userEmail: Ident, userToken: Ident, limit: number | string = 10) {

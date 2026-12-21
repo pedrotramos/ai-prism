@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+// every migration number at or above `from`, newest first: what a `migrateDown({ to: from - 1 })` reverts (derived, so a new migration above never breaks this test)
+const REVERTS_FROM = (from: number): number[] => fs.readdirSync(path.join(HERE, '..', 'migrations')).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v >= from).sort((a, b) => b - a)
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
@@ -428,7 +430,7 @@ test('owner-side: createSchedule writes the schedule and its content as the owne
   await clean()
   const ana = owner('ana')
   const heard: unknown[] = []
-  const events = await import('../scheduler/scheduleEvents.ts')
+  const events = await import('../domains/schedules/scheduleEvents.ts')
   const off = events.onSchedulesChanged((s) => heard.push(s))
   const made = await S.createSchedule(ana, { name: 'Resumo', prompt: 'p', cadence: { freq: 'weekly', minute: 0, hour: 8, weekday: 1, tz: 'America/Sao_Paulo' }, language: 'pt' })
   off()
@@ -706,4 +708,20 @@ test('AC7 the down migration round-trips: 0054 down drops its tables and the gua
   assert.deepEqual(await exists(), [...TABLES].sort())
   await raw.query(`DROP TABLE IF EXISTS ai_prism.schedule_bridges`) // the 0054 up file still creates it; 0061 drops it (a fully migrated database has none)
   await applyAppGrants(raw, { role: APP_ROLE, log: grantsLog })
+})
+
+test('F5: finishScheduleRun publishes ONE schedule_run_finished (ids and status only) in the same transaction; a refused or repeated finish publishes nothing', { skip }, async () => {
+  await clean()
+  const a = await seed({ dueInMs: -MIN })
+  const claimed = await claim()
+  const runId = claimed.dispatches.flatMap((d) => d.runs).find((r) => r.scheduleId === a.id)!.runId
+  const events = () => q(`SELECT seq::int, kind, payload FROM user_events WHERE user_email = $1 ORDER BY seq`, [a.owner])
+  assert.equal(await sched.finishScheduleRun('someone-else@test.invalid', runId, { status: 'succeeded', errorCode: null }), false)
+  assert.deepEqual(await events(), [])
+  assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'failed', errorCode: 'gateway_error', sessionId: null }), true)
+  assert.equal(await sched.finishScheduleRun(a.owner, runId, { status: 'succeeded', errorCode: null }), false)
+  const ev = await events()
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'schedule_run_finished')
+  assert.deepEqual(ev[0].payload, { scheduleId: String(a.id), runId, sessionId: null, status: 'failed' })
 })

@@ -24,11 +24,11 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
-import { artifactReadSql } from '../artifactAccess.ts'
-import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
-import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
-import { attachThumbnailUrls, thumbnailFlag } from '../thumbnails/urls.ts'
-import type { ThumbItem } from '../thumbnails/urls.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
+import { ARTIFACT_KINDS, encodeArtifactCursor } from '../domains/artifacts/artifactsList.ts'
+import type { ArtifactKind, ArtifactsQuery } from '../domains/artifacts/artifactsList.ts'
+import { attachThumbnailUrls, thumbnailFlag } from '../domains/artifacts/thumbnails/urls.ts'
+import type { ThumbItem } from '../domains/artifacts/thumbnails/urls.ts'
 import type { ArtifactAccess, ArtifactPhase } from '../../shared/artifactVersions.ts'
 
 interface KindSpec {
@@ -66,7 +66,7 @@ export interface ArtifactItem {
   phase?: ArtifactPhase
   /** the version numbers a `versions` share lists (and nothing else of the artifact) */
   sharedVersionNos?: number[]
-  /** the card's preview (server/routes/artifactThumbnails.ts); null when ARTIFACT_THUMBNAILS is off, for an image, or when no readable head exists. Set by listArtifacts only. */
+  /** the card's preview (server/domains/artifacts/routes/artifactThumbnails.ts); null when ARTIFACT_THUMBNAILS is off, for an image, or when no readable head exists. Set by listArtifacts only. */
   thumbnailUrl?: string | null
 }
 export interface ArtifactsPage {
@@ -82,7 +82,7 @@ export function likeContains(text: string): string {
 }
 
 /** The page of `email`'s artifacts for a validated query, on an open transaction of the caller. */
-export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 'kind' | 'scope' | 'limit' | 'q' | 'cursor'>): Promise<ArtifactsPage> {
+export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<ArtifactsQuery, 'kind' | 'scope' | 'limit' | 'q' | 'cursor'> & { projectId?: string | null }): Promise<ArtifactsPage> {
   if (!email) return { items: [], nextCursor: null }
   if (query.scope === 'shared_with_me' || query.scope === 'shared_by_me') return listSharedTx(c, email, query)
   if (query.scope === 'all') return listAllTx(c, email, query)
@@ -91,6 +91,8 @@ export async function listArtifactsTx(c: DbClient, email: Ident, query: Pick<Art
   const kinds = query.kind ? [query.kind] : [...ARTIFACT_KINDS]
   const limit = bind(query.limit + 1)
   let scope = `s.project_id IS NOT NULL AND s.project_id = ANY (${MY_PROJECT_IDS_SQL}) AND NOT s.ephemeral`
+  // F6: one project. AND-ed onto the membership scope above (never instead of it): a project the caller is not in stays an empty page.
+  if (query.scope === 'projects' && query.projectId) scope += ` AND s.project_id = ${bind(query.projectId)}::bigint`
   if (query.scope === 'mine') {
     const me = bind(email)
     scope = `a.user_email = ${me} AND s.user_email = ${me} AND s.project_id IS NULL AND NOT s.ephemeral`

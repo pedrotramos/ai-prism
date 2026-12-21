@@ -228,7 +228,7 @@ export function stepKind(name: string | null | undefined): StepKind {
 
 const SQL_FENCE = /```sql[^\S\n]*\n([\s\S]*?)\n?```/i
 
-/** The SQL a Genie tool result carries in its ```sql fence (server/genie.ts), or null. */
+/** The SQL a Genie tool result carries in its ```sql fence (server/domains/genie/genie.ts), or null. */
 export function extractSql(result: unknown): string | null {
   if (typeof result !== 'string') return null
   const m = SQL_FENCE.exec(result)

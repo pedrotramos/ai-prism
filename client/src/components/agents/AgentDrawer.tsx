@@ -5,7 +5,8 @@ import { useI18n } from '../../lib/i18n.tsx'
 import { useModalDialog } from '../../lib/useModalDialog.ts'
 import { dangerBtn, ghostBtn, iconBtn, primaryBtn } from '../projects/ui.tsx'
 import AgentRunHistory from './AgentRunHistory.tsx'
-import { chipKey, errorKey, formatInstant, rowActions, selectableTools } from './agentsLogic.ts'
+import { chipKey, errorKey, formatInstant, needsAuthorization, rowActions, selectableTools } from './agentsLogic.ts'
+import { useGrantAuthorize } from '../../lib/useScheduleGrant.ts'
 import type { AgentRow, ToolOptions } from './agentsLogic.ts'
 
 // The detail drawer of one agent (ui-revamp W1-8): what it does, what it may use, when it runs, and every action
@@ -34,6 +35,28 @@ interface Props {
   onEdit: () => void
   onDelete: () => void
   onOpenChat: (sessionId: string) => void
+}
+
+/** C-09: a scheduled agent runs as its owner through the offline grant; when that grant is gone the agent is paused and this is the way back (same flow as "Meus agendamentos"). */
+function NeedsAuthorization() {
+  const { t } = useI18n()
+  const { state, authorize } = useGrantAuthorize(() => {})
+  const msg = state.kind === 'waiting' ? 'agents.grant.waiting' : state.kind === 'blocked' ? 'agents.grant.blocked' : state.kind === 'done' ? 'agents.grant.done' : state.kind === 'failed' || state.kind === 'closed' ? 'agents.grant.failed' : null
+  return (
+    <div role="alert" data-testid="agent-needs-authorization" className="rounded-control border border-[var(--warning)] bg-[var(--surface-2)] px-3 py-2 space-y-2">
+      <p className="text-label text-[var(--text)]">{t('agents.grant.needed')}</p>
+      {state.kind !== 'done' && (
+        <button type="button" className={primaryBtn} onClick={authorize} disabled={state.kind === 'waiting'}>
+          {t('agents.grant.authorize')}
+        </button>
+      )}
+      {msg && (
+        <p role="status" className="text-label text-[var(--muted)]">
+          {t(msg)}
+        </p>
+      )}
+    </div>
+  )
 }
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {
@@ -83,6 +106,7 @@ export default function AgentDrawer({ agent: a, models, toolOptions, busy, queue
         </header>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
+          {needsAuthorization(a) && <NeedsAuthorization />}
           {a.description && <p className="text-body text-[var(--text)]">{a.description}</p>}
 
           <Block title={t('agents.drawer.prompt')}>

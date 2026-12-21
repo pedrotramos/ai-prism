@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from '@playwright/test'
 import { buildSlideDocument } from '../shared/slideDocument.ts'
-import { deriveDsStylesheet } from '../server/dsStylesheet.ts'
+import { deriveDsStylesheet } from '../server/domains/branding/dsStylesheet.ts'
 
 const HOSTILE = [
   'html,body{width:50px;height:50px;overflow:visible;margin:40px}',

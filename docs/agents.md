@@ -11,9 +11,9 @@ Two rules hold for every source, and they are the ones to read before anything e
 
 - **A run acts as the person who started it, with their own credentials.** This holds for Studio agents, Unity Gateway
   agents and A2A agents on `databricks-obo` or `oauth2-user`. Sharing an agent never shares data access: the person who
-  runs it uses their own token, so they see only the data they could already see. There are two exceptions, both
-  visible: an A2A agent on `app-credential` runs as the app (it shows **Runs as the app**), and
-  [scheduled agents](#scheduled-agents) run unattended as the app's service principal.
+  runs it uses their own token, so they see only the data they could already see. There is one exception, and it is
+  visible: an A2A agent on `app-credential` runs as the app (it shows **Runs as the app**). A
+  [scheduled agent](#scheduled-agents) also acts as its **owner**, through the owner's offline authorization.
 - **An agent that calls another agent is not allowed.** A run is one level deep: inside a run, no Studio, A2A or Unity
   agent is offered as a tool.
 
@@ -232,12 +232,20 @@ approval is still valid.
 
 | Part of the run | Identity |
 |---|---|
-| The model gateway, every tool and every MCP call | **The app's service principal**, not the owner |
+| The model gateway, every tool and every MCP call | **The owner**, through their offline authorization (the same one scheduled tasks use) |
 | The chat, its messages and artifacts, the usage ledger | The **owner**: the rows belong to them, as if they had sent the message |
-| The record that the run started and finished | A system actor in the admin audit log (codes and ids only, no e-mail and no text) |
+| Claiming a slot, the lease and recording the outcome | The scheduler's system identity (database bookkeeping only; no data plane) |
+| The record that the run started and finished | A system actor in the admin audit log (codes and ids only, no e-mail and no text), with `run_as: user` |
 
-The run uses the service principal because nobody is there to sign in: a user's own token only exists while they are
-in the app.
+Nobody is signed in when a run starts, so it uses the owner's **offline authorization**: the one the owner gave on
+**My schedules** (ADR-0026, ADR-0031). The app mints a short-lived token for the owner from it at each run and re-mints once
+if the token would not outlive the run. **There is no fallback to the app's service principal and no switch to turn it
+back on**; the kill switch for the feature stays `AGENTS_ENABLED`.
+
+If the owner's authorization is missing, expired or revoked, the run fails with `grant_required` and the agent is
+**switched off** (the card says it needs authorization; the owner authorizes again and enables it). If the token endpoint
+is only unavailable (`grant_unavailable`), the run counts as a transient failure and the next slot tries again. While the
+administrator has not configured the integration (`grant_held`) runs are skipped without counting as failures.
 
 #### What it may do
 
@@ -250,8 +258,8 @@ in the app.
 
 - Read the owner's other chats: the run starts in a new, empty chat, and cross-chat history search is not used.
 - Read or write the owner's memories, or use project context.
-- Use any per-user credential, such as a personal MCP connection. A run that needs one fails with
-  `sp_no_user_credentials` and the schedule is switched off.
+- Use the owner's adopted MCP connections that are not listed on the agent: a run has exactly the tools the
+  administrator approved.
 - Use MCP services whose credential class is `per_user`, `shared` or `unverified`. Only the class `databricks` is
   admitted, and only services in the administrators' MCP catalog.
 - Call `web_search` while the organization's tool policy has it off.
@@ -261,24 +269,26 @@ in the app.
 
 This is the point to read before approving.
 
-`genie_one` and MCP tools of class `databricks` read Unity Catalog data **with the service principal's grants, not
-the owner's**. So a scheduled agent can see data its owner cannot, if the service principal was granted it, and it
-cannot see data its owner can, if the service principal was not.
+`genie_one` and MCP tools of class `databricks` read Unity Catalog data **with the owner's grants**, exactly as if the
+owner ran them in chat. A scheduled agent can never see data its owner cannot: a table the owner may not read fails the
+tool call as the owner would.
 
 What follows for administrators:
 
-- **Grant the service principal only data that every agent owner may see.** Treat the service principal's grants as
-  the ceiling for what any scheduled agent can read.
+- **Upgrading from 2.0.x changes who the data is read as.** Before, scheduled agents read through the app's service
+  principal. An agent that relied on data only the service principal could reach now fails with a clear error
+  (`owner_permission_denied` from the tool, or `grant_required` when the owner never authorized). Grant the owner the data,
+  or have the owner authorize on **My schedules**, then enable the agent again. Past runs keep `run_as = app_sp` in
+  the run history.
 - The approval screen lists each tool of the agent and marks the ones that read workspace data. Approve those
-  deliberately.
+  deliberately: they run with the owner's access.
 - An agent that only uses `web_search`, `generate_image` or the deck, spreadsheet and document tools does not read
   workspace data.
 - The result lands only in the owner's chat. There is no e-mail, webhook or other delivery channel.
 - Treat tool output as untrusted: a page or a table can contain text that tries to steer the agent. That is why the
-  tool set is fixed at approval, each tool is least-privilege, and a run has no per-user credentials.
+  tool set is fixed at approval and each tool is least-privilege.
 
-AI Prism does not change any grant in the workspace. Granting the service principal access is an operator decision
-made in Unity Catalog.
+AI Prism does not change any grant in the workspace.
 
 ### Reference: HTTP API
 
@@ -292,6 +302,6 @@ Administrators (`/api/admin/agents`): the review queue with the current hash and
 `approve` (`expectedHash`, optional `days`), `reject` (`reason`), `revoke`, and `settings` (read and write).
 
 Errors carry a stable code in both `error` and `code`; the interface translates it. Run errors that switch a schedule
-off at once: `approval_expired`, `approval_changed`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
-`sp_no_user_credentials`, `sp_permission_denied`. Three consecutive transient failures (`sp_unavailable`,
+off at once: `approval_expired`, `approval_changed`, `grant_required`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
+`sp_no_user_credentials`, `owner_permission_denied`. Three consecutive transient failures (`grant_unavailable`,
 `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`) also switch it off.

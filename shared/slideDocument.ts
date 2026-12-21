@@ -14,7 +14,7 @@ export const SLIDE_STAGE_H = 720
 export { buildDeckTokenStyle } from './deckTokenStyle.ts'
 export type { FrameTemplate } from './deckTokenStyle.ts'
 
-/** What the document reads of a DS template: the token slice, the asset map, and (v2) the DS stylesheet derived on the server (server/dsStylesheet.ts). */
+/** What the document reads of a DS template: the token slice, the asset map, and (v2) the DS stylesheet derived on the server (server/domains/branding/dsStylesheet.ts). */
 export type SlideDocTemplate = FrameTemplate & NonNullable<Parameters<typeof buildDeckAssetMap>[0]> & { dsCss?: string | null; dsCssHash?: string | null }
 
 export type SlideDocVersion = 1 | 2

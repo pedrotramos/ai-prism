@@ -91,7 +91,8 @@ export function isPartialList(d: { groups: unknown[]; totalResults?: unknown; it
   return (total !== null && total > n) || (perPage !== null && total !== null && perPage < total) || (start !== null && start > 1)
 }
 
-export const GROUPS_TTL_MS = 5 * 60 * 1000
+// C-10: 60 s (was 5 min); a project mutation drops the caller's entry first (resolve.invalidate)
+export const GROUPS_TTL_MS = 60 * 1000
 export const GROUPS_FAIL_TTL_MS = 30 * 1000
 const GROUPS_TIMEOUT_MS = 3000
 const MAX_ENTRIES = 5000
@@ -105,7 +106,7 @@ const MAX_ENTRIES = 5000
 export function createGroupResolver({
   fetchImpl = fetch,
   host = workspaceHost,
-  now = Date.now,
+  now = () => Date.now(), // late-bound: a mocked Date moves the cache clock too
   ttlMs = GROUPS_TTL_MS,
   failTtlMs = GROUPS_FAIL_TTL_MS,
   timeoutMs = GROUPS_TIMEOUT_MS,
@@ -150,7 +151,7 @@ export function createGroupResolver({
     }
   }
 
-  return async function resolve(email?: unknown, token?: string | null): Promise<string[]> {
+  async function resolve(email?: unknown, token?: string | null): Promise<string[]> {
     const key = typeof email === 'string' ? email.trim().toLowerCase() : ''
     if (!key || !token || !host()) return []
     const hit = cache.get(key)
@@ -169,6 +170,12 @@ export function createGroupResolver({
     if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value as string) // size > 0 here: the oldest key exists
     return entry.value
   }
+  /** Drops one e-mail's cached groups (all of them without an argument): the next lookup reads SCIM. */
+  resolve.invalidate = (email?: unknown): void => {
+    if (typeof email !== 'string') return void cache.clear()
+    cache.delete(email.trim().toLowerCase())
+  }
+  return resolve
 }
 
 /** The process-wide resolver withTx uses (registered by server/db/projects.js). */

@@ -375,6 +375,22 @@ test('AC5: errors are shown by code through the catalog, never the server text',
   await ctx.close()
 })
 
+test('C-09: an agent paused because its owner grant is gone shows "authorize again" in the drawer, and the reason through the catalog', async ({ browser }) => {
+  const server = makeServer()
+  server.add({ name: 'Paused agent', status: 'approved', approvalExpiresAt: '2027-02-01T00:00:00.000Z', enabled: false, disabledReason: 'grant_required' })
+  server.add({ name: 'Fine agent', status: 'approved', approvalExpiresAt: '2027-02-01T00:00:00.000Z', enabled: false, disabledReason: 'approval_expired' })
+  const { ctx, page } = await open(browser, server)
+  const paused = await openDrawer(page, 'Paused agent')
+  await expect(paused.getByTestId('agent-needs-authorization')).toContainText('needs your authorization to run as you')
+  await expect(paused.getByRole('button', { name: 'Authorize again' })).toBeVisible()
+  await expect(paused).toContainText('authorization for scheduled runs is missing')
+  await expect(paused).not.toContainText('grant_required')
+  await page.keyboard.press('Escape')
+  const fine = await openDrawer(page, 'Fine agent')
+  await expect(fine.getByTestId('agent-needs-authorization')).toHaveCount(0)
+  await ctx.close()
+})
+
 test('admin: reject needs a reason; revoke; the settings are saved', async ({ browser }) => {
   const server = makeServer()
   server.add({ status: 'pending' })

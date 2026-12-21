@@ -13,9 +13,9 @@ interface SseRes {
   write(chunk: string): unknown
 }
 
-export function openSse(res: SseRes): void {
+export function openSse(res: SseRes, o: { cacheControl?: string } = {}): void {
   res.setHeader('Content-Type', 'text/event-stream')
-  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.setHeader('Cache-Control', o.cacheControl ?? 'no-cache, no-transform')
   res.setHeader('Connection', 'keep-alive')
   res.setHeader('X-Accel-Buffering', 'no')
   res.flushHeaders?.()

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 // modules read the env (the logging tests below assert on the lines)
 process.env.EGRESS_LOG_PER_MIN = '0'
 const { sanitizeHtmlDeck } = await import('./blocks.ts')
-const { stripRemoteCssUrls } = await import('./sanitizeDsHtml.ts')
+const { stripRemoteCssUrls } = await import('./domains/branding/sanitizeDsHtml.ts')
 
 const one = (html: string): string => {
   const d = sanitizeHtmlDeck({ title: 't', slides: [html] })
@@ -151,7 +151,7 @@ test('a full document keeps standards mode: a doctype after a leading comment is
 })
 
 test('read path: sanitizeDeckSlideHtml cleans a stored legacy slide without a re-save', async () => {
-  const { sanitizeDeckSlideHtml } = await import('./sanitizeDsHtml.ts')
+  const { sanitizeDeckSlideHtml } = await import('./domains/branding/sanitizeDsHtml.ts')
   const legacy = '<section><img src="https://evil.test/x.png" onerror="y()"><p>keep</p></section>'
   const out = sanitizeDeckSlideHtml(legacy)
   assert.doesNotMatch(out, /evil\.test|onerror/)
@@ -267,7 +267,7 @@ for (const [name, url, host] of HANDLER_LOG_EDGE_CASES) {
 }
 
 test('string URLs stripped from image-set() are logged host-only', async () => {
-  const { sanitizeDeckSlideHtml } = await import('./sanitizeDsHtml.ts')
+  const { sanitizeDeckSlideHtml } = await import('./domains/branding/sanitizeDsHtml.ts')
   const { logger } = await import('./log.ts')
   const orig = logger.warn
   const lines: string[] = []
@@ -322,7 +322,7 @@ test('handler telemetry flags truncation past the first 256 URL candidates', asy
 })
 
 test('repeat reads of the same stored slide are memoized and give the same output', async () => {
-  const { sanitizeDeckSlideHtml } = await import('./sanitizeDsHtml.ts')
+  const { sanitizeDeckSlideHtml } = await import('./domains/branding/sanitizeDsHtml.ts')
   const html = '<section><img src="https://memo.evil.test/x.png"><p>memo</p></section>'
   const a = sanitizeDeckSlideHtml(html)
   assert.equal(sanitizeDeckSlideHtml(html), a)

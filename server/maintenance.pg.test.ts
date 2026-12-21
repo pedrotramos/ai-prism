@@ -248,7 +248,7 @@ test('runMaintenance: two replicas (concurrent calls) start exactly ONE round', 
   assert.ok(results.filter((r) => r.status === 'skipped').every((r) => r.reason === 'locked' || r.reason === 'recent'))
 })
 
-test('runMaintenance runs the four sweeps by default (retention, ephemeral, shares, turns); one failing never stops the others', { skip: SKIP }, async () => {
+test('runMaintenance runs the five sweeps by default (retention, ephemeral, shares, turns, user events); one failing never stops the others', { skip: SKIP }, async () => {
   await q(`DELETE FROM app_settings WHERE key = $1`, [MAINTENANCE_STAMP_KEY])
   const seen: string[] = []
   const sweeps = [async () => void seen.push('a'), async () => { throw new Error('boom') }, async () => void seen.push('c')]
@@ -258,7 +258,7 @@ test('runMaintenance runs the four sweeps by default (retention, ephemeral, shar
   assert.deepEqual(seen, ['a', 'c'])
   assert.equal(warned.length, 1)
   const { DEFAULT_SWEEPS } = await import('./maintenance.ts')
-  assert.equal(DEFAULT_SWEEPS.length, 4)
+  assert.equal(DEFAULT_SWEEPS.length, 5)
 })
 
 test('a lazy cleanup is safe: an EXPIRED share is already unreadable at read time (its row still exists, no sweep ran), for its owner too', { skip: SKIP }, async () => {

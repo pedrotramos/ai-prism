@@ -33,7 +33,7 @@ export interface DsTemplate {
   bodyFont?: string | null
   brandRules?: string | null
   dsCards?: DsCard[] | null
-  /** the DS's own slide CSS (server/dsStylesheet.ts): loaded under every slide of a v2 deck */
+  /** the DS's own slide CSS (server/domains/branding/dsStylesheet.ts): loaded under every slide of a v2 deck */
   dsCss?: string | null
 }
 export interface DsCard {
@@ -42,7 +42,7 @@ export interface DsCard {
   title?: string
   group?: string
   description?: string
-  /** the card's slide kind, written at import by labelDsCardKinds (server/dsCardKinds.ts); absent on a DS imported before it existed */
+  /** the card's slide kind, written at import by labelDsCardKinds (server/domains/branding/dsCardKinds.ts); absent on a DS imported before it existed */
   kind?: string
 }
 // a slide's brief in the deck-outline (the generator's input)
@@ -165,7 +165,7 @@ function trimExample(html: string, cap = 6000): string {
 // ---- per-kind specimens (design-slides §4.6) ----------------------------------------------------------------------------------------------------------------
 // A slide of kind K is shown the DS's own specimen of that kind (a cover brief sees the cover), then a vocabulary specimen, then a chart/table one when the slide
 // carries data. Matching is a generic, multilingual synonym table over the card's title and description; a card the importer labeled (`card.kind`, one cheap call at
-// import: server/dsCardKinds.ts) beats any title. Nothing here names a design system.
+// import: server/domains/branding/dsCardKinds.ts) beats any title. Nothing here names a design system.
 export const SPECIMEN_MAX_CHARS = 12_000
 export const MAX_SPECIMENS = 3
 export const SLIDE_KINDS = ['cover', 'divider', 'content', 'cards', 'kpi', 'comparison', 'timeline', 'chart', 'architecture', 'closing'] as const

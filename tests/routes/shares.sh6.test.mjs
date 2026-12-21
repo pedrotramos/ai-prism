@@ -122,13 +122,13 @@ before(async () => {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
   const { default: express } = await import('express')
-  const { default: registerShareRoutes } = await import('../../server/routes/shares.ts')
+  const { default: registerShareRoutes } = await import('../../server/domains/artifacts/routes/shares.ts')
   const app = express()
   app.use(express.json())
   registerShareRoutes(app, deps)
-  const { default: registerArtifactRoutes } = await import('../../server/routes/artifacts.ts')
+  const { default: registerArtifactRoutes } = await import('../../server/domains/artifacts/routes/artifacts.ts')
   registerArtifactRoutes(app)
-  const { default: registerAdminShareRoutes } = await import('../../server/routes/adminShares.ts')
+  const { default: registerAdminShareRoutes } = await import('../../server/domains/artifacts/routes/adminShares.ts')
   registerAdminShareRoutes(app, { requireAdmin: (req, res, next) => (req.headers['x-test-admin'] === '1' ? next() : res.status(403).json({ error: 'forbidden' })) })
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)

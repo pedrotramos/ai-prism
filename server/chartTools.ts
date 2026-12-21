@@ -2,7 +2,7 @@
 //
 //   The input is a JSON Merge Patch (RFC 7396) over the stored spec's `format` (null deletes a key, an array replaces whole) and, optionally, a new `type`.
 //   There is no data channel: a `data` key is refused (`unknown_key`) and the data of the result is the stored data, checked by its canonical signature.
-//   The result is a NEW chart block with `derivedFrom` (the id it was made from), staged like every tool-made artifact (server/artifactPersist.ts), so the
+//   The result is a NEW chart block with `derivedFrom` (the id it was made from), staged like every tool-made artifact (server/domains/artifacts/artifactPersist.ts), so the
 //   three turn routes persist it through the one path they share. The old block stays in history. Nothing here chooses a type or a format: what the model
 //   asks for is validated (renderable and safe, as at creation) and applied as written, or refused with the issue codes and, for a type, the types that fit.
 //

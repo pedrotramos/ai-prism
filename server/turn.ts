@@ -5,7 +5,7 @@
 // artifact persistence. Per-turn post-processing must run on all three routes:
 // it lives once in prepareTurn/finishTurn, and a per-session lock
 // (server/turnLock.js) lets only one turn run per session at a time.
-import { isValidTimeZone } from './agents/definition.ts'
+import { isValidTimeZone } from './domains/agents/agents/definition.ts'
 import { provisionalTitle } from './provisionalTitle.ts'
 import {
   createSession,
@@ -37,9 +37,9 @@ import type { ModelRoutingPolicy } from './modelRoutingPolicy.ts'
 import { modelById, generateAiTitle, INTENT_MODEL, embed, parseReasoningEffort, reportUsage, supportsReasoning } from './llm.ts'
 import { rebindUsageScope, setUsageSession, holdUsageUntilSession, bufferTurnUsage, flushTurnUsage, dropTurnUsage, currentUsageScope, runWithUsageScope, turnAnswerCost } from './usage.ts'
 import { currentRunAs } from './runIdentity.ts'
-import { parseTurnToolRefs } from './scheduler/admission.ts'
-import { mentionedKeys, selectAgentRefs, toolChoiceFor } from './agents/sources.ts'
-import { createHeadlessRequest, createHeadlessResponse } from './scheduler/headlessResponse.ts'
+import { parseTurnToolRefs } from './domains/schedules/admission.ts'
+import { mentionedKeys, selectAgentRefs, toolChoiceFor } from './domains/agents/agents/sources.ts'
+import { createHeadlessRequest, createHeadlessResponse } from './domains/schedules/headlessResponse.ts'
 import { extractText } from './files.ts'
 import { ARCHIVE_LIMITS } from './archive/limits.ts'
 import { ArchiveError } from './archive/zipGuard.ts'
@@ -66,26 +66,26 @@ import {
   stripBlockPlaceholders,
 } from './blocks.ts'
 import { allocateCandidateIds } from './chartCandidateIds.ts'
-import { linkFullResults } from './genieExport.ts'
+import { linkFullResults } from './domains/genie/genieExport.ts'
 import { ensureBuiltinPythonTool, buildToolDefs, invokeTool, SOURCE_TOOL_KINDS } from './tools.ts'
 import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
-import { scheduleCapabilityState, scheduleDirective } from './scheduleDirective.ts'
-import { schedulesEnvelopeEnabled } from './scheduler/envelope.ts'
+import { scheduleCapabilityState, scheduleDirective } from './domains/schedules/scheduleDirective.ts'
+import { schedulesEnvelopeEnabled } from './domains/schedules/envelope.ts'
 import { warmWebSearch, webSearchForTurn, webSearchOptedOut } from './domains/web/webSearch/index.ts'
 import { webSearchEngine } from './domains/web/webSearchEngine.ts'
 import { logEgress } from './egressLog.ts'
-import { externalUrlHosts } from '../shared/urlEgressPolicy.js'
-import { routeSkills, renderSkillsInstruction } from './skills.ts'
-import { hydrateUcSkills, resolveUcSkills } from './ucSkills/turn.ts'
-import { parseSkillModes } from './ucSkills/modes.ts'
+import { externalUrlHosts } from '../shared/urlEgressPolicy.ts'
+import { routeSkills, renderSkillsInstruction } from './domains/skills/skills.ts'
+import { hydrateUcSkills, resolveUcSkills } from './domains/skills/ucSkills/turn.ts'
+import { parseSkillModes } from './domains/skills/ucSkills/modes.ts'
 import { generateDeckFromOutline } from './deckHtmlGenerate.ts'
 import { createDeckReviewer, reviewLedgerOf, attachReviews, reviewEventOf } from './deckReview.ts'
-import { applyStagedArtifacts } from './artifactPersist.ts'
+import { applyStagedArtifacts } from './domains/artifacts/artifactPersist.ts'
 import { runModelToolLoop } from './modelToolLoop.ts'
 import { toolCallLabel } from './toolLabels.ts'
-import { applyEditRefusals } from './artifactRefusal.ts'
-import { knownArtifacts } from './artifactTools.ts'
+import { applyEditRefusals } from './domains/artifacts/artifactRefusal.ts'
+import { knownArtifacts } from './domains/artifacts/artifactTools.ts'
 import { getMcpCatalog, getHiddenMcpNames } from './domains/mcp/externalMcp.ts'
 import { prepareCompactedReplay, compactionContext, compactConversation } from './compaction.ts'
 import { appendHiddenPayloadNotice, appendToolRecap } from './toolRecap.ts'
@@ -93,22 +93,23 @@ import { TOOL_SOURCE_ROUTING_POLICY, toolSourceRoutingEnabled } from './toolRout
 import { getUserModels, resolveModelId } from './models.ts'
 import { auth } from './middleware/auth.ts'
 import { ensureReady } from './middleware/ensureReady.ts'
-import { upload, fixFilename } from './middleware/index.ts'
+import { upload, fixFilename, guardUpload, uploadBudget, CHAT_UPLOAD_LIMITS } from './middleware/index.ts'
 import { stripAttach, updateSessionEmbedding, indexSessionMessages } from './lib/embeddings.ts'
 import { isEphemeralSession } from './db/ephemeral.ts'
 import { openSse, makeSend } from './sse.ts'
 import { turnLock } from './turnLock.ts'
 import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
+import { salvageTurnRun } from './db/turnRuns.ts'
 import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
 import { readToolPolicy, TOOL_POLICY_NOTICE } from './toolPolicyGuard.ts'
 import { randomUUID } from 'node:crypto'
-import { registerScheduledTurnStarter } from './scheduler/fireRuns.ts'
-import { offlineGatewayStatus } from './scheduler/offlineGateway.ts'
+import { registerScheduledTurnStarter } from './domains/schedules/fireRuns.ts'
+import { offlineGatewayStatus } from './domains/schedules/offlineGateway.ts'
 import { hasRecordedWebSearch, offlineDirective, offlineNotice, proposalOffline, runNoticeBlock, splitOfflineTools, toTurnRef, usedToolIds } from '../shared/schedulesOffline.ts'
 import type { DroppedTool } from '../shared/schedulesOffline.ts'
-import type { StartedTurn, TurnResult } from './scheduler/fireRuns.ts'
+import type { StartedTurn, TurnResult } from './domains/schedules/fireRuns.ts'
 import type { FiredRun } from './db/scheduleFire.ts'
 import { trace, context, SpanStatusCode } from '@opentelemetry/api'
 import { startSpan } from './telemetry.ts'
@@ -512,7 +513,7 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
   // an OFFLINE (scheduled) turn admits only what the offline grant can reach (shared/schedulesOffline.ts): the user's adopted connections and any ref that is
   // interactive_only are withheld, and named so the turn can say so
   // (an offline run takes ONLY the recorded refs: the user's other adopted connections are never added, so it offers exactly what the card disclosed)
-  const adopted = offline ? (Array.isArray(enabledToolRefs) ? enabledToolRefs : []).filter((r: Loose) => !(r?.kind === 'mcp-external' && r.off)) : await withAdoptedMcp(req, enabledToolRefs)
+  const adopted = offline || headless ? (Array.isArray(enabledToolRefs) ? enabledToolRefs : []).filter((r: Loose) => !(r?.kind === 'mcp-external' && r.off)) : await withAdoptedMcp(req, enabledToolRefs)
   const offlineSplit = offline ? splitOfflineTools(adopted, offlineGatewayStatus()) : null
   const refs = offlineSplit ? offlineSplit.kept : adopted
   const offlineDropped: DroppedTool[] = offlineSplit ? offlineSplit.dropped : []
@@ -528,9 +529,11 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
     // on an artifact-only turn the caps router asks to drop company-data tools
     // (Genie One etc.) so they can't misfire while building an unrelated deck
     suppressDataTools,
-    // the artifact tools of the turn's capabilities (W2-12, server/artifactTools.js)
+    // the artifact tools of the turn's capabilities (W2-12, server/domains/artifacts/artifactTools.js)
     artifacts,
     schedule,
+    // an unattended run has nobody to click a View: MCP Apps stay off (it was the app_sp gate; the run is the owner's now, C-09)
+    mcpApps: headless ? false : undefined,
     // the turn's one web search decision (prepareTurn), also behind the blocks directive
     webSearch,
     // the language of an agent call's own texts (errors, the declined approval)
@@ -549,7 +552,7 @@ async function resolveToolDefs(req: Loose, model: Loose, enabledToolRefs: Loose,
 // dropped before buildToolDefs. Best-effort: a DB failure keeps the refs as sent.
 async function withAdoptedMcp(req: Loose, enabledToolRefs: Loose) {
   const refs = Array.isArray(enabledToolRefs) ? enabledToolRefs : []
-  // an unattended run (app_sp) never takes the owner's personal connections: it only has the refs its agent lists
+  // an unattended run (app_sp) never takes the owner's personal connections: it only has the refs its agent lists (the headless agent turn skips this function: resolveToolDefs)
   if (currentRunAs() === 'app_sp') return refs.filter((r) => !(r?.kind === 'mcp-external' && r.off))
   const mentioned = new Set(refs.filter((r) => r?.kind === 'mcp-external').map((r) => r.connectionName))
   const adopted = await listUserMcpConnections(req.email, req.token).catch(() => [])
@@ -1160,7 +1163,7 @@ async function settleRun(t: Loose, res: Loose) {
 async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 'regenerate', sessionId: Loose, { onOpen = true, skipLimit = false, lang = 'pt', preamble = [] }: { onOpen?: boolean; skipLimit?: boolean; lang?: string; preamble?: Loose[] } = {}) {
   if (!res.detached) return true
   try {
-    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route }, { onOpen, skipLimit })
+    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route, lang }, { onOpen, skipLimit })
     return true
   } catch (e: Loose) {
     const refusal = e instanceof TurnRunError ? e.code : 'turn_storage_unavailable'
@@ -1196,6 +1199,19 @@ function applyStoppedByRunnerNotice(stopped: Loose, content: Loose, lang = 'pt')
   const notice = serverMsg(lang, key)
   return content ? `${content}\n\n${notice}` : notice
 }
+
+// The drain deadline's last resort (server/turnRunner.ts drain): a run whose engine never finished by itself keeps what it had streamed, as
+// the same stopped-by-shutdown answer the engine would have saved.
+turnRunner.setSalvage(async (run: Loose) => {
+  const partial = run.events
+    .filter((e: Loose) => e?.type === 'token')
+    .map((e: Loose) => String(e.value ?? ''))
+    .join('')
+  const content = applyStoppedByRunnerNotice({ keep: true, reason: 'shutdown' }, partial, run.lang)
+  // one assistant row per run, guarded in SQL by the run id (server/db/turnRuns.ts salvageTurnRunTx)
+  const out = await salvageTurnRun(run.ownerEmail, run.userToken, run.runId, turnRunner.instanceId, { content })
+  return out.messageId
+})
 
 // makeSend plus a heartbeat on the session's turn lock: every event a turn
 // sends (tokens, tool progress, deck slides) marks it live, so only a turn
@@ -1748,6 +1764,8 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
         req.token,
         {
           sessionId,
+          // this turn's own run: its answer is claimed on THAT run (a legacy-boot turn has none)
+          run: res.run ? { id: res.run.runId, instanceId: turnRunner.instanceId } : null,
           chartState,
           blocks,
           toolTrace,
@@ -1793,6 +1811,11 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
     return nothing
   }
   if (!written.committed) return dropImageFiles(), nothing
+  if (written.value.dropped) {
+    // the run this turn belonged to is no longer ours (ended, or held elsewhere) and records no answer: nothing was written (turnCommit.ts)
+    logger.info('turn: late commit from ended run', { run_id: res.run?.runId ?? null })
+    return dropImageFiles(), nothing
+  }
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
   // an edit the COMMIT had to refuse (the lease moved on after the check) is announced like any other, before `blocks`; the registry sends each artifact once
@@ -1830,8 +1853,8 @@ function failTurn(res: Loose, send: Loose, e: Loose, t: Loose) {
 // ---- the headless turn (scheduled agents, W4-4b) ----
 //
 // The same prepareTurn → runAssistantTurn → finishTurn the three routes run, driven by a synthetic request and
-// response (server/scheduler/headlessResponse.ts) instead of an Express one. It acts as the app's service principal
-// (`req.token` is the SP's token; the caller opened withRunIdentity({ runAs: 'app_sp' }) around the whole run) on
+// response (server/domains/schedules/headlessResponse.ts) instead of an Express one. It acts as the agent's OWNER (C-09, ADR-0031:
+// `req.token` is the owner's offline-grant token; the caller opened withRunIdentity({ runAs: 'user' }) around the whole run), on
 // the owner's rows (`req.email`, the RLS identity). Differences from a route, each deliberate:
 //   - the model's tools are exactly the agent's admitted refs (no Python, no adopted connections, no web search
 //     unless listed), the capabilities are the granted ones whatever the prompt says, and no intent classifier,
@@ -1881,12 +1904,12 @@ function headlessErrorCode(e: Loose): string {
   if (/^[0-9A-Z]{5}$/.test(code) || /\b(ECONNREFUSED|ETIMEDOUT|connection terminated)\b/i.test(String(e?.message))) return 'db_error'
   const status = /\breturned (\d{3})\b/.exec(String(e?.message || ''))?.[1]
   if (status === '401' || status === '403') return 'sp_model_denied'
-  if (/PERMISSION_DENIED|permission denied/i.test(String(e?.message || ''))) return 'sp_permission_denied'
+  if (/PERMISSION_DENIED|permission denied/i.test(String(e?.message || ''))) return 'owner_permission_denied'
   return 'gateway_error'
 }
 
 export async function runTurnHeadless(input: HeadlessTurnInput): Promise<HeadlessTurnResult> {
-  if (currentRunAs() !== 'app_sp') throw new Error('runTurnHeadless runs only as the app service principal (withRunIdentity({ runAs: "app_sp" }))')
+  if (currentRunAs() !== 'user') throw new Error('runTurnHeadless runs only as the agent\'s owner (withRunIdentity({ runAs: "user" }) with the owner\'s offline-grant token); there is no app-SP run')
   // the ledger rows go through a usage scope; open one when the caller (executeAgentRun) did not
   if (!currentUsageScope()) return runWithUsageScope({ email: input.email, token: input.token, kind: 'scheduled', sessionId: input.sessionId }, () => runTurnHeadless(input))
   const { email, token, requestId, sessionId, userText, opts, signal, onEvent } = input
@@ -2096,7 +2119,7 @@ async function runScheduledBody(a: { req: Loose; res: RunnerResponse; run: Fired
 export default function registerTurnRoutes(app: Loose) {
   registerScheduledTurnStarter(startScheduledTurn)
   // ---- streaming chat ----
-  app.post('/api/chat', auth, upload.array('files'), rebindUsageScope, turnRoute('/api/chat', async (req: Loose, res: Loose, t: Loose) => {
+  app.post('/api/chat', auth, guardUpload(upload.array('files'), uploadBudget, CHAT_UPLOAD_LIMITS), rebindUsageScope, turnRoute('/api/chat', async (req: Loose, res: Loose, t: Loose) => {
     let release: Loose = null
     const send: Loose = heartbeatSend(res, () => release)
     let sessionId: Loose = null

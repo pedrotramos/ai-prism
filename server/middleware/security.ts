@@ -153,7 +153,7 @@ export function security({ env = process.env, log = (line: string) => logger.war
 //     op carries its data: URL, so the body grows with slides x backgrounds,
 //     and the importer allows backgrounds up to 2.4 MB each.
 //   - deck tweak, the largest studio body: the inputs are capped (W2-16,
-//     server/routes/decks.js; over a cap = 413 naming it): at most 4
+//     server/routes/decks.ts; over a cap = 413 naming it): at most 4
 //     attachments of 6 MiB decoded each (a raster travels once, as a data: URL
 //     4/3 its size) and 9 MiB per speaker note, plus the working slides (40 x
 //     60,000 chars as the server keeps them). At the caps: 4 x 8.39M chars of
