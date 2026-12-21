@@ -1,0 +1,2 @@
+### Added
+- The project page now has an Artifacts section listing the decks, spreadsheets, documents and images made in the project's chats, with a type filter and "Load more". Members who did not create the chat see them marked read-only. `GET /api/artifacts?scope=projects` accepts a new `projectId` filter; it narrows the caller's own project membership and never replaces it, so a project you are not in answers an empty page.
