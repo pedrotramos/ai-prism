@@ -27,7 +27,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID
@@ -169,7 +168,7 @@ const firecrawlServer = (call: Loose = () => ({ text: FIRECRAWL_SEARCH.text, str
 
 describe('web search turns', { skip: SKIP }, () => {
   before(async () => {
-    const { app } = await import('../../../index.ts')
+    const app = (await import('../../../app.ts')).buildApp()
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

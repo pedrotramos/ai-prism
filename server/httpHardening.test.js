@@ -21,7 +21,6 @@ env.PGPASSWORD ||= 'ai_prism'
 env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
-env.APPKIT_BOOT = '1' // import the app without listening on :8000
 delete env.LOCAL_PGVECTOR // plain DOUBLE PRECISION[] embeddings table: no extension needed
 delete env.DATABRICKS_CLIENT_ID
 delete env.DATABRICKS_CLIENT_SECRET
@@ -72,7 +71,7 @@ let captured = [] // req.usageScope.sessionId of every finished request (F5)
 before(async () => {
   if (SKIP) return
   env.PGDATABASE = SCRATCH_DB
-  ;({ app } = await import('./index.ts'))
+  app = (await import('./app.ts')).buildApp()
   db = await import('./db.ts')
   await db.ensureSchema(ALICE, 'tok-a')
   // an outer app sees the same req object the inner app's routes see, so it can

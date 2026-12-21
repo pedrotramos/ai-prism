@@ -125,7 +125,7 @@ async function startScenario(tag, { ignoreAbort }) {
     PGDATABASE: db, PGSSLMODE: 'disable', LOCAL_PGVECTOR: '1',
     ...(ignoreAbort ? { NODE_OPTIONS: `--import=${preload}` } : {}),
   }
-  const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, ['server-dist/appkit.mjs'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
   const out = { text: '' }
   child.stdout.on('data', (d) => (out.text += d))
   child.stderr.on('data', (d) => (out.text += d))

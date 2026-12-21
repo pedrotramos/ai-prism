@@ -114,7 +114,7 @@ test('G-T4 the keep-alive is wired only on the grant path, through the shared gr
 })
 
 test('G-T4 D52: the key rotation is handed to the engine (piggybacked), never started on a timer', () => {
-  const idx = fs.readFileSync(path.join(SERVER, 'index.ts'), 'utf8')
+  const idx = fs.readFileSync(path.join(SERVER, 'app.ts'), 'utf8')
   assert.match(idx, /rotation:\s*scheduleRotation/)
   assert.doesNotMatch(idx, /startScheduleKeyRotation/)
   const w = read('domains/schedules/keyRotationWiring.ts')
@@ -153,8 +153,8 @@ test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space write
   assert.match(m![1]!, /splitOfflineTools/)
 })
 
-test('G-T4 index.js starts the engine only behind the engine guard', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'index.ts'), 'utf8')
+test('G-T4 app.ts starts the engine only behind the engine guard', () => {
+  const src = fs.readFileSync(path.join(SERVER, 'app.ts'), 'utf8')
   assert.match(src, /schedulesEngineGuard\(/)
   assert.match(src, /guard\.ok|\.ok\b/)
 })

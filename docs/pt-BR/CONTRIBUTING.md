@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=2ba5a15b9b09bdb4fe7f75368275564ca56d697b status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=f5d2e2290e4d89205475a20433e51fb3bc46bb43 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -35,7 +35,7 @@ você concorda em manter as interações respeitosas e acolhedoras.
   roda arquivos `.ts` direto, removendo os tipos; numa 22 mais antiga os testes, o QA e o
   servidor de dev falham ao importar `shared/*.ts` (`ERR_UNKNOWN_FILE_EXTENSION`). O
   [`.nvmrc`](../../.nvmrc) fixa a linha que a CI usa (22.23; `nvm use` seleciona). O app deployado
-  roda o bundle compilado (`server-dist/index.cjs`), sem nenhum `.ts`, então não depende disso;
+  roda o bundle compilado (`server-dist/appkit.mjs`), sem nenhum `.ts`, então não depende disso;
   e o npm só avisa (`EBADENGINE`) se o runtime do Databricks Apps for mais antigo, sem barrar o
   install. `shared/typescript.test.js` falha se `.nvmrc` ou `engines` caírem abaixo da 22.18.
 - **PostgreSQL 17 + pgvector** (`brew install postgresql@17 pgvector`); não requer Docker.
@@ -68,7 +68,7 @@ contra recursos reais do workspace.
 4. Faça commits pequenos e coesos seguindo os [padrões de commit](#padrões-de-commit).
 5. Abra um [Pull Request](#abrindo-um-pull-request) contra `main`.
 
-O app roda os artefatos **compilados** (`client/dist` + `server-dist/index.cjs`).
+O app roda os artefatos **compilados** (`client/dist` + `server-dist/appkit.mjs`).
 
 **Nunca commite `client/dist` nem `server-dist`.** São saída de build, listados no
 `.gitignore`, e o repositório não tem nenhum. A CI roda `npm run bundle` em todo PR (o
@@ -82,13 +82,13 @@ limpo a um app rodando: [docs/setup.md](setup.md).
 
 ## Mapa de módulos do servidor
 
-O servidor Express (`server/`) é dividido por responsabilidade. `server/index.ts` só monta o
+O servidor Express (`server/`) é dividido por responsabilidade. `server/app.ts` só monta o
 app: instala o middleware, registra os módulos de rota na ordem da lista `routes`, serve o
 frontend estático e instala o tratador de erro final.
 
 | Módulo | O que contém |
 | --- | --- |
-| `server/index.ts` | Cria o `app`, `installMiddleware(app)`, a lista `routes`, o frontend estático, o tratador de erro final e o `listen` (pulado com `APPKIT_BOOT=1`). |
+| `server/app.ts` | Cria o `app`, `installMiddleware(app)`, a lista `routes`, o frontend estático, o tratador de erro final. Exporta `buildApp()` e nunca escuta (`server/appkit.ts` o monta). |
 | `server/middleware/index.ts` | `installMiddleware(app)` na ordem: request id, cabeçalhos de segurança, `security`, guarda CSRF em `/api`, validação numérica de `:id`/`:messageId`, `express.json`. Também exporta `upload` (multer) e `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: identidade do proxy, vínculo e-mail↔token e escopo do taxímetro. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 para quem não é admin. |
@@ -122,7 +122,7 @@ frontend estático e instala o tratador de erro final.
 Regras:
 
 - **Endpoint novo** = arquivo novo `server/routes/<nome>.js` que exporta
-  `register(app)` + **uma linha** no fim da lista `routes` em `server/index.ts`.
+  `register(app)` + **uma linha** no fim da lista `routes` em `server/app.ts`.
 - As rotas são registradas **direto no `app`**, não num `express.Router`: o
   `app.param(['id', 'messageId'])` não vale dentro de um router, e as rotas perderiam a
   validação numérica dos ids.
@@ -205,7 +205,7 @@ relevante vira `.ts` no mesmo PR. A decisão e o porquê estão no
   Os arquivos de teste passam pelo typecheck como qualquer `.ts`. Os `.test.js`/`.test.mjs`
   existentes ficam como estão até o módulo ser convertido.
 - **Como roda:** em dev e nos testes, o Node ≥ 22.18 remove os tipos; no build, o esbuild
-  (`server-dist/index.cjs`) e o Vite (`client/dist`) compilam o `.ts`. Nenhum `.js` é gerado no
+  (`server-dist/appkit.mjs`) e o Vite (`client/dist`) compilam o `.ts`. Nenhum `.js` é gerado no
   repositório.
 - **Antes do PR:** `npm run typecheck` (`tsc --noEmit`) precisa sair com 0 erros, além de
   `npm test`, `npm run qa` e `npm run bundle`.
@@ -277,7 +277,7 @@ milissegundos) para sobrescrevê-lo. Um timeout não prova que houve travamento:
 estava, e um arquivo que roda sozinho até o fim está apenas lento.
 
 Os testes de rota (`tests/routes.test.mjs`) sobem o `app` real numa porta efêmera
-(`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`), com o fake do gateway e dois usuários
+(`LOCAL_DEV_MODE=1`), com o fake do gateway e dois usuários
 `*.test.invalid`. As linhas criadas são apagadas no fim.
 
 ### Fake do AI Gateway
@@ -310,7 +310,7 @@ O mesmo script do pós-deploy, contra o servidor local e o fake:
 ```bash
 npm run fake-gateway -- --port 8787 &
 LOCAL_DEV_MODE=1 DATABRICKS_HOST=http://127.0.0.1:8787 PGHOST=127.0.0.1 PGPORT=55432 \
-  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.ts &
+  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/appkit.ts &
 APP_URL=http://127.0.0.1:8000 SMOKE_SKIP_ARTIFACT=0 npm run smoke
 ```
 

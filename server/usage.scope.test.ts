@@ -20,7 +20,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 async function skipReason() {

@@ -69,6 +69,6 @@ test('the login and chat paths do not import the capability: /api/me, auth, the 
     }
   }
   walk(SERVER_ROOT)
-  // index.ts registers the routes; that is the only wiring allowed
-  assert.deepEqual(offenders.filter((f) => f !== 'index.ts'), [], 'only the routes (and later T5/T9/B2) import the capability')
+  // app.ts registers the routes; that is the only wiring allowed
+  assert.deepEqual(offenders.filter((f) => f !== 'app.ts'), [], 'only the routes (and later T5/T9/B2) import the capability')
 })

@@ -42,7 +42,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID
@@ -149,7 +148,7 @@ if (!SKIP) {
   env.DATABRICKS_HOST = gw.url
 }
 adminUsage = await import('../../db/adminUsage.ts')
-const { app: expressApp } = await import('../../index.ts')
+const expressApp = (await import('../../app.ts')).buildApp()
 if (!SKIP) {
   await new Promise((resolve) => {
     server = expressApp.listen(0, '127.0.0.1', resolve)

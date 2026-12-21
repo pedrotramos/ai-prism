@@ -32,7 +32,6 @@ const SMOKE_EMAIL = 'smoke@example.com'
 env.DATABRICKS_USER_EMAIL = SMOKE_EMAIL
 env.DATABRICKS_USER_TOKEN = 'fake-token'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID
@@ -121,7 +120,7 @@ if (!SKIP) {
   env.DATABRICKS_HOST = gw.url
 }
 // pure modules load without a database
-const { app } = await import('./index.ts')
+const app = (await import('./app.ts')).buildApp()
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve as () => void)

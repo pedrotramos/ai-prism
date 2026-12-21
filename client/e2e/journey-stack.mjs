@@ -1,4 +1,4 @@
-// The real server for the schedules journey (sched-g-journey-e2e, design-schedules-jobs.md §15.9 T-journey part 1): server/index.ts on a local Postgres, a stub of the
+// The real server for the schedules journey (sched-g-journey-e2e, design-schedules-jobs.md §15.9 T-journey part 1): server/app.ts on a local Postgres, a stub of the
 // Databricks platform (OIDC authorize/token, SCIM `Me`, the AI Gateway = scripts/fake-gateway.mjs) and the schedule engine on a FAKE CLOCK. Spawned by
 // client/e2e/schedules-journey.spec.mjs; it is not a spec.
 //
@@ -215,7 +215,7 @@ Object.assign(env, {
   DATABRICKS_CLIENT_ID: SP_ID, // the app connects as its own role, with the SP's token as the password (trust auth locally), as deployed
   DATABRICKS_CLIENT_SECRET: SP_SECRET,
   AGENTS_ENABLED: '0',
-  NODE_TEST_CONTEXT: 'journey', // server/index.ts then starts neither scheduler: this file starts the engine, on the fake clock
+  NODE_TEST_CONTEXT: 'journey', // server/app.ts then starts neither scheduler: this file starts the engine, on the fake clock
   PGDATABASE: DB,
   PGUSER: SP_ID,
   PGPASSWORD: 'ai_prism',
@@ -245,8 +245,8 @@ http.Server.prototype.emit = function (ev, ...a) {
   if (ev === 'request' && this.address?.()?.port === APP_PORT) appRequests++
   return emit.call(this, ev, ...a)
 }
-const { app } = await import('../../server/index.ts')
-void app
+const { buildApp } = await import('../../server/app.ts')
+void buildApp()
 const { wireScheduleFire, onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation } = await import('../../server/domains/schedules/fireWiring.ts')
 const { startScheduleEngine } = await import('../../server/domains/schedules/index.ts')
 const { claimScheduleDispatches } = await import('../../server/db/agentScheduler.ts')
