@@ -294,3 +294,14 @@ test('warnUnknownEgressMode: one warning for a set value that is not exactly "re
   assert.equal(seen.length, 3)
   assert.match(seen[0]!, /ENFORCED/)
 })
+
+// S-02: the Apps proxy sends no Strict-Transport-Security (checked live on ws3, 2026-12-19),
+// so the app sends it: one year, no includeSubDomains (other subdomains are not ours), no preload.
+test('S-02: every response carries Strict-Transport-Security: max-age=31536000 with no includeSubDomains or preload', () => {
+  const res = fakeRes()
+  let nexted = false
+  securityHeaders({ env: {}, origins: () => [] })({}, res, () => (nexted = true))
+  assert.equal(nexted, true)
+  assert.equal(res.headers['strict-transport-security'], 'max-age=31536000')
+  assert.doesNotMatch(res.headers['strict-transport-security']!, /includeSubDomains|preload/i)
+})

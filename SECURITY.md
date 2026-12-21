@@ -69,13 +69,15 @@ Set it in the `env` of `app.yaml` (the `config.env` of `databricks.yml` does not
 | **Numeric ids** | `app.param(['id','messageId'])` | An id outside `^\d{1,18}$` skips the route and ends in 404. Without this check, it would reach Postgres and come back as a 500 with the driver's message |
 | **Final error** | `finalErrorHandler` (last middleware) | An error that no route handled (malformed JSON, a body or upload that is too large, an exception) becomes a generic JSON response (`bad_request` 400, `payload_too_large` 413, `internal_error` 500). The detail goes only to the log. Routes that already handle their own errors did not change |
 
-**What the CSP restricts for scripts, and what it cannot.** `srcdoc` iframes inherit the page's CSP. The slide editor injects an inline `<script>` into the iframe, and the imported design system brings inline scripts, so `script-src` is `'self' 'unsafe-inline'`: inline script keeps working, but a **remote** script (`<script src=https://host/x.js?d=<data>>`, whether a design-system card injects it or a slide gets it past the sanitizer) is blocked and reported. Neither `default-src` nor `script-src` ever takes an allowlisted origin, `blob:`, `'unsafe-eval'` or `*`: a script CDN serves code anyone can publish, so a design system that needs a library must vendor it in the zip. Navigating a sandboxed frame to an outside host is blocked by the enforced `frame-src 'self' blob:` (probed in Chromium: no request reached the listener). What stays open while inline script runs in a sandboxed frame is WebRTC: in the same probe, a STUN packet from the frame reached a loopback listener. Closing it requires serving those iframes from their own origin, with their own policy. HSTS and TLS are left to the Apps proxy.
+**What the CSP restricts for scripts, and what it cannot.** `srcdoc` iframes inherit the page's CSP. The slide editor injects an inline `<script>` into the iframe, and the imported design system brings inline scripts, so `script-src` is `'self' 'unsafe-inline'`: inline script keeps working, but a **remote** script (`<script src=https://host/x.js?d=<data>>`, whether a design-system card injects it or a slide gets it past the sanitizer) is blocked and reported. Neither `default-src` nor `script-src` ever takes an allowlisted origin, `blob:`, `'unsafe-eval'` or `*`: a script CDN serves code anyone can publish, so a design system that needs a library must vendor it in the zip. Navigating a sandboxed frame to an outside host is blocked by the enforced `frame-src 'self' blob:` (probed in Chromium: no request reached the listener). What stays open while inline script runs in a sandboxed frame is WebRTC: in the same probe, a STUN packet from the frame reached a loopback listener. Closing it requires serving those iframes from their own origin, with their own policy. TLS is left to the Apps proxy; HSTS is sent by the app (`Strict-Transport-Security: max-age=31536000`, no `includeSubDomains`, no `preload`), because the proxy sends none.
 
 **Depends on the proxy:** we have not verified the `SameSite` setting of the Apps session cookie, or whether the proxy adds its own security headers. The CSRF guard does not depend on this. It refuses a cross-site request even when the cookie is sent along.
 
 ## Isolation between users
 
 All Postgres connections use the same identity (the app's service principal, or the local user in dev). So every read **and every write** must filter by owner in its own SQL: `chat_sessions.user_email` and, for anything that belongs to a session (messages, tool calls, embeddings, artifacts, the Genie conversation), an `EXISTS` on the caller's session. An enumerable numeric id (BIGSERIAL) cannot be enough on its own.
+
+**Group membership and revocation (C-10).** SCIM groups are cached for 60 s. Plain reads and posts in a project chat can use that cache, so a revoked group member keeps read/post access for at most 60 s. Every privileged mutation (attach or detach a chat, members, files, editing or deleting a project, every sharing mutation, admin routes that change data) drops the cache and revalidates fresh, and changing admins through the app clears it.
 
 What this version strengthened:
 
@@ -149,17 +151,17 @@ By default the Postgres connection is **encrypted, but the certificate chain is 
 
 - **Why it exists**: the code does not record the original reason. The likely reason is operational: the app does not bundle the Lakebase CA, so validation against Node's default trust store would fail without extra configuration. The settings below make the CA configurable without changing the default.
 - **Threat model**: the connection leaves the app's container and goes to the Lakebase endpoint inside the workspace network. Without verification, an attacker who can intercept that path could impersonate the endpoint and receive the service principal's token or the user's credential (which is the OBO token itself, used as the password). The risk is lower than on a public network, but it is not zero.
-- **How to close it**: provide the CA, and verification turns on automatically.
+- **Status**: closed by default since 2.1.0 (C-08). The chain is verified against Node's trust store; Lakebase presents a publicly trusted certificate (Let's Encrypt, checked on an Autoscaling endpoint and its pooler host), so no CA has to be configured. The opt-out below is explicit and logs a warning once per process.
 
 | Variable | Effect |
 |---|---|
-| (none) | Encrypted, chain not verified (default, unchanged) |
-| `PG_SSL_CA` | Inline PEM or file path with the CA. Turns verification on |
-| `PG_SSL_REJECT_UNAUTHORIZED=1` | Verifies the chain (with or without `PG_SSL_CA`; without a CA it uses Node's trust store) |
-| `PG_SSL_REJECT_UNAUTHORIZED=0` | Does not verify, even with `PG_SSL_CA` (for diagnostics) |
+| (none) | Encrypted, chain verified against Node's trust store (default) |
+| `PG_SSL_CA` | Inline PEM or file path with a CA to pin; the chain is verified against it |
+| `PGSSL_ALLOW_UNVERIFIED=1` | The explicit opt-out: encrypted, chain NOT verified, even with `PG_SSL_CA`. Logs one warning at boot. For diagnostics or a private CA you cannot pin |
+| `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0` | Older names of the same opt-out |
 | `PGSSLMODE=disable` | No TLS (local database only) |
 
-With `PG_SSL_CA`, the chain is verified by default, because a pinned CA that is not verified protects nothing. Use the CA that your Lakebase endpoint presents. It is listed in the Lakebase documentation for your workspace.
+A pinned CA that is not verified protects nothing, so `PG_SSL_CA` never turns verification off. Use the CA that your Lakebase endpoint presents. It is listed in the Lakebase documentation for your workspace.
 
 ## Out of scope
 
