@@ -2,7 +2,7 @@
 // the real db.ts as the app role (the isolation suite's setup). A UI record shows up as metadata (`hasUi`, service name, tool call
 // id, declared domains); its HTML never appears in the serialized payload, and only the owner can read it back through the view read.
 //
-//   node --test server/mcpApps.projection.test.ts
+//   node --test server/domains/mcp/mcpApps.projection.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

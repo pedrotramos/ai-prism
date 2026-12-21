@@ -8,7 +8,7 @@
 // never a classification awaited on the turn). No workspace, no database: the
 // MCP listings are primed into the per-turn listing cache.
 //
-//   node --test server/mcpTurnAdmission.test.js
+//   node --test server/domains/mcp/mcpTurnAdmission.test.js
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

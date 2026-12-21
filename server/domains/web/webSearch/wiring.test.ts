@@ -6,7 +6,7 @@
 // SDK the app ships (no options = unchanged), a keyed provider redirecting to
 // 127.0.0.1 is refused, and the admin status/verify routes. No database.
 //
-//   node --test server/webSearch/wiring.test.ts
+//   node --test server/domains/web/webSearch/wiring.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'

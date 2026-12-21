@@ -2,7 +2,7 @@
 // service. One user's classification (it depends on THEIR login check) must
 // never admit or refuse the same service for another user.
 //
-//   node --test server/mcpAdmissionPerUser.test.js
+//   node --test server/domains/mcp/mcpAdmissionPerUser.test.js
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as ext from './externalMcp.ts'

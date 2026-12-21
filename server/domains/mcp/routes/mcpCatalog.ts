@@ -72,7 +72,7 @@ export default function registerMcpCatalogRoutes(app: Express) {
           return res.status(400).json({ error: probe.error || 'unavailable', status: probe.status })
         }
         // a service that authenticates with ONE shared credential would let every
-        // user act as that identity: refuse it (see server/mcpCredentials.js)
+        // user act as that identity: refuse it (see server/domains/mcp/mcpCredentials.js)
         if ((probe.admission as { code?: string } | undefined)?.code === 'shared_credential') {
           return res.status(400).json({ error: 'shared_credential', status: probe.status })
         }

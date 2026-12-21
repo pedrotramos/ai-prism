@@ -3,7 +3,7 @@
 // connection has its tools on the first turn after a restart or 10 idle
 // minutes. Never awaited by the request; deduped per user.
 //
-//   node --test server/mcpWarm.test.ts
+//   node --test server/domains/mcp/mcpWarm.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'

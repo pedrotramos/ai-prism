@@ -6,7 +6,7 @@
 // EVERY adapter, the fixed-cost ledger row and the log line. No workspace, no
 // database, no real provider: MCP and HTTP are injected.
 //
-//   node --test server/webSearch/webSearch.test.ts
+//   node --test server/domains/web/webSearch/webSearch.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -592,7 +592,7 @@ test('chain walk: off → unconfigured, no call', async () => {
 const firstLine = (s: Loose) => s.split('\n')[0]
 const lastLine = (s: Loose) => s.split('\n').at(-1)
 
-// One row per file in server/webSearch/*Adapter.ts: how to obtain a real result
+// One row per file in server/domains/web/webSearch/*Adapter.ts: how to obtain a real result
 // from it. A new adapter without a row fails the test below.
 const ADAPTER_ROWS: Record<string, () => Promise<Loose>> = {
   'mcpAdapter.ts': async () =>

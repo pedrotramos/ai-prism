@@ -1,7 +1,7 @@
 // W4-5: the MCP Apps routes (/api/mcp-apps/..., /api/admin/mcp-apps/settings). Identity is mocked and the data layer is an
 // in-memory fake that follows the contract of server/db/mcpApps.ts (a row is readable by its owner and by a member of the
 // session's project, anyone else gets "not found"); the MCP service is the in-process fixture server. No Postgres and no
-// workspace: the database rules are proven in server/mcpApps.rls.test.ts.
+// workspace: the database rules are proven in server/domains/mcp/mcpApps.rls.test.ts.
 //
 //   AC1  off by default (setting absent, or the env kill-switch): every route 404, and nothing reaches the service
 //   AC3  a View tools/call to a model-only tool, an unlisted tool or another service -> 403 with a code
@@ -10,7 +10,7 @@
 //   AC8  user B gets 404 on A's view and context; a project member can read them
 //   Review focus: the HTML is never in the context answer; error answers carry codes; every write route has a body-limit class.
 //
-//   node --test server/routes/mcpApps.test.ts
+//   node --test server/domains/mcp/routes/mcpApps.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'

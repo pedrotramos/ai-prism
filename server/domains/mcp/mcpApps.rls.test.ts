@@ -7,7 +7,7 @@
 // Same harness as server/agents.rls.test.ts: a scratch database per deployment, the SP as a plain role bound by RLS.
 // No local Postgres with pgvector -> skipped.
 //
-//   node --test server/mcpApps.rls.test.ts
+//   node --test server/domains/mcp/mcpApps.rls.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

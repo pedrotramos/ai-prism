@@ -2,10 +2,10 @@
 //
 // When an MCP tool the model called declares `_meta.ui.resourceUri` (SEP-1865), the host reads that `ui://` resource once, stores
 // the HTML with the call, and the chat offers it as an interactive View. The View runs in a sandboxed iframe served by
-// GET /api/mcp-apps/view/:id (server/routes/mcpApps.ts) with a CSP header built here, from the lists the server declared, filtered.
+// GET /api/mcp-apps/view/:id (server/domains/mcp/routes/mcpApps.ts) with a CSP header built here, from the lists the server declared, filtered.
 //
 // Pure helpers and one fetch. Nothing here imports @modelcontextprotocol/ext-apps (client only): the two spec literals live in
-// server/mcpAppsConstants.ts and the tests pin them.
+// server/domains/mcp/mcpAppsConstants.ts and the tests pin them.
 import { createHash } from 'node:crypto'
 import { readMcpResource } from './mcpClient.ts'
 import type { McpResourceContent } from './mcpClient.ts'

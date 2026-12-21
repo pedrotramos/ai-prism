@@ -4,7 +4,7 @@
 // fake gateway does not speak MCP, and no real provider is ever called. Without
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
-//   node --test server/webSearch/webSearchTurn.test.ts
+//   node --test server/domains/web/webSearch/webSearchTurn.test.ts
 import { sseData } from '../../../../shared/sse.ts'
 import test, { before, after, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'

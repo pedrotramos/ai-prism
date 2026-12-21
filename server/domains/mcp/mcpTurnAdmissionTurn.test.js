@@ -8,7 +8,7 @@
 // gateway does not speak MCP); the background classifier is a fake. Without
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
-//   node --test server/mcpTurnAdmissionTurn.test.js
+//   node --test server/domains/mcp/mcpTurnAdmissionTurn.test.js
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'

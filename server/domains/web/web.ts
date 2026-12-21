@@ -201,7 +201,7 @@ export function htmlToReadableText(html: string): ReadablePage {
   return { title, description, text: body }
 }
 
-// Web search lives in server/webSearch/ (W2-11a); this module keeps the SSRF-
+// Web search lives in server/domains/web/webSearch/ (W2-11a); this module keeps the SSRF-
 // hardened HTTP (safeGet/safePost) and the page reader behind web_fetch.
 
 export async function fetchWebPage(
