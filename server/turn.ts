@@ -94,7 +94,7 @@ import { TOOL_SOURCE_ROUTING_POLICY, toolSourceRoutingEnabled } from './toolRout
 import { getUserModels, resolveModelId } from './models.ts'
 import { auth } from './middleware/auth.ts'
 import { ensureReady } from './middleware/ensureReady.ts'
-import { upload, fixFilename } from './middleware/index.ts'
+import { upload, fixFilename, guardUpload, uploadBudget, CHAT_UPLOAD_LIMITS } from './middleware/index.ts'
 import { stripAttach, updateSessionEmbedding, indexSessionMessages } from './lib/embeddings.ts'
 import { isEphemeralSession } from './db/ephemeral.ts'
 import { openSse, makeSend } from './sse.ts'
@@ -2080,7 +2080,7 @@ async function runScheduledBody(a: { req: Loose; res: RunnerResponse; run: Fired
 export default function registerTurnRoutes(app: Loose) {
   registerScheduledTurnStarter(startScheduledTurn)
   // ---- streaming chat ----
-  app.post('/api/chat', auth, upload.array('files'), rebindUsageScope, turnRoute('/api/chat', async (req: Loose, res: Loose, t: Loose) => {
+  app.post('/api/chat', auth, guardUpload(upload.array('files'), uploadBudget, CHAT_UPLOAD_LIMITS), rebindUsageScope, turnRoute('/api/chat', async (req: Loose, res: Loose, t: Loose) => {
     let release: Loose = null
     const send: Loose = heartbeatSend(res, () => release)
     let sessionId: Loose = null

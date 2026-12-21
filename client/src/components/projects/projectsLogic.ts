@@ -167,6 +167,7 @@ export function describeFailure({ status, code }: ApiFailure, ctx?: string) {
     return { key: owner ? 'projects.err.needOwner' : 'projects.err.needManage', next: NEXT.askOwner }
   }
   if (status === 404) return { key: 'projects.err.gone', next: 'projects.err.next.backToList' }
+  if (status === 413 && code === 'request_too_large') return { key: 'projects.err.requestTooLarge', next: 'projects.err.next.fewerFiles' }
   if (status === 413) return { key: 'projects.err.fileTooLarge', next: 'projects.err.next.smallerFile' }
   const table: Record<string, [string, string]> = {
     last_owner: ['projects.err.lastOwner', 'projects.err.next.addOwnerFirst'],
