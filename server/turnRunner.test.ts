@@ -464,3 +464,38 @@ test('concurrent starts cannot exceed the per-user active-run cap', async () => 
     for (const r of admitted) if (r.status === 'fulfilled') await r.value.run.finish({ status: 'succeeded', errorCode: null, messageId: null })
   }
 })
+
+// ---- RS-5: the drain deadline must never abandon a run ---------------------------------------------------------------
+
+test('drain deadline: a run whose engine ignores the stop still ends cancelled and durable, with the partial saved and a structured warning', async () => {
+  const store = memStore()
+  const warns: Loose[] = []
+  const saved: Loose[] = []
+  const runner = createTurnRunner({
+    store,
+    instanceId: 'i1',
+    log: { info() {}, warn: (msg: string, f?: Loose) => warns.push({ msg, ...f }) },
+    salvage: async (run: Loose) => {
+      saved.push({ runId: run.runId, partial: run.events.filter((e: Loose) => e.type === 'token').map((e: Loose) => e.value).join('') })
+      return 99
+    },
+  } as Loose)
+  const x = await begin(runner, new FakeRes(), { sessionId: '1', lang: 'en' })
+  x.res.write(`data: ${JSON.stringify({ type: 'token', value: 'partial text' })}\n\n`)
+  await runner.drain(40) // nothing ever calls run.finish: the engine ignores the stop
+  assert.equal(runner.activeCount(OWNER), 0, 'the run left the registry')
+  const f = store.fin.find((r: Loose) => r.runId === x.run.runId)
+  assert.deepEqual({ status: f?.status, errorCode: f?.errorCode, messageId: f?.messageId }, { status: 'cancelled', errorCode: 'shutdown_deadline', messageId: 99 })
+  assert.deepEqual(saved.map((s) => s.partial), ['partial text'])
+  assert.ok(warns.some((w) => w.msg === 'turn: drain deadline reached' && w.remaining === 1), 'a structured warning carries the count')
+})
+
+test('drain deadline: a store that hangs cannot hold the drain past deadline + the final-commit grace', async () => {
+  const store = memStore()
+  store.finishTurnRun = () => new Promise(() => {}) as Loose
+  const runner = createTurnRunner({ store, instanceId: 'i1', log: quiet, finalCommitMs: 60 } as Loose)
+  await begin(runner, new FakeRes(), { sessionId: '1' })
+  const t0 = Date.now()
+  await runner.drain(40)
+  assert.ok(Date.now() - t0 < 1000, `drain returned in ${Date.now() - t0} ms`)
+})
