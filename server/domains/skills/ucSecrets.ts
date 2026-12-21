@@ -6,8 +6,8 @@
 // What this file does not do: it never logs, and an error carries a FIXED CODE and a fixed message: never the response body (it may echo a secret
 // value), the token, the request body or the URL. The wire shape below is documented behaviour that T0 has not yet confirmed on a live metastore:
 // every assumption is in UC_SECRETS, in one place, and goes into the PR body under "Checked by T0".
-import { appServiceToken } from './db.ts'
-import { workspaceHost } from './authz.ts'
+import { appServiceToken } from '../../db.ts'
+import { workspaceHost } from '../../authz.ts'
 
 /** The assumptions about the UC secrets REST API (T0 Q-n: the create / read / update / delete shape and the owner semantics; Q-o: what the audit row names). */
 export const UC_SECRETS = Object.freeze({

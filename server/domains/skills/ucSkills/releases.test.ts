@@ -1,7 +1,7 @@
-// SK1: the pure half of the admin release flow (server/ucSkills/releases.ts): build the pinned candidate from a source, detect
+// SK1: the pure half of the admin release flow (server/domains/skills/ucSkills/releases.ts): build the pinned candidate from a source, detect
 // a change by OUR sha256 (UC keeps no readable versions, so the pin is ours), and diff the pinned text against the source.
 //
-//   node --test server/ucSkills/releases.test.ts
+//   node --test server/domains/skills/ucSkills/releases.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildRelease, detectChange, diffLines, releaseName } from './releases.ts'

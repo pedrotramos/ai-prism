@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=6554fb3db2135df39680c29a10bc3923dde3f571 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7ad5f82458882bfc348f9663302150aab46251b9 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -898,7 +898,7 @@ backfill-usage`) rodam só como dono, à mão.
 ### 6.12 Contexto do projeto no turno
 
 Todo turno de uma conversa em um projeto leva as instruções do projeto (sempre por inteiro) e os arquivos
-dele, até um orçamento de tokens (`server/projectContext.ts`, ADR 0013).
+dele, até um orçamento de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (padrão `32000`, de `0` a `120000`): o orçamento de arquivos por turno.
   `0` desliga os arquivos e mantém as instruções. É a chave de desligamento dos arquivos e o botão do custo:

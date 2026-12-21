@@ -20,7 +20,7 @@
 // connected as the non-owner app role (scripts/ci/pg-roles.sql), like
 // server/settingsAudit.test.js. No Postgres with pgvector → they are skipped.
 //
-//   node --test server/memory.test.js
+//   node --test server/domains/memory/memory.test.js
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -32,12 +32,12 @@ import pg from 'pg'
 type Loose = any // the fakes and the HTTP/SSE replies here are untyped JSON that the assertions probe field by field
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
-const MIGRATIONS = path.join(HERE, 'migrations')
+const REPO = path.join(HERE, '..', '..', '..')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -107,8 +107,8 @@ async function scratch() {
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('./db/migrate.ts')
-    const { applyAppGrants } = await import('./db/grants.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../db/grants.ts')
     await migrateUp(c, { log: quiet })
     await applyAppGrants(c, { role: APP_ROLE, log: quiet } as Loose)
   } finally {
@@ -129,16 +129,16 @@ if (!SKIP) {
   await raw.query(`SET search_path TO ai_prism, public`)
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
-  const { startFakeGateway } = await import('../scripts/fake-gateway.mjs')
+  const { startFakeGateway } = await import('../../../scripts/fake-gateway.mjs')
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
 }
 // pure modules load without a database
 const memory = await import('./memory.ts')
-const memoryDb = await import('./db/memory.ts')
-const turn = await import('./turn.ts')
-const tools = await import('./tools.ts')
-const { app } = await import('./index.ts')
+const memoryDb = await import('../../db/memory.ts')
+const turn = await import('../../turn.ts')
+const tools = await import('../../tools.ts')
+const { app } = await import('../../index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve as () => void)
@@ -542,8 +542,8 @@ test('wiring: the kill-switch is the app_tool_policy key "memory"; the turn modu
   assert.equal(memory.MEMORY_POLICY_KEY, 'memory')
 })
 
-test('PII: server/memory.ts and server/db/memory.ts never log memory content above debug', () => {
-  for (const f of ['memory.ts', path.join('db', 'memory.ts'), path.join('routes', 'memory.ts')]) {
+test('PII: server/domains/memory/memory.ts and server/db/memory.ts never log memory content above debug', () => {
+  for (const f of ['memory.ts', path.join('..', '..', 'db', 'memory.ts'), path.join('routes', 'memory.ts')]) {
     const src = fs.readFileSync(path.join(HERE, f), 'utf8')
     for (const m of src.matchAll(/logger\.(info|warn|error)\(([^)]*)\)/g)) {
       assert.doesNotMatch(m[2]!, /content|userText|items|text\b/, `${f}: ${m[0]}`)
@@ -721,7 +721,7 @@ test('AC-M2: 0006 creates user_memories under FORCE RLS; the body is idempotent;
     await c.query('COMMIT')
     assert.deepEqual(await state(), before, 'running the up body twice changes nothing')
 
-    const { migrateDown, migrateUp, loadMigrations } = await import('./db/migrate.ts')
+    const { migrateDown, migrateUp, loadMigrations } = await import('../../db/migrate.ts')
     const versions = loadMigrations(MIGRATIONS).map((m) => m.version)
     assert.ok(versions.includes(6))
     const d = await migrateDown(c, { to: 5, log: quiet } as Loose)
@@ -775,7 +775,7 @@ test('routes: own rows only; another user gets 404 on PATCH/DELETE and never see
 test('RLS: as the app role, B reads none of A\'s memories and cannot write one for A', { skip: SKIP }, async () => {
   await clearMemories()
   await q(`INSERT INTO user_memories (user_email, content, category) VALUES ($1, 'a fact', 'work')`, [A])
-  const { withTx } = await import('./db/pool.ts')
+  const { withTx } = await import('../../db/pool.ts')
   const n = (email: string) => withTx(email, 'tok', async (c: Loose) => (await c.query(`SELECT count(*)::int AS n FROM user_memories`)).rows[0].n)
   assert.equal(await n(B), 0)
   assert.equal(await n(A), 1)

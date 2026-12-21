@@ -5,7 +5,7 @@
 // the served text is the PINNED copy, and the frontmatter cap lowers auto to manual.
 // No Postgres with pgvector -> skipped.
 //
-//   node --test server/ucSkills/user.db.test.ts
+//   node --test server/domains/skills/ucSkills/user.db.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -15,14 +15,14 @@ import express from 'express'
 import type { NextFunction, Request, Response } from 'express'
 import type { AddressInfo } from 'node:net'
 import pg from 'pg'
-import { authed } from '../routes/authed.ts'
+import { authed } from '../../../routes/authed.ts'
 import { createAccessChecker } from './access.ts'
 import type { AccessChecker } from './access.ts'
 
-const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -81,8 +81,8 @@ if (!SKIP) {
     if (!(await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])).rows.length && APP_ROLE === 'ai_prism_app') {
       await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
     }
-    const { migrateUp } = await import('../db/migrate.ts')
-    const { applyAppGrants } = await import('../db/grants.ts')
+    const { migrateUp } = await import('../../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../../db/grants.ts')
     await migrateUp(c, { log: quiet })
     await applyAppGrants(c, { role: APP_ROLE, log: quiet } as any) // any: JS option bag
   } finally {
@@ -94,7 +94,7 @@ if (!SKIP) {
 
 after(async () => {
   if (SKIP) return
-  const db = await import('../db.ts')
+  const db = await import('../../../db.ts')
   await (db as any).closePool?.().catch?.(() => {})
   await superuser(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB}' AND pid <> pg_backend_pid()`).catch(() => {})
   await superuser(`DROP DATABASE IF EXISTS ${DB}`).catch(() => {})
@@ -166,8 +166,8 @@ test('migration 0028 (the next free number above the base and the open PRs): use
 
 test('IDOR: B cannot read, write or delete A\'s prefs, whatever the release id', { skip: SKIP }, async () => {
   const id = await seed('idor')
-  const { withTx } = await import('../db/pool.ts')
-  const { setUserSkillMode } = await import('../db/ucSkills.ts')
+  const { withTx } = await import('../../../db/pool.ts')
+  const { setUserSkillMode } = await import('../../../db/ucSkills.ts')
   assert.equal(await setUserSkillMode(A, TOK_A, id, 'auto'), true)
   const seen = await withTx(B, TOK_B, (c: any) => c.query(`SELECT * FROM user_skill_prefs`), {})
   assert.equal(seen.rows.length, 0, 'B sees none of A\'s rows')
@@ -186,7 +186,7 @@ test('IDOR: B cannot read, write or delete A\'s prefs, whatever the release id',
 })
 
 test('setUserSkillMode: false for an un-released or unknown release (nothing is written)', { skip: SKIP }, async () => {
-  const { setUserSkillMode } = await import('../db/ucSkills.ts')
+  const { setUserSkillMode } = await import('../../../db/ucSkills.ts')
   const gone = await seed('gone', { status: 'unreleased' })
   assert.equal(await setUserSkillMode(A, TOK_A, gone, 'auto'), false)
   assert.equal(await setUserSkillMode(A, TOK_A, 999999999, 'auto'), false)
@@ -243,7 +243,7 @@ test('GET list: released skills with access ok | denied, modes, no body; a denie
 
 test('resolveUcSkills: auto joins the router, manual only when picked, off never (even picked); a denied skill never enters; the pin is served; cap lowers auto to manual', { skip: SKIP }, async () => {
   await superuser(`DELETE FROM ai_prism.uc_skill_releases`, [], DB)
-  const { setUserSkillMode } = await import('../db/ucSkills.ts')
+  const { setUserSkillMode } = await import('../../../db/ucSkills.ts')
   const { resolveUcSkills, ucSkillId } = await import('./turn.ts')
   const auto = await seed('r-auto')
   const manual = await seed('r-manual')
@@ -268,8 +268,8 @@ test('resolveUcSkills: auto joins the router, manual only when picked, off never
 
 test('the session override wins over the user default (and only the chat\'s owner can set it)', { skip: SKIP }, async () => {
   await superuser(`DELETE FROM ai_prism.uc_skill_releases`, [], DB)
-  const { setUserSkillMode } = await import('../db/ucSkills.ts')
-  const { createSession, updateSession, getSession } = await import('../db.ts')
+  const { setUserSkillMode } = await import('../../../db/ucSkills.ts')
+  const { createSession, updateSession, getSession } = await import('../../../db.ts')
   const { resolveUcSkills, ucSkillId } = await import('./turn.ts')
   const id = await seed('sess')
   await setUserSkillMode(A, TOK_A, id, 'auto')
@@ -305,7 +305,7 @@ test('hydrate loads the PINNED body and sha256 of what routing selected, and dro
 test('perf counts operations: a turn with no released UC skill costs one query and no Files API request; with N skills, one query for the list and one for the bodies', { skip: SKIP }, async () => {
   await superuser(`DELETE FROM ai_prism.uc_skill_releases`, [], DB)
   const { resolveUcSkills, hydrateUcSkills } = await import('./turn.ts')
-  const { ucSkillsDbStats } = await import('../db/ucSkills.ts')
+  const { ucSkillsDbStats } = await import('../../../db/ucSkills.ts')
   const { checker, calls } = files(() => true)
   const req = { email: A, token: TOK_A }
   const count = async (fn: () => Promise<unknown>) => {
@@ -317,7 +317,7 @@ test('perf counts operations: a turn with no released UC skill costs one query a
   assert.equal(calls.length, 0)
   assert.equal(await count(() => resolveUcSkills(req, null, [], { checker })), 1, 'one transaction for the whole list (releases, prefs and the chat\'s modes together)')
   const ids = [await seed('p1'), await seed('p2'), await seed('p3')]
-  const { setUserSkillMode } = await import('../db/ucSkills.ts')
+  const { setUserSkillMode } = await import('../../../db/ucSkills.ts')
   for (const id of ids) await setUserSkillMode(A, TOK_A, id, 'auto')
   const sel = await resolveUcSkills(req, null, [], { checker })
   assert.equal(sel.length, 3)

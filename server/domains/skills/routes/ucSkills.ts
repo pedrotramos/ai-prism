@@ -6,12 +6,12 @@
 // admin may see. Only the optional metadata (etag, description) and the "is the skills API on" probe use the app service
 // principal. A release copies the text into Lakebase; the live source is never what steers the model.
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { authed } from './authed.ts'
-import { auth as defaultAuth } from '../middleware/auth.ts'
-import { requireAdmin as defaultRequireAdmin } from '../middleware/requireAdmin.ts'
-import { appServiceToken } from '../db.ts'
-import { workspaceHost } from '../authz.ts'
-import { logger } from '../log.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as defaultAuth } from '../../../middleware/auth.ts'
+import { requireAdmin as defaultRequireAdmin } from '../../../middleware/requireAdmin.ts'
+import { appServiceToken } from '../../../db.ts'
+import { workspaceHost } from '../../../authz.ts'
+import { logger } from '../../../log.ts'
 import { createSkillsSource, parseSourceUri, probeSkillsApi, sha256Hex, SourceError } from '../ucSkills/source.ts'
 import type { ProbeState, UcSkillsSource } from '../ucSkills/source.ts'
 import { buildRelease, detectChange, diffLines } from '../ucSkills/releases.ts'
@@ -24,8 +24,8 @@ import {
   releaseSkill,
   unreleaseSkill,
   writeSources,
-} from '../db/ucSkills.ts'
-import type { ReleaseRow } from '../db/ucSkills.ts'
+} from '../../../db/ucSkills.ts'
+import type { ReleaseRow } from '../../../db/ucSkills.ts'
 
 export interface UcSkillsRouteDeps {
   auth?: RequestHandler

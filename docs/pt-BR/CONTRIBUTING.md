@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=8e983e10d03525601e4ac2d2f25e313c50297f92 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=051f7c139e472e7b7f4ed6019153b76cfb7bbb3c status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -108,7 +108,9 @@ frontend estático e instala o tratador de erro final.
 | `server/routes/toolsSearch.ts` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
 | `server/routes/mcpConnections.ts` | Conexões MCP do usuário. |
 | `server/routes/mcpCatalog.ts` | Catálogo MCP do admin. |
-| `server/routes/skills.ts` | Skills autorais. |
+| `server/domains/projects/` | O domínio de projetos: contexto do projeto no turno (`projectContext.ts`) e `routes/projects.ts`. |
+| `server/domains/memory/` | O domínio de memória: extração e injeção das memórias do usuário (`memory.ts`) e `routes/memory.ts`. |
+| `server/domains/skills/` | O domínio de skills: skills autorais (`skills.ts`), skills do Unity Catalog (`ucSkills/`) e segredos (`ucSecrets.ts`), e `routes/` (skills, admin e usuário das UC skills). |
 | `server/routes/deckTemplates.ts` | Design systems (modelos de apresentação). |
 | `server/routes/decks.ts` | Deck Studio: leitura, edição, tweak e export `.pptx`. |
 | `server/routes/images.ts` | Bytes das imagens geradas. |

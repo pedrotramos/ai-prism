@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=6554fb3db2135df39680c29a10bc3923dde3f571 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7ad5f82458882bfc348f9663302150aab46251b9 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -909,7 +909,7 @@ usuarios (`migrate.mjs backfill-usage`) se ejecutan solo como dueño, a mano.
 ### 6.12 Contexto del proyecto en el turno
 
 Cada turno de una conversación en un proyecto lleva las instrucciones del proyecto (siempre completas) y sus
-archivos, hasta un presupuesto de tokens (`server/projectContext.ts`, ADR 0013).
+archivos, hasta un presupuesto de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (por defecto `32000`, de `0` a `120000`): el presupuesto de archivos por
   turno. `0` apaga los archivos y mantiene las instrucciones. Es el interruptor de los archivos y la perilla

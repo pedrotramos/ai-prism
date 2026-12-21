@@ -8,13 +8,13 @@
 //                    answer ({ id, name, title, sha256 }). A release withdrawn in between is dropped.
 //
 // Ids are `uc:<release id>`: they cannot collide with the authored skills' numeric ids, and it is what the "/" menu sends.
-import { getLiveReleaseBodies, loadUcSkillContext } from '../db/ucSkills.ts'
+import { getLiveReleaseBodies, loadUcSkillContext } from '../../../db/ucSkills.ts'
 import { ucAccess } from './access.ts'
 import type { AccessChecker } from './access.ts'
 
 export const ucSkillId = (releaseId: number): string => `uc:${releaseId}`
 
-/** The router's skill shape (server/skills.ts), plus what the badge needs. */
+/** The router's skill shape (server/domains/skills/skills.ts), plus what the badge needs. */
 export interface UcRouted {
   id: string
   scope: 'uc'

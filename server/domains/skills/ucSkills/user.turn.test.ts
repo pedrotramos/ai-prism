@@ -4,18 +4,18 @@
 // reaches the prompt or the badge, and every Files API read of the access check carries the caller's own token.
 // No Postgres with pgvector -> skipped.
 //
-//   node --test server/ucSkills/user.turn.test.ts
-import { sseData } from '../../shared/sse.ts'
+//   node --test server/domains/skills/ucSkills/user.turn.test.ts
+import { sseData } from '../../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
-import { startFakeGateway } from '../../scripts/fake-gateway.mjs'
+import { startFakeGateway } from '../../../../scripts/fake-gateway.mjs'
 
 type Loose = any
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -101,7 +101,7 @@ describe('UC skills on the turn routes', { skip: SKIP }, () => {
   before(async () => {
     // The schema must not depend on which file ran first: on a database no earlier file migrated (a shard whose split puts this
     // file first) the DELETE below failed, and the broken `after` hung the shard until its 15 min limit. migrateUp is idempotent.
-    const { migrateUp } = await import('../db/migrate.ts')
+    const { migrateUp } = await import('../../../db/migrate.ts')
     const m = new pg.Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: env.PGDATABASE, ssl: false })
     await m.connect()
     try {
@@ -109,7 +109,7 @@ describe('UC skills on the turn routes', { skip: SKIP }, () => {
     } finally {
       await m.end().catch(() => {})
     }
-    const { app } = await import('../index.ts')
+    const { app } = await import('../../../index.ts')
     const { setUcAccessChecker } = await import('./access.ts')
     const { createAccessChecker } = await import('./access.ts')
     setUcAccessChecker(

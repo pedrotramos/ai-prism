@@ -2,11 +2,11 @@
 // override on PATCH /api/sessions/:id { skillModes }. A write only ever touches the caller's own row (user_skill_prefs is owner-only
 // under row-level security, and the SQL names the caller too).
 import type { Express, RequestHandler } from 'express'
-import { authed } from './authed.ts'
-import { auth as defaultAuth } from '../middleware/auth.ts'
-import { loadUcSkillContext, setUserSkillMode } from '../db/ucSkills.ts'
+import { authed } from '../../../routes/authed.ts'
+import { auth as defaultAuth } from '../../../middleware/auth.ts'
+import { loadUcSkillContext, setUserSkillMode } from '../../../db/ucSkills.ts'
 import { isSkillMode } from '../ucSkills/modes.ts'
-import { logger } from '../log.ts'
+import { logger } from '../../../log.ts'
 import type { AccessChecker } from '../ucSkills/access.ts'
 
 export interface UcSkillsUserDeps {

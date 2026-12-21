@@ -2,7 +2,7 @@
 // 200 is access, anything else is not (fail closed). Cached for at most 5 minutes per (user, release). The app service principal's
 // token is never used here, and a denied skill is never served.
 //
-//   node --test server/ucSkills/access.test.ts
+//   node --test server/domains/skills/ucSkills/access.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ACCESS_TTL_MS, createAccessChecker } from './access.ts'

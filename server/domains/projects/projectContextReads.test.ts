@@ -11,7 +11,7 @@
 //
 // Scratch database on the local test server; no Postgres with pgvector -> skipped.
 //
-//   node --test server/projectContextReads.test.js
+//   node --test server/domains/projects/projectContextReads.test.js
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -20,11 +20,11 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const REPO = path.join(HERE, '..')
+const REPO = path.join(HERE, '..', '..', '..')
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
-import { requirePgPort } from '../tests/helpers/requirePgPort.mjs'
+import { requirePgPort } from '../../../tests/helpers/requirePgPort.mjs'
 requirePgPort(env)
 env.PGUSER ||= 'ai_prism'
 env.PGPASSWORD ||= 'ai_prism'
@@ -94,8 +94,8 @@ before(async () => {
   try {
     const hasRole = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
     if (!hasRole.rows.length && APP_ROLE === 'ai_prism_app') await c.query(fs.readFileSync(path.join(REPO, 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
-    const { migrateUp } = await import('./db/migrate.ts')
-    const { applyAppGrants } = await import('./db/grants.ts')
+    const { migrateUp } = await import('../../db/migrate.ts')
+    const { applyAppGrants } = await import('../../db/grants.ts')
     await migrateUp(c, { log: quiet })
     // tsc infers applyAppGrants' options from its `= {}` default, which hides `role`; the real signature takes it
     await (applyAppGrants as (c: pg.Client, o: { role: string; log: typeof quiet }) => Promise<unknown>)(c, { role: APP_ROLE, log: quiet })
@@ -107,7 +107,7 @@ before(async () => {
   await raw.query(`SET search_path TO ai_prism, public`)
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
-  projects = await import('./db/projects.ts')
+  projects = await import('../../db/projects.ts')
   context = await import('./projectContext.ts')
   const p = await projects.createProject(OWNER, undefined, { name: 'Legacy files', instructions: '' })
   projectId = p.id
@@ -119,7 +119,7 @@ after(async () => {
   clientProto.query = realQuery
   await raw?.end().catch(() => {})
   try {
-    const pool = (await import('./db/pool.ts')) as { closeAll?: () => Promise<void> } // closeAll is not exported by every build of pool.js
+    const pool = (await import('../../db/pool.ts')) as { closeAll?: () => Promise<void> } // closeAll is not exported by every build of pool.js
     await pool.closeAll?.()
   } catch {}
   if (SKIP || !admin) return
@@ -156,7 +156,7 @@ test('only the files the selection reads have their body transferred, legacy one
 })
 
 test('the SQL count of a legacy file equals memoryTokens for every script (ASCII, accents, CJK, emoji)', { skip: SKIP }, async () => {
-  const { memoryTokens } = await import('./memory.ts')
+  const { memoryTokens } = await import('../memory/memory.ts')
   const samples = ['', 'abc', 'ação número', '日本語のテキスト', 'emoji 😀😀 end', 'mix ä漢😀 z'.repeat(50), 'x'.repeat(1001)]
   await legacyFiles(samples.map((s, i) => [`s${i}.txt`, s]))
   const out = await projects.listFiles(OWNER, undefined, projectId, context.projectContextDeps(120_000))

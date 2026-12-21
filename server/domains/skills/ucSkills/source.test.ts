@@ -1,10 +1,10 @@
-// SK1: the UC skills source adapter (server/ucSkills/source.ts). The user (OBO) token CANNOT call the UC skills metadata API
+// SK1: the UC skills source adapter (server/domains/skills/ucSkills/source.ts). The user (OBO) token CANNOT call the UC skills metadata API
 // (spike-uc-skills-scope.md: list/get/effective-permissions are 403 with every valid scope) but CAN use the Files API under
 // /Skills/<catalog>/<schema>/<skill>/ with the `files` scope. So discovery and the SKILL.md read go through the Files API with
 // the caller's token; metadata (etag, description) comes from the app SP calling the skills API when available, else from the
 // SKILL.md frontmatter. The UC Volume fallback sits behind the same interface.
 //
-//   node --test server/ucSkills/source.test.ts
+//   node --test server/domains/skills/ucSkills/source.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {

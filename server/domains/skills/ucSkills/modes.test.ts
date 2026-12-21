@@ -1,6 +1,6 @@
 // SK2: the three modes of a released UC skill and how the user's default, the chat's override and the author's cap combine.
 //
-//   node --test server/ucSkills/modes.test.ts
+//   node --test server/domains/skills/ucSkills/modes.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_MODE, SKILL_MODES, effectiveMode, isSkillMode, parseSkillModes } from './modes.ts'

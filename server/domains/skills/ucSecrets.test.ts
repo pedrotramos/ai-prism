@@ -1,7 +1,7 @@
 // The Unity Catalog secrets REST client of the key ring (sched-g-t1, design-schedules-jobs.md §15.15.4, F9, F10): the app reads and writes its
 // own key secrets through the REST API with its OWN service principal token. A fake fetch stands in for the workspace; nothing real is called.
-// Whatever the assumptions about the wire shape are (T0 Q-n, Q-o), they live in UC_SECRETS in server/ucSecrets.ts and are checked here as one block.
-//   node --test server/ucSecrets.test.ts
+// Whatever the assumptions about the wire shape are (T0 Q-n, Q-o), they live in UC_SECRETS in server/domains/skills/ucSecrets.ts and are checked here as one block.
+//   node --test server/domains/skills/ucSecrets.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
