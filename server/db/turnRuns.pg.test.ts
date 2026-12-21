@@ -646,7 +646,7 @@ test('r3 QA race: a late normal assistant insert while salvage is in flight stil
 
 // RS-5 r3: the engine's normal commit (commitTurnAnswer) and the shutdown salvage arbitrate on ONE key, turn_runs.message_id: the first to claim it
 // wins and the other adopts the winner's row, whichever order they run in and however they interleave.
-type Committed = { id: string; content: string; dropped?: boolean; late?: string }
+type Committed = { id: string; content: string; dropped?: boolean }
 type RunRef = { id: string; instanceId: string }
 type CommitFn = (c: pg.Client, email: string, a: { sessionId: string; message: { content: string }; run?: RunRef }) => Promise<Committed>
 const commitNormal = async (d: Dep, email: string, sessionId: string, content: string, run?: RunRef): Promise<Committed> => {
@@ -773,14 +773,14 @@ test('a run held by ANOTHER instance is not this engine\'s run: its late commit 
   assert.equal(await asApp(d, ANA, async (c) => (await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [live.runId])).rows[0].message_id), null)
 })
 
-test('ended run, no successor, no recorded answer: the late commit is kept (nothing else to conflict with), unclaimed', { skip: SKIP }, async () => {
+test('ended run, no successor, no recorded answer: the late commit is dropped too (nothing written, unclaimed)', { skip: SKIP }, async () => {
   const d = await deployment()
   const s = await session(d, ANA)
   const a = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
   await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, a.runId, 'inst-1', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
-  const late = await commitNormal(d, ANA, s, 'a valid late answer', { id: a.runId, instanceId: 'inst-1' })
-  assert.equal(late.late, 'kept')
-  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['a valid late answer'])
+  const late = await commitNormal(d, ANA, s, 'a late answer', { id: a.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  assert.equal((await assistantRows(d, ANA, s)).length, 0, 'without a fence the late row could land after a newer answer: it is not written')
 })
 
 test('ended run, no successor, answer already recorded on it (a salvaged, cancelled run): the late commit adopts that row', { skip: SKIP }, async () => {
@@ -792,4 +792,39 @@ test('ended run, no successor, answer already recorded on it (a salvaged, cancel
   const late = await commitNormal(d, ANA, s, 'the engine finally answers', { id: a.runId, instanceId: 'inst-1' })
   assert.equal(late.id, sv.messageId)
   assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the partial'])
+})
+
+// RS-5 r5: a late commit from an ended run is ALWAYS dropped, so it can never become the newest answer of a chat whose newer turn already completed.
+const regenerate = async (d: Dep, s: string, runId: string, instanceId: string, content: string, variantGroup?: string) => {
+  const m = (await import('./turnCommit.ts')) as unknown as {
+    commitTurnAnswerTx: (c: pg.Client, email: string, a: { sessionId: string; run: RunRef; message: { content: string; variantGroup?: string } }) => Promise<Committed>
+  }
+  return asApp(d, ANA, (c) => m.commitTurnAnswerTx(c, ANA, { sessionId: s, run: { id: runId, instanceId }, message: { content, ...(variantGroup ? { variantGroup } : {}) } }))
+}
+
+test('r5 (QA kept probe, adapted): a late commit from an ended run, then a regenerate: exactly one assistant row, the regenerate\'s', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  await asApp(d, ANA, (c) => insertOwnedMessage(c, ANA, { sessionId: s, role: 'user', content: 'one user turn' }))
+  const old = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, old.runId, 'inst-1', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
+  const late = await commitNormal(d, ANA, s, 'late answer', { id: old.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  const next = (await start(d, ANA, s, { route: 'regenerate', instanceId: 'inst-2', now: new Date(Date.now() + 1_000) })) as { runId: string }
+  await regenerate(d, s, next.runId, 'inst-2', 'regenerated answer')
+  const rows = await asApp(d, ANA, async (c) => (await c.query(`SELECT content, active FROM chat_messages WHERE session_id = $1 AND role = 'assistant' ORDER BY id`, [s])).rows)
+  assert.deepEqual(rows.map((r) => [r.content, r.active]), [['regenerated answer', true]])
+})
+
+test('r5: the successor completes FIRST, then the old run\'s late commit arrives: no new row, the successor\'s answer stays the newest', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const old = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, old.runId, 'inst-1', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
+  const next = (await start(d, ANA, s, { route: 'regenerate', instanceId: 'inst-2', now: new Date(Date.now() - 30_000) })) as { runId: string }
+  const won = await regenerate(d, s, next.runId, 'inst-2', 'the successor answer')
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, next.runId, 'inst-2', { status: 'succeeded', errorCode: null, messageId: won.id }))
+  const late = await commitNormal(d, ANA, s, 'the old run finally answers', { id: old.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => [r.id, r.content]), [[won.id, 'the successor answer']])
 })
