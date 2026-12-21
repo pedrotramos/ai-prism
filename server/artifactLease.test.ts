@@ -213,8 +213,8 @@ test('withLeaseWrite: the holder\'s write goes through, a manual write under the
 })
 
 test('claimDeckTweak / releaseDeckTweak delegate to artifactLease and keep their contract', { skip: SKIP }, async () => {
-  const src = fs.readFileSync(path.join(HERE, 'db.ts'), 'utf8')
-  assert.match(src, /from '\.\/artifactLease\.ts'/, 'db.ts imports the lease module')
+  const src = fs.readFileSync(path.join(HERE, 'db', '_internal.ts'), 'utf8') + fs.readFileSync(path.join(HERE, 'db', 'decks.ts'), 'utf8')
+  assert.match(src, /from '\.\.\/artifactLease\.ts'/, 'the db modules import the lease module')
   const body = (name: string) => src.slice(src.indexOf(`function ${name}`), src.indexOf(`function ${name}`) + 700)
   assert.match(body('claimDeckTweak'), /claimArtifact\(/, 'claimDeckTweak calls claimArtifact')
   assert.match(body('releaseDeckTweak'), /releaseArtifact\(/, 'releaseDeckTweak calls releaseArtifact')
