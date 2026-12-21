@@ -6,6 +6,8 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
+import type { NextFunction, Request, Response } from 'express'
+import type { PinKind } from '../../shared/contracts/pins.ts'
 import pg from 'pg'
 
 import { migrateUp } from './migrate.ts'
@@ -93,7 +95,7 @@ async function deployment() {
   await admin(`CREATE EXTENSION IF NOT EXISTS vector`, db)
   await as(db, dep, (c) => prepareOwnerHandoff(c, { role: sp, owner }))
   await as(db, sp, (c) => migrateUp(c, { log: quiet, ownerRole: owner }))
-  await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as any))
+  await as(db, dep, (c) => applyAppGrants(c, { role: sp, owner } as never))
   return { db, sp }
 }
 
@@ -120,7 +122,7 @@ async function serveApi(d: { db: string; sp: string }) {
   let agentVisible = true
   const app = express()
   app.use(express.json())
-  const auth = (req: any, res: any, next: any) => {
+  const auth = (req: Request, res: Response, next: NextFunction) => {
     const email = req.headers['x-test-email']
     if (typeof email !== 'string') return res.status(401).json({ error: 'no identity' })
     authed(req).email = email
@@ -146,7 +148,7 @@ async function serveApi(d: { db: string; sp: string }) {
     setAgentVisible(value: boolean) { agentVisible = value },
     async call(method: string, path: string, email = BIA) {
       const response = await fetch(`http://127.0.0.1:${address.port}${path}`, { method, headers: { 'x-test-email': email } })
-      return { status: response.status, body: await response.json() as any }
+      return { status: response.status, body: await response.json() as Record<string, unknown> }
     },
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   }
@@ -203,7 +205,7 @@ test('putPin checks the target against what the viewer sees; a dangling pin is n
   const deck = await mk(ANA, `INSERT INTO chat_decks (session_id, user_email, title, slides) VALUES ($1, $2, 't', '[]') RETURNING id::text AS id`, [chat.id, ANA])
   const projId = await asApp(d, ANA, (c) => c.query(`SELECT nextval(pg_get_serial_sequence('ai_prism.projects', 'id')) AS id`).then((r) => String(r.rows[0].id)))
   await asApp(d, ANA, (c) => c.query(`INSERT INTO projects (id, name, description, instructions, created_by) VALUES ($1, 'p', '', '', $2)`, [projId, ANA]))
-  const okOf = async (email: string, kind: any, ref: string) => (await asApp(d, email, (c) => putPin(c, email, kind, ref))).status
+  const okOf = async (email: string, kind: PinKind, ref: string) => (await asApp(d, email, (c) => putPin(c, email, kind, ref))).status
   assert.equal(await okOf(ANA, 'chat', chat.id), 'ok')
   assert.equal(await okOf(ANA, 'project', projId), 'ok')
   assert.equal(await okOf(ANA, 'artifact', `deck:${deck.id}`), 'ok')

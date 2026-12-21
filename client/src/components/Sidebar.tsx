@@ -451,7 +451,7 @@ export default function Sidebar({
             className={`flex-1 min-w-0 min-h-9 text-left text-label py-2 pl-3 truncate rounded-control ${
               active ? 'text-[var(--text)]' : 'text-[var(--muted)] group-hover:text-[var(--text)]'
             } ${
-              isDeleting ? 'pr-9' : `pr-3 ${foreign ? '' : movable ? 'group-hover:pr-36 group-focus-within:pr-36' : 'group-hover:pr-28 group-focus-within:pr-28'} ${foreign ? '' : active ? (movable ? '[@media(hover:none)]:pr-44' : '[@media(hover:none)]:pr-36') : ''}`
+              isDeleting ? 'pr-9' : `pr-3 ${foreign ? '' : movable ? 'group-hover:pr-32 group-focus-within:pr-32' : 'group-hover:pr-24 group-focus-within:pr-24'} ${foreign ? '' : active ? (movable ? '[@media(hover:none)]:pr-48' : '[@media(hover:none)]:pr-36') : ''}`
             }`}
             title={sNode.title}
           >
@@ -497,12 +497,12 @@ export default function Sidebar({
               </span>
             ) : (
               <>
-                <PinButton kind="chat" id={sNode.id} title={sNode.title} className="[@media(hover:none)]:w-11 [@media(hover:none)]:h-11" />
+                <PinButton kind="chat" id={sNode.id} title={sNode.title} className="[@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11" />
                 {movable && (
                   <button
                     type="button"
                     onClick={() => setMoving(sNode)}
-                    className={`${iconBtn} [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                    className={`${iconBtn} [@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
                     aria-label={t('projects.move.chat', { title: sNode.title })}
                     title={t('projects.move.short')}
                   >
@@ -512,7 +512,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   onClick={() => startEdit(sNode)}
-                  className={`${iconBtn} [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                  className={`${iconBtn} [@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
                   aria-label={t('sidebar.renameChat', { title: sNode.title })}
                   title={t('sidebar.rename')}
                 >
@@ -521,7 +521,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   onClick={() => onDelete(sNode.id)}
-                  className={`${iconBtn} hover:text-[var(--danger)] [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                  className={`${iconBtn} hover:text-[var(--danger)] [@media(hover:hover)]:w-7 [@media(hover:hover)]:h-7 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
                   aria-label={t('sidebar.deleteChat', { title: sNode.title })}
                   title={t('common.delete')}
                 >

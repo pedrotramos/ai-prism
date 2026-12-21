@@ -8,8 +8,8 @@
 import { withTx } from '../../db/pool.ts'
 import type { DbClient, Ident } from '../../db/pool.ts'
 import { memberOfProjectSql, sessionAccessSql } from '../../ownerScopedWrites.ts'
-import { artifactReadSql, ARTIFACT_TABLE } from '../artifacts/index.ts'
-import type { ArtifactKind } from '../artifacts/index.ts'
+import { artifactReadSql, ARTIFACT_TABLE } from '../artifacts/artifactAccess.ts'
+import type { ArtifactKind } from '../artifacts/artifactAccess.ts'
 import { MAX_PINS_PER_KIND } from '../../../shared/contracts/pins.ts'
 import type { Pin, PinKind } from '../../../shared/contracts/pins.ts'
 
@@ -18,7 +18,7 @@ export const UPSERT_PIN_SQL = `INSERT INTO user_pins (user_email, kind, ref) VAL
          ON CONFLICT (user_email, kind, ref) DO UPDATE SET user_email = EXCLUDED.user_email
          RETURNING kind, ref, pinned_at`
 export const DELETE_PIN_SQL = `DELETE FROM user_pins WHERE user_email = $1 AND kind = $2 AND ref = $3`
-export const COUNT_PINS_SQL = `SELECT count(*)::int AS n FROM user_pins WHERE user_email = $1 AND kind = $2`
+const COUNT_PINS_SQL = `SELECT count(*)::int AS n FROM user_pins WHERE user_email = $1 AND kind = $2`
 
 const ID = /^[0-9]{1,18}$/
 const ARTIFACT = new RegExp(`^(${Object.keys(ARTIFACT_TABLE).join('|')}):([0-9]{1,18})$`)

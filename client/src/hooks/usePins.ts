@@ -29,7 +29,7 @@ export function onPinFailure(fn: ((f: PinFailure) => void) | null): void {
   notify = fn
 }
 
-export async function loadPins(): Promise<void> {
+async function loadPins(): Promise<void> {
   started = true
   try {
     const parsed = pinsResponse.safeParse(await getJSON('/api/pins'))
@@ -47,7 +47,7 @@ const mergeLocal = (server: readonly Pin[]): readonly Pin[] => {
 }
 
 /** Pin (`on`) or unpin one target: the list changes at once and is put back when the server says no. */
-export async function togglePin(kind: PinKind, id: string | number, on: boolean): Promise<void> {
+async function togglePin(kind: PinKind, id: string | number, on: boolean): Promise<void> {
   const before = snap.pins
   if (isPinned(before, kind, id) === on) return
   set({ pins: applyToggle(before, kind, id, on, new Date().toISOString()), loaded: true })
@@ -75,10 +75,4 @@ export function usePins() {
     if (!started) void loadPins()
   }, [])
   return { pins: s.pins, loaded: s.loaded, isPinned: (kind: PinKind, id: string | number) => isPinned(s.pins, kind, id), toggle: togglePin }
-}
-
-/** Forgets everything (a different user signed in, or a test). */
-export function resetPins(): void {
-  started = false
-  set({ pins: [], loaded: false })
 }

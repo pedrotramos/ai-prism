@@ -12,7 +12,7 @@ import { authed } from '../../routes/authed.ts'
 import registerPinRoutes from './routes/pins.ts'
 import type { PinStore, PutResult } from './pinsStore.ts'
 import { JSON_ROUTE_LIMITS } from '../../middleware/security.ts'
-import { pinsResponse, putPinResponse } from '../../../shared/contracts/pins.ts'
+import { deletePinResponse, pinsResponse, putPinResponse } from '../../../shared/contracts/pins.ts'
 
 function fakeAuth(req: Request, res: Response, next: NextFunction) {
   const email = req.headers['x-test-email'] as string
@@ -111,8 +111,10 @@ test('the cap answers a clean 409 pin_limit', async () => {
 test('DELETE unpins and answers ok whether or not it was pinned; it needs identity', async () => {
   const s = await serve()
   await s.call('PUT', '/api/pins/project/3')
-  assert.deepEqual((await s.call('DELETE', '/api/pins/project/3')).body, { ok: true })
-  assert.deepEqual((await s.call('DELETE', '/api/pins/project/3')).body, { ok: true })
+  const delRes = await s.call('DELETE', '/api/pins/project/3')
+  assert.equal(deletePinResponse.safeParse(delRes.body).success, true)
+  const del = await s.call('DELETE', '/api/pins/project/3')
+  assert.equal(deletePinResponse.safeParse(del.body).success, true)
   assert.deepEqual((await s.call('GET', '/api/pins')).body, { pins: [] })
   assert.equal((await s.call('GET', '/api/pins', null)).status, 401)
   s.close()

@@ -29,7 +29,7 @@ async function open(browser, baseURL, { pins = [], limit = false, variant = DESK
   const page = await ctx.newPage()
   let resolveFirstMoreFailure
   const server = { pins: [...pins], calls: [], artifactMoreCalls: 0, firstMoreFailed: new Promise((resolve) => { resolveFirstMoreFailure = resolve }) }
-  await page.route('**/api/pins**', async (route) => {
+  await page.route('**/api/pins**', (route) => {
     const req = route.request()
     const m = new URL(req.url()).pathname.match(/^\/api\/pins\/([^/]+)\/(.+)$/)
     server.calls.push(`${req.method()} ${new URL(req.url()).pathname}`)
@@ -69,7 +69,6 @@ const shot = async (page, name) => {
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
   await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
-const sidebar = (page) => page.getByRole('navigation', { name: /./ }).first()
 const pinned = (page) => page.getByTestId('sidebar-pinned')
 const chatRow = (page, title) => page.locator('li', { has: page.getByRole('button', { name: title, exact: true }) }).first()
 
@@ -188,3 +187,24 @@ for (const variant of [DESKTOP, { theme: 'dark', mobile: false }, { theme: 'ligh
     await ctx.close()
   })
 }
+
+// J7 (regression of #441): the row's hover actions (now with a pin button) must not cover the row body: a click on the title opens the chat,
+// with and without a pin present, and the actions container stays within its own right-hand strip.
+test('J7: clicking the row body opens the chat while the hover actions are shown, with a pin present', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, baseURL, { pins: [{ kind: 'chat', ref: ids.s2, pinnedAt: at(0) }] })
+  const sidebar = page.locator('#app-sidebar')
+  for (const title of ['Fix flaky pytest in ingestion job', 'Draft customer onboarding email']) {
+    const btn = sidebar.getByRole('button', { name: title, exact: false }).first()
+    await btn.hover()
+    // the title's own text must be the hit target at its centre, not an action button
+    const hit = await btn.evaluate((el) => {
+      const r = el.querySelector('span, *')?.getBoundingClientRect() ?? el.getBoundingClientRect()
+      const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return !!t && el.contains(t)
+    })
+    expect(hit, `${title}: the row actions cover the title`).toBe(true)
+    await btn.click({ timeout: 5000 })
+    await expect(page).toHaveURL(new RegExp(`#/chat/(${ids.s2}|${ids.s3})$`))
+  }
+  await ctx.close()
+})
