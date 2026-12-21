@@ -1,5 +1,5 @@
 // The chart block shell (design-charts.md §R.5): the frame, the title, the Chart/Table switch and the toolbar (PNG, CSV, reset zoom). The drawing is
-// lazy: ChartView (ECharts) loads with the first chart, LegacyChart (Recharts) only under CHART_ENGINE=legacy. The shell reads the spec through
+// lazy: ChartView (ECharts) loads with the first chart. The shell reads the spec through
 // readChartSpec (v2 as stored, v1 upgraded, both validated) and never changes its type; what cannot be drawn is shown as the data in a table with
 // a quiet footnote.
 import { Component, Suspense, lazy, useCallback, useId, useMemo, useRef, useState } from 'react'
@@ -12,29 +12,17 @@ import TableBlock from './TableBlock.tsx'
 import PivotBlock from './PivotBlock.tsx'
 import BlockFrame from './BlockFrame.tsx'
 import BlockSwitch, { tabId } from './BlockSwitch.tsx'
-import { chartToTable, chartViewOptions, rawSpecTable, rawSpecTitle, readChartSpec, resolveChartEngine } from './blockData.ts'
-import type { ChartBlockData, ChartEngine, ChartViewId, TableBlockData } from './blockData.ts'
+import { chartToTable, chartViewOptions, rawSpecTable, rawSpecTitle, readChartSpec } from './blockData.ts'
+import type { ChartBlockData, ChartViewId, TableBlockData } from './blockData.ts'
 import { useChartStrings } from './chartStrings.ts'
 import type { ChartViewHandle } from './ChartView.tsx'
 import ChartSkeleton from './ChartSkeleton.tsx'
 import { describeChart, chartRows } from '../../../../shared/chart/describe.ts'
-import { isDrawableType, isMapType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
+import { isDrawableType, suggestHeight, zoomable } from '../../../../shared/chart/support.ts'
 import { downgradeChartBlock } from '../../../../shared/chartSpecUpgrade.ts'
 import type { ChartSpec } from '../../../../shared/chartSpec.ts'
 
 const loadChartView = () => lazy(() => import('./ChartRoute.tsx'))
-const LegacyChart = lazy(() => import('./LegacyChart.tsx'))
-
-// CHART_ENGINE: a build-time default (VITE_CHART_ENGINE) that a browser can override per profile (localStorage `prism.chartEngine`).
-function readEngine(): ChartEngine {
-  let stored: unknown
-  try {
-    stored = typeof localStorage === 'object' ? localStorage.getItem('prism.chartEngine') : null
-  } catch {
-    stored = null
-  }
-  return resolveChartEngine(stored ?? (import.meta as { env?: Record<string, unknown> }).env?.VITE_CHART_ENGINE)
-}
 
 // A chunk that fails to load is a chart that cannot be drawn: the table takes its place.
 class Boundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
@@ -84,18 +72,8 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const ChartView = useMemo(loadChartView, [attempt])
   const loadFailed = failure === 'load'
   const onViewError = useCallback((k: 'draw' | 'load') => setFailure(k), [])
-  const engine = useMemo(readEngine, [])
   const spec = useMemo(() => readChartSpec(block, locale), [block, locale])
-  const isV1 = !block.spec && block.v !== 2
-
-  // what the chosen engine can draw: ECharts any non-map type; the legacy engine the 8 v1 kinds; a map is always MapBlock (maps never used Recharts)
-  const legacy: ChartBlockData | null = useMemo(() => {
-    if (engine !== 'legacy') return null
-    if (isV1) return spec ? block : null
-    const v1 = spec ? downgradeChartBlock(spec) : null
-    return v1 as ChartBlockData | null
-  }, [engine, isV1, spec, block])
-  const drawable = failure === null && !!spec && (engine === 'legacy' && !isMapType(spec.type) ? !!legacy : isDrawableType(spec.type))
+  const drawable = failure === null && !!spec && isDrawableType(spec.type)
   const matrix = !!spec && spec.type === 'heatmap'
   const options = chartViewOptions(matrix)
   const firstView: ChartViewId = drawable ? (spec?.format?.view === 'pivot' ? 'pivot' : 'chart') : 'table'
@@ -108,7 +86,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
   const ariaLabel = spec ? describeChart(spec, locale, strings) : `${title || t('chart.untitled')}`
   const typeAttr = spec ? (spec.format?.view === 'pivot' ? 'pivot' : spec.type) : String(block.chartType ?? 'bar')
   const height = spec ? suggestHeight(spec, 640) : 288
-  const canZoom = drawable && view === 'chart' && engine === 'echarts' && !!spec && zoomable(spec)
+  const canZoom = drawable && view === 'chart' && !!spec && zoomable(spec)
 
   const switchOptions = options.map((id) => ({
     id,
@@ -133,7 +111,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
         ) : undefined
       }
       footer={
-        spec || legacy ? (
+        spec ? (
           <>
             {spec && Number.isInteger(block.truncated) && (block.truncated as number) > 0 && (
               <span data-chart-truncated className="mr-auto">
@@ -176,7 +154,7 @@ export default function ChartBlock({ block }: { block: ChartBlockData }) {
           <div role="img" aria-label={ariaLabel} className="w-full">
             <Boundary onError={() => setFailure('load')}>
               <Suspense fallback={fallback}>
-                {engine === 'legacy' && legacy ? <LegacyChart block={legacy} ariaLabel={ariaLabel} /> : <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={onViewError} />}
+                <ChartView spec={spec as ChartSpec} frameRef={frameRef} handleRef={handle} onError={onViewError} />
               </Suspense>
             </Boundary>
           </div>

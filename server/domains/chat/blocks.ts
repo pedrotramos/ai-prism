@@ -563,46 +563,6 @@ const SPREADSHEET_POLICY =
 // questions ("monte um gráfico sobre X") never carry chart candidates either,
 // but that's not a signal the user wants source code — only an explicit ask
 // for code/script/implementation is.
-const CHART_POLICY_V1 =
-  '\n\nPolítica de gráficos e visualizações: esta interface de chat NÃO executa código. Quando ' +
-  'o usuário pedir uma análise, um gráfico ou uma visualização de dados — venha o pedido de um ' +
-  'anexo (planilha, PDF, DOCX, PPTX) ou de uma pergunta genérica sem anexo — NUNCA responda com ' +
-  'blocos de código HTML, JavaScript, React, Plotly, matplotlib, Chart.js ou similares como forma ' +
-  'de "gerar" o gráfico; eles não são renderizados, aparecem como texto bruto e confundem o ' +
-  'usuário. A única forma de exibir um gráfico interativo de verdade nesta interface é o bloco ' +
-  '```prism-block descrito abaixo.\n' +
-  'Exceção: se o usuário pedir explicitamente ajuda com código/programação (ex: "me dá o código ' +
-  'Python/React para isso", "como eu implemento esse gráfico", "quero o script") aí sim responda ' +
-  'normalmente com o bloco de código — essa política só se aplica quando o pedido é a análise/o ' +
-  'gráfico em si, não uma ajuda de programação.\n\n' +
-  'Há DOIS modos de preencher um bloco de gráfico (sempre dentro de ```prism-block```):\n' +
-  'MODO 1 — REFERÊNCIA a um candidato pré-calculado (PREFERIDO sempre que existir um candidate_N ' +
-  'nesta conversa): {"type":"chart","ref":"candidate_1","caption":"legenda curta"}. Os números já ' +
-  'vêm validados; use este modo quando houver candidato disponível.\n' +
-  'MODO 2 — DADOS EM LINHA: quando você JÁ TEM os números nesta conversa (resultado de uma tool ' +
-  'como Genie/Genie One/Python, um anexo, ou valores já citados) mas NÃO existe um candidate_N ' +
-  'para eles, forneça a série você mesmo, NESTE formato EXATO:\n' +
-  '```prism-block\n{"type":"chart","chartType":"line","title":"Receita mensal","series":[{"name":' +
-  '"Receita (R$)","data":[{"label":"2016-09","value":252.24},{"label":"2016-10","value":59090.48}]}],' +
-  '"caption":"legenda opcional"}\n```\n' +
-  'chartType é um de "bar" | "line" | "area" | "pie" | "pivot" | "heatmap" | "scatter" | "histogram" ' +
-  '(não há mapa geográfico). Para bar/line/area/pie a série é SEMPRE series→data→{label,value}. ' +
-  'Formatos das análises: "pivot"/"heatmap" = tabela dinâmica (uma série por COLUNA, cada data com ' +
-  'label = linha e value = célula, mesma ordem de linhas em todas as séries; use null para célula ' +
-  'vazia; opcional "rowLabel","colLabel","valueLabel"); "scatter" = dispersão, data→{"x":número,' +
-  '"y":número,"label":"opcional"}, uma série por grupo, com "xLabel" e "yLabel"; "histogram" = ' +
-  'distribuição de UMA medida: series→[{"name":"...","values":[números brutos]}] (o app calcula ' +
-  'as faixas) ou faixas prontas em data→{label,value}. ' +
-  'NUNCA invente um formato próprio: nada de "chartRef", "data":{"labels":[...]}, "values":[...] ' +
-  '(fora do histograma), ' +
-  'nem apontar "ref" para um candidato que não existe — qualquer um desses faz o bloco ser ' +
-  'descartado e o JSON vaza como texto cru para o usuário (exatamente o que NÃO pode acontecer).\n' +
-  'HONESTIDADE (modo 2): os pontos do gráfico só podem ser dados REAIS já presentes nesta conversa ' +
-  '(resultado de tool, anexo, números citados). NUNCA fabrique uma série. Se você não tem os ' +
-  'números de verdade, não desenhe o gráfico — explique em uma frase e peça a fonte (planilha/CSV) ' +
-  'ou rode a tool que traz os dados.\n'
-
-
 const CHART_POLICY =
   '\n\nPolítica de gráficos e visualizações: esta interface de chat NÃO executa código. Quando o usuário pedir uma análise, um gráfico ou uma ' +
   'visualização de dados — venha o pedido de um anexo (planilha, PDF, DOCX, PPTX) ou de uma pergunta sem anexo — NUNCA responda com blocos de ' +
@@ -676,11 +636,6 @@ const CHART_SKILL =
   '5. cascata: {"type":"waterfall","data":{"series":[{"name":"Δ","data":[{"label":"Início","value":100},{"label":"Vendas","value":30},{"label":"Custos",' +
   '"value":-20},{"label":"Fim","value":110}]}]},"format":{"totals":["Início","Fim"]}}\n' +
   '6. KPI: {"type":"kpi","data":{"kpi":{"value":1250000,"label":"Receita","previous":1100000}},"format":{"numbers":{"style":"compact"}}}\n'
-
-/** CHART_SPEC=v1 restores the old policy text and stores v1 blocks (the client renders them forever); anything else is v2. Read per call. */
-export function chartSpecMode(): 'v1' | 'v2' {
-  return String(process.env.CHART_SPEC ?? '').trim().toLowerCase() === 'v1' ? 'v1' : 'v2'
-}
 
 const NO_CANDIDATES_INSTRUCTION =
   '\nNo momento não há dados tabulares pré-calculados disponíveis nesta mensagem (nenhuma ' +
@@ -1399,24 +1354,19 @@ export function buildBlocksInstruction(candidates: Json, template: Json, caps: J
   // default to all-on so any caller that doesn't pass caps keeps the original
   // (always-include-everything) behavior — the gating is strictly opt-in.
   const c = caps || { deck: true, spreadsheet: true, chart: true }
-  const v1 = chartSpecMode() === 'v1'
-
   let out
   if (!candidates?.length) {
-    out = (v1 ? CHART_POLICY_V1 : CHART_POLICY) + NO_CANDIDATES_INSTRUCTION
+    out = CHART_POLICY + NO_CANDIDATES_INSTRUCTION
   } else {
     out =
-      (v1 ? CHART_POLICY_V1 : CHART_POLICY) +
+      CHART_POLICY +
       '\nVocê tem acesso a dados reais pré-calculados para visualização. Quando algum deles ' +
       'ilustrar bem um trecho da sua resposta, insira o bloco logo APÓS o parágrafo relacionado ' +
       '(não junte todos no final da mensagem — cada um deve ficar próximo do trecho que comenta), ' +
       'em sua própria linha, neste formato:\n' +
-      (v1
-        ? '```prism-block\n{"type":"chart","ref":"candidate_1","caption":"legenda curta"}\n```\n'
-        : '```prism-block\n{"type":"chart","v":2,"spec":{"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"a conclusão em uma frase"}}}\n```\n') +
+      '```prism-block\n{"type":"chart","v":2,"spec":{"type":"bar","data":{"ref":"candidate_1"},"format":{"title":"a conclusão em uma frase"}}}\n```\n' +
       'Se você tiver dados reais desta conversa que NÃO estão na lista de candidatos abaixo (ex.: ' +
       'resultado de uma tool), use o modo de dados em linha descrito acima' +
-      (v1 ? ' (chartType + series→data→{label,value})' : '') +
       ' — nunca invente um "ref" para um candidato inexistente.\n' +
       'Para destacar um achado importante (sem gráfico), use:\n' +
       '```prism-block\n{"type":"insight","title":"...","body":"..."}\n```\n' +
@@ -1428,8 +1378,8 @@ export function buildBlocksInstruction(candidates: Json, template: Json, caps: J
       candidatesText(candidates)
   }
 
-  // the full chart reference: only on a chart or data turn (the capability), or when the turn has chartable candidates; never under CHART_SPEC=v1
-  if (!v1 && (c.chart || candidates?.length)) out += CHART_SKILL
+  // the full chart reference: only on a chart or data turn (the capability), or when the turn has chartable candidates
+  if ((c.chart || candidates?.length)) out += CHART_SKILL
 
   // heavy, capability-specific policies — included only when the turn is
   // plausibly about that capability. Order preserved from the original
@@ -2080,8 +2030,6 @@ export function extractPrismBlocks(
   const seenChartData = new Set<string>()
   let droppedDuplicateCharts = 0
   let chartSameDataForms = 0
-  const v1 = chartSpecMode() === 'v1'
-
   // Walk the text, replacing each prism-block fence with a {{block:N}} marker.
   // For each opener we scan the JSON by brace balance (``` -agnostic), then skip
   // past the JSON and its optional closing ``` fence. Rebuilt as a string so a
@@ -2126,7 +2074,7 @@ export function extractPrismBlocks(
       if ((unspent.get(scanned.json) ?? 0) <= 0) continue
       unspent.set(scanned.json, (unspent.get(scanned.json) as number) - 1)
     }
-    const chart = parsed?.type === 'chart' ? resolveChartBlock(parsed, byId, normalizeChartSeries, { v1 }) : null
+    const chart = parsed?.type === 'chart' ? resolveChartBlock(parsed, byId, normalizeChartSeries) : null
     const resolved = parsed?.type === 'chart' ? (chart?.block ?? null) : resolveOne(parsed, byId, template, imageById, uncState)
     if (chart) chartReport.push(chart.report)
     if (!resolved) continue

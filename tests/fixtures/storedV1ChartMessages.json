@@ -1,0 +1,333 @@
+[
+  {
+    "id": "9100",
+    "role": "assistant",
+    "kind": "bar",
+    "content": "Análise (bar):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "title": "Receita",
+        "series": [
+          {
+            "name": "A",
+            "data": [
+              {
+                "label": "c1",
+                "value": 3
+              },
+              {
+                "label": "c2",
+                "value": 5
+              },
+              {
+                "label": "c3",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "B",
+            "data": [
+              {
+                "label": "c1",
+                "value": 1
+              },
+              {
+                "label": "c2",
+                "value": 4
+              },
+              {
+                "label": "c3",
+                "value": 6
+              }
+            ]
+          }
+        ],
+        "xLabel": "Mês",
+        "yLabel": "R$",
+        "caption": "Fonte: ERP",
+        "chartType": "bar"
+      }
+    ]
+  },
+  {
+    "id": "9101",
+    "role": "assistant",
+    "kind": "line",
+    "content": "Análise (line):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "title": "Receita",
+        "series": [
+          {
+            "name": "A",
+            "data": [
+              {
+                "label": "c1",
+                "value": 3
+              },
+              {
+                "label": "c2",
+                "value": 5
+              },
+              {
+                "label": "c3",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "B",
+            "data": [
+              {
+                "label": "c1",
+                "value": 1
+              },
+              {
+                "label": "c2",
+                "value": 4
+              },
+              {
+                "label": "c3",
+                "value": 6
+              }
+            ]
+          }
+        ],
+        "xLabel": "Mês",
+        "yLabel": "R$",
+        "caption": "Fonte: ERP",
+        "chartType": "line"
+      }
+    ]
+  },
+  {
+    "id": "9102",
+    "role": "assistant",
+    "kind": "area",
+    "content": "Análise (area):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "title": "Receita",
+        "series": [
+          {
+            "name": "A",
+            "data": [
+              {
+                "label": "c1",
+                "value": 3
+              },
+              {
+                "label": "c2",
+                "value": 5
+              },
+              {
+                "label": "c3",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "B",
+            "data": [
+              {
+                "label": "c1",
+                "value": 1
+              },
+              {
+                "label": "c2",
+                "value": 4
+              },
+              {
+                "label": "c3",
+                "value": 6
+              }
+            ]
+          }
+        ],
+        "xLabel": "Mês",
+        "yLabel": "R$",
+        "caption": "Fonte: ERP",
+        "chartType": "area"
+      }
+    ]
+  },
+  {
+    "id": "9103",
+    "role": "assistant",
+    "kind": "pie",
+    "content": "Análise (pie):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "chartType": "pie",
+        "title": "Parte",
+        "series": [
+          {
+            "name": "A",
+            "data": [
+              {
+                "label": "c1",
+                "value": 3
+              },
+              {
+                "label": "c2",
+                "value": 5
+              },
+              {
+                "label": "c3",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "9104",
+    "role": "assistant",
+    "kind": "histogram",
+    "content": "Análise (histogram):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "chartType": "histogram",
+        "title": "Distribuição",
+        "series": [
+          {
+            "name": "n",
+            "data": [
+              {
+                "label": "0–5",
+                "value": 3
+              },
+              {
+                "label": "5–10",
+                "value": 8
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "9105",
+    "role": "assistant",
+    "kind": "scatter",
+    "content": "Análise (scatter):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "chartType": "scatter",
+        "title": "Dispersão",
+        "xLabel": "Preço",
+        "yLabel": "Venda",
+        "series": [
+          {
+            "name": "g1",
+            "data": [
+              {
+                "label": "",
+                "x": 1,
+                "y": 2
+              },
+              {
+                "label": "p",
+                "x": 2,
+                "y": 4
+              }
+            ]
+          },
+          {
+            "name": "g2",
+            "data": [
+              {
+                "label": "",
+                "x": 5,
+                "y": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "9106",
+    "role": "assistant",
+    "kind": "heatmap",
+    "content": "Análise (heatmap):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "chartType": "heatmap",
+        "title": "Matriz",
+        "rowLabel": "Região",
+        "colLabel": "Mês",
+        "valueLabel": "Vendas",
+        "series": [
+          {
+            "name": "jan",
+            "data": [
+              {
+                "label": "N",
+                "value": 1
+              },
+              {
+                "label": "S",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "fev",
+            "data": [
+              {
+                "label": "N",
+                "value": 3
+              },
+              {
+                "label": "S",
+                "value": 4
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "9107",
+    "role": "assistant",
+    "kind": "pivot",
+    "content": "Análise (pivot):\n\n{{block:0}}",
+    "blocks": [
+      {
+        "type": "chart",
+        "chartType": "pivot",
+        "title": "Tabela",
+        "rowLabel": "Região",
+        "series": [
+          {
+            "name": "jan",
+            "data": [
+              {
+                "label": "N",
+                "value": 1
+              },
+              {
+                "label": "S",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

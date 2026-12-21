@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=e539c1f04df6ddb5856a89c7a0bd5e6e94f3bd1b status=current -->
+<!-- i18n: source=README.md source-hash=6a0376d204327e819e0df7f49c2212fae1b67e31 status=current -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
@@ -190,7 +190,7 @@ Además de Markdown, una respuesta del asistente puede incluir **bloques estruct
 
 - Cuando adjuntas una **hoja de cálculo (XLSX, XLS o CSV)**, `server/domains/chat/analysis.ts` la analiza y calcula, **de forma determinista** (nunca a través del LLM, así no se inventan números): el tipo de cada columna (numérica, categórica o fecha), estadísticas básicas y una lista de *candidatos a gráfico* (agregaciones reales: categoría × métrica se convierte en un gráfico de barras o de torta, fecha × métrica en un gráfico de líneas).
 - El modelo recibe solo una descripción compacta de esos candidatos (`describeCandidates`). Si le resultan útiles, selecciona o narra algunos, y termina la respuesta con un bloque cercado interno (` ```prism-blocks `, nunca se muestra al usuario; `server/domains/chat/blocks.ts` lo extrae y lo valida). El backend resuelve las referencias contra los datos reales y envía un evento SSE `{ type: 'blocks', blocks }` cuando termina el streaming del texto.
-- El frontend renderiza cada bloque en `client/src/components/blocks/`: `ChartBlock` (gráficos de barras, líneas, áreas y torta, dibujados con Recharts), `TableBlock` e `InsightCard`. Si no hay datos suficientes para un gráfico confiable, no se fuerza ningún bloque y la respuesta queda solo en texto.
+- El frontend renderiza cada bloque en `client/src/components/blocks/`: `ChartBlock` (gráficos de barras, líneas, áreas y torta, dibujados con ECharts), `TableBlock` e `InsightCard`. Si no hay datos suficientes para un gráfico confiable, no se fuerza ningún bloque y la respuesta queda solo en texto.
 - Además del modo de referencia (`candidate_N`), el bloque `chart` acepta una **serie en línea** que aporta el propio modelo (`chartType` + `series→data→{label,value}`). Es la vía para datos que vienen de una herramienta (Genie o Python) y no de un adjunto. Aplica la regla de honestidad: los puntos solo pueden ser números reales ya presentes en la conversación, nunca inventados.
 - Los documentos (PDF y DOCX) hoy producen una síntesis y hallazgos como texto. Extraer datos estructurados de esos formatos es un siguiente paso inmediato.
 

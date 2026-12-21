@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=e539c1f04df6ddb5856a89c7a0bd5e6e94f3bd1b status=current -->
+<!-- i18n: source=README.md source-hash=6a0376d204327e819e0df7f49c2212fae1b67e31 status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -291,7 +291,7 @@ Além de markdown, uma resposta do assistente pode carregar **blocos estruturado
   backend resolve as referências contra os dados reais e envia um evento SSE
   `{ type: 'blocks', blocks }` após o streaming de texto terminar.
 - O frontend despacha cada bloco em `client/src/components/blocks/` (`ChartBlock` — barra,
-  linha, área e pizza via Recharts —, `TableBlock`, `InsightCard`). Sem dados suficientes
+  linha, área e pizza via ECharts —, `TableBlock`, `InsightCard`). Sem dados suficientes
   para um gráfico confiável, nenhum bloco é forçado — a resposta permanece só texto.
 - Além do modo por referência (`candidate_N`), o bloco `chart` aceita **série em linha**
   fornecida pelo próprio modelo (`chartType` + `series→data→{label,value}`) — o caminho para

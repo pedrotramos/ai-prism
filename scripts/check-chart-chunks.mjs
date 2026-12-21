@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The chart chunk gate (design-charts.md §R.8 CH2): after `npm run build:client`, every chunk the charts load (the lazy ChartView, the ECharts core
-// chunk it shares, each family, the legacy Recharts path) must be <= 250 KB gzip, and the initial bundle must not be larger than it was before
+// chunk it shares, each family) must be <= 250 KB gzip, and the initial bundle must not be larger than it was before
 // ECharts (INITIAL_BASELINE_GZ, measured on the entry chunk of df4127d8). Sizes come from client/dist/.vite/manifest.json (vite `build.manifest`).
 //   node scripts/check-chart-chunks.mjs [distDir]
 import { readFileSync } from 'node:fs'
@@ -9,7 +9,7 @@ import path from 'node:path'
 
 export const CHUNK_LIMIT_GZ = 250 * 1024
 export const INITIAL_BASELINE_GZ = 706_560 // 690.0 KB: the main entry chunk at df4127d8, before charts moved to ECharts (Recharts was inside it)
-const CHART_SRC = /(?:components\/blocks\/(?:ChartView|LegacyChart)\.tsx|shared\/chart\/family\/[a-z]+\.ts)$/
+const CHART_SRC = /(?:components\/blocks\/ChartView\.tsx|shared\/chart\/family\/[a-z]+\.ts)$/
 
 /** The chart chunks and the entry chunk of a manifest, each with its gzip size (bytes). */
 export function chunkSizes(dist, manifest = JSON.parse(readFileSync(path.join(dist, '.vite/manifest.json'), 'utf8'))) {

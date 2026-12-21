@@ -1,5 +1,5 @@
 // upgradeChartBlock / downgradeChartBlock: v1 chart blocks <-> spec v2. upgrade then downgrade is the identity for the 8 v1 kinds; the
-// legacy engine renders v2 through downgrade; any other type has no v1 form.
+// the pivot view reads v2 through downgrade; any other type has no v1 form.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CHART_KINDS } from './chartValue.ts'
