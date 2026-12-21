@@ -30,6 +30,7 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { reviseOwnedArtifact } from './artifactRevise.ts'
+import { claimRunAnswerTx } from './turnRuns.ts'
 import { dropBlocks, refusalNotices } from '../domains/artifacts/artifactRefusal.ts'
 import type { RefusedEdit } from '../domains/artifacts/artifactRefusal.ts'
 import {
@@ -117,6 +118,29 @@ async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown,
   return null
 }
 
+export type TurnAnswerInput = {
+  sessionId: string | number
+  /** the engine's own run (id and the instance that holds it): the answer is claimed on THAT run only. Absent: no run to arbitrate (legacy boot) */
+  run?: { id: string; instanceId: string } | null
+  chartState?: { nextId: number; items: unknown[] } | null
+  blocks?: Block[]
+  message: MessageInput
+  toolTrace?: ToolTrace
+  leases?: LeaseSource
+  refused?: readonly RefusedEdit[]
+  lang?: string
+}
+export type TurnAnswerResult = {
+  id: string
+  created_at: unknown
+  blocks: Block[]
+  versions: CommittedVersion[]
+  refused: RefusedEdit[]
+  content: string
+  /** the engine's run is no longer its own (ended, or held by another instance) and records no answer: nothing was written (id is empty) */
+  dropped?: true
+}
+
 /**
  * Writes the answer of a turn as one unit of work.
  *
@@ -142,67 +166,83 @@ async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown,
 export async function commitTurnAnswer(
   userEmail: Ident,
   userToken: Ident,
-  answer: {
-    sessionId: string | number
-    chartState?: { nextId: number; items: unknown[] } | null
-    blocks?: Block[]
-    message: MessageInput
-    toolTrace?: ToolTrace
-    leases?: LeaseSource
-    refused?: readonly RefusedEdit[]
-    lang?: string
-  },
+  answer: TurnAnswerInput,
   { signal }: { signal?: AbortSignal } = {}
-): Promise<{ id: string; created_at: unknown; blocks: Block[]; versions: CommittedVersion[]; refused: RefusedEdit[]; content: string }> {
-  const { sessionId, chartState, blocks = [], message, toolTrace = [], leases, refused: alreadyRefused = [], lang = 'pt' } = answer
+): Promise<TurnAnswerResult> {
+  const { message } = answer
   if (message?.role != null && message.role !== 'assistant') {
     throw new TypeError(`commitTurnAnswer writes the assistant's answer, not a ${message.role} message`)
   }
   // already cancelled: do not even take a connection
   signal?.throwIfAborted()
-  return withTx(userEmail, userToken, async (c) => {
-    // a fresh copy on every run of the callback (withTx may rerun it)
-    const copies = blocks.map((b) => ({ ...b }))
-    const versions: CommittedVersion[] = []
-    const refused: RefusedEdit[] = [...alreadyRefused]
-    const drop = new Set<number>()
-    if (chartState) await updateOwnedChartCandidates(c, userEmail, sessionId, chartState)
-    // only the LAST revision of an artifact in this answer clears its lease: an earlier one would take it from the next
-    const lastRevision = new Map<string, number>()
-    copies.forEach((b, i) => {
-      const of = b.of as { kind?: unknown; id?: unknown } | undefined
-      if (of && ARTIFACT_BLOCKS[b.type]) lastRevision.set(`${of.kind}:${of.id}`, i)
-    })
-    for (const [i, b] of copies.entries()) {
-      const of = b.of as { kind?: unknown; id?: unknown } | undefined
-      const done = await insertArtifact(c, userEmail, sessionId, b, leases, !of || lastRevision.get(`${of.kind}:${of.id}`) === i)
-      if (done && 'refused' in done) {
-        drop.add(i)
-        if (!refused.some((r) => r.kind === done.refused.kind && r.id === done.refused.id)) refused.push(done.refused)
-        continue
-      }
-      if (done) Object.assign(b, done.stamp)
-      if (done?.version) versions.push(done.version)
-      delete b.pendingImage // the staged insert is spent: never stored on the message
-      delete b.of // server-only: it said which artifact this block revises, it is never stored
-      delete b.staged // server-only: the mark of a tool-made block
-    }
-    // a refused block is not stored and leaves no placeholder behind; the notices say what did not happen
-    const trimmed = dropBlocks(String(message?.content ?? ''), copies, drop)
-    const stored = trimmed.blocks
-    const notices = refusalNotices(refused, lang)
-    const content = notices ? (trimmed.content ? `${trimmed.content}\n\n${notices}` : notices) : trimmed.content
-    const row = await insertOwnedMessage(c, userEmail, {
-      ...message,
-      content,
-      sessionId,
-      role: 'assistant',
-      blocks: stored.length ? stored : null,
-    })
-    if (toolTrace.length) await insertOwnedToolCalls(c, userEmail, row.id, toolTrace)
-    // the last check before COMMIT: a cancel observed up to here rolls it all back
-    signal?.throwIfAborted()
-    // chart blocks come back with their chartId (stamped on the row insertOwnedMessage wrote): the stream announces what the row stores
-    return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content }
-  })
+  return withTx(userEmail, userToken, (c) => commitTurnAnswerTx(c, userEmail, answer, signal))
 }
+
+/** The body of commitTurnAnswer on a client already inside an identity transaction (the unit the arbitration tests drive). */
+export async function commitTurnAnswerTx(
+  c: DbClient,
+  userEmail: Ident,
+  answer: TurnAnswerInput,
+  signal?: AbortSignal
+): Promise<TurnAnswerResult> {
+  const { sessionId, chartState, blocks = [], message, toolTrace = [], leases, refused: alreadyRefused = [], lang = 'pt' } = answer
+  await c.query('SAVEPOINT turn_answer')
+  // a fresh copy on every run of the callback (withTx may rerun it)
+  const copies = blocks.map((b) => ({ ...b }))
+  const versions: CommittedVersion[] = []
+  const refused: RefusedEdit[] = [...alreadyRefused]
+  const drop = new Set<number>()
+  if (chartState) await updateOwnedChartCandidates(c, userEmail, sessionId, chartState)
+  // only the LAST revision of an artifact in this answer clears its lease: an earlier one would take it from the next
+  const lastRevision = new Map<string, number>()
+  copies.forEach((b, i) => {
+    const of = b.of as { kind?: unknown; id?: unknown } | undefined
+    if (of && ARTIFACT_BLOCKS[b.type]) lastRevision.set(`${of.kind}:${of.id}`, i)
+  })
+  for (const [i, b] of copies.entries()) {
+    const of = b.of as { kind?: unknown; id?: unknown } | undefined
+    const done = await insertArtifact(c, userEmail, sessionId, b, leases, !of || lastRevision.get(`${of.kind}:${of.id}`) === i)
+    if (done && 'refused' in done) {
+      drop.add(i)
+      if (!refused.some((r) => r.kind === done.refused.kind && r.id === done.refused.id)) refused.push(done.refused)
+      continue
+    }
+    if (done) Object.assign(b, done.stamp)
+    if (done?.version) versions.push(done.version)
+    delete b.pendingImage // the staged insert is spent: never stored on the message
+    delete b.of // server-only: it said which artifact this block revises, it is never stored
+    delete b.staged // server-only: the mark of a tool-made block
+  }
+  // a refused block is not stored and leaves no placeholder behind; the notices say what did not happen
+  const trimmed = dropBlocks(String(message?.content ?? ''), copies, drop)
+  const stored = trimmed.blocks
+  const notices = refusalNotices(refused, lang)
+  const content = notices ? (trimmed.content ? `${trimmed.content}\n\n${notices}` : notices) : trimmed.content
+  const row = await insertOwnedMessage(c, userEmail, {
+    ...message,
+    content,
+    sessionId,
+    role: 'assistant',
+    blocks: stored.length ? stored : null,
+  })
+  if (toolTrace.length) await insertOwnedToolCalls(c, userEmail, row.id, toolTrace)
+  // the engine and the shutdown salvage (server/db/turnRuns.ts salvageTurnRunTx) arbitrate on turn_runs.message_id of THIS turn's run: if the salvage
+  // got there first, nothing of this answer is kept (artifacts and versions included) and its row is returned; if the run is no longer ours and records
+  // no answer, nothing is written at all (a late commit must never become the newest answer of the chat, successor or not)
+  const claim = answer.run ? await claimRunAnswerTx(c, String(userEmail), answer.run, row.id) : null
+  if (claim?.state === 'dropped') {
+    await c.query('ROLLBACK TO SAVEPOINT turn_answer')
+    return { id: '', created_at: null, blocks: [], versions: [], refused: [...alreadyRefused], content: '', dropped: true }
+  }
+  if (claim?.state === 'lost') {
+    await c.query('ROLLBACK TO SAVEPOINT turn_answer')
+    const won = (await c.query(`SELECT id, created_at, content, blocks FROM chat_messages WHERE id = $1`, [claim.messageId])).rows[0]
+    return { id: String(won.id), created_at: won.created_at, blocks: (won.blocks as Block[] | null) ?? [], versions: [], refused: [...alreadyRefused], content: String(won.content ?? '') }
+  }
+  await c.query('RELEASE SAVEPOINT turn_answer')
+  // the last check before COMMIT: a cancel observed up to here rolls it all back
+  signal?.throwIfAborted()
+  // chart blocks come back with their chartId (stamped on the row insertOwnedMessage wrote): the stream announces what the row stores
+  return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content }
+}
+

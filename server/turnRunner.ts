@@ -93,6 +93,8 @@ export interface BeginInput {
   sessionId: string | number
   route: TurnRoute
   runAs?: 'user' | 'app_sp'
+  /** the turn's language: the notice of a salvaged partial answer is written in it */
+  lang?: string
 }
 export interface BeginOptions {
   /** the route opens the SSE stream itself right after begin (openSse): announce the run then, not now */
@@ -117,6 +119,12 @@ export class TurnRun {
   readonly sessionId: string
   readonly route: TurnRoute
   readonly startedAt = Date.now()
+  /** the owner's token, for the shutdown salvage only (memory; never persisted or logged) */
+  get userToken(): string {
+    return this.input.token
+  }
+  /** the turn's language (BeginInput.lang), for the notice of a salvaged partial answer */
+  lang = 'pt'
   /** every event of the run, in order: seq = index + 1 (kept until the run finishes; a re-attach in this process is served from here) */
   readonly events: TurnEvent[] = []
   readonly subscribers = new Set<Subscriber>()
@@ -240,6 +248,25 @@ export class TurnRun {
     }
   }
 
+  /**
+   * The shutdown drain's give-up: the final commit did not return inside its cap (the store is unresponsive), so the run leaves the registry and
+   * its subscribers are released; its database row is left to the lease sweep (it is marked `interrupted` by the next recovery). Idempotent.
+   */
+  abandon(): void {
+    if (this.ceiling) clearTimeout(this.ceiling)
+    if (this.beat) clearInterval(this.beat)
+    this.status = 'interrupted'
+    this.runner.forget(this)
+    for (const s of [...this.subscribers]) {
+      try {
+        s.end('interrupted')
+      } catch {
+        // a subscriber that throws costs only itself
+      }
+    }
+    this.subscribers.clear()
+  }
+
   /** Flushes what is left, ends the run in the database, tells every subscriber, and leaves the registry. Idempotent. */
   finish(f: { status: TurnFinalStatus; errorCode: string | null; messageId: string | number | null }): Promise<void> {
     this.finishing ??= (async () => {
@@ -300,6 +327,11 @@ export class RunnerResponse {
       this.stopPing = null
       if (this.run && this.realSub) this.run.subscribers.delete(this.realSub)
     })
+  }
+
+  /** the browser already left (the run goes on without a subscriber) */
+  get gone(): boolean {
+    return this.clientGone
   }
 
   // ---- the Express surface the engine and the routes use ----
@@ -381,6 +413,7 @@ export class RunnerResponse {
       if (created === 'busy') throw new TurnRunError('turn_busy')
       if (created === 'limit') throw new TurnRunError('turn_limit')
       const run = new TurnRun(this.runner, this, { runId: created.runId, ownerEmail: input.ownerEmail, token: input.token, sessionId: String(input.sessionId), route: input.route })
+      run.lang = input.lang ?? 'pt'
       this.run = run
       this.runner.register(run, this)
     } finally {
@@ -480,7 +513,13 @@ export class TurnRunner {
   readonly pollMs: number
   private readonly runs = new Map<string, { run: TurnRun; res: RunnerResponse }>()
 
-  constructor(o: { store?: RunStore; instanceId?: string; log?: Logger; flushMs?: number; maxMs?: number; maxActivePerUser?: number; pollMs?: number } = {}) {
+  /** Last-resort save of a run's partial answer when the drain deadline passed and its engine never finished it; returns the saved message id. */
+  private salvage: ((run: TurnRun) => Promise<string | number | null>) | null
+  private readonly finalCommitMs: number
+
+  constructor(o: { store?: RunStore; instanceId?: string; log?: Logger; flushMs?: number; maxMs?: number; maxActivePerUser?: number; pollMs?: number; salvage?: (run: TurnRun) => Promise<string | number | null>; finalCommitMs?: number } = {}) {
+    this.salvage = o.salvage ?? null
+    this.finalCommitMs = o.finalCommitMs ?? 1500
     this.store = o.store ?? dbStore
     this.instanceId = o.instanceId ?? `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`
     this.log = o.log ?? logger
@@ -640,11 +679,62 @@ export class TurnRunner {
     }
   }
 
-  /** SIGTERM: every run this process holds is stopped with keep-the-partial; resolves when they have all finished or the deadline passes. */
-  async drain(deadlineMs: number): Promise<void> {
+  /** Registers the partial-answer saver the drain falls back on (server/turn.ts owns the message format). */
+  setSalvage(fn: (run: TurnRun) => Promise<string | number | null>): void {
+    this.salvage = fn
+  }
+
+  private draining: Promise<void> | null = null
+
+  /**
+   * SIGTERM: every run this process holds is stopped with keep-the-partial and given `deadlineMs` to finish. A run whose engine did not finish
+   * by then is not abandoned: the client gets its `done` at once, then the run is ended `cancelled` (`shutdown_deadline`) with whatever partial
+   * answer its events hold, inside `finalCommitMs`, so the total stays within the AppKit plugin budget (10 s) when the deadline is 8 s.
+   * One drain at a time: a second call (another SIGTERM path) gets the first call's promise, so a run is salvaged and finished once.
+   */
+  drain(deadlineMs: number): Promise<void> {
+    if (this.draining) return this.draining
+    const p = this.runDrain(deadlineMs).finally(() => {
+      this.draining = null
+    })
+    this.draining = p
+    return p
+  }
+
+  private async runDrain(deadlineMs: number): Promise<void> {
     for (const { res } of [...this.runs.values()]) res.stop({ reason: 'shutdown', keep: true })
     const end = Date.now() + Math.max(0, deadlineMs)
     while (this.runs.size && Date.now() < end) await new Promise((r) => setTimeout(r, 25))
+    const left = [...this.runs.values()]
+    if (!left.length) return
+    this.log.warn('turn: drain deadline reached', { remaining: left.length, deadline_ms: deadlineMs })
+    // 1. the stream's end first: the client must not wait for the database to learn the turn is over
+    for (const { run, res } of left) {
+      this.log.info('turn: ended at the shutdown deadline', { run_id: run.runId, client_gone: res.gone })
+      if (!run.events.some((e) => e?.type === 'done')) run.emit({ type: 'done' })
+    }
+    // 2. then the durable end: the partial answer saved once, the run `cancelled`
+    const settle = Promise.all(
+      left.map(async ({ run }) => {
+        let messageId: string | number | null = null
+        try {
+          messageId = (await this.salvage?.(run)) ?? null
+        } catch (e: Loose) {
+          this.log.warn('turn: partial answer could not be saved at shutdown', { run_id: run.runId, code: flushFailureCode(e) })
+        }
+        await run.finish({ status: 'cancelled', errorCode: 'shutdown_deadline', messageId })
+      }),
+    )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = await Promise.race([settle.then(() => false), new Promise<boolean>((r) => (timer = setTimeout(() => r(true), this.finalCommitMs)))])
+    clearTimeout(timer)
+    if (!timedOut) return
+    const abandoned = [...this.runs.values()].map((x) => x.run)
+    this.log.warn('turn: final commit did not finish in time', { remaining: abandoned.length })
+    for (const run of abandoned) {
+      this.log.warn('turn: run abandoned at shutdown', { run_id: run.runId })
+      run.abandon()
+    }
   }
 }
 

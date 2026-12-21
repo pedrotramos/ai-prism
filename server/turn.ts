@@ -99,6 +99,7 @@ import { isEphemeralSession } from './db/ephemeral.ts'
 import { openSse, makeSend } from './sse.ts'
 import { turnLock } from './turnLock.ts'
 import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
+import { salvageTurnRun } from './db/turnRuns.ts'
 import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
@@ -1162,7 +1163,7 @@ async function settleRun(t: Loose, res: Loose) {
 async function beginRun(res: Loose, req: Loose, route: 'chat' | 'continue' | 'regenerate', sessionId: Loose, { onOpen = true, skipLimit = false, lang = 'pt', preamble = [] }: { onOpen?: boolean; skipLimit?: boolean; lang?: string; preamble?: Loose[] } = {}) {
   if (!res.detached) return true
   try {
-    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route }, { onOpen, skipLimit })
+    await res.begin({ ownerEmail: req.email, token: req.token, sessionId, route, lang }, { onOpen, skipLimit })
     return true
   } catch (e: Loose) {
     const refusal = e instanceof TurnRunError ? e.code : 'turn_storage_unavailable'
@@ -1198,6 +1199,19 @@ function applyStoppedByRunnerNotice(stopped: Loose, content: Loose, lang = 'pt')
   const notice = serverMsg(lang, key)
   return content ? `${content}\n\n${notice}` : notice
 }
+
+// The drain deadline's last resort (server/turnRunner.ts drain): a run whose engine never finished by itself keeps what it had streamed, as
+// the same stopped-by-shutdown answer the engine would have saved.
+turnRunner.setSalvage(async (run: Loose) => {
+  const partial = run.events
+    .filter((e: Loose) => e?.type === 'token')
+    .map((e: Loose) => String(e.value ?? ''))
+    .join('')
+  const content = applyStoppedByRunnerNotice({ keep: true, reason: 'shutdown' }, partial, run.lang)
+  // one assistant row per run, guarded in SQL by the run id (server/db/turnRuns.ts salvageTurnRunTx)
+  const out = await salvageTurnRun(run.ownerEmail, run.userToken, run.runId, turnRunner.instanceId, { content })
+  return out.messageId
+})
 
 // makeSend plus a heartbeat on the session's turn lock: every event a turn
 // sends (tokens, tool progress, deck slides) marks it live, so only a turn
@@ -1748,6 +1762,8 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
         req.token,
         {
           sessionId,
+          // this turn's own run: its answer is claimed on THAT run (a legacy-boot turn has none)
+          run: res.run ? { id: res.run.runId, instanceId: turnRunner.instanceId } : null,
           chartState,
           blocks,
           toolTrace,
@@ -1793,6 +1809,11 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
     return nothing
   }
   if (!written.committed) return dropImageFiles(), nothing
+  if (written.value.dropped) {
+    // the run this turn belonged to is no longer ours (ended, or held elsewhere) and records no answer: nothing was written (turnCommit.ts)
+    logger.info('turn: late commit from ended run', { run_id: res.run?.runId ?? null })
+    return dropImageFiles(), nothing
+  }
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
   // an edit the COMMIT had to refuse (the lease moved on after the check) is announced like any other, before `blocks`; the registry sends each artifact once

@@ -186,14 +186,16 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
-// (server/turnRunner.ts drain). Under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, so the drain is best-effort inside its
-// shutdown budget; on the plain boot Node would not exit once a listener exists, so this one exits when the drain is done.
-if (!process.env.NODE_TEST_CONTEXT) {
+// (server/turnRunner.ts drain). Exactly ONE owner drains: under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, and the turnDrain
+// plugin's shutdown() (server/appkit.ts) runs the drain inside its budget, so no handler is registered here; on the plain boot Node would not
+// exit once a listener exists, so this one drains and exits.
+if (!process.env.NODE_TEST_CONTEXT && process.env.APPKIT_BOOT !== '1') {
   process.once('SIGTERM', () => {
     // F5: every open /api/events stream is told `bye shutdown` (its EventSource reconnects with Last-Event-ID, to whichever instance is up)
     void eventHub.close('shutdown').catch(() => {})
-    const drained = drainTurns(8000).catch(() => {})
-    if (process.env.APPKIT_BOOT !== '1') drained.finally(() => process.exit(0))
+    void drainTurns(8000)
+      .catch(() => {})
+      .finally(() => process.exit(0))
   })
 }
 
