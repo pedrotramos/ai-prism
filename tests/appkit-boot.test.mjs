@@ -268,6 +268,16 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
     assert.equal(r.status, 413)
   })
 
+  // AppKit's terminal errorHandlerMiddleware (plugins/server/index.js:414): errors that reach it (the JSON parser's, since it runs before our
+  // app) answer {error: <message>} with the error's own 4xx status and carry x-request-id (our layer sits ahead of AppKit's)
+  test('malformed JSON is a JSON 400 {error} from AppKit\'s error handler, with x-request-id', async () => {
+    const res = await fetch(`${srv.base}/api/deck-templates`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name": ' })
+    assert.equal(res.status, 400)
+    assert.match(res.headers.get('content-type') || '', /json/)
+    assert.match(res.headers.get('x-request-id') || '', UUID)
+    assert.equal(typeof (await res.json()).error, 'string')
+  })
+
   test('our app resolved client/dist from its chunk: unknown /api path is its JSON 404', async () => {
     // registerStaticRoutes (server/routes/static.ts) is only mounted when the
     // DIST path computed inside the bundled index.js exists; AppKit's own static
