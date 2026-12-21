@@ -15,7 +15,7 @@ import {
   generateImageStaged,
   SOURCE_TOOL_KINDS,
 } from './tools.ts'
-import { webSearchSourceSeeds } from './webSearch/index.ts'
+import { webSearchSourceSeeds } from './domains/web/webSearch/index.ts'
 import { queryVectorIndexRows } from './vectorSearch.ts'
 import { stripBlockPlaceholders } from './blocks.ts'
 import { registerToolSources, createSourceRegistry, type SourceSeed } from './citations.ts'

@@ -1,13 +1,13 @@
 // C-06: the Postgres store of the approvals a turn waits on (migration 0064, mcp_tool_approvals). Same contract as memoryApprovalStore
-// (server/mcpApproval.ts). Every statement runs under the owner's identity (row-level security) AND names owner_email: one user can never read,
+// (server/domains/mcp/mcpApproval.ts). Every statement runs under the owner's identity (row-level security) AND names owner_email: one user can never read,
 // decide or even see another's approval, and the decision is ONE conditional UPDATE (pending, unexpired, nonce hash matches), so a nonce works
 // once and a reused or forged one changes nothing.
 //
 // The wait polls the row (the decision may be written by ANOTHER instance: the same reason a turn cancel is a row). A decision made on this
 // instance wakes the waiter at once; the poll is the cross-instance path. The clock is the database's.
 import { withTx } from './pool.ts'
-import { approvalTimeoutMs, hashNonce, newNonce } from '../mcpApproval.ts'
-import type { ApprovalOutcome, ApprovalStore } from '../mcpApproval.ts'
+import { approvalTimeoutMs, hashNonce, newNonce } from '../domains/mcp/mcpApproval.ts'
+import type { ApprovalOutcome, ApprovalStore } from '../domains/mcp/mcpApproval.ts'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const POLL_MS = 400

@@ -72,8 +72,8 @@ import type { BundleAttachment } from './citations.ts'
 import { createSourceRegistry, citationPolicy, resolveCitations } from './citations.ts'
 import { scheduleCapabilityState, scheduleDirective } from './domains/schedules/scheduleDirective.ts'
 import { schedulesEnvelopeEnabled } from './domains/schedules/envelope.ts'
-import { warmWebSearch, webSearchForTurn, webSearchOptedOut } from './webSearch/index.ts'
-import { webSearchEngine } from './webSearchEngine.ts'
+import { warmWebSearch, webSearchForTurn, webSearchOptedOut } from './domains/web/webSearch/index.ts'
+import { webSearchEngine } from './domains/web/webSearchEngine.ts'
 import { logEgress } from './egressLog.ts'
 import { externalUrlHosts } from '../shared/urlEgressPolicy.ts'
 import { routeSkills, renderSkillsInstruction } from './domains/skills/skills.ts'
@@ -86,7 +86,7 @@ import { runModelToolLoop } from './modelToolLoop.ts'
 import { toolCallLabel } from './toolLabels.ts'
 import { applyEditRefusals } from './domains/artifacts/artifactRefusal.ts'
 import { knownArtifacts } from './domains/artifacts/artifactTools.ts'
-import { getMcpCatalog, getHiddenMcpNames } from './externalMcp.ts'
+import { getMcpCatalog, getHiddenMcpNames } from './domains/mcp/externalMcp.ts'
 import { prepareCompactedReplay, compactionContext, compactConversation } from './compaction.ts'
 import { appendHiddenPayloadNotice, appendToolRecap } from './toolRecap.ts'
 import { TOOL_SOURCE_ROUTING_POLICY, toolSourceRoutingEnabled } from './toolRouting.ts'
@@ -1409,7 +1409,7 @@ async function prepareTurn({ req, res, send, sessionId, history, userText, opts,
   // skip the fetch entirely. Deck turns still get it (cached across turns).
   const selectedTemplate = caps.deck ? await turnDeps.getSelectedDeckTemplate(req.email, req.token) : null
   // web search: ONE decision per turn from cached availability (never awaits a
-  // probe — server/webSearch). The same object names the tool in the grounding
+  // probe — server/domains/web/webSearch). The same object names the tool in the grounding
   // directive and registers it in buildToolDefs, so the directive mentions
   // web_search iff the tool is offered in this turn.
   const { policy: toolPolicy, degraded: toolPolicyDegraded } = await toolPolicyP

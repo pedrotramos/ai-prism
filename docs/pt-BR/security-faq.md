@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=a661cd4f9760dde25096152981a80eb6c0469a03 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=f952ece4f9f64ec4e6a01e0e445587bca56a9ac4 status=current -->
 # FAQ de segurança do AI Prism
 
 [English](../security-faq.md) · **Português (Brasil)** · [Español](../es/security-faq.md)
@@ -187,12 +187,12 @@ uma **escrita** que o usuário não pretendia. Dois controles respondem a isso. 
 
 ### 11. Há proteção contra SSRF?
 
-Sim, no fetch da web (`server/web.ts`): bloqueia `localhost`, IPs privados (IPv4 e
+Sim, no fetch da web (`server/domains/web/web.ts`): bloqueia `localhost`, IPs privados (IPv4 e
 IPv6, inclusive mapeados), resolve o DNS antes de conectar e limita redirects. Há teste
-em `server/web.test.ts`. Os usuários não informam URLs de servidores MCP: uma conexão MCP é um
+em `server/domains/web/web.test.ts`. Os usuários não informam URLs de servidores MCP: uma conexão MCP é um
 serviço do Unity Catalog, e o app monta o endereço como o host do workspace mais
 `/ai-gateway/mcp-services/<name>`, com o nome codificado como URL em um único segmento de
-caminho (`externalMcpUrl`, `server/externalMcp.ts`); `/api/mcp/connections/:name` responde
+caminho (`externalMcpUrl`, `server/domains/mcp/externalMcp.ts`); `/api/mcp/connections/:name` responde
 400 a nomes com caracteres de caminho ou de query. Quem chama o servidor externo é o
 gateway do workspace, não o app. A ferramenta `web_fetch` é o único ponto em que o próprio
 app busca uma URL pública arbitrária, e é esse o caminho com as checagens anti-SSRF.

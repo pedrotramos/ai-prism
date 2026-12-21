@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWebSearchEngine } from './webSearchEngine.ts'
+import { createWebSearchEngine } from './domains/web/webSearchEngine.ts'
 
 test('an in-flight pre-update engine read cannot repopulate the cache after invalidation', async () => {
   let finishOldRead

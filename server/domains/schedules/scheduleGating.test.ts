@@ -146,7 +146,7 @@ test('wantsLiveData: prices, quotes and news in pt/en/es; not plain chat', () =>
 // ---- web search on a live-data ask ---------------------------------------------------------------------------------------------------------------------------
 
 test('webSearchForTurn: a live-data ask registers the managed search even before its first probe lands (cold process); a plain turn still waits', async () => {
-  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
+  const { webSearchForTurn } = (await import('../web/webSearch/index.ts')) as Loose
   const env = { WEB_SEARCH_BACKEND: 'auto' }
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-a@x.test', toolPolicy: {}, modelTools: true, env }).registered, false)
   assert.equal(webSearchForTurn({ token: undefined, email: 'cold-b@x.test', toolPolicy: {}, modelTools: true, env, liveData: true }).registered, true)
@@ -174,8 +174,8 @@ test('wantsLiveData: an explicit "search the web" request in pt/en/es counts, ev
 })
 
 test('webSearchForTurn: a live ask still registers the search when the cached probe is down (stale or fresh); a plain turn does not', async () => {
-  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
-  const { markCandidate } = (await import('../../webSearch/availability.ts')) as Loose
+  const { webSearchForTurn } = (await import('../web/webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('../web/webSearch/availability.ts')) as Loose
   const env = { WEB_SEARCH_BACKEND: 'auto' }
   const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
   const email = 'down-a@x.test'
@@ -198,8 +198,8 @@ test('webFallbackDirective: names web_search, forbids "no web access", only when
 })
 
 test('negated web-search requests do not make a down backend available', async (t) => {
-  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
-  const { markCandidate } = (await import('../../webSearch/availability.ts')) as Loose
+  const { webSearchForTurn } = (await import('../web/webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('../web/webSearch/availability.ts')) as Loose
   const prompts = [
     'Não pesquise na web; explique o que é HTML sem buscar fontes.',
     'Do not search the web; explain HTML without sources.',
@@ -243,8 +243,8 @@ const NEGATION_MATRIX: [string, boolean][] = [
 ]
 
 test('negation matrix: wantsLiveData, the down-candidate registration and the directive agree on every row', async () => {
-  const { webSearchForTurn } = (await import('../../webSearch/index.ts')) as Loose
-  const { markCandidate } = (await import('../../webSearch/availability.ts')) as Loose
+  const { webSearchForTurn } = (await import('../web/webSearch/index.ts')) as Loose
+  const { markCandidate } = (await import('../web/webSearch/availability.ts')) as Loose
   const { webFallbackDirective } = (await import('../../blocks.ts')) as Loose
   const cand = { kind: 'managed-mcp', service: 'system.ai.web_search', implicit: true }
   let n = 0

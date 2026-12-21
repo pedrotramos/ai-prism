@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/mcp-microsoft-graph.md source-hash=904e27998a6c6c695fadb93fa505d7ddfd552db1 status=current -->
+<!-- i18n: source=docs/mcp-microsoft-graph.md source-hash=4127d6f371f9ed32be5879585983be864ef0729f status=current -->
 # AI Prism + Microsoft 365 (e-mail, calendário, arquivos) sem Copilot Studio Pro
 
 [English](../mcp-microsoft-graph.md) · **Português (Brasil)** · [Español](../es/mcp-microsoft-graph.md)
@@ -15,7 +15,7 @@ parte que erra mais), um esqueleto de implementação e o passo-a-passo de
 integração com o AI Prism.
 
 > **Por que MCP, e não um "tool" nativo no AI Prism?** MCP é a fronteira de
-> integração do AI Prism (`server/mcpClient.ts` fala Streamable HTTP). Um servidor
+> integração do AI Prism (`server/domains/mcp/mcpClient.ts` fala Streamable HTTP). Um servidor
 > Graph MCP é reutilizável (qualquer cliente MCP o consome), fica **fora** do
 > ciclo de deploy do app, e a governança (quem pode usar) vive no Unity Catalog.
 > Nada de Graph entra no código do AI Prism.
@@ -35,7 +35,7 @@ flowchart LR
 ```
 
 O AI Prism **sempre** chama o proxy da Databricks com o **token do Databricks do
-usuário logado** (é o modelo on-behalf-of do app — `server/mcpClient.ts` põe
+usuário logado** (é o modelo on-behalf-of do app — `server/domains/mcp/mcpClient.ts` põe
 `Authorization: Bearer <token-databricks>`). Esse token **não** é um token do
 Microsoft Graph. Portanto:
 
@@ -140,7 +140,7 @@ o roteamento. O usuário do AI Prism é quem decide o que fazer com o resultado
 ## 5. Esqueleto de implementação (Node + MCP SDK + MSAL)
 
 Stack recomendada (mesma família do AI Prism): **Node.js**, `@modelcontextprotocol/sdk`
-(transporte **Streamable HTTP** — o que `server/mcpClient.ts` espera), `@azure/msal-node`
+(transporte **Streamable HTTP** — o que `server/domains/mcp/mcpClient.ts` espera), `@azure/msal-node`
 para tokens e os **Microsoft Graph SDKs**. Esboço app-only:
 
 ```js

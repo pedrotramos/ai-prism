@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=93f6ea97185b091f5af50f6d1024aca4a828d70d status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=613c7d2e3023ea54bf16c0ab68c0786c338212ad status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -106,8 +106,8 @@ frontend estático e instala o tratador de erro final.
 | `server/routes/models.ts` | Modelos de chat e de imagem, política de ferramentas, resumo de custo, catálogo de modelos do admin. |
 | `server/routes/sessions.ts` | Sessões: lista, busca, keep-alive, mensagens, compactação, edição e exclusão. |
 | `server/routes/toolsSearch.ts` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
-| `server/routes/mcpConnections.ts` | Conexões MCP do usuário. |
-| `server/routes/mcpCatalog.ts` | Catálogo MCP do admin. |
+| `server/domains/mcp/routes/mcpConnections.ts` | Conexões MCP do usuário. |
+| `server/domains/mcp/routes/mcpCatalog.ts` | Catálogo MCP do admin. |
 | `server/domains/projects/` | O domínio de projetos: contexto do projeto no turno (`projectContext.ts`) e `routes/projects.ts`. |
 | `server/domains/memory/` | O domínio de memória: extração e injeção das memórias do usuário (`memory.ts`) e `routes/memory.ts`. |
 | `server/domains/skills/` | O domínio de skills: skills autorais (`skills.ts`), skills do Unity Catalog (`ucSkills/`) e segredos (`ucSecrets.ts`), e `routes/` (skills, admin e usuário das UC skills). |

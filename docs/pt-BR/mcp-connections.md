@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/mcp-connections.md source-hash=5a5beb9d5293e37fd779c0290c29a0fa958b4e61 status=current -->
+<!-- i18n: source=docs/mcp-connections.md source-hash=95eb9959f33213aac81c40e04ae0cc0a9057f69f status=current -->
 # Conectando MCPs ao AI Prism
 
 [English](../mcp-connections.md) · **Português (Brasil)** · [Español](../es/mcp-connections.md)
@@ -191,8 +191,8 @@ MCP Service só as tools que importam (etapa 1, passo 4).
 - **[mcp-microsoft-graph.md](../mcp-microsoft-graph.md)**: como conectar e-mail,
   calendário e arquivos da Microsoft **sem licença Copilot Studio Pro**,
   construindo um servidor MCP do zero sobre o Microsoft Graph.
-- `server/externalMcp.ts`: catálogo (curados + `app_mcp_catalog`), normalização
+- `server/domains/mcp/externalMcp.ts`: catálogo (curados + `app_mcp_catalog`), normalização
   de nomes, probe e sugestões.
-- `server/mcpClient.ts`: cliente Streamable HTTP (list/call tools, cache).
+- `server/domains/mcp/mcpClient.ts`: cliente Streamable HTTP (list/call tools, cache).
 - `server/tools.ts`: tools MCP para o modelo (nomes, contexto, guia do turno).
 - `client/src/components/McpCatalogAdminTab.tsx` e `McpConnectionsTab.tsx`: as abas.

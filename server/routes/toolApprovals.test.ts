@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import registerToolApprovalRoutes from './toolApprovals.ts'
 import { authed } from './authed.ts'
 import { csrfGuard } from '../csrfGuard.ts'
-import { memoryApprovalStore } from '../mcpApproval.ts'
+import { memoryApprovalStore } from '../domains/mcp/mcpApproval.ts'
 import { JSON_ROUTE_LIMITS } from '../middleware/security.ts'
 
 const ANA = 'ana@example.com'

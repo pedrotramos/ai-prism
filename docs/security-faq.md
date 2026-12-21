@@ -116,7 +116,7 @@ What limits the damage: the tools that reach workspace data (Genie, SQL Warehous
 
 ### 11. Is there SSRF protection?
 
-Yes, in the web fetch (`server/web.ts`): it blocks `localhost`, private IPs (IPv4 and IPv6, including mapped addresses), resolves DNS before connecting, and limits redirects. There is a test in `server/web.test.ts`. Users do not supply MCP server URLs: an MCP connection is a Unity Catalog service, and the app builds its address as the workspace host plus `/ai-gateway/mcp-services/<name>`, with the name URL-encoded as one path segment (`externalMcpUrl`, `server/externalMcp.ts`); `/api/mcp/connections/:name` answers 400 to names with path or query characters. The workspace gateway, not the app, then calls the external server. The `web_fetch` tool is the one place where the app itself fetches an arbitrary public URL, and that is the path with the anti-SSRF checks.
+Yes, in the web fetch (`server/domains/web/web.ts`): it blocks `localhost`, private IPs (IPv4 and IPv6, including mapped addresses), resolves DNS before connecting, and limits redirects. There is a test in `server/domains/web/web.test.ts`. Users do not supply MCP server URLs: an MCP connection is a Unity Catalog service, and the app builds its address as the workspace host plus `/ai-gateway/mcp-services/<name>`, with the name URL-encoded as one path segment (`externalMcpUrl`, `server/domains/mcp/externalMcp.ts`); `/api/mcp/connections/:name` answers 400 to names with path or query characters. The workspace gateway, not the app, then calls the external server. The `web_fetch` tool is the one place where the app itself fetches an arbitrary public URL, and that is the path with the anti-SSRF checks.
 
 ---
 

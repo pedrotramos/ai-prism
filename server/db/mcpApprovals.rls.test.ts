@@ -1,6 +1,6 @@
 // SEC-D C-06 (migration 0064) on a real Postgres: mcp_tool_approvals is owner-only (RLS), a decision is one conditional UPDATE (owner, nonce hash,
 // pending, unexpired), and the admin's per-tool class override is written with the admin flag and audited.
-// Same harness as server/mcpApps.rls.test.ts; skipped without a local Postgres with pgvector.
+// Same harness as server/domains/mcp/mcpApps.rls.test.ts; skipped without a local Postgres with pgvector.
 //
 //   node --test server/db/mcpApprovals.rls.test.ts
 import test, { after } from 'node:test'
@@ -10,7 +10,7 @@ import pg from 'pg'
 import { migrateUp } from './migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
 import { DECIDE_SQL } from './mcpApprovals.ts'
-import { hashNonce } from '../mcpApproval.ts'
+import { hashNonce } from '../domains/mcp/mcpApproval.ts'
 
 const env = process.env
 env.PGHOST ||= '127.0.0.1'

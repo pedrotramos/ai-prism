@@ -106,8 +106,8 @@ serves the static frontend, and installs the final error handler.
 | `server/routes/models.ts` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
 | `server/routes/sessions.ts` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
 | `server/routes/toolsSearch.ts` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
-| `server/routes/mcpConnections.ts` | The user's MCP connections. |
-| `server/routes/mcpCatalog.ts` | The admin's MCP catalog. |
+| `server/domains/mcp/routes/mcpConnections.ts` | The user's MCP connections. |
+| `server/domains/mcp/routes/mcpCatalog.ts` | The admin's MCP catalog. |
 | `server/domains/projects/` | The projects domain: project context for the turn (`projectContext.ts`) and `routes/projects.ts`. |
 | `server/domains/memory/` | The memory domain: extraction and injection of user memories (`memory.ts`) and `routes/memory.ts`. |
 | `server/domains/skills/` | The skills domain: authored skills (`skills.ts`), Unity Catalog skills (`ucSkills/`) and secrets (`ucSecrets.ts`), and `routes/` (skills, UC skills admin and user). |

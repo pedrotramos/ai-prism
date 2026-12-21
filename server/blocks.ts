@@ -1462,7 +1462,7 @@ export function buildBlocksInstruction(candidates: Json, template: Json, caps: J
 // Reinforces grounding for the artifacts where a wrong number is most damaging
 // (deck/document). The instruction is TOOL-AWARE: it names `web_search` only
 // when the turn's decision registered that tool (`hasWebSearch`, the same
-// decision object that feeds buildToolDefs — server/webSearch). Naming a tool
+// decision object that feeds buildToolDefs — server/domains/web/webSearch). Naming a tool
 // that is not there makes the model emit a call to it, which breaks the turn
 // (observed). Without the tool the directive stays neutral, byte-identical to
 // the pre-W2-11a text: confirm with whatever search tool the turn offers, else

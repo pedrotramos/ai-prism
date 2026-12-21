@@ -1,6 +1,6 @@
 // MCP Apps in the chat (W4-5): the placeholder, the opaque-origin View, its CSP, the host bridge and the confirmation dialogs.
 // Runs the built client behind the fixture server, which serves the view route with the headers of the real
-// buildViewCsp / viewResponseHeaders (server/mcpApps.ts) and records the View's tool calls.
+// buildViewCsp / viewResponseHeaders (server/domains/mcp/mcpApps.ts) and records the View's tool calls.
 //
 //   AC1  feature off -> no placeholder
 //   AC5  the placeholder opens a View that renders; window.parent.document throws; fetch('/api/sessions') and a fetch to an
