@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=9db653aebeb75876b305551825c74d03129e5f7d status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c591e1c793f5e34356630441367a10ed22f02856 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -1324,4 +1324,5 @@ puede cancelar un recurso compartido allí.
 - **Rate limits:** por usuario y por proceso, 120 solicitudes `/api`/min y 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` los desactiva). Con varias instancias
   de la app el techo se multiplica, y no es un tope de gasto (G4).
+- **Presupuestos de subida:** las subidas del chat y de los proyectos tienen tope por solicitud (los límites de multer de cada ruta, archivos x tamaño más el encuadre; `UPLOAD_MAX_REQUEST_MB` solo puede reducirlo), por usuario durante el análisis (`UPLOAD_MAX_PARSING_PER_USER`, 3) y por proceso en memoria (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` por encima del tope de la solicitud, 503 + `Retry-After` por encima de los demás; una subida siempre se admite cuando no hay otra en curso. Por instancia de la app.
 - **Barrido de retención:** como máximo 100.000 conversaciones por ejecución, en sentencias de 500 ([§6.8](#68-retención-instrucciones-de-la-organización-y-registro-de-auditoría-de-admin)).
