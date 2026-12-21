@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/costs-and-positioning.md source-hash=ace6ffcd7e11ac5bd6a5ed9efd769bffb8cf6004 status=current -->
+<!-- i18n: source=docs/costs-and-positioning.md source-hash=f014138b76962ae374e021b3d21ca82d91817193 status=current -->
 # Costos de AI Prism y su posicionamiento
 
 [English](../costs-and-positioning.md) · [Português (Brasil)](../pt-BR/costs-and-positioning.md) · **Español**
@@ -99,10 +99,24 @@ ve "Solo administradores").
 (`SQL_WAREHOUSE_ID`). Sin los permisos, la página lo explica ("Sin acceso a las system
 tables de facturación") en lugar de fallar. Los datos tienen un retraso de aprox. 1 h.
 
-La app **no aplica límites de gasto**. Para presupuestos, alertas y topes de consumo, usa
-los **presupuestos nativos de Databricks** (consola de la cuenta, en *Usage → Budgets*, y
-las políticas de presupuesto serverless; consulta la documentación de tu nube). Combínalos
-con las etiquetas de uso de la app (`usage_context['application']='ai-prism'`). Para una
+La app **no aplica límites de gasto** y no crea controles propios de presupuesto ni de
+rate limit. Se configuran en Databricks:
+
+- **Los presupuestos** viven en la consola de la cuenta (*Usage → Budgets*; consulta
+  [Create and monitor budgets](https://docs.databricks.com/aws/en/admin/account-settings/budgets)
+  y, para los límites de gasto del propio gateway,
+  [Set budgets and spend limits for Unity Gateway](https://docs.databricks.com/aws/en/ai-gateway/budgets)).
+  Atribuye el gasto con las
+  [políticas de uso serverless](https://docs.databricks.com/aws/en/admin/usage/budget-policies)
+  y las etiquetas de uso de la app (`usage_context['application']='ai-prism'`).
+- **Los rate limits y las políticas** viven en Unity Gateway (AI Gateway); consulta
+  [Apply rate limits to model and MCP services](https://docs.databricks.com/aws/en/ai-gateway/rate-limits).
+- El dashboard de costos y el medidor **muestran** el uso; no lo aplican. El rate limit
+  propio de la app (120 solicitudes/min y 12 turnos/min por usuario, por proceso) protege
+  el proceso y no es un tope de costo
+  ([security-threat-model.md, C17](security-threat-model.md#5-controles-presentes)).
+
+Para una
 alerta liviana por persona, crea una **alerta de Databricks SQL** sobre el dataset
 `ai_prism_detail` del [dashboard de costos](../../dashboards/README.md). Marca el gasto por
 usuario que supera un monto en USD. El dashboard se retrasa alrededor de 1 h.
@@ -165,8 +179,8 @@ propia plataforma de IA*, con la comodidad de venir listo para usar.
   cualquier precio en la pestaña *Modelos (LLM)*.
 - **Caché de prompts**: los endpoints de Claude respetan el caché del prefijo estable del
   prompt. El dashboard de costos muestra los *tokens en caché*, que cuestan mucho menos.
-- **Presupuestos del workspace**: los límites de gasto y las alertas viven en los presupuestos
-  nativos de Databricks, no en la app. Cada persona sigue su propio consumo en el taxímetro
+- **Presupuestos del workspace**: los límites de gasto y las alertas viven en los presupuestos (consola de la cuenta) y en Unity Gateway, no en la app.
+  Cada persona sigue su propio consumo en el taxímetro
   de costo.
 - **Curaduría de modelos**: los admins pueden habilitar en el catálogo solo los modelos que
   quieran, lo que evita el uso accidental de los más caros. La lista por defecto es la
