@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=5d67eaafaaf7fc11750dc45ff97eb59aaeee6c01 status=machine -->
+<!-- i18n: source=docs/agents.md source-hash=679d3c536d06ae88c7951c15095791d8e7ec80fd status=current -->
 # Agentes
 
 [English](../agents.md) · [Português (Brasil)](../pt-BR/agents.md) · **Español**

@@ -102,6 +102,6 @@
     "playwright-core": "1.65.0",
     "sanitize-html": "2.18.2",
     "yauzl": "^3.4.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   }
 }

@@ -1291,4 +1291,5 @@ Of what the request asked for, shares are the part the center both lists and act
 - **Rate limits:** per user and per process, 120 `/api` requests/min and 12 turns/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` disables). With several app
   instances the ceiling multiplies, and it is not a spending cap (G4).
+- **Upload budgets:** chat and project uploads are capped per request (each route's multer limits, files x size plus framing; `UPLOAD_MAX_REQUEST_MB` can only lower it), per user while parsing (`UPLOAD_MAX_PARSING_PER_USER`, 3) and per process in memory (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` over the request cap, 503 + `Retry-After` over the others; an upload is always admitted when none other is in flight. Per app instance.
 - **Retention sweep:** at most 100,000 chats per run, in statements of 500 ([§6.8](#68-retention-org-instructions-and-the-admin-audit-trail)).
