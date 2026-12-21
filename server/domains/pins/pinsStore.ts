@@ -19,7 +19,6 @@ export const UPSERT_PIN_SQL = `INSERT INTO user_pins (user_email, kind, ref) VAL
          RETURNING kind, ref, pinned_at`
 export const DELETE_PIN_SQL = `DELETE FROM user_pins WHERE user_email = $1 AND kind = $2 AND ref = $3`
 export const COUNT_PINS_SQL = `SELECT count(*)::int AS n FROM user_pins WHERE user_email = $1 AND kind = $2`
-const LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
 
 const ID = /^[0-9]{1,18}$/
 const ARTIFACT = new RegExp(`^(${Object.keys(ARTIFACT_TABLE).join('|')}):([0-9]{1,18})$`)
@@ -78,10 +77,10 @@ export async function listPins(c: DbClient, email: string): Promise<Pin[]> {
 export async function putPin(c: DbClient, email: string, kind: PinKind, ref: string, agentVisible = false): Promise<PutResult> {
   const seen = kind === 'agent' ? agentVisible : (await visibleRefs(c, email, kind, [ref])).has(ref)
   if (!seen) return { status: 'not_found' }
-  await c.query(LOCK_SQL, [`${email}|${kind}`])
   const existing = await c.query(`SELECT 1 FROM user_pins WHERE user_email = $1 AND kind = $2 AND ref = $3`, [email, kind, ref])
   if (!existing.rows.length) {
-    // a new pin: the cap counts the pins she still has (a dangling one is pruned first, so it never blocks)
+    // a new pin: the cap counts the pins she still has (a dangling one is pruned first, so it never blocks). Two simultaneous first pins of one
+    // user can both pass the count (no lock: the advisory-lock registry is for sweeps); the cap is a courtesy limit, so the overshoot is bounded and harmless
     await pruneDangling(c, email, kind)
     if ((await c.query(COUNT_PINS_SQL, [email, kind])).rows[0].n >= MAX_PINS_PER_KIND) return { status: 'limit' }
   }
