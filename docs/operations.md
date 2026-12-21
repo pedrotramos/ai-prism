@@ -973,7 +973,7 @@ tokens instead of dollars and flagged `unpriced`.
 
 **Outcome codes.** A run stores a code, never a message text. Permanent (the schedule is disabled at once):
 `approval_expired`, `approval_changed`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
-`sp_no_user_credentials`, `sp_permission_denied`. Transient (three in a row disable it): `sp_unavailable`,
+`sp_no_user_credentials`, `owner_permission_denied`. Transient (three in a row disable it): `sp_unavailable`,
 `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`. Neither: `cost_cap` and `shutdown`.
 
 ### 6.15 Scheduled agents: enable, grants, monitor, disable, roll back

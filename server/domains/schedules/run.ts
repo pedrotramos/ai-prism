@@ -1,8 +1,10 @@
 // One unattended run of an approved agent (W4-4b): from a claimed run to a RunOutcome, with no browser.
 //
-// Identity (design §1.6): the model and the tools run as the app's service principal (`withRunIdentity` wraps the
-// whole run, so no layer below can forget it), the data the run writes goes through the OWNER's RLS identity, and
-// the spend lands on the owner's meter as kind 'scheduled' (`runWithUsageScope`). The caller (the scheduler, W4-4c)
+// Identity (C-09, design-2-1.md §6.1, ADR-0031): the run is the OWNER's. The model, the tools, the MCP calls and Genie run with the owner's offline-grant
+// token (`mintOwner`, ADR-0026), `withRunIdentity({ runAs: 'user' })` wraps the whole run, and the spend lands on the owner's meter as kind 'scheduled'
+// (`runWithUsageScope`). There is NO fallback to the app's service principal and no switch back to it: a grant that cannot be minted fails the run
+// (`grant_required` pauses the agent, `grant_unavailable` retries at the next slot). Claim, lease and finish stay on the scheduler identity (db/agentScheduler.ts).
+// The caller (the scheduler, W4-4c)
 // owns the claim, the lease row and the final bookkeeping; this function never writes agent_runs. It never stores or
 // returns a message text: an outcome carries codes and ids only (LibreChat rule, design §1.8).
 //
@@ -12,10 +14,14 @@
 import { approvalHash } from '../agents/index.ts'
 import type { AgentDefinition } from '../agents/index.ts'
 import { getAgent } from '../../db/agents.ts'
-import { appServiceToken, createSession, addMessage, getToolPolicy, listMcpCatalogRows } from '../../db.ts'
+import { createSession, addMessage, getToolPolicy, listMcpCatalogRows } from '../../db.ts'
 import { buildMcpCatalog } from '../../externalMcp.ts'
 import { getUserModels, pickModelId } from '../../models.ts'
 import { currentRunAs, withRunIdentity } from '../../runIdentity.ts'
+import { sharedOfflineGrant } from './offlineGrant.ts'
+import { grantDisposition } from './grantDispatch.ts'
+import { TURN_MARGIN_MS } from './fireRuns.ts'
+import type { GrantMint } from './grantDispatch.ts'
 import { runTurnHeadless } from '../../turn.ts'
 import type { HeadlessTurnInput, HeadlessTurnResult } from '../../turn.ts'
 import { runWithUsageScope } from '../../usage.ts'
@@ -37,29 +43,32 @@ export interface ClaimedRun {
 }
 
 export interface RunOutcome {
-  status: 'succeeded' | 'failed' | 'cancelled'
+  status: 'succeeded' | 'failed' | 'cancelled' | 'skipped'
   errorCode: string | null
   sessionId: string | null
   messageId: string | null
   costUsd: number | null
   unpriced: boolean
   toolNames: string[]
+  /** the GrantCode of a failed mint (a code, never a message); recorded in the audit row */
+  grantCode?: string | null
 }
 
 /** disable the schedule at once (§1.8) */
 export const PERMANENT_RUN_ERRORS: ReadonlySet<string> = new Set([
   'approval_expired',
   'approval_changed',
+  'grant_required',
   'tool_not_admitted',
   'model_not_allowed',
   'sp_model_denied',
   'sp_no_user_credentials',
-  'sp_permission_denied',
+  'owner_permission_denied',
 ])
 /** count toward the consecutive-failure threshold */
-export const TRANSIENT_RUN_ERRORS: ReadonlySet<string> = new Set(['sp_unavailable', 'gateway_error', 'timeout', 'lease_lost', 'lease_expired', 'db_error'])
+export const TRANSIENT_RUN_ERRORS: ReadonlySet<string> = new Set(['sp_unavailable', 'grant_unavailable', 'gateway_error', 'timeout', 'lease_lost', 'lease_expired', 'db_error'])
 /** neither disable nor count */
-export const NEUTRAL_RUN_ERRORS: ReadonlySet<string> = new Set(['cost_cap', 'shutdown'])
+export const NEUTRAL_RUN_ERRORS: ReadonlySet<string> = new Set(['cost_cap', 'shutdown', 'grant_held'])
 const KNOWN_CODES: ReadonlySet<string> = new Set([...PERMANENT_RUN_ERRORS, ...TRANSIENT_RUN_ERRORS, ...NEUTRAL_RUN_ERRORS])
 
 /** a model with no price is capped by tokens instead (§1.9) */
@@ -75,14 +84,15 @@ export interface AgentReadiness {
 
 /** Everything the run reads or writes outside the turn, injectable for tests. */
 export interface RunDeps {
-  spToken: () => Promise<string | null>
+  /** the owner's offline-grant token (`OfflineGrant.mint`); the ONLY way to a data-plane credential, there is no app-SP fallback */
+  mintOwner: (ownerEmail: string) => Promise<GrantMint>
   /** the owner's live agent row, read through the owner's RLS identity */
-  readAgent: (ownerEmail: string, spToken: string, agentId: string) => Promise<AgentReadiness | null>
-  admissionContext: (ownerEmail: string, spToken: string) => Promise<AdmissionContext>
+  readAgent: (ownerEmail: string, token: string, agentId: string) => Promise<AgentReadiness | null>
+  admissionContext: (ownerEmail: string, token: string) => Promise<AdmissionContext>
   /** the model the run uses: the approved one while the catalog offers it, else the app default (an admin removed it); null = the catalog offers none */
-  resolveModel: (ownerEmail: string, spToken: string, model: string) => Promise<string | null>
-  createSession: (ownerEmail: string, spToken: string, o: { title: string; model: string; systemPrompt: string }) => Promise<string>
-  addUserMessage: (ownerEmail: string, spToken: string, o: { sessionId: string; content: string }) => Promise<void>
+  resolveModel: (ownerEmail: string, token: string, model: string) => Promise<string | null>
+  createSession: (ownerEmail: string, token: string, o: { title: string; model: string; systemPrompt: string }) => Promise<string>
+  addUserMessage: (ownerEmail: string, token: string, o: { sessionId: string; content: string }) => Promise<void>
   runTurn: (input: HeadlessTurnInput) => Promise<HeadlessTurnResult>
   /** the lease heartbeat (W4-4c wires it to renewLease); absent = the caller renews the lease itself */
   renewLease?: (run: ClaimedRun) => Promise<boolean>
@@ -91,25 +101,25 @@ export interface RunDeps {
 }
 
 const defaultDeps: RunDeps = {
-  spToken: () => appServiceToken().catch(() => null),
-  readAgent: async (ownerEmail, spToken, agentId) => {
-    const a = await getAgent(ownerEmail, spToken, agentId)
+  mintOwner: (ownerEmail) => sharedOfflineGrant().mint(ownerEmail),
+  readAgent: async (ownerEmail, token, agentId) => {
+    const a = await getAgent(ownerEmail, token, agentId)
     return a ? { status: a.status, approvalExpiresAt: a.approvalExpiresAt, definition: a.definition } : null
   },
-  admissionContext: async (ownerEmail, spToken) => {
+  admissionContext: async (ownerEmail, token) => {
     // FAIL CLOSED: the two reads are NOT best-effort here (a user chat degrades to "all enabled" and a cached catalog;
     // an unattended run must not). A read error propagates to codeOf() (db_error) and the run ends before the model.
-    const [toolPolicy, rows] = await Promise.all([getToolPolicy(ownerEmail, spToken), listMcpCatalogRows(ownerEmail, spToken)])
+    const [toolPolicy, rows] = await Promise.all([getToolPolicy(ownerEmail, token), listMcpCatalogRows(ownerEmail, token)])
     const entries = buildMcpCatalog(rows)
     return { toolPolicy, catalog: new Map(entries.map((e) => [e.connectionName, { credentialClass: e.credentialClass ?? null }])) }
   },
-  resolveModel: async (ownerEmail, spToken, model) => {
-    const list = await getUserModels({ email: ownerEmail, token: spToken })
+  resolveModel: async (ownerEmail, token, model) => {
+    const list = await getUserModels({ email: ownerEmail, token })
     return list.length ? pickModelId(list, model, '') : null
   },
-  createSession: async (ownerEmail, spToken, o) => String(await createSession(ownerEmail, spToken, o.title, o.model, o.systemPrompt, [])),
-  addUserMessage: async (ownerEmail, spToken, o) => {
-    await addMessage(ownerEmail, spToken, { sessionId: o.sessionId, role: 'user', content: o.content, attachments: null })
+  createSession: async (ownerEmail, token, o) => String(await createSession(ownerEmail, token, o.title, o.model, o.systemPrompt, [])),
+  addUserMessage: async (ownerEmail, token, o) => {
+    await addMessage(ownerEmail, token, { sessionId: o.sessionId, role: 'user', content: o.content, attachments: null })
   },
   runTurn: runTurnHeadless,
   heartbeatMs: DEFAULT_HEARTBEAT_MS,
@@ -137,7 +147,7 @@ function codeOf(e: unknown): string {
   // a connection-level failure (refused, timed out, reset, a closed pool) is the database, not the gateway
   if (/^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EHOSTUNREACH)$/.test(code)) return 'db_error'
   if (/\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|connection terminated|Connection terminated|pool (is )?(closed|ended)|timeout exceeded when trying to connect)\b/i.test(String((e as { message?: unknown })?.message ?? ''))) return 'db_error'
-  if (/PERMISSION_DENIED/i.test(String((e as { message?: unknown })?.message ?? ''))) return 'sp_permission_denied'
+  if (/PERMISSION_DENIED/i.test(String((e as { message?: unknown })?.message ?? ''))) return 'owner_permission_denied'
   return 'gateway_error'
 }
 
@@ -164,12 +174,37 @@ const reasonOf = (signal: AbortSignal): AbortReason => {
   return text === 'lease_lost' ? 'lease_lost' : 'shutdown' // an external abort with no reason is the shutdown
 }
 
+type RunToken = { ok: true; token: string } | { ok: false; errorCode: string; grantCode: string | null }
+
+/** What each mint failure does to a run: the grant's own disposition (grantDispatch.ts), as one stable code. Never a message. */
+function grantFailure(m: Extract<GrantMint, { ok: false }>): RunToken {
+  const how = m.code in grantDisposition ? grantDisposition[m.code] : 'pause' // an unknown code is the user's to fix, never a silent retry
+  return { ok: false, errorCode: how === 'pause' ? 'grant_required' : how === 'skip' ? 'grant_held' : 'grant_unavailable', grantCode: String(m.code) }
+}
+
+async function mintForRun(ownerEmail: string, deps: RunDeps, timeoutMs: number): Promise<RunToken> {
+  const mint = async (): Promise<GrantMint | null> => {
+    try {
+      return await deps.mintOwner(ownerEmail)
+    } catch {
+      return null // never the message: a mint's failure can carry what the token endpoint said
+    }
+  }
+  const outlives = (m: { expiresAt: number }) => m.expiresAt - deps.now() >= Math.max(TURN_MARGIN_MS, timeoutMs)
+  let m = await mint()
+  if (m && m.ok && !outlives(m)) m = await mint() // re-minted ONCE, as fireRuns does
+  if (!m) return { ok: false, errorCode: 'grant_unavailable', grantCode: 'mint_threw' }
+  if (!m.ok) return grantFailure(m)
+  if (!outlives(m)) return { ok: false, errorCode: 'grant_unavailable', grantCode: 'token_short_lived' }
+  return { ok: true, token: m.token }
+}
+
 export async function executeAgentRun(
   run: ClaimedRun,
   o: { signal: AbortSignal; maxRunCostUsd: number; timeoutMs: number; deps?: Partial<RunDeps> }
 ): Promise<RunOutcome> {
   const deps: RunDeps = { ...defaultDeps, ...o.deps }
-  return withRunIdentity({ runAs: 'app_sp' }, async () => {
+  return withRunIdentity({ runAs: 'user' }, async () => {
     const out: RunOutcome = { status: 'failed', errorCode: null, sessionId: null, messageId: null, costUsd: null, unpriced: false, toolNames: [] }
     const fail = (code: string): RunOutcome => ({ ...out, status: 'failed', errorCode: code })
 
@@ -192,15 +227,18 @@ export async function executeAgentRun(
     let misses = 0
     let beat: ReturnType<typeof setInterval> | null = null
     try {
-      if (currentRunAs() !== 'app_sp') throw new RunError('sp_unavailable') // unreachable: asserted for the identity contract
-      const spToken = await deps.spToken()
-      if (!spToken) return fail('sp_unavailable')
+      if (currentRunAs() !== 'user') throw new RunError('grant_unavailable') // unreachable: asserted for the identity contract
+      // ---- the owner's token, from the offline grant: minted again ONCE when it would not outlive the run (fireRuns.ts); no SP fallback ----
+      const minted = await mintForRun(run.ownerEmail, deps, o.timeoutMs)
+      // a held integration is not a failure of the run: it is skipped (neutral for the counters, nothing is paused)
+      if (!minted.ok) return { ...fail(minted.errorCode), status: minted.errorCode === 'grant_held' ? 'skipped' : 'failed', grantCode: minted.grantCode }
+      const token = minted.token
       if (why) return finish(out, why)
 
       // ---- readiness, as the owner: still the approved definition, still unexpired ----
       let live: AgentReadiness | null
       try {
-        live = await deps.readAgent(run.ownerEmail, spToken, run.agentId)
+        live = await deps.readAgent(run.ownerEmail, token, run.agentId)
       } catch {
         return fail('db_error')
       }
@@ -211,21 +249,21 @@ export async function executeAgentRun(
 
       // ---- admission: today's org policy and catalog, against the approved tools and model ----
       const def = run.definition
-      const ctx = await deps.admissionContext(run.ownerEmail, spToken)
+      const ctx = await deps.admissionContext(run.ownerEmail, token)
       // the approved snapshot keeps its model; when an admin removed it, this run (like a chat) uses the app default instead of failing
-      const model = await deps.resolveModel(run.ownerEmail, spToken, def.model)
+      const model = await deps.resolveModel(run.ownerEmail, token, def.model)
       if (!model) return fail('model_not_allowed')
       const admitted = admitAgentTools(def, ctx)
       if (!admitted.ok) return fail('tool_not_admitted')
 
       // ---- the owner's new chat, with the agent's prompt as the user message ----
-      const sessionId = await deps.createSession(run.ownerEmail, spToken, {
+      const sessionId = await deps.createSession(run.ownerEmail, token, {
         title: runSessionTitle(run.agentName, run.slotAt, def.schedule?.tz),
         model,
         systemPrompt: def.instructions,
       })
       out.sessionId = sessionId
-      await deps.addUserMessage(run.ownerEmail, spToken, { sessionId, content: def.prompt })
+      await deps.addUserMessage(run.ownerEmail, token, { sessionId, content: def.prompt })
       if (why) return finish(out, why)
 
       // ---- the lease heartbeat: two misses in a row and the run stops as lease_lost ----
@@ -247,7 +285,7 @@ export async function executeAgentRun(
       const result = await runWithUsageScope(
         {
           email: run.ownerEmail,
-          token: spToken,
+          token: token,
           kind: 'scheduled',
           sessionId,
           tags: { agent_id: run.agentId, agent_run_id: run.runId },
@@ -266,7 +304,7 @@ export async function executeAgentRun(
         () =>
           deps.runTurn({
             email: run.ownerEmail,
-            token: spToken,
+            token: token,
             requestId: `agent-run-${run.runId}`,
             sessionId,
             userText: def.prompt,

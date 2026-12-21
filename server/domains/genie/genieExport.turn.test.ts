@@ -135,7 +135,7 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
 
     const headlessSid = String(await db.createSession(USER, SP, `agent · ${RUN}`, MODEL, '', []))
     await db.addMessage(USER, SP, { sessionId: headlessSid, role: 'user', content: `[fake:tool] consulte ${RUN}`, attachments: null })
-    await withRunIdentity({ runAs: 'app_sp' }, () =>
+    await withRunIdentity({ runAs: 'user' }, () =>
       usage.runWithUsageScope({ email: USER, token: SP, kind: 'scheduled', sessionId: headlessSid, tags: { agent_id: '7', agent_run_id: '42' } }, () =>
         turn.runTurnHeadless({ email: USER, token: SP, requestId: `req-${randomUUID().slice(0, 6)}`, sessionId: headlessSid, userText: `[fake:tool] consulte ${RUN}`, opts: { model: MODEL, systemPrompt: 'Você é um agente.', reasoningEffort: null, toolRefs: ['genie-one'], lang: 'en' }, signal: new AbortController().signal })
       )

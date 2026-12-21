@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=c5ccfbc31a07fbb3ee986ab88dab4fdbb7ff66b9 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=406cc25a2c1bf6aebe6e9a89e1fa6141f32fe0d7 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -466,4 +466,4 @@ administrador aún no las configuró).
 - [Modelo de amenazas](security-threat-model.md#322-programaciones-offline-el-borde-de-la-autorización-offline): el borde de la autorización offline y las alternativas rechazadas.
 - [Onboarding y despliegue](onboarding-deployment.md): los requisitos y el paso único.
 - [Tags y atribución de costos](tags.md): las tags de los jobs bridge que hayan quedado.
-- [Agentes](agents.md): agentes programados (otra función: el programador de la plataforma, el service principal de la app).
+- [Agentes](agents.md): agentes programados (otra función, con programador propio; también se ejecutan como el dueño, mediante esta autorización, ADR-0031).

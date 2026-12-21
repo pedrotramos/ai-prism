@@ -149,7 +149,7 @@ test('AC5 what the scheduler records: permanent disables at once, the rest does 
     [failed('model_not_allowed'), true],
     [failed('sp_model_denied'), true],
     [failed('sp_no_user_credentials'), true],
-    [failed('sp_permission_denied'), true],
+    [failed('owner_permission_denied'), true],
     [failed('timeout'), false],
     [failed('gateway_error'), false],
     [failed('lease_lost'), false],
