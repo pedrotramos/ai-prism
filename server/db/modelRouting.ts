@@ -5,8 +5,8 @@
 import { withTx } from './pool.ts'
 import type { DbClient } from './pool.ts'
 import { actorHash, recordAdminAction } from '../audit.ts'
-import { MODEL_ROUTING_KEY, normalizeRoutingPolicy } from '../modelRoutingPolicy.ts'
-import type { ModelRoutingPolicy } from '../modelRoutingPolicy.ts'
+import { MODEL_ROUTING_KEY, normalizeRoutingPolicy } from '../domains/chat/modelRoutingPolicy.ts'
+import type { ModelRoutingPolicy } from '../domains/chat/modelRoutingPolicy.ts'
 import { logger } from '../log.ts'
 
 export const ROUTING_POLICY_TTL_MS = 30 * 1000

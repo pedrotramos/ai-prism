@@ -1,0 +1,3 @@
+### Added
+
+- **Pin chats, projects, agents and artifacts**: a pin button on chat rows, project cards, agent cards and artifact cards keeps what you use most at hand. The sidebar shows a "Pinned" group (Fixados in pt-BR, Fijados in es) above your chats, only while you have a pinned chat or project; pinned chats are not repeated in their date or project group. On their own pages, pinned projects and agents sort first, and the Artifacts page has a "Pinned" filter. Pins are private to each person (a new `user_pins` table with owner-only row-level security, migration `0063_user_pins`), up to 50 per kind, and a pin on something you can no longer see simply disappears. API: `GET /api/pins`, `PUT` and `DELETE /api/pins/:kind/:ref`.

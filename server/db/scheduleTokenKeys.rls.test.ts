@@ -8,6 +8,7 @@
 //   DOWN    0056 down drops the table and leaves 0055 and 0054 alone
 //
 //   PGPORT=<port> node --test server/db/scheduleTokenKeys.rls.test.ts       (skipped without a local Postgres with pgvector)
+import { revertedAbove } from '../../tests/helpers/migrationVersions.mjs'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -343,7 +344,7 @@ test('the down migration round-trips: 0056 down drops schedule_token_keys and le
   const policies = async () => (await q(`SELECT count(*)::int AS n FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relname = 'schedule_token_keys'`))[0].n
   assert.deepEqual([await has('schedule_token_keys'), await policies()], [1, 4])
   const down = await migrateDown(raw, { log: quiet, to: 55 })
-  assert.deepEqual(down.reverted, REVERTS_FROM(56))
+  assert.deepEqual(down.reverted, revertedAbove(55))
   assert.deepEqual([await has('schedule_token_keys'), await has('schedule_grants'), await has('schedules')], [0, 1, 1])
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })

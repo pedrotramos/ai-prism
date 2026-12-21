@@ -1,7 +1,7 @@
 // Scheduled tasks, the proposal card in the chat (sched-t6, design-schedules-jobs.md 14.3 T6): the card shows the cadence label, the next run and the prompt,
 // carries the financial notice (R12-4) and has "Schedule" and "Not now". NOTHING is written until the click (counted as requests). While the owner is not
 // authorized the click opens the sign-in window and saves the schedule (sched-g-t5; the window, the banners and "Turn off" are proven in schedules-grant.spec.mjs). The block is served from a persisted message with page.route, which is
-// the same render path a streamed, a continued and a regenerated answer reach (the three server routes are proven in server/turnScheduleProposal.test.ts).
+// the same render path a streamed, a continued and a regenerated answer reach (the three server routes are proven in server/domains/chat/turnScheduleProposal.test.ts).
 //
 //   E2E_PORT=<free port> CI=1 npx playwright test client/e2e/schedule-proposal.spec.mjs
 import { test, expect } from '@playwright/test'

@@ -5,7 +5,7 @@ import { useT } from '../../lib/i18n.tsx'
 import BlockFrame from './BlockFrame.tsx'
 
 // The clarifying-questions step of the deck flow (see DECK_POLICY in
-// server/blocks.js). The model authors the questions fresh per request, so this
+// server/domains/chat/blocks.ts). The model authors the questions fresh per request, so this
 // only renders whatever shape shows up.
 //
 // Answers are PERSISTED into the block once submitted (block.answers), so the

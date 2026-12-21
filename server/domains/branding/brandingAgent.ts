@@ -1,6 +1,6 @@
 // AI Branding Agent: extracts a company's visual identity (brand name, palette,
 // typography, logos, theme, button shape, copy) from either:
-//   1. A public website URL (SSRF-hardened via server/web.ts `safeGet`), or
+//   1. A public website URL (SSRF-hardened via server/domains/web/web.ts `safeGet`), or
 //   2. A local brand folder / files bundle (CSS/JSON tokens, brand guide, .pptx
 //      summary, logos, screenshots).
 //
@@ -9,7 +9,7 @@
 // multimodal AI Gateway synthesis (`complete()`) and a seamless deterministic
 // fallback when no LLM is reachable.
 
-import { safeGet } from '../../web.ts'
+import { safeGet } from '../web/web.ts'
 import { complete, modelById } from '../../llm.ts'
 import { getUserModels } from '../../models.ts'
 import { logger } from '../../log.ts'

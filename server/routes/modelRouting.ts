@@ -14,8 +14,8 @@ import { getRoutingPolicy, saveRoutingPolicy, invalidateRoutingPolicy } from '..
 import { getUserModels } from '../models.ts'
 import { listModelOverrides } from '../db.ts'
 import { buildUserModels } from '../serving.ts'
-import { effectiveMode, tierStatuses, validateRoutingPatch } from '../modelRoutingPolicy.ts'
-import type { ModelRoutingPolicy } from '../modelRoutingPolicy.ts'
+import { effectiveMode, tierStatuses, validateRoutingPatch } from '../domains/chat/modelRoutingPolicy.ts'
+import type { ModelRoutingPolicy } from '../domains/chat/modelRoutingPolicy.ts'
 import { logger } from '../log.ts'
 
 /** The slice of server/db/modelRouting.ts the routes use (injectable for tests). */

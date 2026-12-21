@@ -1,5 +1,5 @@
 // Contract tests for scripts/fake-gateway.mjs. The fake is driven by the REAL
-// AI Gateway client (server/llm.js) and block parser (server/blocks.js), so a
+// AI Gateway client (server/llm.js) and block parser (server/domains/chat/blocks.ts), so a
 // shape the app no longer understands fails here instead of in CI's smoke.
 //   node --test tests/fakeGateway.test.mjs
 import { test, before, after } from 'node:test'
@@ -14,7 +14,7 @@ before(async () => {
   gw = await startFakeGateway({ port: 0 })
   process.env.DATABRICKS_HOST = gw.url
   llm = await import('../server/llm.ts')
-  blocks = await import('../server/blocks.ts')
+  blocks = await import('../server/domains/chat/blocks.ts')
 })
 
 after(async () => {

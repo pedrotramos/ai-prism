@@ -249,9 +249,9 @@ const PROBES = {
 const COVERED_ELSEWHERE = {
   'GET /api/artifacts/:kind/:id/chat-snapshots': 'the test of its own, above this table: only the chat’s creator is answered; every other rank is the stranger’s 404, not a 403',
   'POST /api/projects/:id/sessions': 'the attach route: 409 live_shared (F2), below',
-  'POST /api/mcp-apps/:toolCallId/tools/call': 'server/routes/mcpApps.test.ts (the row says canPost)',
-  'GET /api/mcp-apps/:toolCallId/context': 'server/routes/mcpApps.test.ts',
-  'GET /api/mcp-apps/view/:toolCallId': 'server/routes/mcpApps.test.ts',
+  'POST /api/mcp-apps/:toolCallId/tools/call': 'server/domains/mcp/routes/mcpApps.test.ts (the row says canPost)',
+  'GET /api/mcp-apps/:toolCallId/context': 'server/domains/mcp/routes/mcpApps.test.ts',
+  'GET /api/mcp-apps/view/:toolCallId': 'server/domains/mcp/routes/mcpApps.test.ts',
   'DELETE /api/projects/:id/sessions/:sessionId': 'tests/routes/projects.test.mjs (a project chat; a live share never reaches one)',
   'GET /api/projects/:id/sessions': 'tests/routes/projects.test.mjs',
 }

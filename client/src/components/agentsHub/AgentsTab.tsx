@@ -6,6 +6,8 @@ import { ghostBtn, inputCls, primaryBtn } from '../projects/ui.tsx'
 import AgentCard from './AgentCard.tsx'
 import AgentDrawer from './AgentDrawer.tsx'
 import { useAgentHub } from './useAgentHub.ts'
+import { usePins } from '../../hooks/usePins.ts'
+import { pinnedFirst } from '../../lib/pins.ts'
 import { HUB_FILTERS, countByFilter, emptyKind, failedSource, filterHubAgents } from './agentsHubLogic.ts'
 import type { HubAgent, HubFilter } from './agentsHubLogic.ts'
 import type { CatalogAgent } from '../../lib/agentCatalog.ts'
@@ -45,7 +47,9 @@ export default function AgentsTab({ onBack, onOpenMenu, onCreate, onEdit, onOpen
   const agents = useMemo(() => ready?.agents ?? [], [ready])
   const sources = useMemo(() => ready?.sources ?? [], [ready])
   const counts = useMemo(() => countByFilter(agents), [agents])
-  const visible = useMemo(() => filterHubAgents(agents, filter, query), [agents, filter, query])
+  const { pins } = usePins()
+  // F1: pinned agents sort first (most recently pinned first), inside whatever the filter and the search leave
+  const visible = useMemo(() => pinnedFirst(filterHubAgents(agents, filter, query), 'agent', (a) => a.key, pins), [agents, filter, query, pins])
   const empty = ready ? emptyKind({ total: agents.length, shown: visible.length, filter, query, sources }) : null
   const failed = failedSource(sources, filter)
 

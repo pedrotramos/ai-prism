@@ -33,6 +33,7 @@ import { mergeProjectChats, useProjectChats } from '../components/projects/usePr
 import { useMonthSpend, type UsageSummary } from '../components/CostMeter.tsx'
 import CostDialog from '../components/CostDialog.tsx'
 import { getJSON } from '../api.ts'
+import { onPinFailure } from '../hooks/usePins.ts'
 import { firstNameFromEmail } from '../components/welcome/suggestions.ts'
 import ChatView from './ChatView.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -217,6 +218,12 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
     s.openProjects(projectId)
   }
   const t = useT()
+  // a pin the server refused was already put back: say why (the cap, or any other failure)
+  const pushPinToast = toasts.pushToast
+  useEffect(() => {
+    onPinFailure((f) => pushPinToast({ message: t(f === 'limit' ? 'pins.errorLimit' : 'pins.errorGeneric'), tone: 'error' }))
+    return () => onPinFailure(null)
+  }, [pushPinToast, t])
   // F5: one EventSource per tab (/api/events). A finished run puts its chat on the list and says so; the dots reload in their own hooks
   useUserEvents()
   const eventsRef = useRef({ loadSessions: s.loadSessions, notify: toasts.pushToast, t, openId: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null })
@@ -379,6 +386,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
           onBack={() => s.openProjects()}
           onChanged={refreshProjects}
           onOpenChat={s.openSession}
+          onOpenArtifact={openArtifact}
           onNewChat={s.newChatInProject}
           onOpenMenu={() => layout.setSidebarOpen(true)}
         />

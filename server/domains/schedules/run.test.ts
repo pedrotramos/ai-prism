@@ -1,5 +1,5 @@
 // executeAgentRun (W4-4b): from a claimed run to an outcome, every dependency injected (no database, no gateway).
-// The turn itself is covered by server/turnHeadless.test.ts; here: readiness, admission, the §1.8 code mapping,
+// The turn itself is covered by server/domains/chat/turnHeadless.test.ts; here: readiness, admission, the §1.8 code mapping,
 // the timeout / cost cap / shutdown / lease-lost stops, and that no message text ever reaches the outcome.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ import { approvalHash } from '../agents/agents/definition.ts'
 import type { AgentDefinition } from '../agents/agents/definition.ts'
 import { currentRunAs } from '../../runIdentity.ts'
 import { currentUsageTags, recordUsage } from '../../usage.ts'
-import type { HeadlessTurnInput, HeadlessTurnResult } from '../../turn.ts'
+import type { HeadlessTurnInput, HeadlessTurnResult } from '../chat/turn.ts'
 
 // an id no real session has: the usage rows of these unit tests (no database in the loop) can never attach to one
 const NO_SESSION = '9007199254740000'

@@ -52,7 +52,7 @@ test('GET lists the caller\'s artifacts: the parsed query goes down, the page co
 
 test('GET answers 400 with the code of the bad parameter, and never reaches the database', async () => {
   await withApp({}, async (url, calls) => {
-    for (const [qs, error] of [['kind=pdf', 'invalid_kind'], ['scope=everyone', 'invalid_scope'], ['scope=shared_with_everyone', 'invalid_scope'], ['limit=0', 'invalid_limit'], ['cursor=zzz', 'invalid_cursor']] as const) {
+    for (const [qs, error] of [['kind=pdf', 'invalid_kind'], ['scope=everyone', 'invalid_scope'], ['scope=shared_with_everyone', 'invalid_scope'], ['limit=0', 'invalid_limit'], ['cursor=zzz', 'invalid_cursor'], ['projectId=1', 'invalid_project_id'], ['scope=projects&projectId=x', 'invalid_project_id']] as const) {
       const r = await fetch(`${url}/api/artifacts?${qs}`)
       assert.equal(r.status, 400, qs)
       assert.deepEqual(await r.json(), { error }, qs)

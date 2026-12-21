@@ -1,7 +1,7 @@
 // Project context (N1a, ADR-0013): the instructions a project's managers set and
 // the files members uploaded reach every turn of a chat in that project, on all
 // three turn routes (chat / continue / regenerate), through the turn
-// context-provider registry (registerTurnContextProvider, server/turn.js), never
+// context-provider registry (registerTurnContextProvider, server/domains/chat/turn.ts), never
 // by editing the prompt at each call site. Order in the prompt: org instructions →
 // project → memory (the order of the route registrations in server/index.js).
 //
@@ -18,8 +18,8 @@
 //     unchanged project is byte-identical on every turn and stays in the prompt cache.
 //   - The read is bounded by readTimeoutMs; a slow or failed read returns nothing
 //     and the turn goes on without the project (the memory and org providers do the same).
-import { registerTurnContextProvider } from '../../turn.ts'
-import { MAX_CHARS_PER_FILE } from '../../files.ts'
+import { registerTurnContextProvider } from '../chat/turn.ts'
+import { MAX_CHARS_PER_FILE } from '../chat/files.ts'
 import { getProjectTurnContext } from '../../db/projects.ts'
 import { logger } from '../../log.ts'
 

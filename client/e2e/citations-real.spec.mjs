@@ -1,6 +1,6 @@
 // Citations against the REAL server frames (ui-polish-r2 C4 ⇄ C2). client/e2e/fixtures/real-turn.json is recorded
 // from a real turn through the real Express app (fake gateway, tool stubbed with Genie / Vector Search / web /
-// uncited sources) by server/turnSources.client.test.ts, which fails if the fixture drifts from what the server
+// uncited sources) by server/domains/chat/turnSources.client.test.ts, which fails if the fixture drifts from what the server
 // emits. Here the recorded SSE frames are fed byte by byte (UTF-8 offsets included) to the built client and the
 // persisted message.sources is served on reload: the chips, the strip, "+N consulted" and the reload all run on
 // the server's own field names, not on hand-written mocks.

@@ -124,6 +124,11 @@
    "contentType": "application/json; charset=utf-8",
    "body": "{\"items\":[],\"limits\":{\"contentMaxChars\":500,\"perUserMax\":200,\"injectMaxEntries\":10,\"injectMaxTokens\":1500,\"extractMaxPerTurn\":3},\"categories\":[\"preference\",\"profile\",\"work\",\"project\",\"other\",\"health\",\"politics\",\"religion\",\"personal_finance\"],\"sensitiveCategories\":[\"health\",\"politics\",\"religion\",\"personal_finance\"]}"
   },
+  "GET /api/pins": {
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"pins\":[]}"
+  },
   "GET /api/projects": {
    "status": 200,
    "contentType": "application/json; charset=utf-8",

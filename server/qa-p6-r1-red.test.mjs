@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildMcpCatalog, searchExternalMcpConnections } from './externalMcp.ts'
-import { classifyMcpService } from './mcpCredentials.ts'
-import { MANAGED_WEB_SEARCH_SERVICE } from './webSearch/mcpProviders.ts'
+import { buildMcpCatalog, searchExternalMcpConnections } from './domains/mcp/externalMcp.ts'
+import { classifyMcpService } from './domains/mcp/mcpCredentials.ts'
+import { MANAGED_WEB_SEARCH_SERVICE } from './domains/web/webSearch/mcpProviders.ts'
 
 test('the managed web-search service stays absent from MCP search, including a typed-name query', async () => {
   const catalog = buildMcpCatalog([

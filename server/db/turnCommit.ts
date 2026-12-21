@@ -52,7 +52,7 @@ type ToolTrace = Parameters<typeof insertOwnedToolCalls>[3]
 // any: an open bag: the block shapes belong to blocks.js (untyped)
 type Block = Record<string, any>
 
-/** The lease the turn holds on an artifact it revises (server/turnLeases.ts): the commit writes as its holder. */
+/** The lease the turn holds on an artifact it revises (server/domains/chat/turnLeases.ts): the commit writes as its holder. */
 export interface LeaseSource {
   get(kind: VersionedKind, id: string): { claim: string; review?: 'passed' | 'fixed' | 'incomplete' } | null
 }

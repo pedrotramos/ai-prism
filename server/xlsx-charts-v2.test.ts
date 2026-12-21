@@ -9,7 +9,7 @@ import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { DOMParser } from '@xmldom/xmldom'
 import { renderXlsx } from './xlsx-export.ts'
-import { sanitizeSpreadsheet } from './blocks.ts'
+import { sanitizeSpreadsheet } from './domains/chat/blocks.ts'
 import { CHART_TYPES } from '../shared/chartSpec.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

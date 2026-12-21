@@ -4,7 +4,7 @@
 //   node --test server/imageFallbackSafety.qa.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveTurnImageChoice, applyImageFallbackNotice } from './turn.ts'
+import { resolveTurnImageChoice, applyImageFallbackNotice } from './domains/chat/turn.ts'
 import { cleanImageModelParam, deriveLabel, safeModelName, isKnownModelId, imageModelDisplayName } from './serving.ts'
 
 const req = { email: 'safety@test.invalid', token: 'tok' }

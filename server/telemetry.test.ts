@@ -1,5 +1,5 @@
 // OTel core spans, asserted in memory: `llm.call` around every gateway call
-// (server/llm.js) and `tool.call` around every tool invocation (server/tools.js),
+// (server/llm.js) and `tool.call` around every tool invocation (server/domains/chat/tools.ts),
 // with exactly the attribute names of the design row. A test tracer provider
 // with an InMemorySpanExporter stands in for the one AppKit registers when
 // OTEL_EXPORTER_OTLP_ENDPOINT is set.
@@ -17,7 +17,7 @@ process.env.DATABRICKS_HOST = 'https://gateway.test'
 process.env.SQL_WAREHOUSE_ID = 'wh-test'
 
 const { streamChat, completeWithUsage, setUsageSink } = await import('./llm.ts')
-const { invokeTool, buildToolDefs } = await import('./tools.ts')
+const { invokeTool, buildToolDefs } = await import('./domains/chat/tools.ts')
 
 const LLM_ATTRS = ['cost_usd', 'gen_ai.request.model', 'gen_ai.usage.input_tokens', 'gen_ai.usage.output_tokens', 'status']
 const TOOL_ATTRS = ['duration_ms', 'status', 'tool.kind', 'tool.name']

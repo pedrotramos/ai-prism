@@ -12,8 +12,10 @@ import FilesSection from './FilesSection.tsx'
 import type { ArchiveSupport } from '../../lib/folderBundle.ts'
 import MembersSection from './MembersSection.tsx'
 import ChatsSection from './ChatsSection.tsx'
+import ArtifactsSection from './ArtifactsSection.tsx'
+import type { ArtifactsPageProps } from '../artifacts/ArtifactsPage.tsx'
 
-// #/projects/:id. One page, one region per concern (Instructions, Files, Members,
+// #/projects/:id. One page, one region per concern (Chats, Artifacts, Instructions, Files, Members,
 // Chats), each with the controls its role can use and a read-only view otherwise.
 // Every section reports a refusal with the next step; a 403/404 also reloads the
 // project, because the likeliest cause is that the caller's role changed.
@@ -34,11 +36,13 @@ interface ProjectDetailProps {
   onBack: () => void
   onChanged?: () => unknown
   onOpenChat(id: string | number): void
+  /** opens an artifact of the project (the shell opens its chat and studio) */
+  onOpenArtifact: ArtifactsPageProps['onOpen']
   onNewChat(projectId: string | number): void
   onOpenMenu: () => void
 }
 
-export default function ProjectDetail({ projectId, email, limits, archive, onBack, onChanged, onOpenChat, onNewChat, onOpenMenu }: ProjectDetailProps) {
+export default function ProjectDetail({ projectId, email, limits, archive, onBack, onChanged, onOpenChat, onOpenArtifact, onNewChat, onOpenMenu }: ProjectDetailProps) {
   const t: TFn = useT()
   const titleId = useId()
   const [data, setData] = useState<ProjectData>({ project: null, members: [], files: [], context: null, sessions: [] })
@@ -291,6 +295,7 @@ export default function ProjectDetail({ projectId, email, limits, archive, onBac
             </button>
           )}
           <ChatsSection {...common} email={email} sessions={sessions} onReload={refresh} onOpenChat={onOpenChat} />
+          <ArtifactsSection projectId={projectId} email={email} onOpenArtifact={onOpenArtifact} />
         </div>
         <div role="group" aria-label={t('projects.side.label')} className="min-w-0 lg:w-80 lg:shrink-0 space-y-4">
           <InstructionsSection {...common} project={project} onSaved={(p) => setData((d) => ({ ...d, project: { ...d.project, ...p } as Project }))} />

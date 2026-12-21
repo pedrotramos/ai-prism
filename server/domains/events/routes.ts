@@ -3,7 +3,7 @@
 // A replay that cannot be read answers 503 JSON BEFORE the response becomes a stream, so the client backs off. EVENTS_PUSH=0 registers nothing (404).
 import type { Express, RequestHandler } from 'express'
 import { authed } from '../../routes/authed.ts'
-import { cursorOf } from '../../routes/turns.ts'
+import { cursorOf } from '../chat/routes/turns.ts'
 import { auth as realAuth } from '../../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../../middleware/ensureReady.ts'
 import { makeSend, openSse, sendRetry, sendWithId, startPing, SSE_PING_MS } from '../../sse.ts'

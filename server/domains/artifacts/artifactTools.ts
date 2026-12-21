@@ -22,7 +22,7 @@
 // Errors: invalid arguments and not-found are thrown as plain errors, which the
 // turn loop records as tool_result status 'error' without failing the turn; a
 // cancel rejects with the signal's own AbortError and ends the turn.
-import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDocument } from '../../blocks.ts'
+import { sanitizeDeckOutline, sanitizeHtmlDeck, sanitizeSpreadsheet, sanitizeDocument } from '../chat/blocks.ts'
 import { materializeWorkbook } from '../../../shared/sheetModel.ts'
 import { renderDocx } from '../../docx-export.ts'
 import { generateDeckFromOutline } from '../../deckHtmlGenerate.ts'
@@ -35,7 +35,7 @@ import { MAX_STAGED_ARTIFACTS } from './artifactPersist.ts'
 import type { createArtifactStage } from './artifactPersist.ts'
 import { getDeck, getSpreadsheet, getDocument, getSelectedDeckTemplate } from '../../db.ts'
 import { canonicalRowId } from '../../lib/rowId.ts'
-import type { TurnLeases } from '../../turnLeases.ts'
+import type { TurnLeases } from '../chat/turnLeases.ts'
 import { refusalToolText } from './artifactRefusal.ts'
 import { knownCharts, updateChart, readChatChart, isChatChartId, isDeckChartId, isSheetChartId, parseDeckChartId, parseSheetChartId, applyDeckChartEdit, applySheetChartEdit, ChartNotFound } from '../../chartTools.ts'
 import type { KnownChart } from '../../chartTools.ts'
@@ -73,7 +73,7 @@ interface ToolCtx {
   send?: (event: unknown) => void
   artifacts?: ReturnType<typeof createArtifactStage>
   toolCallId?: unknown
-  /** the turn's lease registry (server/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
+  /** the turn's lease registry (server/domains/chat/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
   leases?: TurnLeases
   /** the chat this turn belongs to: an artifact of another chat is refused (other_chat) */
   sessionId?: string

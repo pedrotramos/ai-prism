@@ -7,7 +7,7 @@
 //   - Content-Disposition: attachment for everything but a raster image the app loads as <img> (an <img> never runs
 //     SVG script, so inline is safe for it; the header protects the top-level navigation).
 // A small per-route helper, not a global middleware: the SPA shell must keep its own policy (server/securityHeaders.ts).
-// MCP View frames (server/mcpApps.ts buildViewCsp) have their own policy and do not use this.
+// MCP View frames (server/domains/mcp/mcpApps.ts buildViewCsp) have their own policy and do not use this.
 
 export const ARTIFACT_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
 

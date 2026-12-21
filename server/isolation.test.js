@@ -600,6 +600,36 @@ test('turnos destacados (turn_runs): a outra usuária não lê, cancela, encerra
   assert.equal(await tr.requestCancel(A, 'token-a', runId), 'cancelling')
 })
 
+test('aprovação de escrita MCP (C-06): a outra usuária não vê, decide nem reusa a aprovação da Ana; o nonce vale uma vez; sem resposta vira timeout', { skip }, async () => {
+  const { dbApprovalStore } = await import('./db/mcpApprovals.ts')
+  const store = dbApprovalStore({ timeoutMs: 1500, pollMs: 40 })
+  const rec = await store.create(A, 'token-a', { server: 'x', tool: 'create_issue', args: { title: `segredo-${stamp}` }, toolCallId: 'c1' })
+  assert.ok(rec.id && rec.nonce && rec.expiresAt)
+  assert.equal(await store.decide(B, 'token-b', rec.id, rec.nonce, 'approve'), false, 'B, com o nonce certo, não decide')
+  assert.equal(await store.wait(B, 'token-b', rec.id, {}), 'denied', 'B nem enxerga a linha: nunca é aprovação')
+  assert.equal(await store.decide(A, 'token-a', rec.id, 'nonce-errado-0000000000', 'approve'), false, 'nonce errado')
+  const waiting = store.wait(A, 'token-a', rec.id, {})
+  assert.equal(await store.decide(A, 'token-a', rec.id, rec.nonce, 'approve'), true)
+  assert.equal(await waiting, 'approved')
+  assert.equal(await store.decide(A, 'token-a', rec.id, rec.nonce, 'deny'), false, 'o nonce vale uma vez')
+  // the stored row holds the hash and no arguments
+  const row = (await q(`SELECT nonce_hash, server, tool, state FROM mcp_tool_approvals WHERE id = $1`, [rec.id]))[0]
+  assert.notEqual(row.nonce_hash, rec.nonce)
+  assert.equal(JSON.stringify(row).includes(`segredo-${stamp}`), false, 'argumentos não são gravados')
+  // no answer: a timeout, and the row ends `expired`
+  const quick = dbApprovalStore({ timeoutMs: 120, pollMs: 30 })
+  const r2 = await quick.create(A, 'token-a', { server: 'x', tool: 'create_issue', args: {}, toolCallId: 'c2' })
+  assert.equal(await quick.wait(A, 'token-a', r2.id, {}), 'timeout')
+  assert.equal((await q(`SELECT state FROM mcp_tool_approvals WHERE id = $1`, [r2.id]))[0].state, 'expired')
+  assert.equal(await quick.decide(A, 'token-a', r2.id, r2.nonce, 'approve'), false, 'depois do prazo')
+  // a stopped turn ends the wait with its reason
+  const ac = new AbortController()
+  const r3 = await store.create(A, 'token-a', { server: 'x', tool: 't', args: {}, toolCallId: 'c3' })
+  const w3 = store.wait(A, 'token-a', r3.id, { signal: ac.signal })
+  setTimeout(() => ac.abort(), 60)
+  await assert.rejects(w3, /abort/i)
+})
+
 test('conexão OAuth opcional (D60): o estado de saúde é da organização e não carrega ninguém; a usuária reporta saúde só pela função; por SQL cru ninguém grava nem lê dado de outra pessoa', { skip }, async () => {
   const oc = await import('./db/oauthConnection.ts')
   const { withTx } = await import('./db/pool.ts')

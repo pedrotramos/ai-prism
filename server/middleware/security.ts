@@ -207,6 +207,8 @@ export const JSON_ROUTE_LIMITS = [
   route('DELETE', '/api/admin/uc-skills/:id', 'default'),
   route('PUT', '/api/admin/mcp-catalog/:name', 'default'),
   route('DELETE', '/api/admin/mcp-catalog/:name', 'default'),
+  route('PUT', '/api/admin/mcp-catalog/:name/tool-classes/:tool', 'default'), // { class: 'read' | 'write' | null }
+  route('POST', '/api/tool-approvals/:id/decision', 'default'), // { nonce, decision }: ~100 bytes
   route('PUT', '/api/admin/settings', 'default'),
   // scheduled tasks, the admin side (sched-t7): the envelope, and a pause or resume by schedule or by owner
   route('PUT', '/api/admin/schedules/settings', 'default'),
@@ -248,6 +250,9 @@ export const JSON_ROUTE_LIMITS = [
   route('PUT', '/api/skills/uc/:id/mode', 'default'),
   // first-visit tour state (w1-tour): a status word and a step number
   route('PUT', '/api/tour', 'default'),
+  // pins (F1): the kind and the reference are in the path, there is no body
+  route('PUT', '/api/pins/:kind/:ref', 'default'),
+  route('DELETE', '/api/pins/:kind/:ref', 'default'),
   // the offline grant (sched-g-t3): "Desativar" deletes the caller's own grant (no body; classified like every write route)
   route('DELETE', '/api/schedules/grant', 'default'),
   // "Meus agendamentos" (sched-t5): the owner's edit (a name, up to 4,000 characters of prompt and a cadence), pause, resume, run now, delete, and the opened chat's id

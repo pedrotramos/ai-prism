@@ -262,7 +262,7 @@ const ERR: Record<string, Record<Lang, string>> = {
 const errText = (code: string, lang: Lang) => (ERR[code] ?? ERR.failed!)[lang] ?? ERR.failed!.pt!
 
 function turnMaxMs(): number {
-  const n = Number(process.env.TURN_MAX_MS) // the turn runner's ceiling (server/turnRunner.ts), default 10 minutes
+  const n = Number(process.env.TURN_MAX_MS) // the turn runner's ceiling (server/domains/chat/turnRunner.ts), default 10 minutes
   return Number.isSafeInteger(n) && n > 0 ? n : 600_000
 }
 

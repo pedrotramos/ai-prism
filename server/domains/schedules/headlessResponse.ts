@@ -1,4 +1,4 @@
-// The synthetic request/response of an unattended turn (W4-4b). The turn engine (server/turn.ts) was written around an
+// The synthetic request/response of an unattended turn (W4-4b). The turn engine (server/domains/chat/turn.ts) was written around an
 // Express res that streams Server-Sent Events: it writes `data: <json>\n\n` events and stops when `writableEnded`.
 // A scheduled run has no browser, so this res turns each written event back into an object for `onEvent` and never
 // reaches a socket. Nothing here reads a header or a status: the run's result comes from runTurnHeadless, not from

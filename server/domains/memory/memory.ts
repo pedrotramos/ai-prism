@@ -2,7 +2,7 @@
 // into the next ones. Data layer: server/db/memory.js; routes: server/domains/memory/routes/memory.ts.
 //
 // Injection — one system message per turn through the context-provider registry
-// (registerTurnContextProvider, server/turn.js), on all three turn routes. The
+// (registerTurnContextProvider, server/domains/chat/turn.ts), on all three turn routes. The
 // block is framed as untrusted DATA, the same way external web content is: a
 // fixed header saying the entries are not instructions, an opening and a closing
 // marker, and every entry flattened to one line with any marker inside it
@@ -30,7 +30,7 @@
 // Memory content is personal data: it is never logged (not even at debug).
 import { completeWithUsage, INTENT_MODEL } from '../../llm.ts'
 import { isEphemeralSession } from '../../db/ephemeral.ts'
-import { registerTurnCompletionHook, registerTurnContextProvider } from '../../turn.ts'
+import { registerTurnCompletionHook, registerTurnContextProvider } from '../chat/turn.ts'
 import {
   MEMORY_CATEGORIES,
   MEMORY_PER_USER_MAX,

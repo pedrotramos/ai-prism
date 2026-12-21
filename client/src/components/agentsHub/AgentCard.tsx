@@ -1,5 +1,6 @@
 import * as Icon from '../Icons.tsx'
 import { useT } from '../../lib/i18n.tsx'
+import PinButton from '../PinButton.tsx'
 import { SourceBadge } from './SourceBadge.tsx'
 import { accessLine } from './agentsHubLogic.ts'
 import type { HubAgent } from './agentsHubLogic.ts'
@@ -9,7 +10,7 @@ export default function AgentCard({ agent: a, onOpen }: { agent: HubAgent; onOpe
   const t = useT()
   const access = accessLine(a)
   return (
-    <li className="flex">
+    <li className="relative flex">
       <button
         type="button"
         aria-haspopup="dialog"
@@ -20,7 +21,7 @@ export default function AgentCard({ agent: a, onOpen }: { agent: HubAgent; onOpe
           <span aria-hidden className="grid place-items-center w-9 h-9 shrink-0 rounded-control bg-accent-soft text-[var(--accent-text)]">
             <Icon.Bot size={18} />
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 pr-8">
             <span className="block text-body font-semibold text-[var(--text)] truncate">{a.name}</span>
             <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
               <SourceBadge source={a.source} />
@@ -32,6 +33,7 @@ export default function AgentCard({ agent: a, onOpen }: { agent: HubAgent; onOpe
         {a.description && <span className="block text-label text-[var(--muted)] line-clamp-3">{a.description}</span>}
         <span className="block text-caption text-[var(--muted)]">{t(access.key, access.vars)}</span>
       </button>
+      <PinButton kind="agent" id={a.key} title={a.name} className="absolute top-2 right-2" />
     </li>
   )
 }

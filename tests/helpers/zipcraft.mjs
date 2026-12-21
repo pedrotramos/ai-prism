@@ -1,4 +1,4 @@
-// Byte-level ZIP writer for the archive-guard tests (server/archive/*.test.ts).
+// Byte-level ZIP writer for the archive-guard tests (server/domains/chat/archive/*.test.ts).
 //
 // Why hand-built: JSZip cannot write encrypted entries, symlinks, forged sizes,
 // forged methods or overlapping central records, and those are exactly what the

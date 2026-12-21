@@ -54,7 +54,7 @@ const SKIP = (await skipReason()) || false
 const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
-const turn = await import('../../turn.ts')
+const turn = await import('../chat/turn.ts')
 const db = await import('../../db.ts')
 const usage = await import('../../usage.ts')
 const { withRunIdentity } = await import('../../runIdentity.ts')
@@ -185,7 +185,7 @@ describe('genie result refs on the turn routes', { skip: SKIP }, () => {
     const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js')
     const { z } = await import('zod')
     const http = await import('node:http')
-    const tools = await import('../../tools.ts')
+    const tools = await import('../chat/tools.ts')
     const probes: Loose[] = []
     let probeState: Loose = { ready: true, statement_state: 'SUCCEEDED' } // what genie_get_query_result says about Genie's own statement
     const httpServer = http.createServer((req, res) => {

@@ -98,16 +98,16 @@ serves the static frontend, and installs the final error handler.
 | `server/domains/agents/` | The agents domain: agent definitions, sources and flow (`agents/`, `agentFlow/`), the A2A client, guard, secrets and OAuth, `routes/` (agents, studio, catalog, shares, admin, A2A OAuth). Another domain imports it only through `index.ts`. |
 | `server/domains/artifacts/` | The artifacts and shares domain: artifact access, headers, lease, persist, refusal, tools and list, share access, audit, expiry and snapshot, the sharing policy, `thumbnails/`, `routes/` (artifacts, versions, thumbnails, shares, share versions, admin shares) and `index.ts`, the domain's public surface. |
 | `server/sse.ts` | `openSse(res)` and `makeSend(res)`: headers and SSE event writing for the turn routes. |
-| `server/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
+| `server/domains/chat/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilities for the AI "tweaks" (deck, spreadsheet, document). |
 | `server/lib/embeddings.ts` | Session and message embeddings, and the history backfill. |
 | `server/routes/admins.ts` | `/api/me` and the app administrators. |
 | `server/routes/models.ts` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
-| `server/routes/sessions.ts` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
-| `server/routes/toolsSearch.ts` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
-| `server/routes/mcpConnections.ts` | The user's MCP connections. |
-| `server/routes/mcpCatalog.ts` | The admin's MCP catalog. |
+| `server/domains/chat/routes/sessions.ts` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
+| `server/domains/chat/routes/toolsSearch.ts` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
+| `server/domains/mcp/routes/mcpConnections.ts` | The user's MCP connections. |
+| `server/domains/mcp/routes/mcpCatalog.ts` | The admin's MCP catalog. |
 | `server/domains/projects/` | The projects domain: project context for the turn (`projectContext.ts`) and `routes/projects.ts`. |
 | `server/domains/memory/` | The memory domain: extraction and injection of user memories (`memory.ts`) and `routes/memory.ts`. |
 | `server/domains/skills/` | The skills domain: authored skills (`skills.ts`), Unity Catalog skills (`ucSkills/`) and secrets (`ucSecrets.ts`), and `routes/` (skills, UC skills admin and user). |
@@ -116,7 +116,7 @@ serves the static frontend, and installs the final error handler.
 | `server/routes/images.ts` | Bytes of the generated images. |
 | `server/routes/spreadsheets.ts` | Spreadsheet studio. |
 | `server/routes/documents.ts` | Document studio. |
-| `server/routes/messages.ts` | Active variant, prompt editing, and `deck-questions` answers. |
+| `server/domains/chat/routes/messages.ts` | Active variant, prompt editing, and `deck-questions` answers. |
 | `server/routes/static.ts` | `client/dist` and the SPA fallback; registered after all the API routes. |
 
 Rules:
@@ -128,7 +128,7 @@ Rules:
   numeric validation of the ids.
 - The CSRF guard goes **before** any body parser. Do not change the order in `installMiddleware`.
 - Turn post-processing (blocks, deck, cost, title) applies to **all three** routes in
-  `server/turn.ts`; the SSE stream always comes from `server/sse.ts`.
+  `server/domains/chat/turn.ts`; the SSE stream always comes from `server/sse.ts`.
 - `server/routes/routeTable.test.ts` pins the route table (method, path, and middleware chain).
   When you add or change a route, update the expected list in the same PR.
 

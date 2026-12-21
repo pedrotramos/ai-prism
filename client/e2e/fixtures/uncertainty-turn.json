@@ -1,5 +1,5 @@
 {
-  "note": "Recorded from the real server by server/turnUncertainty.test.ts (UPDATE_UNCERTAINTY_TURN=1 rewrites it).",
+  "note": "Recorded from the real server by server/domains/chat/turnUncertainty.test.ts (UPDATE_UNCERTAINTY_TURN=1 rewrites it).",
   "events": [
     {
       "type": "tool_call",

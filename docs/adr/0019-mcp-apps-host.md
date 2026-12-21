@@ -2,8 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-22
-- **Scope:** migration `0016_tool_call_ui_resource`, `server/mcpApps.ts`, `server/routes/mcpApps.ts`, `server/db/mcpApps.ts`,
-  `server/mcpClient.ts`, `server/tools.ts`, `client/src/lib/mcpAppHost.ts`, `client/src/components/McpAppFrame.tsx`,
+- **Scope:** migration `0016_tool_call_ui_resource`, `server/domains/mcp/mcpApps.ts`, `server/domains/mcp/routes/mcpApps.ts`, `server/db/mcpApps.ts`,
+  `server/domains/mcp/mcpClient.ts`, `server/domains/chat/tools.ts`, `client/src/lib/mcpAppHost.ts`, `client/src/components/McpAppFrame.tsx`,
   `package.json` (`@modelcontextprotocol/ext-apps`)
 
 ## Context

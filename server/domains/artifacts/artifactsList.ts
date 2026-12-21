@@ -29,6 +29,8 @@ export interface ArtifactsQuery {
   limit: number
   q: string | null
   cursor: ArtifactCursor | null
+  /** F6: one project of the caller's own (scope=projects only). ANDed onto the membership scope, never a replacement for it. */
+  projectId: string | null
 }
 export type ArtifactsQueryError = { ok: false; status: 400; error: string }
 
@@ -84,5 +86,13 @@ export function parseArtifactsQuery(query: Record<string, unknown> = {}): Artifa
   const cursor = rawCursor === undefined || rawCursor === '' ? null : decodeArtifactCursor(rawCursor)
   if (rawCursor && !cursor) return fail('invalid_cursor')
 
-  return { ok: true, kind: (kind as ArtifactKind | undefined) ?? null, scope: (scope as ArtifactScope | undefined) ?? 'mine', limit, q: q || null, cursor }
+  // F6: `projectId` narrows scope=projects to one project. It is only a filter: the SQL still requires membership, so a project the caller is not in is an empty page.
+  const rawProject = one(query.projectId)
+  let projectId: string | null = null
+  if (rawProject !== undefined) {
+    if (rawProject === null || scope !== 'projects' || !/^[0-9]{1,18}$/.test(rawProject) || /^0+$/.test(rawProject)) return fail('invalid_project_id')
+    projectId = rawProject.replace(/^0+/, '')
+  }
+
+  return { ok: true, kind: (kind as ArtifactKind | undefined) ?? null, scope: (scope as ArtifactScope | undefined) ?? 'mine', limit, q: q || null, cursor, projectId }
 }

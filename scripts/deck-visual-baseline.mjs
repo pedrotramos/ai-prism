@@ -498,7 +498,7 @@ export function parseBudget(raw) {
 
 /**
  * The limits the bound is computed from. They mirror the app (a test reads both source files and fails on drift): `maxOutTokens` is `maxOut` of the
- * benchmark model in server/llm.ts MODELS (the `max_tokens` of every request), `maxRounds` is MAX_ROUNDS of server/modelToolLoop.ts (requests per
+ * benchmark model in server/llm.ts MODELS (the `max_tokens` of every request), `maxRounds` is MAX_ROUNDS of server/domains/chat/modelToolLoop.ts (requests per
  * turn), `contextTokens` is the most prompt one request can carry (the model's 200 k window: the loop re-sends its growing context every round).
  */
 export const MODEL_LIMITS = { maxOutTokens: 32768, maxRounds: 20, contextTokens: 200_000 }

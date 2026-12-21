@@ -3,7 +3,7 @@
 // that pulled the schedules barrel from here would close an import cycle).
 export type { AgentDefinition, AgentToolRef, AgentSchedule } from './agents/definition.ts'
 export { approvalHash } from './agents/definition.ts'
-export { isAgentKey } from './agents/sources.ts'
+export { isAgentKey, defaultAgentRegistry } from './agents/sources.ts'
 export { onAgentsChanged } from './agents/events.ts'
 export { nextOccurrence, describeSchedule } from './agents/schedule.ts'
 export { newPkce, stateLedgerId, defaultRedirectBase } from './a2aOauth.ts'

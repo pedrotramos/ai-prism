@@ -31,7 +31,7 @@ import { dsBaselineOf } from '../shared/slideLint/index.ts'
 import type { LintFinding, LintOptions, LintReport, LintRule } from '../shared/slideLint/types.ts'
 import type { SlideDocTemplate, SlideDocVersion } from '../shared/slideDocument.ts'
 import type { FitOptions, FitResult } from '../shared/slideFit/index.ts'
-import { sanitizeHtmlDeck } from './blocks.ts'
+import { sanitizeHtmlDeck } from './domains/chat/blocks.ts'
 
 export type ReviewMode = 'off' | 'lint' | 'full'
 /** One finding the review left on the deck (the user's own text: it lives in the deck's metadata, never in telemetry or logs). */

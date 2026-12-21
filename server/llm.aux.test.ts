@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 const llm = await import('./llm.ts')
-const { detectCapabilities } = await import('./blocks.ts')
+const { detectCapabilities } = await import('./domains/chat/blocks.ts')
 const { AUX_FAST_MODEL, INTENT_TIMEOUT_MS, generateTitle, classifyIntent, labelDesignAssets, MODELS } = llm
 
 type Json = Record<string, unknown>

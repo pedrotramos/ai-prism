@@ -20,7 +20,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { securityHeaders } from '../../server/securityHeaders.ts'
 import { security, summarizeCspReports } from '../../server/middleware/security.ts'
-import { viewResponseHeaders } from '../../server/mcpApps.ts'
+import { viewResponseHeaders } from '../../server/domains/mcp/mcpApps.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.resolve(HERE, '..', 'dist')
@@ -31,7 +31,7 @@ export function fixtureKey(method, url) {
   return `${method.toUpperCase()} ${u.pathname}${u.search}`
 }
 
-// MCP Apps (W4-5): the View route with the headers of the REAL builder (server/mcpApps.ts), a context answer, a recording tool-call
+// MCP Apps (W4-5): the View route with the headers of the REAL builder (server/domains/mcp/mcpApps.ts), a context answer, a recording tool-call
 // endpoint and the feature status. The View is client/e2e/fixtures/mcp-app-view.html; every id serves it.
 const MCP_APP_VIEW = path.join(HERE, 'fixtures', 'mcp-app-view.html')
 const MCP_APP_CSP = { connectDomains: ['https://api.example.com'], resourceDomains: [], frameDomains: [], baseUriDomains: [] }
@@ -39,7 +39,7 @@ const MCP_APP_HOSTS = { appHost: '127.0.0.1', workspaceHost: 'adb-1.1.azuredatab
 
 // A detached run (v2-scope runner-t3): the server side of "re-attach to a running turn". One scripted run per fixture server, configured by
 // POST /__fixtures/turn/reset {sessionId, status: 'running' | 'interrupted'}; frames carry `id:` (the seq) and `data:` in one block, like the real
-// route (server/routes/turns.ts). GET /api/turns/:id/events replays `seq > after` (query or Last-Event-ID) and is HELD OPEN until
+// route (server/domains/chat/routes/turns.ts). GET /api/turns/:id/events replays `seq > after` (query or Last-Event-ID) and is HELD OPEN until
 // /__fixtures/turn/release (answer completes), /drop (the connection is cut, no run_end: a network blip) or a POST .../cancel (the run ends stopped).
 // /__fixtures/turn/state lists every attach's `after` and the number of cancels. Any other chat probes to a plain 204.
 const TURN_RUN_ID = '00000000-0000-4000-8000-000000000027'

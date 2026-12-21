@@ -10,7 +10,7 @@
 // projeto (sessionWritableSql); aqui é sessionAccessSql (abaixo). Os helpers
 // recebem um `client` com `query()` (pg Client/PoolClient ou um fake nos testes)
 // e não importam db.js, então não há ciclo.
-import { fitRefsToBudget } from './resultRefsBudget.ts'
+import { fitRefsToBudget } from './domains/chat/resultRefsBudget.ts'
 import { persistableAgentMeta } from './domains/agents/agents/agentMeta.ts'
 import { stampChartIds } from './chartIds.ts'
 
@@ -361,7 +361,7 @@ export const MAX_STORED_CHART_CANDIDATES = 40
 
 /**
  * Stores the session's chart candidates (the newest MAX_STORED_CHART_CANDIDATES).
- * The statement text is pinned by server/turn.test.js's commit-abort probe, which
+ * The statement text is pinned by server/domains/chat/turn.test.ts's commit-abort probe, which
  * waits on a query starting `UPDATE chat_sessions SET chart_candidates`.
  */
 export async function updateOwnedChartCandidates(client: Queryable, userEmail: unknown, sessionId: unknown, state: { nextId: unknown; items: unknown[] }): Promise<void> {

@@ -45,6 +45,7 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'POST /api/turns/:runId/background': { rank: 0, how: 'own', note: 'marks the caller’s OWN run as left behind (404 for anyone else’s)' },
   'GET /api/turns/unread': { rank: 0, how: 'own', note: 'the caller’s own unread turns: ids and a status, never content' },
   'POST /api/sessions/:id/turn/opened': { rank: 0, how: 'own', note: 'clears the caller’s OWN unread mark of a chat; another user’s call changes nothing' },
+  'POST /api/tool-approvals/:id/decision': { rank: 0, how: 'own', note: 'answers the caller’s OWN pending approval of a write MCP call (RLS + owner_email + one-time nonce; 404 for anyone else’s)' },
   'POST /api/turns/:runId/cancel': { rank: 0, how: 'own', note: 'stops the caller’s OWN run (404 for anyone else’s)' },
   'PATCH /api/sessions/:id': { rank: 3, how: 'settings', below: 'share_read_only' },
   'DELETE /api/sessions/:id': { rank: 4, how: 'owner', below: 'not_owner', note: 'only the creator deletes the chat (D83)' },
@@ -142,6 +143,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^GET \/api\/geo\/:file$/, // public reference geometry (Natural Earth, IBGE): no chat, no artifact, no identity (charts C3)
   /^(GET|PUT) \/api\/preferences$/, // the caller's own display preferences
   /^GET \/api\/oauth-connection$/, // the caller's own view of the optional OAuth connection (org state and her own grant)
+  /^(GET|PUT|DELETE) \/api\/pins(\/:kind\/:ref)?$/, // the caller's own pins (user_pins, owner-only); a target is checked against what she can see
   /^(GET|PUT) \/api\/tour$/, // the caller's own first-visit tour state (user_tour, owner-only)
   /^GET \/api\/tools\//, // the tool catalogs and their search
   /^(GET|POST|PATCH|DELETE|PUT) \/api\/projects(\/:id)?(\/(files|members)(\/.*)?)?$/, // projects, their files and members (membership routes of SH1)

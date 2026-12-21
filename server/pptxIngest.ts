@@ -1,7 +1,7 @@
 // Structured ingestion of an attached .pptx into the deck's SEMANTIC schema
 // ({ title, slides:[{layout, heading, bullets, ... }] }). This is the bridge
 // that was missing: an attached deck used to be flattened to plain text
-// (server/files.js#readPptx), so "adjust this presentation to the selected
+// (server/domains/chat/files.ts#readPptx), so "adjust this presentation to the selected
 // template" had nothing structured to re-theme. Here we pull each slide's
 // title / body bullets / notes and INFER a layout hint, so the chat flow can
 // hand the model a real deck to restructure into the active design system

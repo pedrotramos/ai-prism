@@ -14,7 +14,7 @@ This guide gives the **recommended architecture**, the authentication trade-offs
 step-by-step integration with AI Prism.
 
 > **Why MCP and not a native tool inside AI Prism?** MCP is AI Prism's
-> integration boundary (`server/mcpClient.ts` speaks Streamable HTTP). A Graph MCP
+> integration boundary (`server/domains/mcp/mcpClient.ts` speaks Streamable HTTP). A Graph MCP
 > server is reusable (any MCP client can consume it), lives **outside** the app's
 > deploy cycle, and governance (who may use it) lives in Unity Catalog. No Graph
 > code goes into AI Prism.
@@ -34,7 +34,7 @@ flowchart LR
 ```
 
 AI Prism **always** calls the Databricks proxy with the **signed-in user's
-Databricks token** (that is the app's on-behalf-of model — `server/mcpClient.ts`
+Databricks token** (that is the app's on-behalf-of model — `server/domains/mcp/mcpClient.ts`
 sets `Authorization: Bearer <databricks-token>`). That token is **not** a
 Microsoft Graph token. Therefore:
 
@@ -137,7 +137,7 @@ draft a reply) — the tools only deliver data and actions.
 
 Recommended stack (the same family as AI Prism): **Node.js**,
 `@modelcontextprotocol/sdk` (the **Streamable HTTP** transport — what
-`server/mcpClient.ts` expects), `@azure/msal-node` for tokens, and the
+`server/domains/mcp/mcpClient.ts` expects), `@azure/msal-node` for tokens, and the
 **Microsoft Graph SDKs**. An app-only outline:
 
 ```js

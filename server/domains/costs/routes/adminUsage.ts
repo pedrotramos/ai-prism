@@ -20,7 +20,7 @@ import { requireAdmin as realRequireAdmin } from '../../../middleware/requireAdm
 import { parsePeriod } from '../costs.ts'
 import { auditHash } from '../../../audit.ts'
 import { toolPricePer1k, setPriceOverrides } from '../../../usage.ts'
-import { MCP_SEARCH_PROVIDERS } from '../../../webSearch/mcpProviders.ts'
+import { MCP_SEARCH_PROVIDERS } from '../../web/webSearch/mcpProviders.ts'
 import { toolUsageAggregate, listToolPrices, setToolPrice, TOOL_USAGE_KINDS } from '../../../db/adminUsage.ts'
 import { listModelOverrides } from '../../../db.ts'
 import { invalidateUserModels } from '../../../models.ts'

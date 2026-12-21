@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=93f6ea97185b091f5af50f6d1024aca4a828d70d status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=2ba5a15b9b09bdb4fe7f75368275564ca56d697b status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -101,16 +101,16 @@ sirve el frontend estático e instala el manejador de errores final.
 | `server/domains/agents/` | El dominio de agentes: definiciones, fuentes y flujo de agentes (`agents/`, `agentFlow/`), el cliente, el guard, los secrets y el OAuth de A2A, `routes/` (agentes, studio, catálogo, comparticiones, admin, OAuth A2A). Otro dominio solo lo importa por `index.ts`. |
 | `server/domains/artifacts/` | El dominio de artefactos y comparticiones: acceso, cabeceras, lease, persistencia, rechazo, tools y lista de artefactos, acceso, auditoría, expiración y snapshot de comparticiones, la política de compartición, `thumbnails/`, `routes/` (artefactos, versiones, miniaturas, comparticiones, versiones de compartición, admin) e `index.ts`, la superficie pública del dominio. |
 | `server/sse.ts` | `openSse(res)` y `makeSend(res)`: encabezados y escritura de eventos SSE de las rutas de turno. |
-| `server/turn.ts` | Las tres rutas que generan una respuesta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) y lo que comparten: ventana de historial, herramientas, `runAssistantTurn`, avisos, deck por outline y persistencia de artefactos. |
+| `server/domains/chat/turn.ts` | Las tres rutas que generan una respuesta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) y lo que comparten: ventana de historial, herramientas, `runAssistantTurn`, avisos, deck por outline y persistencia de artefactos. |
 | `server/models.ts` | Caché del catálogo de modelos del usuario, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilidades de los "tweaks" de IA (deck, hoja de cálculo, documento). |
 | `server/lib/embeddings.ts` | Embeddings de sesión y de mensaje, y el backfill del historial. |
 | `server/routes/admins.ts` | `/api/me` y los administradores de la app. |
 | `server/routes/models.ts` | Modelos de chat e imagen, política de herramientas, resumen de costos y catálogo de modelos del admin. |
-| `server/routes/sessions.ts` | Sesiones: lista, búsqueda, keep-alive, mensajes, compactación, edición y eliminación. |
-| `server/routes/toolsSearch.ts` | Búsqueda de herramientas adjuntables (UC Functions, Genie, Vector Search, MCP externo). |
-| `server/routes/mcpConnections.ts` | Conexiones MCP del usuario. |
-| `server/routes/mcpCatalog.ts` | Catálogo MCP del admin. |
+| `server/domains/chat/routes/sessions.ts` | Sesiones: lista, búsqueda, keep-alive, mensajes, compactación, edición y eliminación. |
+| `server/domains/chat/routes/toolsSearch.ts` | Búsqueda de herramientas adjuntables (UC Functions, Genie, Vector Search, MCP externo). |
+| `server/domains/mcp/routes/mcpConnections.ts` | Conexiones MCP del usuario. |
+| `server/domains/mcp/routes/mcpCatalog.ts` | Catálogo MCP del admin. |
 | `server/domains/projects/` | El dominio de proyectos: contexto del proyecto en el turno (`projectContext.ts`) y `routes/projects.ts`. |
 | `server/domains/memory/` | El dominio de memoria: extracción e inyección de las memorias del usuario (`memory.ts`) y `routes/memory.ts`. |
 | `server/domains/skills/` | El dominio de skills: skills de autor (`skills.ts`), skills de Unity Catalog (`ucSkills/`) y secretos (`ucSecrets.ts`), y `routes/` (skills, admin y usuario de las UC skills). |
@@ -119,7 +119,7 @@ sirve el frontend estático e instala el manejador de errores final.
 | `server/routes/images.ts` | Bytes de las imágenes generadas. |
 | `server/routes/spreadsheets.ts` | Estudio de hojas de cálculo. |
 | `server/routes/documents.ts` | Estudio de documentos. |
-| `server/routes/messages.ts` | Variante activa, edición de prompt y respuestas de `deck-questions`. |
+| `server/domains/chat/routes/messages.ts` | Variante activa, edición de prompt y respuestas de `deck-questions`. |
 | `server/routes/static.ts` | `client/dist` y el fallback de la SPA; se registra después de todas las rutas de API. |
 
 Reglas:
@@ -130,7 +130,7 @@ Reglas:
   no aplica dentro de un router, y las rutas perderían la validación numérica de los ids.
 - El guarda CSRF va **antes** de cualquier parser de cuerpo; no cambies el orden de `installMiddleware`.
 - El posprocesamiento del turno (bloques, deck, costo, título) aplica a **las tres** rutas de
-  `server/turn.ts`; el stream SSE sale siempre de `server/sse.ts`.
+  `server/domains/chat/turn.ts`; el stream SSE sale siempre de `server/sse.ts`.
 - `server/routes/routeTable.test.ts` fija la tabla de rutas (método, ruta y cadena de middleware).
   Al agregar o cambiar una ruta, actualiza la lista esperada en el mismo PR.
 

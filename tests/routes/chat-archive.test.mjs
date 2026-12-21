@@ -114,7 +114,7 @@ before(async () => {
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
   pool = await import('../../server/db/pool.ts')
-  turnLock = (await import('../../server/turnLock.ts')).turnLock
+  turnLock = (await import('../../server/domains/chat/turnLock.ts')).turnLock
   const { app } = await import('../../server/index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
@@ -294,8 +294,8 @@ test('one honest bad zip (encrypted) does not lock the user out: the next valid 
 
 test('a busy pool answers 503 zip_busy with Retry-After 5 (before the stream)', { skip: SKIP }, async () => {
   const user = who('busy')
-  const { ArchiveError } = await import('../../server/archive/zipGuard.ts')
-  const { turnDeps } = await import('../../server/turn.ts')
+  const { ArchiveError } = await import('../../server/domains/chat/archive/zipGuard.ts')
+  const { turnDeps } = await import('../../server/domains/chat/turn.ts')
   const real = turnDeps.runExtraction
   turnDeps.runExtraction = async () => { throw new ArchiveError('zip_busy', undefined, { status: 503, retryAfter: 5 }) }
   try {

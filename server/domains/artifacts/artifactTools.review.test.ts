@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks } from '../../blocks.ts'
+import { extractPrismBlocks } from '../chat/blocks.ts'
 import { reviewLedgerOf, attachReviews } from '../../deckReview.ts'
 import { contentOf } from '../../db/turnCommit.ts'
 

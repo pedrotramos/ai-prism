@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRoutingPolicyStore, ROUTING_POLICY_TTL_MS, writeRoutingPolicyTx } from './modelRouting.ts'
-import { DEFAULT_ROUTING_POLICY } from '../modelRoutingPolicy.ts'
+import { DEFAULT_ROUTING_POLICY } from '../domains/chat/modelRoutingPolicy.ts'
 
 const FULL = { complex: 'a', balanced: 'b', fast: 'c' }
 

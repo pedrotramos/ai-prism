@@ -1,6 +1,6 @@
 // md-exfil T2: app_settings.external_asset_origins on a real Postgres. Read by everyone, written only with the admin flag
 // (RLS, migration 0007), and the admin_audit row ('egress.settings') lands in the same transaction as the value.
-// Same harness as server/mcpApps.rls.test.ts; skipped without a local Postgres with pgvector.
+// Same harness as server/domains/mcp/mcpApps.rls.test.ts; skipped without a local Postgres with pgvector.
 //
 //   node --test server/db/egressSettings.rls.test.ts
 import test, { after } from 'node:test'
