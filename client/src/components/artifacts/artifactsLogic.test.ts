@@ -103,3 +103,10 @@ test('share is offered to the owner of a personal artifact only; the badge names
 test('the delete impact url counts the chat snapshots that hold the artifact', () => {
   assert.equal(deleteImpactUrl({ kind: 'deck', id: '5' }), '/api/artifacts/deck/5/chat-snapshots')
 })
+
+test('F6: projectId rides on the list URL and on the list key, so one project never reads as another', () => {
+  assert.equal(listUrl({ scope: 'projects', projectId: '42', limit: 24 }), '/api/artifacts?scope=projects&projectId=42&limit=24')
+  assert.equal(listUrl({ scope: 'projects', projectId: null }), '/api/artifacts?scope=projects')
+  assert.notEqual(listKey('projects', null, '', '1'), listKey('projects', null, '', '2'))
+  assert.equal(listKey('projects', null, ''), listKey('projects', null, '', null), 'no project: the key of the Artifacts page is unchanged')
+})

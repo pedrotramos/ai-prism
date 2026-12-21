@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setLogWriter } from './log.ts'
-import { logGrantEvent } from './scheduler/offlineGrant.ts'
+import { logGrantEvent } from './domains/schedules/offlineGrant.ts'
 
 test('an ambiguous-retry counter is not reported as a failed mint', () => {
   const lines: string[] = []

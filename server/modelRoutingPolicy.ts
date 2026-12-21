@@ -2,7 +2,7 @@
 //
 // { mode: off | shadow | on, tiers: { complex, balanced, fast } } with each tier an enabled CHAT model id. The router (T3) and the
 // turn wiring (T4) read it; this module is the pure part: normalize what is stored, validate what an admin sends, and the views
-// the routes share. Same shape as server/sharingPolicy.ts: every read is normalized, so a bad stored value can never turn routing on.
+// the routes share. Same shape as server/domains/artifacts/sharingPolicy.ts: every read is normalized, so a bad stored value can never turn routing on.
 import { deriveModality } from './serving.ts'
 
 export type Tier = 'complex' | 'balanced' | 'fast'

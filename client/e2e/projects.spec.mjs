@@ -13,6 +13,9 @@ import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { AXE_TAGS, VARIANTS, newVariantContext, variantName, sendPrompt, loadFixtures } from './lib.mjs'
 import { ARCHIVE_POLICY, MIXED, makeFolder } from './archive-fixtures.mjs'
+import fs from 'node:fs'
+import path from 'node:path'
+import { touchTargets } from './lib.mjs'
 
 const ME = 'e2e-user@example.com'
 const NOW = () => new Date().toISOString()
@@ -48,6 +51,9 @@ function makeServer() {
     deletedProjects: [],
     uploads: [],
     archiveResult: null,
+    // F6: GET /api/artifacts?scope=projects&projectId=: rows { kind, id, title, sessionId, projectId, readOnly, owner, updatedAt }, newest first
+    artifacts: [],
+    artifactQueries: [],
   }
   server.addProject = (over = {}) => {
     const p = {
@@ -90,6 +96,23 @@ const ctxOf = (files) => {
 }
 
 async function install(page, server) {
+  // like the real route: scope=projects narrows to the projects the caller is in; projectId ANDs one more filter on top (a stranger's project is an empty page)
+  await page.route(/\/api\/artifacts\?/, (route) => {
+    const u = new URL(route.request().url())
+    const q = Object.fromEntries(u.searchParams)
+    server.artifactQueries.push(q)
+    const forced = server.forced.findIndex((f) => f.test('GET', u.pathname))
+    if (forced >= 0) {
+      const [f] = server.forced.splice(forced, 1)
+      return route.fulfill({ status: f.status, json: { error: f.error } })
+    }
+    const mine = new Set(server.projects.map((p) => p.id))
+    const rows = server.artifacts.filter((a) => mine.has(a.projectId) && (!q.projectId || a.projectId === q.projectId) && (!q.kind || a.kind === q.kind))
+    const from = Number(q.cursor || 0)
+    const limit = Number(q.limit || 30)
+    const page_ = rows.slice(from, from + limit)
+    route.fulfill({ json: { items: page_.map((a) => ({ share: null, updatedBy: null, ...a })), nextCursor: from + limit < rows.length ? String(from + limit) : null } })
+  })
   // like the real API: /api/sessions lists only the caller's OWN chats; a teammate's chat in a shared
   // project is reachable only through /api/projects/:id/sessions
   await page.route('**/api/sessions', (route) => route.fulfill({ json: { sessions: server.sessions.filter((s) => ownerOf(server, s) === ME) } }))
@@ -1114,4 +1137,77 @@ test('B31-4: the folder action is in pt-BR and es, and the confirm line passes a
   } finally {
     folder.cleanup()
   }
+})
+
+// ---- F6: the project page lists its artifacts ----------------------------------------------------------------------------------------------------------
+const art = (server, projectId, over) => {
+  const a = { kind: 'deck', id: String(server.nextId++), title: 'Q4 board deck', sessionId: null, projectId, readOnly: false, owner: ME, updatedAt: NOW(), ...over }
+  server.artifacts.push(a)
+  return a
+}
+const EVIDENCE = process.env.EVIDENCE_DIR || ''
+
+test('F6: the project page lists its artifacts (not another project\'s), filters by type, marks read-only, and opens one', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    const alpha = s.addProject({ name: 'Alpha' })
+    const beta = s.addProject({ name: 'Beta' })
+    const chat = s.session({ title: 'Plan', project_id: alpha.id })
+    art(s, alpha.id, { kind: 'deck', title: 'Q4 board deck', sessionId: chat.id })
+    art(s, alpha.id, { kind: 'spreadsheet', title: 'Budget sheet', sessionId: chat.id, readOnly: true, owner: 'bo@example.com' })
+    art(s, beta.id, { kind: 'deck', title: 'Beta secret deck', sessionId: chat.id })
+  })
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  const region = page.getByRole('region', { name: 'Artifacts' })
+  const list = region.getByRole('list', { name: 'Artifacts' })
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(region.getByText('Beta secret deck')).toHaveCount(0)
+  expect(server.artifactQueries[0]).toMatchObject({ scope: 'projects', projectId: server.projects[0].id })
+  // a member who did not create the chat sees it marked read-only, and no delete or share control
+  await expect(list.getByRole('listitem').filter({ hasText: 'Budget sheet' }).getByTestId('readonly-badge')).toHaveText('Read-only')
+  await expect(list.getByRole('listitem').filter({ hasText: 'Q4 board deck' }).getByTestId('readonly-badge')).toHaveCount(0)
+  await expect(region.getByRole('button', { name: /^Delete|^Share/ })).toHaveCount(0)
+  // the type filter re-asks the server with kind
+  await region.getByRole('button', { name: 'Spreadsheets' }).click()
+  await expect(list.getByRole('listitem')).toHaveCount(1)
+  expect(server.artifactQueries.at(-1)).toMatchObject({ kind: 'spreadsheet', projectId: server.projects[0].id })
+  await region.getByRole('button', { name: 'Images' }).click()
+  await expect(region.getByText('No artifacts of this type in this project.')).toBeVisible()
+  await region.getByRole('button', { name: 'All' }).click()
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  if (EVIDENCE) {
+    fs.mkdirSync(EVIDENCE, { recursive: true })
+    await region.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: path.join(EVIDENCE, 'f6-project-artifacts.png') })
+  }
+  // axe and the 24 px target floor on the page that now carries the section
+  await animationsDone(page)
+  await expectAxeClean(page, 'project page with artifacts')
+  const tt = await touchTargets(page)
+  expect(tt.under24List, 'targets under 24px').toEqual([])
+  expect(tt.noName).toBe(0)
+  // open: the shell opens the artifact's chat
+  await list.getByRole('button', { name: 'Q4 board deck', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`#/chat/${server.sessions[0].id}$`))
+  await ctx.close()
+})
+
+test('F6: an empty project says so; a failed read is an error with Retry, never the empty state; load more appends', async ({ browser, baseURL }) => {
+  const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+    const alpha = s.addProject({ name: 'Alpha' })
+    s.addProject({ name: 'Empty' })
+    for (let i = 0; i < 30; i++) art(s, alpha.id, { title: `Deck ${String(i).padStart(2, '0')}` })
+    s.refuse((method, p) => method === 'GET' && p === '/api/artifacts', 500, 'internal_error')
+  })
+  await go(page, baseURL, `/projects/${server.projects[0].id}`)
+  const region = page.getByRole('region', { name: 'Artifacts' })
+  await expect(region.getByRole('alert')).toContainText('Could not load the project’s artifacts.')
+  await expect(region.getByText('No artifacts in this project yet.')).toHaveCount(0)
+  await region.getByRole('button', { name: 'Try again' }).click()
+  await expect(region.getByRole('listitem')).toHaveCount(24)
+  await region.getByRole('button', { name: 'Load more' }).click()
+  await expect(region.getByRole('listitem')).toHaveCount(30)
+  await expect(region.getByRole('button', { name: 'Load more' })).toHaveCount(0)
+  await go(page, baseURL, `/projects/${server.projects[1].id}`)
+  await expect(page.getByRole('region', { name: 'Artifacts' }).getByText('No artifacts in this project yet.')).toBeVisible()
+  await ctx.close()
 })

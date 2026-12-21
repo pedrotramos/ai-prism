@@ -7,7 +7,7 @@
 
 ## Context
 
-AI Prism runs an Express app written in JS (`server/index.js` plus `server/routes/*`), bundled
+AI Prism runs an Express app written in JS (`server/index.ts` plus `server/routes/*`), bundled
 by esbuild and served as a Databricks App through `app.yaml` → `node server-dist/index.cjs`.
 The deploy has no `node_modules` (the repo's `.npmrc` sets `omit=dev` and the bundle is
 pre-built), so **all runtime code must be inside the bundle**.
@@ -32,12 +32,12 @@ Spike (`feat/appkit-spike`, temporary artifacts not versioned) and this change
 | E5 | The stubbed bundle runs outside `node_modules` | `scripts/build-appkit.mjs` → `server-dist/appkit.mjs`, copied to a folder without `node_modules` | `/health` → `{"status":"ok"}`; SPA at `/`; `/api/me` without a token → 401; with `x-forwarded-access-token` → 200 |
 | E6 | Boot requirements | env variations | without `DATABRICKS_HOST`/auth: `Databricks authentication failed`. With `lakebase()` in the plugin list and outside `NODE_ENV=development`: `Missing required resources: postgres [lakebase]` without `PGPORT`/`PGSSLMODE`, and `PGUSER` or `DATABRICKS_CLIENT_ID` required |
 | E7 | HTTP calls during boot | mock workspace on 127.0.0.1 recording requests | `GET /api/2.0/preview/scim/v2/Me`, whose response must carry `x-databricks-org-id` (otherwise `resourceNotFound("Workspace ID")`). **Boot does not connect to Postgres** (`pg.Pool` is lazy) |
-| E8 | AppKit's body parser runs before ours | `plugins/server/index.js` (`express.json({ limit: bodyLimit ?? "1mb" })`) | the 1 mb default would reject bodies our `express.json({ limit: '40mb' })` accepts → **`server({ bodyLimit })` is mandatory** (`APPKIT_BODY_LIMIT`, decision 5) |
-| E9 | Seam without rewriting routes | `server/index.js` exports `app` and only listens when `APPKIT_BOOT !== '1'`; `server/appkit.js` does `appkit.server.extend(app => app.use(legacyApp))` | `/health` comes from AppKit (registered before extensions); every other route from our app |
+| E8 | AppKit's body parser runs before ours | `plugins/server/index.ts` (`express.json({ limit: bodyLimit ?? "1mb" })`) | the 1 mb default would reject bodies our `express.json({ limit: '40mb' })` accepts → **`server({ bodyLimit })` is mandatory** (`APPKIT_BODY_LIMIT`, decision 5) |
+| E9 | Seam without rewriting routes | `server/index.ts` exports `app` and only listens when `APPKIT_BOOT !== '1'`; `server/appkit.ts` does `appkit.server.extend(app => app.use(legacyApp))` | `/health` comes from AppKit (registered before extensions); every other route from our app |
 | E10 | The legacy bundle has no `/health` | CJS bundle, `GET /health` | 200 **only because the SPA catch-all answers** with HTML |
 | E11 | Without the flag the legacy app also listens | AppKit bundle without `APPKIT_BOOT=1` | two listeners. The "do not listen" flag must be set before `index.js` is evaluated on every AppKit path |
-| E12 | AppKit as CJS | `--format=cjs` with the top-level `await` wrapped | builds and runs; the only blocker is the top-level `await` in `server/appkit.js` |
-| E13 | Dev without a bundle | `node server/appkit.js` (with `node_modules`) | `/health` 200, `/` 200 (static, because `client/dist` exists) |
+| E12 | AppKit as CJS | `--format=cjs` with the top-level `await` wrapped | builds and runs; the only blocker is the top-level `await` in `server/appkit.ts` |
+| E13 | Dev without a bundle | `node server/appkit.ts` (with `node_modules`) | `/health` 200, `/` 200 (static, because `client/dist` exists) |
 | E14 | `tsc --noEmit` | `npm run typecheck` (`allowJs`, `checkJs: false`) | exit 0 |
 | E15 | Lockfile | `npm install --save-dev --include=dev --save-exact @databricks/appkit@0.76.1 …` | 305 packages added (AppKit tree, including `@opentelemetry/*`); URLs point at `registry.npmjs.org` |
 | E16 | Default boot through the launcher (G-boot) | `tests/appkit-boot.test.mjs`: build into a temp folder (or `APPKIT_BOOT_DIST=server-dist` after `npm run bundle`), copy away from `node_modules`, clean env, mock workspace | default: `/health` JSON `{"status":"ok"}`, SPA, `/api/me` 401, 2 MB JSON POST to `/api/deck-templates` → 401 (not 413), SCIM `/Me` called, with `legacy.cjs` **absent**; `APPKIT_BOOT=0`: SPA, 401, 2 MB POST → 401, no `/health` JSON and no workspace call, with `appkit.mjs` **absent**; no `PG*` variables needed. Also: an unknown `/api` path returns our JSON 404 under AppKit (the Express chunk resolved `client/dist`), the launcher logs its path, every `server-dist/` file ≤ 9.5 MB, `app.yaml` never sets `APPKIT_BOOT: '1'` |
@@ -59,7 +59,7 @@ connection under the AppKit boot, OTLP export from the Apps runtime.
    - **`app.yaml` does not set `APPKIT_BOOT`**; it documents the knob in a comment with the
      `'0'` rollback lines commented out. Unset means AppKit in the launcher. It must never be
      `'1'`: that value is the internal "embedded, do not listen" signal of
-     `server/index.js`, and until a release PR rebuilds `server-dist/`, the committed
+     `server/index.ts`, and until a release PR rebuilds `server-dist/`, the committed
      `server-dist/index.cjs` is the pre-launcher legacy bundle, which would then never
      listen. Unset keeps every commit deployable with either artifact (G-boot asserts it).
    - Rejected, option B (`command: node server-dist/appkit.mjs`): simpler, but a rollback
@@ -67,7 +67,7 @@ connection under the AppKit boot, OTLP export from the Apps runtime.
 3. **Packaging.** `npm run build:server` (`scripts/build-appkit.mjs`, also part of
    `npm run bundle`) emits the launcher, `legacy.cjs`, and the AppKit side as split ESM:
    `appkit.mjs` plus content-hashed `appkit-*.mjs` chunks (esbuild `splitting`; the dynamic
-   `import('./index.js')` in `server/appkit.js` puts our Express app in its own chunk). The
+   `import('./index.js')` in `server/appkit.ts` puts our Express app in its own chunk). The
    chunks sit flat in `server-dist/` because the bundled `index.js` and `db/migrate.js` resolve
    `client/dist` and the migrations from their own file. The AppKit side is esbuild ESM
    `--target=node22` with throwing stubs for `vite`, `@ast-grep/napi`, `@babel/core`, `fsevents`
@@ -85,8 +85,8 @@ connection under the AppKit boot, OTLP export from the Apps runtime.
      (dynamic imports) on the AppKit side and, for `legacy.cjs`, removing the legacy path.
    - `server-dist/**` is rebuilt and committed by release PRs only, like `client/dist` (the
      CI dist drift check). Feature PRs do not commit it.
-4. **`server/appkit.js` sets the internal `APPKIT_BOOT=1` before importing `index.js`** (a
-   dynamic import, since static imports are hoisted), so `node server/appkit.js` and the
+4. **`server/appkit.ts` sets the internal `APPKIT_BOOT=1` before importing `index.js`** (a
+   dynamic import, since static imports are hoisted), so `node server/appkit.ts` and the
    bundle never open a second listener (E11). AppKit listens on the same interface rule as the
    legacy listener (`listenHost()`: loopback while the dev identity fallback is on).
 5. **`bodyLimit`** on `server()` (E8): the shared constant `APPKIT_BODY_LIMIT` (`server/middleware/security.ts`), 64 MB since W1-4, so it admits the largest per-route body-limit class; asserted by G-boot on both boot paths and by `server/middleware/security.test.ts`.
@@ -193,7 +193,7 @@ variables it injects.
 - `docs/operations.md` §6.2 (rollback) documents `APPKIT_BOOT=0` as the boot rollback
   (owned by the operations/telemetry task, not by this change).
 - After one release on AppKit, remove the legacy boot path (`server/boot.cjs`, the listen
-  branch in `server/index.js`, `legacy.cjs`); rollback then means redeploying the previous
+  branch in `server/index.ts`, `legacy.cjs`); rollback then means redeploying the previous
   release. This also ends the duplicated bundle.
 - Manual spans (`chat.turn`, `llm.call`, `tool.call`, `db.query`) on `@opentelemetry/api`.
 
@@ -202,6 +202,6 @@ variables it injects.
 - Package docs: `node_modules/@databricks/appkit/docs/` (v0.76.1): `plugins/server.md`,
   `plugins/lakebase.md`, `configuration.md`, `faq.md`, `privacy.md`, `architecture.md`;
   `node_modules/@databricks/lakebase/README.md`.
-- Code: `server/boot.cjs`, `server/appkit.js`, `server/index.js` (seam),
+- Code: `server/boot.cjs`, `server/appkit.ts`, `server/index.ts` (seam),
   `scripts/build-appkit.mjs`, `scripts/appkit/stubs/`, `tests/appkit-boot.test.mjs`,
   `app.yaml`, `.github/workflows/ci.yml` (G-boot).

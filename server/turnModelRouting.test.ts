@@ -229,7 +229,7 @@ async function newSession(): Promise<string> {
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('./index.js')
+  const { app }: Loose = await import('./index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
@@ -537,7 +537,7 @@ describe('model routing in the turn', { skip: SKIP }, () => {
     reset('on')
     const sessionId = String(await db.createSession(USER, SP, `agent · ${RUN}`, MODEL, '', []))
     await db.addMessage(USER, SP, { sessionId, role: 'user', content: `Responda OK headless-${RUN}`, attachments: null })
-    const result = await withRunIdentity({ runAs: 'app_sp' }, () =>
+    const result = await withRunIdentity({ runAs: 'user' }, () =>
       usage.runWithUsageScope({ email: USER, token: SP, kind: 'scheduled', sessionId, tags: { agent_id: '7', agent_run_id: '42' } }, () =>
         turn.runTurnHeadless({
           email: USER,

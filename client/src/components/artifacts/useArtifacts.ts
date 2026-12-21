@@ -12,7 +12,7 @@ export const SEARCH_DEBOUNCE_MS = 250
  * The tab's list: the first page for (scope, kind, search), then "load more" with the server's cursor. A change of filter drops the
  * list and its in-flight request (an older answer never overwrites a newer filter's), and a failure keeps what is on screen.
  */
-export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, search: string) {
+export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, search: string, projectId: string | null = null) {
   const [items, setItems] = useState<ArtifactItem[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -36,7 +36,7 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
     setLoading(true)
     setError(null)
     try {
-      const page = await artifactsApi.list({ scope, kind, q: debounced, limit: PAGE_SIZE }, ctl.signal)
+      const page = await artifactsApi.list({ scope, kind, q: debounced, limit: PAGE_SIZE, projectId }, ctl.signal)
       if (mine !== run.current) return
       setItems(page.items)
       setCursor(page.nextCursor)
@@ -48,10 +48,10 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
     } finally {
       if (mine === run.current) {
         setLoading(false)
-        setSettledKey(listKey(scope, kind, debounced))
+        setSettledKey(listKey(scope, kind, debounced, projectId))
       }
     }
-  }, [scope, kind, debounced])
+  }, [scope, kind, debounced, projectId])
 
   useEffect(() => {
     void load()
@@ -64,7 +64,7 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
     setLoadingMore(true)
     setError(null)
     try {
-      const page = await artifactsApi.list({ scope, kind, q: debounced, cursor, limit: PAGE_SIZE })
+      const page = await artifactsApi.list({ scope, kind, q: debounced, cursor, limit: PAGE_SIZE, projectId })
       if (mine !== run.current) return
       setItems((prev) => mergePages(prev, page.items))
       setCursor(page.nextCursor)
@@ -73,10 +73,10 @@ export function useArtifacts(scope: ArtifactScope, kind: ArtifactKind | null, se
     } finally {
       if (mine === run.current) setLoadingMore(false)
     }
-  }, [cursor, loadingMore, scope, kind, debounced])
+  }, [cursor, loadingMore, scope, kind, debounced, projectId])
 
   /** Drops a row once the server confirmed its delete. */
   const forget = useCallback((i: Pick<ArtifactItem, 'kind' | 'id'>) => setItems((prev) => prev.filter((x) => !(x.kind === i.kind && x.id === i.id))), [])
 
-  return { items, hasMore: !!cursor, loading: showsLoading({ loading, settledKey, key: listKey(scope, kind, debounced) }), loadingMore, error, reload: load, loadMore, forget, searching: search !== debounced }
+  return { items, hasMore: !!cursor, loading: showsLoading({ loading, settledKey, key: listKey(scope, kind, debounced, projectId) }), loadingMore, error, reload: load, loadMore, forget, searching: search !== debounced }
 }

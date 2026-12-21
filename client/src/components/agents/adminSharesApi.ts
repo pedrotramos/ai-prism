@@ -1,4 +1,4 @@
-// The admin queue's calls (server/routes/adminAgentShares.ts). One error type with the stable `code`; the panel decides by code, never by text.
+// The admin queue's calls (server/domains/agents/routes/adminAgentShares.ts). One error type with the stable `code`; the panel decides by code, never by text.
 export class AdminSharesError extends Error {
   status: number
   code: string

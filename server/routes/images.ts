@@ -4,7 +4,7 @@ import * as db from '../db.ts'
 import { getImageBytes as realGetImageBytes } from '../imageStore.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import { setArtifactHeaders } from '../artifactHeaders.ts'
+import { setArtifactHeaders } from '../domains/artifacts/artifactHeaders.ts'
 
 const extensionFor = (type: string) => ((type.split(';')[0] ?? '').split('/')[1] || 'bin').replace(/\+.*$/, '').replace(/[^a-z0-9]/gi, '') || 'bin'
 

@@ -158,7 +158,7 @@ test('updateAgent: revision check, conflict, and an approval-scope edit comes ba
   // approve it (admin path), then edit
   const sub = await m.submitAgent(A, null, a.id)
   assert.equal(sub?.status, 'pending')
-  const { approvalHash } = await import('../agents/definition.ts')
+  const { approvalHash } = await import('../domains/agents/agents/definition.ts')
   const done = await m.decideAgent(BOSS, null, a.id, { decision: 'approve', expectedHash: approvalHash(a.definition) })
   assert.ok(done && done !== 'stale')
   assert.equal((done as any).status, 'approved')
@@ -182,7 +182,7 @@ test('submitAgent moves draft/rejected/revoked to pending and nothing else', { s
 
 test('setAgentEnabled: refused unless approved and unexpired; disabling always works', { skip: SKIP }, async () => {
   const m = await mod()
-  const { approvalHash } = await import('../agents/definition.ts')
+  const { approvalHash } = await import('../domains/agents/agents/definition.ts')
   const a = await m.createAgent(A, null, input('enable'))
   assert.equal(await m.setAgentEnabled(A, null, a.id, true, new Date()), null, 'a draft cannot be enabled')
   await m.submitAgent(A, null, a.id)
@@ -203,7 +203,7 @@ test('setAgentEnabled: refused unless approved and unexpired; disabling always w
 
 test('queueManualRun: needs an approved, unexpired agent; busy while a run is active; owner-scoped', { skip: SKIP }, async () => {
   const m = await mod()
-  const { approvalHash } = await import('../agents/definition.ts')
+  const { approvalHash } = await import('../domains/agents/agents/definition.ts')
   const a = await m.createAgent(A, null, input('run'))
   assert.equal(await m.queueManualRun(A, null, a.id), null, 'a draft cannot run')
   await m.submitAgent(A, null, a.id)
@@ -233,7 +233,7 @@ test('queueManualRun: needs an approved, unexpired agent; busy while a run is ac
 
 test('AC4 decideAgent approve: one audit row in the same transaction, the owner and expiry recorded', { skip: SKIP }, async () => {
   const m = await mod()
-  const { approvalHash } = await import('../agents/definition.ts')
+  const { approvalHash } = await import('../domains/agents/agents/definition.ts')
   const a = await m.createAgent(A, null, input('decide-ok'))
   await m.submitAgent(A, null, a.id)
   const before = (await auditRows(`agent:${a.id}`)).length
@@ -273,7 +273,7 @@ test('AC4 decideAgent on a hash mismatch answers stale and writes nothing', { sk
 
 test('decideAgent reject and revoke: reason kept, schedule off, one audit row each', { skip: SKIP }, async () => {
   const m = await mod()
-  const { approvalHash } = await import('../agents/definition.ts')
+  const { approvalHash } = await import('../domains/agents/agents/definition.ts')
   const a = await m.createAgent(A, null, input('reject'))
   await m.submitAgent(A, null, a.id)
   const h = approvalHash(a.definition)
@@ -303,7 +303,7 @@ test('listAgentsForReview: all owners, filtered by status, with the stored and t
   const ids = pend.map((x) => x.id)
   assert.ok(ids.includes(a.id) && ids.includes(b.id))
   assert.ok(pend.every((x) => x.status === 'pending'))
-  const { approvalHash } = await import('../agents/definition.ts')
+  const { approvalHash } = await import('../domains/agents/agents/definition.ts')
   const mine = pend.find((x) => x.id === a.id)!
   assert.equal(mine.currentHash, approvalHash(a.definition))
   assert.equal(mine.approvalHash, null)

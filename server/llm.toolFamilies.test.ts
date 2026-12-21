@@ -13,7 +13,7 @@ process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 process.env.SCHEDULES_ENABLED = '1'
 const llm: Loose = await import('./llm.ts')
 const { MODELS, streamChat } = llm
-const { scheduleToolDef } = (await import('./scheduleTool.ts')) as Loose
+const { scheduleToolDef } = (await import('./domains/schedules/scheduleTool.ts')) as Loose
 
 const { def } = scheduleToolDef()
 const tools = [def]

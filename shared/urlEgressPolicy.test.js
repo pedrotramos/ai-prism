@@ -2,7 +2,7 @@
 //   node --test shared/urlEgressPolicy.test.js
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EMPTY_EGRESS_POLICY, parseAllowedOrigins, classifyImageSrc, externalUrlHosts } from './urlEgressPolicy.js'
+import { EMPTY_EGRESS_POLICY, parseAllowedOrigins, classifyImageSrc, externalUrlHosts } from './urlEgressPolicy.ts'
 
 const APP = 'https://app.example-apps.test'
 const policy = (...origins) => ({ allowedOrigins: origins.map((origin) => ({ origin })) })

@@ -6,7 +6,7 @@
 import { withTx } from './pool.ts'
 import type { Ident } from './pool.ts'
 import { actorHash, recordAdminAction } from '../audit.ts'
-import { cleanBrandingImages } from '../sanitizeDsHtml.ts'
+import { cleanBrandingImages } from '../domains/branding/sanitizeDsHtml.ts'
 import { DEFAULT_BRANDING, normalizeBranding } from '../../shared/branding.ts'
 import type { UiBranding } from '../../shared/branding.ts'
 

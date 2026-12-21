@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { classifyError, friendlyError, userFacingError } from './errors.ts'
 
 // Messages copied from what the server and the browser really produce
-// (server/index.js `res.status(500).json({ error: e.message })`, api.ts
+// (server/index.ts `res.status(500).json({ error: e.message })`, api.ts
 // `HTTP ${status}`, the fetch shim of the e2e harness, Chrome's fetch errors).
 test('a gateway 503 relayed by the server is "unavailable"', () => {
   const r = classifyError(new Error('AI Gateway returned 503: upstream model temporarily unavailable'))
