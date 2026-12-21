@@ -1747,6 +1747,8 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
         req.token,
         {
           sessionId,
+          // this turn's own run: its answer is claimed on THAT run (a legacy-boot turn has none)
+          run: res.run ? { id: res.run.runId, instanceId: turnRunner.instanceId } : null,
           chartState,
           blocks,
           toolTrace,
@@ -1792,6 +1794,12 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
     return nothing
   }
   if (!written.committed) return dropImageFiles(), nothing
+  if (written.value.dropped) {
+    // the run this turn belonged to had ended and the chat has a newer run: nothing was written (turnCommit.ts), the answer is dropped
+    logger.info('turn: late commit from ended run', { run_id: res.run?.runId ?? null })
+    return dropImageFiles(), nothing
+  }
+  if (written.value.late) logger.info('turn: late commit from ended run kept (no newer run)', { run_id: res.run?.runId ?? null })
   dropImageFiles(blocks) // generated but never placed in the answer: no row, so no file
   const assistantMsg = written.value
   // an edit the COMMIT had to refuse (the lease moved on after the check) is announced like any other, before `blocks`; the registry sends each artifact once

@@ -258,30 +258,38 @@ export function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, in
 // ---- salvageTurnRun ---------------------------------------------------------------------------------------------------
 
 /**
- * The ONE arbiter between the engine's normal commit (commitTurnAnswer) and the shutdown salvage: `turn_runs.message_id` of the chat's running run.
+ * The ONE arbiter between the engine's normal commit (commitTurnAnswer) and the shutdown salvage: `turn_runs.message_id` of the engine's OWN run
+ * (its id, this instance, still `running`; never "the chat's current run": a late commit from an interrupted run must not claim its successor).
  * Whoever sets it first wins; the other sees it set and adopts that message. The conditional UPDATE row-locks the run, so a second writer waits for
  * the first one's transaction to end and then reads its outcome (never two rows, whichever order or interleaving).
  *   claimed  this message is the run's answer
- *   lost     another writer's message already is: roll yours back and adopt `messageId`
- *   no_run   the chat has no running run (the legacy boot, a headless call without one): nothing to arbitrate
+ *   lost     another writer's message already is the run's answer: roll yours back and adopt `messageId`
+ *   dropped  the run is no longer this engine's (ended, or held by another instance) and the chat has a NEWER live run: write nothing
+ *   kept     the run ended, nothing else is live in the chat and no answer is recorded on it: the late answer is kept, unclaimed
  */
 export async function claimRunAnswerTx(
   c: DbClient,
   ownerEmail: string,
+  run: { id: string; instanceId: string },
   sessionId: string | number,
   messageId: string | number
-): Promise<{ state: 'claimed' | 'lost' | 'no_run'; messageId: string }> {
+): Promise<{ state: 'claimed' | 'lost' | 'dropped' | 'kept'; messageId: string }> {
+  if (!isUuid(run.id)) return { state: 'kept', messageId: String(messageId) }
   const u = await c.query(
-    `UPDATE turn_runs SET message_id = $3::bigint WHERE session_id = $1 AND owner_email = $2 AND status = 'running' AND message_id IS NULL RETURNING id`,
-    [sessionId, ownerEmail, messageId]
+    `UPDATE turn_runs SET message_id = $4::bigint
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running' AND message_id IS NULL RETURNING id`,
+    [run.id, ownerEmail, run.instanceId, messageId]
   )
   if (u.rows.length) return { state: 'claimed', messageId: String(messageId) }
-  const e = await c.query(
-    `SELECT message_id FROM turn_runs WHERE session_id = $1 AND owner_email = $2 AND status = 'running' AND message_id IS NOT NULL`,
-    [sessionId, ownerEmail]
+  const e = await c.query(`SELECT message_id FROM turn_runs WHERE id = $1::uuid AND owner_email = $2`, [run.id, ownerEmail])
+  const row = e.rows[0]
+  if (row?.message_id != null) return { state: 'lost', messageId: String(row.message_id) }
+  // any run of this chat that is still running and is not this engine's own (a successor, or this run held by another instance) outranks a late commit
+  const live = await c.query(
+    `SELECT 1 FROM turn_runs WHERE session_id = $1 AND owner_email = $2 AND status = 'running' AND NOT (id = $3::uuid AND instance_id = $4) LIMIT 1`,
+    [sessionId, ownerEmail, run.id, run.instanceId]
   )
-  if (e.rows.length) return { state: 'lost', messageId: String(e.rows[0].message_id) }
-  return { state: 'no_run', messageId: String(messageId) }
+  return { state: live.rows.length ? 'dropped' : 'kept', messageId: String(messageId) }
 }
 
 /**

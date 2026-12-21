@@ -120,6 +120,8 @@ async function insertArtifact(c: DbClient, userEmail: Ident, sessionId: unknown,
 
 export type TurnAnswerInput = {
   sessionId: string | number
+  /** the engine's own run (id and the instance that holds it): the answer is claimed on THAT run only. Absent: no run to arbitrate (legacy boot) */
+  run?: { id: string; instanceId: string } | null
   chartState?: { nextId: number; items: unknown[] } | null
   blocks?: Block[]
   message: MessageInput
@@ -128,7 +130,18 @@ export type TurnAnswerInput = {
   refused?: readonly RefusedEdit[]
   lang?: string
 }
-export type TurnAnswerResult = { id: string; created_at: unknown; blocks: Block[]; versions: CommittedVersion[]; refused: RefusedEdit[]; content: string }
+export type TurnAnswerResult = {
+  id: string
+  created_at: unknown
+  blocks: Block[]
+  versions: CommittedVersion[]
+  refused: RefusedEdit[]
+  content: string
+  /** the engine's run had ended and the chat has a newer live run: nothing was written (id is empty) */
+  dropped?: true
+  /** the engine's run had ended, nothing else was live: the late answer was kept, unclaimed */
+  late?: 'kept'
+}
 
 /**
  * Writes the answer of a turn as one unit of work.
@@ -217,8 +230,15 @@ export async function commitTurnAnswerTx(
   if (toolTrace.length) await insertOwnedToolCalls(c, userEmail, row.id, toolTrace)
   // the engine and the shutdown salvage (server/db/turnRuns.ts salvageTurnRunTx) arbitrate on turn_runs.message_id: if the salvage got there first,
   // nothing of this answer is kept (artifacts and versions included) and its row is returned
-  const claim = await claimRunAnswerTx(c, String(userEmail), sessionId, row.id)
-  if (claim.state === 'lost') {
+  // the engine and the shutdown salvage (server/db/turnRuns.ts salvageTurnRunTx) arbitrate on turn_runs.message_id of THIS turn's run: if the salvage
+  // got there first, nothing of this answer is kept (artifacts and versions included) and its row is returned; if the run is no longer ours and the
+  // chat has a newer run, nothing is written at all (a late commit must not add a second assistant row next to the successor's turn)
+  const claim = answer.run ? await claimRunAnswerTx(c, String(userEmail), answer.run, sessionId, row.id) : null
+  if (claim?.state === 'dropped') {
+    await c.query('ROLLBACK TO SAVEPOINT turn_answer')
+    return { id: '', created_at: null, blocks: [], versions: [], refused: [...alreadyRefused], content: '', dropped: true }
+  }
+  if (claim?.state === 'lost') {
     await c.query('ROLLBACK TO SAVEPOINT turn_answer')
     const won = (await c.query(`SELECT id, created_at, content, blocks FROM chat_messages WHERE id = $1`, [claim.messageId])).rows[0]
     return { id: String(won.id), created_at: won.created_at, blocks: (won.blocks as Block[] | null) ?? [], versions: [], refused: [...alreadyRefused], content: String(won.content ?? '') }
@@ -227,6 +247,6 @@ export async function commitTurnAnswerTx(
   // the last check before COMMIT: a cancel observed up to here rolls it all back
   signal?.throwIfAborted()
   // chart blocks come back with their chartId (stamped on the row insertOwnedMessage wrote): the stream announces what the row stores
-  return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content }
+  return { id: row.id, created_at: row.created_at, blocks: (row.blocks as Block[] | undefined) ?? stored, versions, refused, content, ...(claim?.state === 'kept' ? { late: 'kept' as const } : {}) }
 }
 
