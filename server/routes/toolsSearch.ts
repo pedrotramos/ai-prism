@@ -3,7 +3,7 @@
 import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
 import { searchUcFunctions } from '../tools.ts'
-import { searchGenieSpaces } from '../genie.ts'
+import { searchGenieSpaces } from '../domains/genie/genie.ts'
 import { searchVectorIndexes } from '../vectorSearch.ts'
 import { searchExternalMcpConnections } from '../externalMcp.ts'
 import { auth as realAuth } from '../middleware/auth.ts'

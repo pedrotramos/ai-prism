@@ -1,7 +1,7 @@
 // No custom property of a slide document carries a foreign URL (design-slides §4.6, QA r2).
 //
 // `--x:url(https://…)` fetches nothing by itself, but any `var(--x)` elsewhere in the slide (a surface copied from a specimen, the model's own rule, a DS class) turns it
-// into a request the browser makes with no click. The persisted-deck sanitizer already strips remote url() from every <style> and attribute (server/sanitizeDsHtml.ts);
+// into a request the browser makes with no click. The persisted-deck sanitizer already strips remote url() from every <style> and attribute (server/domains/branding/sanitizeDsHtml.ts);
 // this guard sits in the document builder (shared/slideDocument.ts) so the live preview, which shows a slide before it is persisted, and every other surface, is covered
 // whatever the slide's origin.
 //

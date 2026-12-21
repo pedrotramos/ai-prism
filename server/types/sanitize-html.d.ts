@@ -1,5 +1,5 @@
 // sanitize-html ships no types and @types/sanitize-html is not a dependency: this declares
-// only the surface server/sanitizeDsHtml.ts uses (the default export and the options it passes).
+// only the surface server/domains/branding/sanitizeDsHtml.ts uses (the default export and the options it passes).
 declare module 'sanitize-html' {
   interface Options {
     allowedTags?: string[]
