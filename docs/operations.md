@@ -565,7 +565,7 @@ for the roles and the manual commands.
 
 **From the command line.** `scripts/migrate.mjs` uses the standard Postgres variables
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) and the app's
-`PG_SSL_CA`/`PG_SSL_VERIFY` (`PG_SSL_REJECT_UNAUTHORIZED` is its old name). On Lakebase,
+`PG_SSL_CA` and `PGSSL_ALLOW_UNVERIFIED` (the chain is verified by default; `PG_SSL_VERIFY=0` and `PG_SSL_REJECT_UNAUTHORIZED=0` are older names of the opt-out). On Lakebase,
 use a database credential of the table owner as `PGPASSWORD`
 (`databricks postgres generate-database-credential <endpoint>`). The CLI
 token is not accepted. Every command first prints its target
@@ -935,7 +935,7 @@ grows with how much the caller has written (about 0.5 s at 70,000 vectors).
 ### 6.14 Unattended runs: identity
 
 A scheduled agent runs one chat turn with nobody at the keyboard. This subsection says whose identity each part of
-that run uses. The scheduler (`server/scheduler/index.ts`) starts the run core (`server/scheduler/run.ts`,
+that run uses. The scheduler (`server/domains/schedules/index.ts`) starts the run core (`server/domains/schedules/run.ts`,
 `runTurnHeadless` in `server/turn.ts`) only when `AGENTS_ENABLED=1`; with the variable absent nothing starts it, the
 agent routes answer 404 `agents_disabled` and the UI is hidden. The three interactive turn routes behave exactly as
 before. Enabling, monitoring and rolling back: [6.15](#615-scheduled-agents-enable-grants-monitor-disable-roll-back).

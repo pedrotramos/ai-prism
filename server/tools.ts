@@ -27,7 +27,7 @@ import { describeVectorIndexColumns, queryVectorIndexRows } from './vectorSearch
 import { workspaceHostOf, type SourceSeed } from './citations.ts'
 import { parseGenieAssets, type GenieAssetRefs } from './domains/genie/genieProvenance.ts'
 import { verifyAssets } from './assetVerify.ts'
-import { pythonUdfDDL } from '../shared/pythonUdf.js'
+import { pythonUdfDDL } from '../shared/pythonUdf.ts'
 import { randomUUID } from 'node:crypto'
 import { generateImage } from './llm.ts'
 import { putImageDataUrl, deleteImageFile } from './imageStore.ts'
@@ -36,10 +36,10 @@ import { logEgress } from './egressLog.ts'
 import { searchWeb, renderWebSearchForModel, webSearchSourceSeeds } from './webSearch/index.ts'
 import { webSearchEngine } from './webSearchEngine.ts'
 import { isPlainName, sanitizeLabel, sanitizeMetadata } from './toolMetadata.ts'
-import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
-import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './scheduleTool.ts'
-import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './agents/sources.ts'
-import type { AgentRegistry } from './agents/sources.ts'
+import { artifactToolDefs, invokeArtifactTool, ARTIFACT_TOOL_KIND } from './domains/artifacts/artifactTools.ts'
+import { invokeScheduleTool, scheduleToolDef, SCHEDULE_TOOL_KIND } from './domains/schedules/scheduleTool.ts'
+import { agentSourceAllowed, defaultAgentRegistry, invokeAgentTool, isAgentKey, MAX_AGENT_TOOLS, sourceOfKey } from './domains/agents/agents/sources.ts'
+import type { AgentRegistry } from './domains/agents/agents/sources.ts'
 import { agentToolFnName } from '../shared/agents.ts'
 import type { AgentKey } from '../shared/agents.ts'
 
@@ -230,7 +230,7 @@ function imageErrMsgs(lang: string) {
 let builtinReady = false
 export async function ensureBuiltinPythonTool(token: string): Promise<void> {
   if (builtinReady) return
-  // The DDL lives in shared/pythonUdf.js so the deploy-time bundle job and this
+  // The DDL lives in shared/pythonUdf.ts so the deploy-time bundle job and this
   // lazy runtime provisioning stay byte-for-byte identical.
   await execStatement(token, pythonUdfDDL(pythonFqName()))
   builtinReady = true
@@ -659,7 +659,7 @@ export async function buildToolDefs(
     mcpInfo = new Map(),
     suppressDataTools = false,
     // the turn's artifact capabilities ({ deck, spreadsheet, document }): offers
-    // create_/update_ tools for each (server/artifactTools.js, W2-12)
+    // create_/update_ tools for each (server/domains/artifacts/artifactTools.js, W2-12)
     artifacts = null,
     schedule = null,
     // turn-time credential admission of an MCP ref (W2-11d): name → { ok }.

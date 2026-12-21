@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=27afd83444d4dce57c37d71ac277b802f1582aa8 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=9424e35a7ca5fb3caf0daa786c33944ac7aade35 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -97,6 +97,9 @@ sirve el frontend estático e instala el manejador de errores final.
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 para quien no es administrador. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: crea el schema una vez por proceso (latch de promesa: las solicitudes simultáneas esperan el mismo DDL) e intenta los grants del SP en cada solicitud. |
 | `server/middleware/{requestId,security}.js` | Puntos de extensión que, por ahora, solo pasan la solicitud al siguiente paso. |
+| `server/domains/schedules/` | El dominio de programaciones: el motor y el programador de agentes (`index.ts`, también la superficie pública del dominio), grants y rotación de claves, la tool y la directiva de programación, `routes/` (dueño, propuestas, grant, rotate-key, admin) y los lints de identidad. |
+| `server/domains/agents/` | El dominio de agentes: definiciones, fuentes y flujo de agentes (`agents/`, `agentFlow/`), el cliente, el guard, los secrets y el OAuth de A2A, `routes/` (agentes, studio, catálogo, comparticiones, admin, OAuth A2A). Otro dominio solo lo importa por `index.ts`. |
+| `server/domains/artifacts/` | El dominio de artefactos y comparticiones: acceso, cabeceras, lease, persistencia, rechazo, tools y lista de artefactos, acceso, auditoría, expiración y snapshot de comparticiones, la política de compartición, `thumbnails/`, `routes/` (artefactos, versiones, miniaturas, comparticiones, versiones de compartición, admin) e `index.ts`, la superficie pública del dominio. |
 | `server/sse.ts` | `openSse(res)` y `makeSend(res)`: encabezados y escritura de eventos SSE de las rutas de turno. |
 | `server/turn.ts` | Las tres rutas que generan una respuesta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) y lo que comparten: ventana de historial, herramientas, `runAssistantTurn`, avisos, deck por outline y persistencia de artefactos. |
 | `server/models.ts` | Caché del catálogo de modelos del usuario, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
@@ -147,7 +150,7 @@ forma relevante se convierte en `.ts` en el mismo PR. La decisión y sus motivos
   4. Actualiza cada importador a la extensión real (`./foo.ts`, `../foo.ts` y el
      `import('./foo.ts')` dinámico). Conserva un shim `foo.js` de una línea
      (`export * from './foo.ts'`, más `export { default } from './foo.ts'` si hay default) solo
-     cuando algún importador no pueda importar `.ts`. `shared/**` conserva sus shims.
+     cuando algún importador no pueda importar `.ts`. `shared/**` ya no tiene shims (eliminados en RS-3).
   5. Revisa los tres consumidores: `npm run typecheck`, `node tests/run.mjs --list` (aparece
      `foo.test.ts`) y `npm run bundle` (esbuild compila el `.ts` hacia `server-dist`; nunca
      hagas commit de `client/dist` ni `server-dist`).

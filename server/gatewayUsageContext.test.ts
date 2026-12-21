@@ -38,7 +38,7 @@ const CONTROL_PLANE_PATH_DECL = /const CONTROL_PLANE_PATH = '\/api\/2\.0\/servin
 const ALLOWED: Record<string, Allowance[]> = {
   // the one place that holds the real fetch for the gateway: fetchTagged's default implementation
   'llm.ts': [{ re: /impl: typeof fetch = fetch/g, max: 1, why: 'fetchTagged defaults to the real fetch' }],
-  'agents/unitySource.ts': [
+  'domains/agents/agents/unitySource.ts': [
     { re: /const fetchImpl = deps\.fetchImpl \?\? fetch/g, max: 1, why: 'the injectable fetch (tests); every use of it is checked below' },
     {
       re: /fetchImpl\(`\$\{origin\}\$\{CONTROL_PLANE_PATH\}\$\{suffix\}`, \{ method: 'GET', redirect: 'manual', signal, headers: controlHeaders\(c\) \}\)/g,
@@ -234,7 +234,7 @@ test('sched-obs QA r2: the unity allowlist is ONE GET of the control-plane path,
   const BIND = 'const fetchImpl = deps.fetchImpl ?? fetch'
   const POST_TAGGED = 'const post = (c, origin, path, signal, body) => fetchTagged(`${origin}${path}`, init, body, fetchImpl)'
   const ok = [BIND, PATH, GET, POST_TAGGED, "await post(c, origin, '/serving-endpoints/responses', signal, body)"]
-  assert.equal(untaggedGatewayFetches([{ name: 'agents/unitySource.ts', text: ok.join('\n') }]).length, 0, 'the allowed shape passes')
+  assert.equal(untaggedGatewayFetches([{ name: 'domains/agents/agents/unitySource.ts', text: ok.join('\n') }]).length, 0, 'the allowed shape passes')
   const mutate = (from: string, to: string) => ok.join('\n').replace(from, to)
   for (const [label, text] of [
     ['a POST through the raw call', mutate("method: 'GET'", "method: 'POST'")],
@@ -242,7 +242,7 @@ test('sched-obs QA r2: the unity allowlist is ONE GET of the control-plane path,
     ['a second raw call', `${ok.join('\n')}\nawait fetchImpl(url, { method: 'GET' })`],
     ['the same shape in another file', ok.join('\n')],
   ] as const) {
-    const name = label === 'the same shape in another file' ? 'agents/other.ts' : 'agents/unitySource.ts'
+    const name = label === 'the same shape in another file' ? 'agents/other.ts' : 'domains/agents/agents/unitySource.ts'
     assert.equal(untaggedGatewayFetches([{ name, text }]).length, 1, label)
   }
 })

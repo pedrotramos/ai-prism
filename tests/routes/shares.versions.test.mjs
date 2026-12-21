@@ -93,7 +93,7 @@ before(async () => {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
   const { default: express } = await import('express')
-  const { default: registerShareRoutes } = await import('../../server/routes/shares.ts')
+  const { default: registerShareRoutes } = await import('../../server/domains/artifacts/routes/shares.ts')
   const app = express()
   app.use(express.json({ limit: '5mb' }))
   registerShareRoutes(app, deps)

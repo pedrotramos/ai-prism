@@ -3,7 +3,7 @@
 // of that so a preview cell can show its COMPUTED VALUE (e.g. Saldo = 3.500)
 // while the formula bar shows the resolved A1 formula (=B5-B6).
 //
-// Layout + formula-token resolution come from ../../../shared/sheetModel.js —
+// Layout + formula-token resolution come from ../../../shared/sheetModel.ts —
 // the SAME module the server exporter uses — so the gutter row/col a cell shows
 // and the A1 a token resolves to are IDENTICAL to the exported file. This file
 // adds only the value evaluator on top of that shared model.
@@ -12,8 +12,8 @@
 // emits (SUM, SUMIF, SUMIFS, COUNTIF, COUNTIFS, AVERAGE, IF, ROUND, MIN, MAX,
 // ABS) plus arithmetic/comparisons. Anything it can't evaluate returns '' — a
 // blank preview, never a wrong number (Excel still computes it on export).
-import { materializeWorkbook as buildModel, resolveFormula, colLetter, colIndex, norm, isFormula } from '../../../shared/sheetModel.js'
-import type { ColumnIndex, FormulaContext, MaterializedSheet, MaterializedWorkbook, NamedCells, WorkbookSpec } from '../../../shared/sheetModel.js'
+import { materializeWorkbook as buildModel, resolveFormula, colLetter, colIndex, norm, isFormula } from '../../../shared/sheetModel.ts'
+import type { ColumnIndex, FormulaContext, MaterializedSheet, MaterializedWorkbook, NamedCells, WorkbookSpec } from '../../../shared/sheetModel.ts'
 
 type Scalar = string | number | boolean | null | undefined
 // A range value is a FLAT column-major array carrying non-enumerable 2D metadata.

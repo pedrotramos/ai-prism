@@ -60,7 +60,7 @@ let A: typeof import('./agentScheduler.ts')
 let K: typeof import('./scheduleTokenKeys.ts')
 let G: typeof import('./scheduleGrants.ts')
 let P: typeof import('./pool.ts')
-let R: typeof import('../scheduler/keyRotation.ts')
+let R: typeof import('../domains/schedules/keyRotation.ts')
 let S: typeof import('../tokenKeyStore.ts')
 let KS: typeof import('../keyStores.ts')
 const quiet = { log() {}, warn() {} }
@@ -92,7 +92,7 @@ async function setup() {
   K = await import('./scheduleTokenKeys.ts')
   G = await import('./scheduleGrants.ts')
   P = await import('./pool.ts')
-  R = await import('../scheduler/keyRotation.ts')
+  R = await import('../domains/schedules/keyRotation.ts')
   S = await import('../tokenKeyStore.ts')
   KS = await import('../keyStores.ts')
 }

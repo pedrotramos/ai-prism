@@ -2,8 +2,8 @@
 // the chart edit when the deck update rewrites a different slide.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
-import { createArtifactStage } from './artifactPersist.ts'
+import { artifactToolDefs, invokeArtifactTool } from './domains/artifacts/artifactTools.ts'
+import { createArtifactStage } from './domains/artifacts/artifactPersist.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any

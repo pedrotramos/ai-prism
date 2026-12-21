@@ -385,8 +385,9 @@ test('GET /api/sessions/:id carries { share } for a recipient (her role and the 
   assert.equal((await call('GET', `/api/sessions/${w.s}`, STRANGER)).status, 404)
 })
 
-test('shareRank answers for a SHARE token (its creator owns it); a revoked share ranks 0', { skip: SKIP }, async () => {
-  const { shareRank } = await import('../../server/shareAccess.ts')
+test('sourceRank: the highest live rank over the source (4 for the chat’s creator), for a chat and for an artifact; shareRank stays the share’s', { skip: SKIP }, async () => {
+  const { sourceRank } = await import('../../server/sourceAccess.ts')
+  const { shareRank } = await import('../../server/domains/artifacts/shareAccess.ts')
   const w = await world()
   // shareRank answers for a SHARE token (the owner of the share is its creator): given a chat id it is 0
   const t = (await q(`SELECT token FROM shares WHERE id = $1`, [w.sh]))[0].token

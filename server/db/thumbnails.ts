@@ -5,12 +5,12 @@
 // The work per thumbnail is two queries on a miss and one on a hit, counted by the route tests:
 //   readThumbAccess  the access query: is it readable, and at which revision / version (the cache key needs both)
 //   readThumbSource  the content query: ONLY what the card draws (a deck's first slide, a sheet's first sheet, the top of a document), never the whole artifact
-import { artifactReadSql } from '../artifactAccess.ts'
-import { LEASE_TABLE } from '../artifactLease.ts'
-import { readSharingPolicy } from '../sharingPolicy.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
+import { LEASE_TABLE } from '../domains/artifacts/artifactLease.ts'
+import { readSharingPolicy } from '../domains/artifacts/sharingPolicy.ts'
 import { isVersionsSnapshot, loadShare, readable } from './shares.ts'
 import type { DbClient } from './pool.ts'
-import type { ThumbSource } from '../thumbnails/compose.ts'
+import type { ThumbSource } from '../domains/artifacts/thumbnails/compose.ts'
 import { VERSIONED_KINDS } from '../../shared/artifactVersions.ts'
 import type { VersionedKind } from '../../shared/artifactVersions.ts'
 

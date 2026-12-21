@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ExcelJS from 'exceljs'
 import { renderXlsx } from './xlsx-export.ts'
-import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.js'
+import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from '../shared/sheetInstructions.ts'
 
 const SPEC = { type: 'spreadsheet', title: 'T', sheets: [{ name: 'S', blocks: [{ kind: 'section', text: 'Header' }] }] }
 

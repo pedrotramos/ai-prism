@@ -184,3 +184,21 @@ test('groups fail closed on anything but a complete 200: other 2xx, totalResults
   const { resolve } = resolverWith(async () => scimResponse(200, { groups: [{ display: 'G' }], totalResults: 1 }))
   assert.deepEqual(await resolve('a@example.com', 'tok'), ['g'])
 })
+
+// C-10: 60 s TTL, and a privileged operation can drop the cached groups.
+test('groups: the success TTL is 60 s and invalidate(email) forces a fresh SCIM read', async () => {
+  const mod = (await import('./access.ts')) as { GROUPS_TTL_MS: number }
+  assert.equal(mod.GROUPS_TTL_MS, 60_000)
+  let calls = 0
+  let groups = [{ display: 'Team' }]
+  const { resolve } = resolverWith(async () => {
+    calls++
+    return scimResponse(200, { groups })
+  })
+  assert.deepEqual(await resolve('a@example.com', 'tok'), ['team'])
+  groups = []
+  assert.deepEqual(await resolve('a@example.com', 'tok'), ['team'], 'cached')
+  ;(resolve as unknown as { invalidate(email?: string): void }).invalidate('A@Example.com')
+  assert.deepEqual(await resolve('a@example.com', 'tok'), [], 'revocation seen after invalidate')
+  assert.equal(calls, 2)
+})

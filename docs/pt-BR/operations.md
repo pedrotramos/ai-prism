@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=c591e1c793f5e34356630441367a10ed22f02856 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=21d8954a4c45f2a3bd3e6125585e61199874d421 status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -569,7 +569,7 @@ no `public` e tenta de novo um minuto depois. Os roles e os comandos manuais est
 
 **Pela linha de comando.** `scripts/migrate.mjs` usa as variáveis padrão do Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) e os mesmos
-`PG_SSL_CA`/`PG_SSL_VERIFY` do app (`PG_SSL_REJECT_UNAUTHORIZED` é o nome antigo). No
+`PG_SSL_CA` e `PGSSL_ALLOW_UNVERIFIED` do app (a cadeia é verificada por padrão; `PG_SSL_VERIFY=0` e `PG_SSL_REJECT_UNAUTHORIZED=0` são nomes antigos da exceção). No
 Lakebase, use como `PGPASSWORD` uma credencial de banco do dono das tabelas
 (`databricks postgres generate-database-credential <endpoint>`).
 O token da CLI não é aceito. Todo comando imprime primeiro o alvo
@@ -945,7 +945,7 @@ chama, sob a RLS, e cresce com o quanto a pessoa já escreveu (cerca de 0,5 s co
 ### 6.14 Execuções sem supervisão: identidade
 
 Um agente agendado roda um turno de chat sem ninguém ao teclado. Esta subseção diz de quem é a identidade de cada
-parte dessa execução. O agendador (`server/scheduler/index.ts`) inicia o núcleo da execução (`server/scheduler/run.ts`,
+parte dessa execução. O agendador (`server/domains/schedules/index.ts`) inicia o núcleo da execução (`server/domains/schedules/run.ts`,
 `runTurnHeadless` em `server/turn.ts`) somente com `AGENTS_ENABLED=1`; sem a variável nada o inicia, as rotas de
 agentes respondem 404 `agents_disabled` e a interface fica oculta. As três rotas interativas de turno se comportam
 exatamente como antes. Ativar, monitorar e reverter: [6.15](#615-agentes-agendados-ativar-permissões-monitorar-desativar-reverter).

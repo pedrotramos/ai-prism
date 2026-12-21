@@ -306,7 +306,7 @@ AI Prism ships its own UDF (`ai_prism_python_exec`) instead of using
 `system.ai.python_exec`. Ours honors a `result` variable, captures `stdout`
 **and** handles exceptions by returning `"ERROR: ..."` without failing the query.
 The platform function fails the whole statement on any error. The definition
-lives in `shared/pythonUdf.js` (the single source of truth). The deploy job uses
+lives in `shared/pythonUdf.ts` (the single source of truth). The deploy job uses
 the version generated in `bundle/python_udf_ddl.py` (via
 `node scripts/gen-python-udf-ddl.mjs`), and the app provisions it at runtime too.
 The two are identical, byte for byte.
@@ -386,10 +386,10 @@ The SP's client id is `service_principal_client_id` in
 `databricks apps get ai-prism -p <PROFILE> -o json`. Never paste the credential
 into a file or a chat; it expires within an hour.
 
-**TLS.** The connection is always encrypted. The server chain is verified only
-with `PG_SSL_VERIFY=1` (Node's trust store) or `PG_SSL_CA` (a pinned CA, which
-turns verification on). `PG_SSL_VERIFY=0` turns it off for diagnostics.
-`PG_SSL_REJECT_UNAUTHORIZED` still works as the old name of `PG_SSL_VERIFY`.
+**TLS.** The connection is always encrypted and, since 2.1.0, the server chain is
+verified against Node's trust store (Lakebase's certificate is publicly trusted).
+`PG_SSL_CA` pins a CA instead. `PGSSL_ALLOW_UNVERIFIED=1` is the explicit opt-out
+(one warning at boot; `PG_SSL_VERIFY=0` and `PG_SSL_REJECT_UNAUTHORIZED=0` are its older names).
 
 ---
 

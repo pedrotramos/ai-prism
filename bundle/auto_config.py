@@ -11,7 +11,7 @@
 #      catalog/schema, so the "execute_python" tool works on the very first turn
 #      instead of being lazily created later. The DDL is the SAME one the app
 #      uses at runtime (kept in sync via bundle/python_udf_ddl.py, generated from
-#      shared/pythonUdf.js) so the two can never drift.
+#      shared/pythonUdf.ts) so the two can never drift.
 #   3. Tag the Unity Catalog objects this job creates (catalog/schema/volume/
 #      UDF) with the operator's resource tags, and keep them in sync on redeploy.
 #   4. Print a summary of the resolved config (warehouse id, Lakebase host/db)
@@ -333,7 +333,7 @@ def tag_function(fq_name, tags, catalog=None, schema=None, owned=True):
 # COMMAND ----------
 
 # Provision the built-in Python UDF. The DDL is generated from the single source
-# of truth (shared/pythonUdf.js) into bundle/python_udf_ddl.py so the deploy-time
+# of truth (shared/pythonUdf.ts) into bundle/python_udf_ddl.py so the deploy-time
 # and runtime definitions are byte-for-byte identical.
 from python_udf_ddl import python_udf_ddl  # noqa: E402
 
