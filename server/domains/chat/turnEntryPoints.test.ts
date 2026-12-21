@@ -12,7 +12,9 @@ const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true })
 const sources = walk(SERVER).filter((f) => /\.(ts|js)$/.test(f) && !/\.test\./.test(f))
 
 test('every prepareTurn call states `interactive`; only the three chat routes say true', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'domains/chat/turn.ts'), 'utf8')
+  // RS-13: the turn body is split across domains/chat/turn/*.ts: every starter is searched in all of them
+  const turnDir = path.join(SERVER, 'domains/chat/turn')
+  const src = fs.readdirSync(turnDir).filter((f) => f.endsWith('.ts')).sort().map((f) => fs.readFileSync(path.join(turnDir, f), 'utf8')).join('\n')
   // each call's argument block, read up to its closing `})` on the same nesting level
   const blocks: string[] = []
   for (const m of src.matchAll(/await prepareTurn\(\{/g)) {
@@ -30,9 +32,9 @@ test('every prepareTurn call states `interactive`; only the three chat routes sa
   }
 })
 
-test('the tool loop has no caller outside turn.ts (per-turn flag) and the agent graph node (delegated gate)', () => {
+test('the tool loop has no caller outside turn/ (per-turn flag) and the agent graph node (delegated gate)', () => {
   const callers = sources.filter((f) => /\brunModelToolLoop\(/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(SERVER, f).split(path.sep).join('/')).sort()
-  assert.deepEqual(callers, ['domains/agents/agentFlow/agentNode.ts', 'domains/chat/modelToolLoop.ts', 'domains/chat/turn.ts'])
+  assert.deepEqual(callers, ['domains/agents/agentFlow/agentNode.ts', 'domains/chat/modelToolLoop.ts', 'domains/chat/turn/engine.ts'])
   assert.match(fs.readFileSync(path.join(SERVER, 'domains/agents/agentFlow/agentNode.ts'), 'utf8'), /mcpWriteGate:\s*'delegated'/)
 })
 
