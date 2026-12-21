@@ -14,7 +14,7 @@ export interface ChartPoint {
   y?: number
 }
 
-export interface ChartSeries {
+interface ChartSeries {
   name?: string
   data: ChartPoint[]
 }
@@ -169,12 +169,6 @@ export function readChartSpec(block: unknown, locale = 'en'): ChartSpec | null {
   if (!raw) return null
   const r = validateChartSpec(raw, { locale })
   return r.fatal ? null : r.spec
-}
-
-export type ChartEngine = 'echarts' | 'legacy'
-/** CHART_ENGINE: `legacy` keeps today's Recharts path for the v1 kinds; anything else is ECharts (the default). */
-export function resolveChartEngine(raw: unknown): ChartEngine {
-  return typeof raw === 'string' && raw.trim().toLowerCase() === 'legacy' ? 'legacy' : 'echarts'
 }
 
 /** The rows behind a chart as a `table` block, for the "View data" toggle. */

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { ChartBlockData } from './blockData.ts'
-import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews, readChartSpec, resolveChartEngine, chartViewOptions, rawSpecTable, rawSpecTitle } from './blockData.ts'
+import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews, readChartSpec, chartViewOptions, rawSpecTable, rawSpecTitle } from './blockData.ts'
 import { contrastRatio, parseColor } from '../../../../shared/chartValue.ts'
 
 // --- document teaser (ux#20: first paragraph, never raw table syntax)
@@ -241,15 +241,6 @@ test('readChartSpec: nothing renderable gives null (the shell then shows the dat
 test('chart view options: the chart and its table, nothing else; a matrix reads its table as the pivot', () => {
   assert.deepEqual(chartViewOptions(false), ['chart', 'table'])
   assert.deepEqual(chartViewOptions(true), ['chart', 'pivot'])
-})
-
-test('CHART_ENGINE: echarts unless the value says legacy', () => {
-  assert.equal(resolveChartEngine(undefined), 'echarts')
-  assert.equal(resolveChartEngine(null), 'echarts')
-  assert.equal(resolveChartEngine('echarts'), 'echarts')
-  assert.equal(resolveChartEngine('legacy'), 'legacy')
-  assert.equal(resolveChartEngine(' LEGACY '), 'legacy')
-  assert.equal(resolveChartEngine('nonsense'), 'echarts')
 })
 
 // --- the chart type switch (Q15-A): only kinds the data already fits

@@ -285,7 +285,7 @@ restored when you reopen the session.
   The backend resolves the references against the real data and sends an SSE event
   `{ type: 'blocks', blocks }` after the text finishes streaming.
 - The frontend renders each block in `client/src/components/blocks/`: `ChartBlock` (bar, line, area,
-  and pie charts, drawn with Recharts), `TableBlock`, and `InsightCard`. If there isn't enough data
+  and pie charts, drawn with ECharts), `TableBlock`, and `InsightCard`. If there isn't enough data
   for a reliable chart, no block is forced, and the reply stays text only.
 - Besides the reference mode (`candidate_N`), the `chart` block accepts an **inline series** supplied
   by the model itself (`chartType` + `series→data→{label,value}`). This is the path for data that

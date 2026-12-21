@@ -1,7 +1,7 @@
 // v1 <-> v2 (design-charts.md §R.5, "v1 fences are accepted forever"). A v1 chart block is `{type:'chart', chartType, title?, caption?, series,
 // xLabel?, yLabel?, rowLabel?, colLabel?, valueLabel?}` (shared/chartValue.ts). `upgradeChartBlock` maps it onto a spec v2 without losing a
-// field, so that `downgradeChartBlock(upgradeChartBlock(b))` is `b` for the 8 v1 kinds. `downgradeChartBlock` is what the `CHART_ENGINE=legacy`
-// path renders: a type with no v1 kind (or data with no series) has no v1 form and the caller shows a table. Pure: no I/O.
+// field, so that `downgradeChartBlock(upgradeChartBlock(b))` is `b` for the 8 v1 kinds. `downgradeChartBlock` is what the pivot view still reads
+// (PivotBlock takes a v1 block): a type with no v1 kind (or data with no series) has no v1 form and the caller shows a table. Pure: no I/O.
 import type { ChartFormat, ChartSpec, ChartType, ScatterPoint } from './chartSpec.ts'
 import { CHART_KINDS, type ChartKind, type Series, type ValuePoint, type XYPoint } from './chartValue.ts'
 import { binValues } from './chartDerive.ts'
@@ -66,9 +66,9 @@ export function upgradeChartBlock(block: unknown): ChartSpec | null {
 const V1_TYPES: readonly string[] = ['bar', 'line', 'area', 'pie', 'heatmap', 'scatter', 'histogram']
 
 /**
- * A spec v2 as a v1 chart block, for the legacy engine; null when the type has no v1 kind, or the data has no v1 shape (an unresolved ref, a
+ * A spec v2 as a v1 chart block, for the pivot view; null when the type has no v1 kind, or the data has no v1 shape (an unresolved ref, a
  * point list on a bar). What v1 has no field for (highlight, annotations, labels, ...) is dropped, never invented. A histogram of raw
- * distributions is binned (`format.bins`), so the legacy engine can still draw it.
+ * distributions is binned (`format.bins`), so the pivot view can still draw it.
  */
 export function downgradeChartBlock(spec: ChartSpec): V1ChartBlock | null {
   if (!isObj(spec) || !isObj(spec.data) || !V1_TYPES.includes(spec.type)) return null

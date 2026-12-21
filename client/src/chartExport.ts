@@ -2,22 +2,15 @@ import { chartToCsv } from '../../shared/chart/describe.ts'
 import type { ChartSpec } from '../../shared/chartSpec.ts'
 
 // Rasterizes a live chart <svg> into a downloadable PNG. The ECharts surface
-// paints resolved colours (no var()), so it serialises as is; the legacy Recharts
-// path sets colors via CSS custom properties (var(--faint), var(--border), ...) so
-// they follow the app's theme — but those only resolve inside this document.
-// A detached SVG loaded into an <img> from a blob URL has no access to this
-// page's :root variables, so every var(...) is inlined to its current
-// resolved value in the serialized markup before rasterizing.
+// paints resolved colours, so it serialises as is. A detached SVG loaded into an
+// <img> from a blob URL has no access to this page's :root variables, so any
+// var(...) is inlined to its current resolved value in the serialized markup
+// before rasterizing.
 export function downloadChartAsPng(containerEl: HTMLElement | null | undefined, filename = 'grafico'): void {
-  // The chart's SVG is the one Recharts renders inside its ResponsiveContainer
-  // (class `.recharts-surface`). Scope to that — a bare querySelector('svg')
+  // The chart's SVG is marked data-chart-surface. Scope to that — a bare querySelector('svg')
   // would match the FIRST <svg> in the card, which is the header's inline
   // download-button icon, so the "export" would download the button glyph.
-  // The heatmap is our own SVG (no Recharts), marked data-chart-surface.
-  const svg =
-    containerEl?.querySelector('svg[data-chart-surface]') ||
-    containerEl?.querySelector('.recharts-surface') ||
-    containerEl?.querySelector('.recharts-wrapper svg')
+  const svg = containerEl?.querySelector('svg[data-chart-surface]')
   if (!svg) return
 
   const rootStyle = getComputedStyle(document.documentElement)
