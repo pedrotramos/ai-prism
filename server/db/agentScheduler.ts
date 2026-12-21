@@ -2,7 +2,7 @@
 //
 // Identity. The claim, the lease recovery and the per-agent bookkeeping run in a transaction with NO user identity
 // (withTx('')) in which this module, and only this module, sets app.scheduler = 'on' with set_config(..., true): the
-// flag ends with the transaction and never stays on a pooled connection (a lint test, server/scheduler/identity.lint.test.ts,
+// flag ends with the transaction and never stays on a pooled connection (a lint test, server/domains/schedules/identity.lint.test.ts,
 // keeps the string out of every other file). The policies of migration 0015 let that identity read approved agents,
 // read and write agent_runs, and insert `system` audit rows of kind agent.run.*; it reads no other table. The two calls
 // made on behalf of a running run (renewLease, finishRun) use the OWNER's identity instead, like the rest of the run.
@@ -15,7 +15,7 @@
 //
 // Time. Every decision (due, grace, lease expiry) compares against SQL `COALESCE($now, now())`: the caller's `now`
 // (tests) or the database's own clock. This module never reads the process clock; the process clock only arms timers
-// (server/scheduler/index.ts). JS arithmetic here is between two values that both came from the database.
+// (server/domains/schedules/index.ts). JS arithmetic here is between two values that both came from the database.
 //
 // Codes only: an agent_runs.error_code, a disabled_reason and an audit row carry codes and ids, never a message.
 import { withTx } from './pool.ts'
@@ -23,9 +23,9 @@ import crypto from 'node:crypto'
 import { AGENT_SCHEDULER_LOCK_KEY, SCHEDULE_CLAIM_LOCK_KEY, SCHEDULE_KEY_ROTATION_LOCK_KEY, schedulesEnvelopeLockName, schedulesLockName } from '../lockKeys.ts'
 import type { DbClient } from './pool.ts'
 import { recordAdminAction, SYSTEM_ACTOR } from '../audit.ts'
-import type { AgentDefinition, AgentSchedule } from '../agents/definition.ts'
-import { NEUTRAL_RUN_ERRORS } from '../scheduler/run.ts'
-import type { ClaimedRun, RunOutcome } from '../scheduler/run.ts'
+import type { AgentDefinition, AgentSchedule } from '../domains/agents/agents/definition.ts'
+import { NEUTRAL_RUN_ERRORS } from '../domains/schedules/run.ts'
+import type { ClaimedRun, RunOutcome } from '../domains/schedules/run.ts'
 import { logger } from '../log.ts'
 import { groupRuns, MAX_RUNS_PER_DISPATCH } from './schedules.ts'
 
@@ -62,7 +62,7 @@ export interface ClaimOptions {
   /** an occurrence missed by more than this becomes one skipped/missed row */
   graceMs: number
   now?: Date | null
-  /** first occurrence strictly after `after` (server/agents/schedule.ts) */
+  /** first occurrence strictly after `after` (server/domains/agents/agents/schedule.ts) */
   next: (s: AgentSchedule, after: Date) => Date
   /** consecutive transient failures that disable an agent whose lease expired (default 3) */
   failureThreshold?: number
@@ -788,7 +788,7 @@ export async function withKeyRotationLeader<T>(fn: (c: DbClient) => Promise<T>):
 }
 
 
-/** Whether this database is marked non-prod (app_settings `schedules_non_prod` = true): the only way a LOCAL process may run the schedule engine (server/scheduler/engineGuard.ts). */
+/** Whether this database is marked non-prod (app_settings `schedules_non_prod` = true): the only way a LOCAL process may run the schedule engine (server/domains/schedules/engineGuard.ts). */
 export async function readNonProdMarker(): Promise<boolean> {
   return withTx('', null, async (c: DbClient) => {
     await asScheduler(c)
@@ -800,7 +800,7 @@ export async function readNonProdMarker(): Promise<boolean> {
 
 /**
  * The admin's envelope as the DATABASE says it, right now (app_settings `schedules_enabled`, true only for an explicit true; absent = off, as the claim reads it). Read as the
- * scheduler identity. This is what a user credential is checked against AT THE MOMENT it is presented (server/scheduler/offlineGrant.ts): never only the process's cache.
+ * scheduler identity. This is what a user credential is checked against AT THE MOMENT it is presented (server/domains/schedules/offlineGrant.ts): never only the process's cache.
  */
 export async function readEnvelopePersisted(): Promise<boolean> {
   return withTx('', null, async (c: DbClient) => {

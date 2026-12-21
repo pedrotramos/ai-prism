@@ -427,7 +427,7 @@ test('owner-side: createSchedule writes the schedule and its content as the owne
   await clean()
   const ana = owner('ana')
   const heard: unknown[] = []
-  const events = await import('../scheduler/scheduleEvents.ts')
+  const events = await import('../domains/schedules/scheduleEvents.ts')
   const off = events.onSchedulesChanged((s) => heard.push(s))
   const made = await S.createSchedule(ana, { name: 'Resumo', prompt: 'p', cadence: { freq: 'weekly', minute: 0, hour: 8, weekday: 1, tz: 'America/Sao_Paulo' }, language: 'pt' })
   off()

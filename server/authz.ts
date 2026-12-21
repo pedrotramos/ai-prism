@@ -35,7 +35,9 @@ export function fetchScimMe(
   })
 }
 
-const GROUPS_TTL_MS = 5 * 60 * 1000
+// C-10: 60 s (was 5 min). A privileged check bypasses it ({ fresh: true }), and
+// every admin change made through the app clears it (invalidateAdminsCache).
+export const GROUPS_TTL_MS = 60 * 1000
 const ADMINS_TTL_MS = 30 * 1000
 interface AppAdmin {
   kind: 'user' | 'group'
@@ -62,20 +64,29 @@ export function isOwner(email: string | null | undefined): boolean {
   return !!owner && !!email && email.trim().toLowerCase() === owner
 }
 
+/** Drops the cached admin list AND every cached SCIM group set (an admin or membership change). */
 export function invalidateAdminsCache(): void {
   adminsCache = { rows: null, ts: 0 }
+  groupsCache.clear()
 }
 
-async function cachedAdmins(email: string, token: string | null | undefined): Promise<AppAdmin[]> {
-  if (adminsCache.rows && Date.now() - adminsCache.ts < ADMINS_TTL_MS) return adminsCache.rows
-  const rows = await listAppAdmins(email, token)
+type AdminsSource = (email: string, token: string | null | undefined) => Promise<AppAdmin[]>
+let adminsSource: AdminsSource | null = null
+/** Test seam: replaces the app_admins read (null restores the database). */
+export function setAdminsSource(fn: AdminsSource | null): void {
+  adminsSource = fn
+}
+
+async function cachedAdmins(email: string, token: string | null | undefined, fresh = false): Promise<AppAdmin[]> {
+  if (!fresh && adminsCache.rows && Date.now() - adminsCache.ts < ADMINS_TTL_MS) return adminsCache.rows
+  const rows = await (adminsSource ?? listAppAdmins)(email, token)
   adminsCache = { rows, ts: Date.now() }
   return rows
 }
 
-export async function userGroups(email: string, token: string | null | undefined): Promise<Set<string>> {
+export async function userGroups(email: string, token: string | null | undefined, { fresh = false }: { fresh?: boolean } = {}): Promise<Set<string>> {
   const hit = groupsCache.get(email)
-  if (hit && Date.now() - hit.ts < GROUPS_TTL_MS) return hit.groups
+  if (!fresh && hit && Date.now() - hit.ts < GROUPS_TTL_MS) return hit.groups
   const groups = new Set<string>()
   try {
     const res = await fetchScimMe(token, { attributes: 'groups' })
@@ -190,15 +201,16 @@ export async function isAppAccessPrincipal(
   return { ok, reachable: true }
 }
 
-export async function isAdmin(email: string, token?: string | null): Promise<boolean> {
+/** `fresh` revalidates (no cached admin list, no cached groups): used for privileged mutations (C-10). */
+export async function isAdmin(email: string, token?: string | null, { fresh = false }: { fresh?: boolean } = {}): Promise<boolean> {
   if (isOwner(email)) return true
   try {
-    const admins = await cachedAdmins(email, token)
+    const admins = await cachedAdmins(email, token, fresh)
     const lower = (email || '').trim().toLowerCase()
     if (admins.some((a) => a.kind === 'user' && a.principal.trim().toLowerCase() === lower)) return true
     const groupAdmins = admins.filter((a) => a.kind === 'group')
     if (groupAdmins.length) {
-      const groups = await userGroups(email, token)
+      const groups = await userGroups(email, token, { fresh })
       if (groupAdmins.some((a) => groups.has(a.principal.trim().toLowerCase()))) return true
     }
   } catch (e) {

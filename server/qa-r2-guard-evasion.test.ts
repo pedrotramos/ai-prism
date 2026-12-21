@@ -16,5 +16,5 @@ test('qa r2 gateway guard rejects a raw model POST in the unity allowlist', () =
     "const url = '/serving-endpoints/chat/completions'",
     'await fetchImpl(url, { method: "POST" })',
   ].join('\n')
-  assert.equal(untaggedGatewayFetches([{ name: 'agents/unitySource.ts', text: source }]).length, 1)
+  assert.equal(untaggedGatewayFetches([{ name: 'domains/agents/agents/unitySource.ts', text: source }]).length, 1)
 })

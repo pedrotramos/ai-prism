@@ -154,6 +154,8 @@ export function securityHeaders({ env = process.env, origins = originsForRequest
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'same-origin')
     res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+    // S-02: the Apps proxy sends none (checked live). One year, no includeSubDomains, no preload.
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000')
     res.setHeader('Content-Security-Policy', lastCsp)
     next()
   }

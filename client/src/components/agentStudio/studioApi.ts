@@ -3,7 +3,7 @@ import type { Graph, GraphError } from '../../../../shared/agentGraph.ts'
 import type { NodeCatalog } from './studioLogic.ts'
 import type { BroadRequest } from './shareLogic.ts'
 
-// The Studio's calls to /api/studio-agents (server/routes/studioAgents.ts). One error type for every failure, with the HTTP status, the stable
+// The Studio's calls to /api/studio-agents (server/domains/agents/routes/studioAgents.ts). One error type for every failure, with the HTTP status, the stable
 // `code` and the graph errors of a 422, so the screen decides by code and never by message text.
 
 export class StudioApiError extends Error {

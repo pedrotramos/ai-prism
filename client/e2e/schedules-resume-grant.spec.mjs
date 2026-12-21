@@ -1,6 +1,6 @@
 // sched-resume-grant: resuming a paused schedule with no usable authorization asks for it. "Turn off" deletes the grant; the next "Resume" of a schedule the user had paused
 // must open the same authorization window (cancel or failure keeps it paused and says why; success resumes it), and a stale client view is caught by the server's
-// 409 grant_required. With an active grant Resume is one click and no window. The routes are stubbed (the server rule is proven in server/routes/schedulesOwner.test.ts).
+// 409 grant_required. With an active grant Resume is one click and no window. The routes are stubbed (the server rule is proven in server/domains/schedules/routes/schedulesOwner.test.ts).
 //
 //   E2E_PORT=<free port, never 4173> CI=1 npx playwright test client/e2e/schedules-resume-grant.spec.mjs
 //   SCHED_RESUME_SHOTS=<dir> also writes the pt light/dark screenshots

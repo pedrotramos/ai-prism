@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=baa787c771efa00fde909cb71e450db6fda1fabd status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2024274985436e947c55a36a25e6ccf293d71d31 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -377,10 +377,10 @@ O client id do SP é o `service_principal_client_id` de
 `databricks apps get ai-prism -p <PROFILE> -o json`. Nunca cole a credencial num
 arquivo ou num chat; ela expira em até uma hora.
 
-**TLS.** A conexão é sempre criptografada. A cadeia do servidor só é verificada com
-`PG_SSL_VERIFY=1` (trust store do Node) ou `PG_SSL_CA` (uma CA fixada, que liga a
-verificação). `PG_SSL_VERIFY=0` desliga a verificação para diagnóstico.
-`PG_SSL_REJECT_UNAUTHORIZED` continua aceito como nome antigo de `PG_SSL_VERIFY`.
+**TLS.** A conexão é sempre criptografada e, desde a 2.1.0, a cadeia do servidor é
+verificada contra o trust store do Node (o certificado do Lakebase é publicamente confiável).
+`PG_SSL_CA` fixa uma CA no lugar. `PGSSL_ALLOW_UNVERIFIED=1` é a exceção explícita
+(um aviso na subida; `PG_SSL_VERIFY=0` e `PG_SSL_REJECT_UNAUTHORIZED=0` são os nomes antigos).
 
 ---
 
