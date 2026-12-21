@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=67ff62dcfdb10e415cc8752af143349b8608953e status=current -->
+<!-- i18n: source=SECURITY.md source-hash=e31674e12a3bfd7ed27c38722ca5bbb1d593817a status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -119,7 +119,6 @@ Un design system (DS) es HTML y CSS que viene de afuera (un bundle de agencia, u
 | `DeckTemplateInspector.tsx:120,131` y la miniatura sin `previewCardHtml` (`DeckTemplatesSettings.tsx`) | `allow-scripts` | Aceptable. Los scripts del DS corren con origen opaco (sin cookies, sin la `/api` de la app, sin navegar la página superior ni abrir pop-ups). Aun así pueden hacer solicitudes de red hacia afuera, pero el frame solo contiene el propio DS. |
 | `deck/HtmlSlideFrame.tsx`, `deck/HtmlSlideEditor.tsx` | `allow-scripts` | Aceptable con las capas de abajo. El HTML del slide viene del modelo. El servidor (`sanitizeHtmlDeck`, `server/blocks.ts`) lo sanitiza con el sanitizador por lista de permitidos en cada escritura y en cada lectura (manejadores, URL `javascript:`, `<base>`, `<meta http-equiv>`, `<link>`, frames y formularios, `src`, `srcset`, `url()` y `@import` remotos), y la CSP aplicada bloquea cargas remotas, scripts remotos y `connect-src`. El origen es opaco (sin acceso a la API). Sigue abierto: WebRTC desde script en línea (vea el párrafo de la CSP arriba). |
 | `lib/domToSlideOps.ts:476`, `allow-same-origin`, sin scripts | `allow-same-origin` | Aceptable. Frame oculto para medir el layout durante el export. Los scripts y handlers no se ejecutan, y ningún nodo del frame se mueve al documento principal. No agregues `allow-scripts` aquí: con `allow-same-origin`, eso da acceso total a la app. |
-| `HtmlDeckPreview.tsx:53`, `allow-same-origin`, sin scripts | `allow-same-origin` | Aceptable, misma regla. El componente no se importa en ningún lugar (código muerto, candidato a eliminar). |
 
 **Seguimiento de pruebas:** hoy la presencia del atributo `sandbox` se verifica en el código fuente (`server/iframeSandbox.test.js`). Falta una prueba de UI que renderice la miniatura e inspeccione el `<iframe>` resultante.
 

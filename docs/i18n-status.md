@@ -12,9 +12,9 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 
 | English source | English blob | Português (Brasil) | Español | Note |
 |---|---|---|---|---|
-| `CONTRIBUTING.md` | `0a3f0fc` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
+| `CONTRIBUTING.md` | `2302571` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
 | `README.md` | `c0bd09b` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
-| `SECURITY.md` | `67ff62d` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
+| `SECURITY.md` | `e31674e` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `8f3732c` | [current](pt-BR/README.md) | [current](es/README.md) |  |
 | `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [machine](es/agents.md) (English changed) |  |

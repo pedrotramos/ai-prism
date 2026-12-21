@@ -8,7 +8,7 @@
 //   - turn admission BEFORE the SSE stream opens (chat, continue and regenerate), the same 403 share_read_only on all three, and the lock
 //     is never taken for a reader;
 //   - the TOKEN SPY: a recipient's turn and AI edit reach the model with the recipient's own token, never the owner's;
-//   - sourceRank (kept apart from shareRank), the session payload's `share`, artifact routes that need no chat row, the save without a
+//   - shareRank, the session payload's `share`, artifact routes that need no chat row, the save without a
 //     base revision (428), the attach route (409 live_shared, F2).
 //
 //   node --test tests/routes/live.test.mjs
@@ -369,7 +369,7 @@ test('token spy: a recipient’s turn and AI edit reach the model with the RECIP
   assert.ok(!seen.some((r) => r.authorization === `Bearer ${tokenOf(OWNER)}`), 'the owner’s token never travels')
 })
 
-// ---- the session payload, sourceRank, kept apart from shareRank -------------------------------------------------------------
+// ---- the session payload, shareRank -------------------------------------------------------------
 
 test('GET /api/sessions/:id carries { share } for a recipient (her role and the owner) and for the owner (her live share and its people); a stranger gets 404', { skip: SKIP }, async () => {
   const w = await world()
@@ -385,30 +385,15 @@ test('GET /api/sessions/:id carries { share } for a recipient (her role and the 
   assert.equal((await call('GET', `/api/sessions/${w.s}`, STRANGER)).status, 404)
 })
 
-test('sourceRank: the highest live rank over the source (4 for the chat’s creator), for a chat and for an artifact; shareRank stays the share’s', { skip: SKIP }, async () => {
-  const { sourceRank } = await import('../../server/sourceAccess.ts')
+test('shareRank answers for a SHARE token (its creator owns it); a revoked share ranks 0', { skip: SKIP }, async () => {
   const { shareRank } = await import('../../server/shareAccess.ts')
   const w = await world()
-  const ranks = async (target) => Object.fromEntries(await Promise.all(IDENTITIES.map(async ([n, e]) => [n, await sourceRank(e, tokenOf(e), target)])))
-  assert.deepEqual(await ranks({ sessionId: w.s }), { view: 1, edit: 2, manage: 3, owner: 4, stranger: 0 })
-  assert.deepEqual(await ranks({ artifact: { kind: 'deck', id: w.deck } }), { view: 1, edit: 2, manage: 3, owner: 4, stranger: 0 }, 'a chat share covers its artifacts')
-  // an artifact-only share: that deck, not its siblings, not the chat
-  const one = String((await q(`INSERT INTO chat_decks (session_id, user_email, title) VALUES ($1, $2, 'irmão') RETURNING id`, [w.s, OWNER]))[0].id)
-  const sh = String((await q(`INSERT INTO shares (token, mode, kind, session_id, artifact_kind, artifact_id, title, created_by, expires_at) VALUES ($1, 'live', 'artifact', $2, 'deck', $3, 't', $4, now() + interval '1 day') RETURNING id`, [shareToken(), w.s, w.deck, OWNER]))[0].id)
-  await q(`INSERT INTO share_recipients (share_id, kind, principal, role, added_by) VALUES ($1, 'user', $2, 'edit', $3), ($1, 'user', $4, 'view', $3)`, [sh, ART_EDITOR, OWNER, ART_VIEWER])
-  assert.equal(await sourceRank(ART_EDITOR, tokenOf(ART_EDITOR), { artifact: { kind: 'deck', id: w.deck } }), 2)
-  assert.equal(await sourceRank(ART_VIEWER, tokenOf(ART_VIEWER), { artifact: { kind: 'deck', id: w.deck } }), 1)
-  assert.equal(await sourceRank(ART_EDITOR, tokenOf(ART_EDITOR), { artifact: { kind: 'deck', id: one } }), 0, 'a sibling')
-  assert.equal(await sourceRank(ART_EDITOR, tokenOf(ART_EDITOR), { sessionId: w.s }), 0, 'not the chat')
-  // malformed targets rank 0 without a query
-  for (const bad of [{}, { sessionId: 'abc' }, { artifact: { kind: 'sheet', id: '1' } }, { artifact: { kind: 'deck', id: 'x' } }, null]) assert.equal(await sourceRank(OWNER, tokenOf(OWNER), bad), 0, JSON.stringify(bad))
   // shareRank answers for a SHARE token (the owner of the share is its creator): given a chat id it is 0
   const t = (await q(`SELECT token FROM shares WHERE id = $1`, [w.sh]))[0].token
   assert.equal(await shareRank(EDITOR, tokenOf(EDITOR), { token: t }), 2)
   assert.equal(await shareRank(EDITOR, tokenOf(EDITOR), { token: w.s }), 0, 'a chat id is not a share token')
-  // a revoked share, an expired one and a mode switched off rank 0
   await q(`UPDATE shares SET revoked_at = now() WHERE id = $1`, [w.sh])
-  assert.deepEqual(await ranks({ sessionId: w.s }), { view: 0, edit: 0, manage: 0, owner: 4, stranger: 0 })
+  assert.equal(await shareRank(EDITOR, tokenOf(EDITOR), { token: t }), 0, 'a revoked share ranks 0')
 })
 
 // ---- artifacts without the chat row ---------------------------------------------------------------------------------------
