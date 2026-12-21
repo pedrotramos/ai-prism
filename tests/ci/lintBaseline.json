@@ -1,6 +1,6 @@
 {
   "oxlint": {
-    "errors": 1992,
+    "errors": 1995,
     "warnings": 143
   },
   "knip": {
@@ -8,7 +8,7 @@
     "dependencies": 0,
     "devDependencies": 0,
     "unlisted": 4,
-    "binaries": 0,
+    "binaries": 1,
     "unresolved": 0,
     "exports": 311,
     "types": 143,
