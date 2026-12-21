@@ -119,6 +119,7 @@ test('describeFailure(): a permission problem names the role needed and the next
   assert.deepEqual(describeFailure({ status: 400, code: 'invalid_principal' }, 'members'), { key: 'projects.err.invalidPrincipal', next: 'projects.err.next.checkAddress' })
   assert.deepEqual(describeFailure({ status: 400, code: 'invalid_name' }, 'create'), { key: 'projects.err.invalidName', next: 'projects.err.next.typeName' })
   assert.deepEqual(describeFailure({ status: 400, code: 'instructions_too_long' }, 'edit'), { key: 'projects.err.tooLong', next: 'projects.err.next.shorten' })
+  assert.deepEqual(describeFailure({ status: 413, code: 'request_too_large' }, 'files'), { key: 'projects.err.requestTooLarge', next: 'projects.err.next.fewerFiles' })
   assert.deepEqual(describeFailure({ status: 413, code: 'payload_too_large' }, 'files'), { key: 'projects.err.fileTooLarge', next: 'projects.err.next.smallerFile' })
   assert.deepEqual(describeFailure({ status: 400, code: 'unsupported_file' }, 'files'), { key: 'projects.err.fileType', next: 'projects.err.next.convertFile' })
   assert.deepEqual(describeFailure({ status: 409, code: 'file_limit' }, 'files'), { key: 'projects.err.fileCap', next: 'projects.err.next.removeFile' })

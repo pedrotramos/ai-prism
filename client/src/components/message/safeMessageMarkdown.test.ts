@@ -1,7 +1,7 @@
 // Every markdown string the chat renders (answer prose, tool questions, tool
 // results) goes through safeMessageMarkdown before ReactMarkdown: raw HTML
 // and script-bearing link destinations are neutralised by the shared helper
-// (shared/markdownSafety.js), while code keeps its exact characters.
+// (shared/markdownSafety.ts), while code keeps its exact characters.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { safeMessageMarkdown } from './safeMessageMarkdown.ts'

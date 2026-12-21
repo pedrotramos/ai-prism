@@ -1,7 +1,8 @@
-import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
+import { GENIE_CLAIM_LEASE_SECONDS } from './domains/genie/genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
-import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
-import { attachDsStylesheet } from './dsStylesheet.ts'
+import { clearUcResolveCache } from './ucResolveCache.ts'
+import { sanitizeDsHtml } from './domains/branding/sanitizeDsHtml.ts'
+import { attachDsStylesheet } from './domains/branding/dsStylesheet.ts'
 import {
   activateOwnedVariantGroup,
   getOwnedGenieConversationId,
@@ -35,7 +36,7 @@ import type { VersionedKind } from '../shared/artifactVersions.ts'
 import type { ArtifactKind } from './domains/artifacts/artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
-import type { DeckTemplate } from '../shared/deckTheme.js'
+import type { DeckTemplate } from '../shared/deckTheme.ts'
 import { legacyLogosFromMarks } from '../shared/logoMarks.ts'
 import type { LogoMark, LogoMarkInput } from '../shared/logoMarks.ts'
 
@@ -48,7 +49,7 @@ import { logger } from './log.ts'
 import { MODEL_CATALOG_REMOVE_LOCK_NAME } from './lockKeys.ts'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'
 import { recordEphemeralStarted } from './db/ephemeral.ts'
-import { summarizeRefs, genieFullExportEnabled } from './genieExport.ts'
+import { summarizeRefs, genieFullExportEnabled } from './domains/genie/genieExport.ts'
 
 // Connection identity, pooling, TLS, the search path and the SQL entry points
 // live in server/db/pool.js; re-exported here so every importer keeps its names.
@@ -69,6 +70,7 @@ export {
   PG_POOL_IDLE_TIMEOUT_DEFAULT_MS,
   pgPoolIdleTimeoutMs,
   pgSslOptions,
+  warnIfUnverifiedTls,
   rememberGrantsCaller,
   runAppGrantsFromApp,
   withSchemaClient,
@@ -1076,7 +1078,7 @@ type Template = {
   dsCardsMeta?: unknown[]
   /** render-cut rows only: the <style> blocks of the Slides/Templates specimens (the input of deriveDsStylesheet), never the whole cards */
   dsStyleCards?: { group?: string; html?: string }[]
-  /** the DS's own slide CSS, derived from the specimens (server/dsStylesheet.ts); null when the design system has none */
+  /** the DS's own slide CSS, derived from the specimens (server/domains/branding/dsStylesheet.ts); null when the design system has none */
   dsCss?: string | null
   dsCssHash?: string | null
   hasDsCards?: boolean
@@ -2569,6 +2571,8 @@ export async function setToolPolicy(userEmail: Ident, userToken: Ident, toolKey:
     )
     await recordAdminAction(c, userEmail, { action: 'tool_policy.set', target: toolKey, details: { enabled: !!enabled } })
   }, { admin })
+  // a policy change drops the UC resolutions of this instance (other replicas: the cache TTL)
+  clearUcResolveCache()
 }
 
 // ---- admin-managed MCP catalog (see app_mcp_catalog) ------------------------

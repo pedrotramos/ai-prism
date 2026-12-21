@@ -105,6 +105,9 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
   const port = await freePort()
   const home = path.join(work, `home-${port}`)
   mkdirSync(home, { recursive: true })
+  // AppKit >= 0.115 (Databricks SDK) throws ProfileError when DATABRICKS_CONFIG_FILE names a
+  // missing file, so isolate from ~/.databrickscfg with an EMPTY file, not an absent one.
+  writeFileSync(path.join(home, 'empty-databrickscfg'), '')
   // Clean env on purpose: no PG*, no LOCAL_DEV_MODE, no ~/.databrickscfg — only
   // what the Apps runtime would hand the process (host + credentials + PORT).
   const env = {
@@ -115,7 +118,7 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
     DATABRICKS_APP_NAME: 'ai-prism',
     DATABRICKS_HOST: workspaceUrl,
     DATABRICKS_TOKEN: 'fake-token',
-    DATABRICKS_CONFIG_FILE: path.join(home, 'no-databrickscfg'),
+    DATABRICKS_CONFIG_FILE: path.join(home, 'empty-databrickscfg'),
     ...extraEnv,
   }
   const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -263,6 +266,16 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
   test('a body over the 64 MB parser limit is 413 from AppKit itself', async () => {
     const r = await send(srv.base, 'POST', '/api/decks/1/tweak', JSON.stringify({ pad: 'z'.repeat(70 * 1000 * 1000) }))
     assert.equal(r.status, 413)
+  })
+
+  // AppKit's terminal errorHandlerMiddleware (plugins/server/index.js:414): errors that reach it (the JSON parser's, since it runs before our
+  // app) answer {error: <message>} with the error's own 4xx status and carry x-request-id (our layer sits ahead of AppKit's)
+  void test('malformed JSON is a JSON 400 {error} from AppKit\'s error handler, with x-request-id', async () => {
+    const res = await fetch(`${srv.base}/api/deck-templates`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name": ' })
+    assert.equal(res.status, 400)
+    assert.match(res.headers.get('content-type') || '', /json/)
+    assert.match(res.headers.get('x-request-id') || '', UUID)
+    assert.equal(typeof (await res.json()).error, 'string')
   })
 
   test('our app resolved client/dist from its chunk: unknown /api path is its JSON 404', async () => {

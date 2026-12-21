@@ -8,7 +8,7 @@
 //     and up again is the identity.
 // Scratch databases on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/domains/projects/projectContext.migration.test.js
+//   node --test server/domains/projects/projectContext.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

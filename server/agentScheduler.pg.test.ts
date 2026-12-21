@@ -456,7 +456,7 @@ function runnerWith(turn: (signal: AbortSignal) => Promise<import('./turn.ts').H
     runMod.executeAgentRun(run, {
       ...o,
       deps: {
-        spToken: async () => 'sp-token',
+        mintOwner: async () => ({ ok: true as const, token: 'owner-token', expiresAt: Date.now() + 3_600_000 }),
         readAgent: async () => ({ status: 'approved', approvalExpiresAt: future, definition: run.definition }),
         admissionContext: async () => ({ toolPolicy: {}, catalog: new Map() }),
         resolveModel: async (_o, _t, m) => m,
@@ -582,4 +582,46 @@ test('finishRun with bookkeeping from a stale holder writes nothing at all', { s
   const ag = await agentRow(a.id)
   assert.deepEqual([ag.enabled, ag.consecutive_failures, ag.last_run_at], [true, 0, null])
   assert.equal((await q(`SELECT 1 FROM admin_audit WHERE action = 'agent.run.finish' AND target = $1`, [`agent:${a.id}`])).length, 0)
+})
+
+test('F5: finishRun publishes ONE agent_run_finished (ids and status only) in the run transaction; a refused finish publishes nothing', { skip }, async () => {
+  await clean()
+  const a = await seedAgent({ dueInMs: -MIN })
+  const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
+  const events = () => q(`SELECT seq::int, kind, payload FROM user_events WHERE user_email = $1 ORDER BY seq`, [a.owner])
+  assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-2', OUT), false)
+  assert.deepEqual(await events(), [])
+  assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', OUT), true)
+  assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', OUT), false)
+  const ev = await events()
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'agent_run_finished')
+  assert.deepEqual(ev[0].payload, { agentId: String(a.id), runId: String(run.runId), sessionId: null, status: 'succeeded' })
+})
+
+// C-09 r1 (design 6.1 "Database bookkeeping is unchanged"): claim, lease renewal and the terminal write keep the SCHEDULER identity (app.scheduler on, no
+// app.user_email); only the data plane of a run is the owner's. A trigger on agent_runs records the identity every write ran under.
+test('C-09 r1: lease renewal and the terminal run write run under app.scheduler with NO user, never the owner', { skip }, async () => {
+  await clean()
+  await raw.query(`CREATE TABLE IF NOT EXISTS ident_log (op text, sched text, usr text)`)
+  await raw.query(`GRANT ALL ON ident_log TO ${APP_ROLE}`)
+  await raw.query(`CREATE OR REPLACE FUNCTION log_ident() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    INSERT INTO ident_log VALUES (TG_OP || ':' || NEW.status, coalesce(current_setting('app.scheduler', true), ''), coalesce(current_setting('app.user_email', true), '')); RETURN NEW; END $$`)
+  await raw.query(`DROP TRIGGER IF EXISTS log_ident ON agent_runs`)
+  await raw.query(`CREATE TRIGGER log_ident AFTER INSERT OR UPDATE ON agent_runs FOR EACH ROW EXECUTE FUNCTION log_ident()`)
+  try {
+    const a = await seedAgent({ dueInMs: -MIN })
+    const run = (await claim({ instanceId: 'inst-1' })).claimed[0]!
+    await raw.query(`DELETE FROM ident_log`)
+    assert.equal(await sched.renewLease(a.owner, run.runId, 'inst-1', 120_000), true)
+    assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-1', OUT), true)
+    const log = await q(`SELECT * FROM ident_log ORDER BY op`)
+    assert.deepEqual(log.map((r) => r.op), ['UPDATE:running', 'UPDATE:succeeded'], 'one lease write and one terminal write')
+    for (const r of log) assert.deepEqual([r.sched, r.usr], ['on', ''], `${r.op} ran under the scheduler identity, not the owner`)
+    // the guards survive the identity switch: a stranger or a non-holder still writes nothing
+    assert.equal(await sched.renewLease('someone-else@test.invalid', run.runId, 'inst-1', 1), false)
+    assert.equal(await sched.finishRun(a.owner, run.runId, 'inst-9', OUT), false)
+  } finally {
+    await raw.query(`DROP TRIGGER IF EXISTS log_ident ON agent_runs`)
+  }
 })

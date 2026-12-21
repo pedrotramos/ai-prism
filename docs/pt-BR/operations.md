@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=7ad5f82458882bfc348f9663302150aab46251b9 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=c79172db09673579ae87461e07ab558a40d2b1db status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -569,7 +569,7 @@ no `public` e tenta de novo um minuto depois. Os roles e os comandos manuais est
 
 **Pela linha de comando.** `scripts/migrate.mjs` usa as variáveis padrão do Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) e os mesmos
-`PG_SSL_CA`/`PG_SSL_VERIFY` do app (`PG_SSL_REJECT_UNAUTHORIZED` é o nome antigo). No
+`PG_SSL_CA` e `PGSSL_ALLOW_UNVERIFIED` do app (a cadeia é verificada por padrão; `PG_SSL_VERIFY=0` e `PG_SSL_REJECT_UNAUTHORIZED=0` são nomes antigos da exceção). No
 Lakebase, use como `PGPASSWORD` uma credencial de banco do dono das tabelas
 (`databricks postgres generate-database-credential <endpoint>`).
 O token da CLI não é aceito. Todo comando imprime primeiro o alvo
@@ -985,7 +985,7 @@ sem preço é limitado a 200.000 tokens em vez de dólares e marcado como `unpri
 
 **Códigos de resultado.** Uma execução guarda um código, nunca o texto de uma mensagem. Permanentes (o agendamento
 é desligado na hora): `approval_expired`, `approval_changed`, `tool_not_admitted`, `model_not_allowed`,
-`sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Transitórios (três seguidos desligam):
+`sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Transitórios (três seguidos desligam):
 `sp_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`. Nenhum dos dois:
 `cost_cap` e `shutdown`.
 
@@ -1286,6 +1286,36 @@ outros lugares:
 Do que o pedido trazia, os compartilhamentos são a parte que a central lista e também permite agir hoje: o admin pode cancelar um
 compartilhamento ali.
 
+### 6.23 Eventos em tempo real (2.1.0): `EVENTS_PUSH`, `EVENTS_POLL_MS`
+
+Toda aba aberta e visível fica sabendo, sem recarregar, que uma execução de tarefa agendada, de agente agendado ou um turno de chat em segundo plano do seu
+usuário terminou: o ponto de não lido, a lista de chats e um toast. O fluxo é `GET /api/events` (server-sent events, atrás da mesma identidade do proxy do
+resto de `/api`).
+
+- **Como funciona.** O resultado da execução e uma linha de evento pequena (ids e um status; nunca texto nem títulos de chat) são gravados na mesma transação
+  (`user_events`, migração 0062). A instância que produziu avisa as próprias abas em menos de um segundo. Toda instância com ao menos uma aba conectada
+  também pergunta ao banco, a cada `EVENTS_POLL_MS` (padrão 3000 ms), quais dos seus usuários têm um evento mais novo; assim uma aba ligada à instância 1
+  fica sabendo o que a instância 2 produziu (ADR-0032). Sem ninguém conectado nada roda e o banco nunca é tocado, então o Lakebase ainda escala a zero.
+- **Reconectar não perde nada.** Cada evento tem um número de sequência por usuário, enviado como o `id:` do SSE. O navegador reconecta com `Last-Event-ID`,
+  em qualquer instância, e os eventos perdidos são reenviados da tabela. As linhas ficam 7 dias e no máximo as 500 mais novas por usuário (varredura
+  preguiçosa). Quem ficou para trás disso recebe `resync` e recarrega as listas.
+- **Configurações.**
+
+  | Variável | Padrão | Significado |
+  | --- | --- | --- |
+  | `EVENTS_PUSH` | ligado | `0` remove a rota (responde 404), para de gravar eventos e o cliente mantém os recarregamentos no foco. É o comportamento de hoje. |
+  | `EVENTS_POLL_MS` | `3000` | A consulta entre instâncias. `0` é o modo de instância única: sem consulta, só a instância que produziu o evento avisa as próprias abas. Com escala horizontal, deixe o padrão. |
+  | `EVENTS_MAX_CONN` | `2000` | Fluxos por instância. Acima disso a rota responde `503 events_busy`. |
+  | `RATE_LIMIT_EVENTS_PER_MIN` | `30` | Conexões por usuário por minuto, por instância (`429` com `Retry-After`). |
+
+- **Custos a conhecer.** Uma consulta pequena por instância a cada ciclo enquanto alguém está conectado. Um fluxo é rotacionado a cada 10 minutos (±20%) para
+  rebalancear as conexões entre instâncias; um usuário tem no máximo 4 fluxos (o mais antigo recebe `superseded`). A aba fecha o fluxo quando está oculta ou
+  parada por 10 minutos (a mesma regra do keep-alive).
+- **Logs.** A cada 5 minutos, enquanto há fluxos abertos, o hub registra `events hub stats` (assinantes, usuários, consultas, entregues, resyncs). Os logs
+  levam o hash do usuário, nunca um e-mail.
+- **Reversão.** `EVENTS_PUSH=0` e novo deploy, ou `EVENTS_POLL_MS=0`. A migração é aditiva; o arquivo down (`0062_user_events.down.sql`) apaga as duas tabelas e a
+  função de heads.
+
 ---
 
 ## 7. Escala e limites conhecidos
@@ -1309,5 +1339,5 @@ compartilhamento ali.
   [security-threat-model.md C11](security-threat-model.md#5-controles-presentes)).
 - **Rate limits:** por usuário e por processo, 120 requisições `/api`/min e 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` desliga). Com várias instâncias
-  do app o teto se multiplica, e ele não é um teto de gasto (G4).
+  do app o teto se multiplica, e ele não é um teto de gasto (G4). O fluxo de eventos tem o próprio balde (`RATE_LIMIT_EVENTS_PER_MIN`, [§6.23](#623-eventos-em-tempo-real-210-events_push-events_poll_ms)).
 - **Varredura de retenção:** no máximo 100.000 conversas por execução, em instruções de 500 ([§6.8](#68-retenção-instruções-da-organização-e-trilha-de-auditoria-de-admin)).

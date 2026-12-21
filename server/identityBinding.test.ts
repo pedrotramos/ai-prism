@@ -321,3 +321,38 @@ test('SCIM /Me 200 cujo único campo identificador é applicationId (token de SP
   assert.equal(r.body!.code, 'identity_mismatch')
   assert.equal(r.lines.filter((l) => /could not verify/.test(l)).length, 0)
 })
+
+// S-01 (pinned, not changed): the outage policy. In enforce mode an `unverified`
+// answer (the resolver threw, or returned nothing) lets the request through and
+// warns. That is a user decision (availability over fail-closed during a SCIM
+// outage); this test pins it so a change is deliberate. The mismatch and invalid
+// token cases still reject in the same mode.
+test('S-01 outage policy: enforce + unverified = allowed with a warning; invalid and mismatch still 401', async () => {
+  const warnings: string[] = []
+  const down = createIdentityBinding({
+    mode: () => 'enforce',
+    resolve: async () => {
+      throw new Error('SCIM down')
+    },
+    log: (m: string) => void warnings.push(m),
+  } as Parameters<typeof createIdentityBinding>[0])
+  let nexted = 0
+  const res = fakeRes()
+  await down.middleware({ token: 'tok-alice', email: ALICE }, res, () => void nexted++)
+  assert.equal(nexted, 1, 'unverified is allowed through')
+  assert.equal(res.statusCode, 200)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0]!, /could not verify/)
+
+  const up = createIdentityBinding({
+    mode: () => 'enforce',
+    resolve: async (t?: string | null) => (t === 'bad' ? { ok: false, invalid: true } : { ok: true, identities: [BOB] }),
+    log: () => {},
+  } as Parameters<typeof createIdentityBinding>[0])
+  const r1 = fakeRes()
+  await up.middleware({ token: 'bad', email: ALICE }, r1, () => assert.fail('must not pass'))
+  assert.equal(r1.statusCode, 401)
+  const r2 = fakeRes()
+  await up.middleware({ token: 'tok-alice', email: ALICE }, r2, () => assert.fail('must not pass'))
+  assert.equal(r2.statusCode, 401)
+})

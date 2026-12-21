@@ -277,6 +277,25 @@ test('listKeepAliveOwners: the owners with an ACTIVE schedule, each once, as the
   assert.ok((await sched.listKeepAliveOwners(1)).length <= 1, 'bounded')
 })
 
+test('C-09: listKeepAliveOwners also lists the owners of ENABLED approved scheduled agents (each once); a disabled or unapproved agent adds none', { skip }, async () => {
+  await q(`SELECT set_config('app.is_admin', 'on', false)`)
+  const mk = (o: string, st: string, en: boolean) =>
+    q(
+      `INSERT INTO agents (owner_email, name, definition, status, approval_hash, approved_snapshot, approved_by_hash, approved_at, approval_expires_at, enabled)
+       VALUES ($1, 'ka', '{}'::jsonb, $2, CASE WHEN $2 = 'approved' THEN 'h' END, CASE WHEN $2 = 'approved' THEN '{}'::jsonb END, CASE WHEN $2 = 'approved' THEN 'b' END,
+               CASE WHEN $2 = 'approved' THEN now() END, CASE WHEN $2 = 'approved' THEN now() + interval '30 days' END, $3)`,
+      [o, st, en]
+    )
+  const on = owner('ka-agent-on')
+  await mk(on, 'approved', true)
+  await mk(on, 'approved', true)
+  await mk(owner('ka-agent-off'), 'approved', false)
+  await mk(owner('ka-agent-draft'), 'draft', false)
+  const got: string[] = await sched.listKeepAliveOwners(10_000)
+  assert.equal(got.filter((x) => x === on).length, 1)
+  assert.ok(!got.includes(owner('ka-agent-off')) && !got.includes(owner('ka-agent-draft')))
+})
+
 test('skipClaimedDispatches with a code: the runs are skipped with THAT code, counted as no failure, and no schedule of the owner is paused', { skip }, async () => {
   const ana = owner('ana')
   const d = await seedDispatch({ owner: ana, dispatchStatus: 'claimed', runs: 2 })

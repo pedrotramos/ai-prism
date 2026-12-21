@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ExcelJS from 'exceljs'
 import { renderXlsx } from './xlsx-export.ts'
-import type { DeckTemplate } from '../shared/deckTheme.js'
-import { contrastRatio } from '../shared/deckTheme.js'
+import type { DeckTemplate } from '../shared/deckTheme.ts'
+import { contrastRatio } from '../shared/deckTheme.ts'
 
 const SPEC = {
   type: 'spreadsheet',

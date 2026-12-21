@@ -64,7 +64,7 @@ async function diffRatio(page, a, b) {
 export async function selfRenderDiff({ dir, browser, version, out, groups = ['slides'] }) {
   const { buildSlideDocument } = await import('../shared/slideDocument.ts')
   const { buildDeckTokenStyle } = await import('../shared/deckTokenStyle.ts')
-  const { attachDsStylesheet } = await import('../server/dsStylesheet.ts')
+  const { attachDsStylesheet } = await import('../server/domains/branding/dsStylesheet.ts')
   const { specimenSurface, applySpecimenSurface } = await import('../server/deckHtmlPolicy.ts')
   const { deckTokenNames } = await import('../shared/deckTokenStyle.ts')
   const tpl = await importBundle(dir)

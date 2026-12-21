@@ -142,7 +142,9 @@ function buildAppkit(outdir) {
       fsevents: path.join(stub, 'native-dev.mjs'),
     },
     // Optional native accelerators: pg/ws probe for them inside try/catch at runtime.
-    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', ...RENDER_HOST_EXTERNALS],
+    // @mlflow/core: optional peer that AppKit >= 0.77 imports dynamically from its agents
+    // plugin (not used here); left unresolved instead of failing the bundle.
+    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', '@mlflow/core', '@mlflow/core/*', ...RENDER_HOST_EXTERNALS],
   })
 }
 

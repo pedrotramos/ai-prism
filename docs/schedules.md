@@ -468,4 +468,4 @@ notice is not part of 2.0.0 and stays hidden. Without the integration the app wo
 - [Security threat model](security-threat-model.md#322-offline-schedules-the-offline-grant-edge): the offline-grant edge and the rejected alternatives.
 - [Onboarding and deployment](onboarding-deployment.md): the prerequisites and the one-time step.
 - [Tags and cost attribution](tags.md): the tags of leftover bridge jobs.
-- [Agents](agents.md): scheduled agents (a different feature: the platform scheduler, the app's service principal).
+- [Agents](agents.md): scheduled agents (a different feature with its own scheduler; they also run as their owner through this authorization, ADR-0031).

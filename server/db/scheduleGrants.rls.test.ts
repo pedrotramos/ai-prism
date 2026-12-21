@@ -17,6 +17,8 @@ import pg from 'pg'
 import { parseTokenKeys } from '../tokenKeys.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+// every migration number at or above `from`, newest first: what a `migrateDown({ to: from - 1 })` reverts (derived, so a new migration above never breaks this test)
+const REVERTS_FROM = (from: number): number[] => fs.readdirSync(path.join(HERE, '..', 'migrations')).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v >= from).sort((a, b) => b - a)
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
@@ -322,7 +324,7 @@ test('the down migration round-trips: 0055 down drops schedule_grants, up restor
   assert.deepEqual([await exists(), await seqExists()], [1, 1])
   assert.equal(await policies(), 2)
   const down = await migrateDown(raw, { log: quiet, to: 54 })
-  assert.deepEqual(down.reverted, [61, 60, 59, 58, 57, 56, 55], '0061, 0060, 0059, 0058, 0057 and 0056 sit above 0055 and go first')
+  assert.deepEqual(down.reverted, REVERTS_FROM(55), '0061, 0060, 0059, 0058, 0057 and 0056 sit above 0055 and go first')
   assert.deepEqual([await exists(), await seqExists()], [0, 0], 'the down file drops the sequence with the table: nothing is left behind')
   assert.equal((await q(`SELECT 1 FROM pg_class WHERE relnamespace = 'ai_prism'::regnamespace AND relname = 'schedules'`)).length, 1, '0054’s tables are untouched')
   await migrateUp(raw, { log: quiet })

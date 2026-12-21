@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/setup.md source-hash=32dcdc9e28fa7c16ccb7c25b6077bfecb5214450 status=current -->
+<!-- i18n: source=docs/setup.md source-hash=d83e6b302fa043d43b4b4105168644290b8d3d17 status=current -->
 # Setup: de um clone limpo a um app rodando
 
 [English](../setup.md) · **Português (Brasil)** · [Español](../es/setup.md)
@@ -121,6 +121,9 @@ para antes de tocar em qualquer coisa se faltarem ou forem antigos. Depois, em o
 Lakebase, início do app, smoke). As opções (tags, usage policy, cluster clássico,
 `--skip-smoke`) estão em `./deploy.sh --help` e nos [detalhes de onboarding e
 deploy](onboarding-deployment.md).
+
+Com escala horizontal (mais de uma instância do app), deixe `EVENTS_POLL_MS` no padrão: é ele que permite a uma aba numa instância saber que uma
+execução agendada terminou em outra ([operations §6.23](operations.md#623-eventos-em-tempo-real-210-events_push-events_poll_ms)).
 
 Se preferir os comandos manuais, veja a Opção B dessa página; o passo de build lá são os
 mesmos dois comandos.

@@ -37,12 +37,12 @@ import { drainTurns } from './turnRunner.ts'
 import registerMessageRoutes from './routes/messages.ts'
 import registerStaticRoutes from './routes/static.ts'
 import registerHealthRoutes from './routes/health.ts'
-import registerCostRoutes from './routes/costs.ts'
+import registerCostRoutes from './domains/costs/routes/costs.ts'
 import registerWebSearchRoutes from './routes/webSearch.ts'
 import registerAdminSettingsRoutes from './routes/admin.ts'
 import registerProjectRoutes from './domains/projects/routes/projects.ts'
 import registerMemoryRoutes from './domains/memory/routes/memory.ts'
-import registerAdminUsageRoutes from './routes/adminUsage.ts'
+import registerAdminUsageRoutes from './domains/costs/routes/adminUsage.ts'
 import registerAgentRoutes from './domains/agents/routes/agents.ts'
 import registerAdminAgentRoutes from './domains/agents/routes/adminAgents.ts'
 import registerAdminScheduleRoutes from './domains/schedules/routes/adminSchedules.ts'
@@ -56,14 +56,16 @@ import registerArtifactVersionRoutes from './domains/artifacts/routes/artifactVe
 import registerArtifactThumbnailRoutes from './domains/artifacts/routes/artifactThumbnails.ts'
 import registerAdminShareRoutes from './domains/artifacts/routes/adminShares.ts'
 import registerAdminObservabilityRoutes from './routes/adminObservability.ts'
-import registerGenieExportRoutes from './routes/genieExport.ts'
-import registerBrandingRoutes from './routes/branding.ts'
+import registerGenieExportRoutes from './domains/genie/routes/genieExport.ts'
+import registerBrandingRoutes from './domains/branding/routes/branding.ts'
 import registerStudioAgentRoutes from './domains/agents/routes/studioAgents.ts'
 import registerAgentCatalogRoutes from './domains/agents/routes/agentCatalog.ts'
 import registerAdminAgentShareRoutes from './domains/agents/routes/adminAgentShares.ts'
 import registerAdminAgentCatalogRoutes from './domains/agents/routes/adminAgentCatalog.ts'
 import registerA2aOauthRoutes from './domains/agents/routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
+import registerEventRoutes from './domains/events/routes.ts'
+import { eventHub } from './domains/events/hub.ts'
 import { startAgentScheduler, startScheduleEngine } from './domains/schedules/index.ts'
 import { schedulesEngineGuard } from './domains/schedules/engineGuard.ts'
 import { readNonProdMarker } from './db/agentScheduler.ts'
@@ -150,6 +152,7 @@ const routes = [
   registerAdminAgentCatalogRoutes,
   registerA2aOauthRoutes,
   registerNotificationRoutes,
+  registerEventRoutes,
   registerScheduleRoutes,
   registerScheduleProposalRoutes,
   registerScheduleGrantRoutes,
@@ -183,12 +186,16 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
-// (server/turnRunner.ts drain). Under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, so the drain is best-effort inside its
-// shutdown budget; on the plain boot Node would not exit once a listener exists, so this one exits when the drain is done.
-if (!process.env.NODE_TEST_CONTEXT) {
+// (server/turnRunner.ts drain). Exactly ONE owner drains: under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, and the turnDrain
+// plugin's shutdown() (server/appkit.ts) runs the drain inside its budget, so no handler is registered here; on the plain boot Node would not
+// exit once a listener exists, so this one drains and exits.
+if (!process.env.NODE_TEST_CONTEXT && process.env.APPKIT_BOOT !== '1') {
   process.once('SIGTERM', () => {
-    const drained = drainTurns(8000).catch(() => {})
-    if (process.env.APPKIT_BOOT !== '1') drained.finally(() => process.exit(0))
+    // F5: every open /api/events stream is told `bye shutdown` (its EventSource reconnects with Last-Event-ID, to whichever instance is up)
+    void eventHub.close('shutdown').catch(() => {})
+    void drainTurns(8000)
+      .catch(() => {})
+      .finally(() => process.exit(0))
   })
 }
 

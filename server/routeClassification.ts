@@ -130,6 +130,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|DELETE|PATCH) \/api\/schedules(\/[:\w]+(\/(runs|pause|resume|run))?)?$/, // "Meus agendamentos": the caller's own schedules and runs (user_email / owner_email = me on every query; a run's chat is only read to mark it opened, by the owner's own run row)
   /^POST \/api\/schedules\/proposals\/accept$/, // the click on a proposal card saves a schedule of the caller's OWN (owner-scoped insert; no chat, no artifact)
   /^(GET|POST) \/api\/notifications(\/|$)/, // the caller's own notifications
+  /^GET \/api\/events$/, // F5: the caller's own event stream (ids and statuses of her own runs)
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/deck-templates(\/|$)/, // design systems, not chats
   /^(GET|POST|DELETE) \/api\/mcp\/connections(\/|$)/,
   /^GET \/api\/mcp-apps\/status$/,

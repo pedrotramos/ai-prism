@@ -1,7 +1,7 @@
 // Fetch helpers for the admin "external asset origins" card (md-exfil T3). Own module: the shared api.ts is not touched.
 // Contract (server/routes/egress.ts): GET/PUT /api/admin/egress/settings -> { origins, envOrigins, effective, mode };
 // a PUT with an origin the policy refuses is a 400 { error:'invalid_origin', rejected:[…] } and nothing is written.
-import { parseAllowedOrigins } from '../../../shared/urlEgressPolicy.js'
+import { parseAllowedOrigins } from '../../../shared/urlEgressPolicy.ts'
 
 export interface EgressSettings {
   origins: string[]

@@ -5,7 +5,7 @@
 // SECURITY DEFINER function aip_admin_ledger_rollup, never through a raw SELECT: the admin flag alone reads no foreign row
 // (the old aipa_admin_read policy is gone). It returns AGGREGATES: counts and money per day, provider and user. Its one per-user
 // result (topUsers) carries the e-mail as the grouping key for the route to hash; the route never returns it
-// (server/routes/adminUsage.ts). Every other ledger query of the app keeps its own WHERE user_email.
+// (server/domains/costs/routes/adminUsage.ts). Every other ledger query of the app keeps its own WHERE user_email.
 //
 // Days are UTC dates of created_at; `from` and `to` are inclusive ISO days.
 import { withTx } from './pool.ts'

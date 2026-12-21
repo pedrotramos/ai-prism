@@ -20,7 +20,7 @@
 // connected as the non-owner app role (scripts/ci/pg-roles.sql), like
 // server/settingsAudit.test.js. No Postgres with pgvector → they are skipped.
 //
-//   node --test server/domains/memory/memory.test.js
+//   node --test server/domains/memory/memory.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

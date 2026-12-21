@@ -11,7 +11,7 @@
 //
 // Scratch database on the local test server; no Postgres with pgvector -> skipped.
 //
-//   node --test server/domains/projects/projectContextReads.test.js
+//   node --test server/domains/projects/projectContextReads.test.ts
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
