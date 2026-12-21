@@ -10,6 +10,7 @@ import pg from 'pg'
 
 import { migrateUp } from './migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
+import { insertOwnedMessage } from '../ownerScopedWrites.ts'
 import {
   activeTurnForSessionTx,
   appendTurnEventsTx,
@@ -604,4 +605,128 @@ test('salvageTurnRun: when the engine already saved this turn\'s answer, the sal
   const out = await salvage(d, ANA, run.runId, 'partial')
   assert.deepEqual(out, { messageId: saved, saved: false })
   assert.equal((await assistantRows(d, ANA, s)).length, 1)
+})
+
+test('r3 QA race: a late normal assistant insert while salvage is in flight still commits only one row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const lockKey = 918273645
+  await admin(`CREATE FUNCTION ai_prism.qa_pause_salvage() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.role = 'assistant' AND NEW.content = 'salvage-partial' THEN
+        PERFORM pg_advisory_xact_lock(${lockKey});
+      END IF;
+      RETURN NEW;
+    END
+    $$`, d.db)
+  await admin(`CREATE TRIGGER qa_pause_salvage BEFORE INSERT ON ai_prism.chat_messages FOR EACH ROW EXECUTE FUNCTION ai_prism.qa_pause_salvage()`, d.db)
+  const blocker = new pg.Client(opts(d.db))
+  await blocker.connect()
+  let salvagePromise: Promise<{ messageId: string | null; saved: boolean }> | null = null
+  try {
+    await blocker.query(`SELECT pg_advisory_lock(${lockKey})`)
+    salvagePromise = salvage(d, ANA, run.runId, 'salvage-partial')
+    const expiresAt = Date.now() + 5000
+    let blocked = false
+    while (Date.now() < expiresAt) {
+      const waiters = await admin(`SELECT 1 FROM pg_stat_activity WHERE datname = '${d.db}' AND usename = '${d.sp}' AND wait_event_type = 'Lock' AND state = 'active'`, d.db)
+      if (waiters.rowCount) { blocked = true; break }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(blocked, 'salvage reached its INSERT after observing no existing answer')
+    await asApp(d, ANA, (c) => insertOwnedMessage(c, ANA, { sessionId: s, role: 'assistant', content: 'late-engine-answer' }))
+  } finally {
+    await blocker.query(`SELECT pg_advisory_unlock(${lockKey})`).catch(() => {})
+    await blocker.end()
+    if (salvagePromise) await salvagePromise
+  }
+  assert.equal((await assistantRows(d, ANA, s)).length, 1, 'the normal answer and shutdown salvage cannot both persist')
+})
+
+// RS-5 r3: the engine's normal commit (commitTurnAnswer) and the shutdown salvage arbitrate on ONE key, turn_runs.message_id: the first to claim it
+// wins and the other adopts the winner's row, whichever order they run in and however they interleave.
+type Committed = { id: string; content: string }
+const commitNormal = async (d: Dep, email: string, sessionId: string, content: string): Promise<Committed> => {
+  const m = (await import('./turnCommit.ts')) as unknown as { commitTurnAnswerTx: (c: pg.Client, email: string, a: { sessionId: string; message: { content: string } }) => Promise<Committed> }
+  return asApp(d, email, (c) => m.commitTurnAnswerTx(c, email, { sessionId, message: { content } }))
+}
+const runMessage = (d: Dep, email: string, runId: string) =>
+  asApp(d, email, async (c) => String((await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [runId])).rows[0].message_id))
+/** An identity transaction left open: the caller commits it. */
+async function openTx(d: Dep, email: string) {
+  const c = new pg.Client(opts(d.db, d.sp))
+  await c.connect()
+  await c.query('BEGIN')
+  await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [email])
+  return c
+}
+const waitUntilBlocked = async (d: Dep) => {
+  for (let i = 0; i < 200; i++) {
+    const w = await admin(`SELECT 1 FROM pg_stat_activity WHERE datname = '${d.db}' AND usename = '${d.sp}' AND wait_event_type = 'Lock' AND state = 'active'`, d.db)
+    if (w.rowCount) return
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  throw new Error('the second writer never blocked on the first')
+}
+
+test('normal commit first, salvage second: one row, the engine\'s; the salvage adopts it and the run keeps its id', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const normal = await commitNormal(d, ANA, s, 'the engine answer')
+  const out = await salvage(d, ANA, run.runId, 'the partial')
+  assert.deepEqual(out, { messageId: normal.id, saved: false })
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the engine answer'])
+  assert.equal(await runMessage(d, ANA, run.runId), normal.id)
+})
+
+test('salvage first, normal commit second: one row, the salvage\'s; the engine\'s commit adopts it instead of writing a second', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const sv = await salvage(d, ANA, run.runId, 'the partial')
+  const normal = await commitNormal(d, ANA, s, 'the engine answer')
+  assert.equal(normal.id, sv.messageId, 'the engine got the salvage row back')
+  assert.equal(normal.content, 'the partial')
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the partial'])
+})
+
+test('salvage in flight (claimed, uncommitted), normal commit arrives: it waits for the salvage, then adopts', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const a = await openTx(d, ANA)
+  const sv = await salvageTurnRunTx(a as never, ANA, run.runId, 'inst-1', { content: 'the partial' })
+  assert.equal(sv.saved, true)
+  const normalP = commitNormal(d, ANA, s, 'the engine answer')
+  await waitUntilBlocked(d)
+  await a.query('COMMIT')
+  await a.end()
+  const normal = await normalP
+  assert.equal(normal.id, sv.messageId)
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the partial'])
+})
+
+test('normal commit in flight (claimed, uncommitted), salvage arrives: it waits for the engine, then adopts', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const m = (await import('./turnCommit.ts')) as unknown as { commitTurnAnswerTx: (c: pg.Client, email: string, a: { sessionId: string; message: { content: string } }) => Promise<Committed> }
+  const a = await openTx(d, ANA)
+  const normal = await m.commitTurnAnswerTx(a, ANA, { sessionId: s, message: { content: 'the engine answer' } })
+  const salvageP = salvage(d, ANA, run.runId, 'the partial')
+  await waitUntilBlocked(d)
+  await a.query('COMMIT')
+  await a.end()
+  assert.deepEqual(await salvageP, { messageId: normal.id, saved: false })
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the engine answer'])
+})
+
+test('a turn with no turn_runs row (the legacy boot) commits its answer as before', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const normal = await commitNormal(d, ANA, s, 'no run row here')
+  assert.equal(normal.content, 'no run row here')
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['no run row here'])
 })
