@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=d869b0706ac6b7e46ceb7b9b2ffeeb9fca360b9e status=current -->
+<!-- i18n: source=SECURITY.md source-hash=e55ee4691ffdda4e091504fb1a398a04423588e2 status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -122,7 +122,7 @@ Un design system (DS) es HTML y CSS que viene de afuera (un bundle de agencia, u
 
 Lo que esto **no** cubre: el propio DS sigue siendo contenido confiable para el prompt (un DS global influye en los decks de todos), y la CSP de la app (arriba) bloquea scripts remotos, imágenes, fuentes, estilos y `connect-src` en estos iframes, pero sigue permitiendo script en línea: WebRTC sigue abierto (la navegación del frame hacia un host externo la bloquea `frame-src`).
 
-Cuando la app busca una URL que elige el modelo (la tool de página web), la conexión solo sigue hacia direcciones públicas: loopback, redes privadas, CGNAT, link-local (incluido el endpoint de metadatos de la nube), ULA y direcciones reservadas quedan bloqueadas, en cada salto de redirección. La misma regla está en `server/a2aGuard.ts`, que usará A2A.
+Cuando la app busca una URL que elige el modelo (la tool de página web), la conexión solo sigue hacia direcciones públicas: loopback, redes privadas, CGNAT, link-local (incluido el endpoint de metadatos de la nube), ULA y direcciones reservadas quedan bloqueadas, en cada salto de redirección. La misma regla está en `server/domains/agents/a2aGuard.ts`, que usará A2A.
 
 ## Datos que salen por la salida del modelo (2.0.0)
 

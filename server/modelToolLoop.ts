@@ -1,7 +1,7 @@
 // The model↔tool loop: stream a round, run the tool calls it asks for, feed the results back, repeat until the model answers
 // (or a ceiling, a spin or the tool-time budget cuts it). Extracted from server/turn.ts (item 11) with no behaviour change:
 // the chat turn (all three routes and the headless run) calls it through runAssistantTurn, and the Studio agent node
-// (server/agentFlow/agentNode.ts) calls it with its own message list and a response that never ends.
+// (server/domains/agents/agentFlow/agentNode.ts) calls it with its own message list and a response that never ends.
 // `deps` is a test seam and the way turn.ts keeps its `turnDeps.invokeTool` indirection; production passes nothing else.
 import { streamChat as defaultStreamChat } from './llm.ts'
 import { logger } from './log.ts'
@@ -97,7 +97,7 @@ export async function runModelToolLoop({
     onSlide: (html: Loose, index: Loose) => send({ type: 'deck_slide', html, index }),
   })
 
-  // when this turn started: an agent tool call may not outlive it (server/agents/sources.ts)
+  // when this turn started: an agent tool call may not outlive it (server/domains/agents/agents/sources.ts)
   const turnStartedAt = Date.now()
 
   async function runRound(msgs: Loose, tools: Loose, choice: Loose = null) {

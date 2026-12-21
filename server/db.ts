@@ -29,7 +29,7 @@ import {
   sessionSettingsSql,
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
-import { persistableAgentMeta } from './agents/agentMeta.ts'
+import { persistableAgentMeta } from './domains/agents/agents/agentMeta.ts'
 import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
 import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'

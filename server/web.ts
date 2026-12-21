@@ -2,7 +2,7 @@ import dns from 'node:dns/promises'
 import net from 'node:net'
 import http from 'node:http'
 import https from 'node:https'
-import { blockedAddressReason } from './a2aGuard.ts'
+import { blockedAddressReason } from './domains/agents/a2aGuard.ts'
 
 const DEFAULT_TIMEOUT_MS = 12_000
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024

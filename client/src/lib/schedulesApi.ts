@@ -1,4 +1,4 @@
-// The owner's schedules API (server/routes/schedules.ts). Every call is as the signed-in user; a refusal throws ScheduleApiError(code).
+// The owner's schedules API (server/domains/schedules/routes/schedules.ts). Every call is as the signed-in user; a refusal throws ScheduleApiError(code).
 import type { Cadence } from './scheduleUi.ts'
 
 export interface ScheduleItem {

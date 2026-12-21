@@ -12,9 +12,9 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 
 | English source | English blob | Português (Brasil) | Español | Note |
 |---|---|---|---|---|
-| `CONTRIBUTING.md` | `27afd83` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
+| `CONTRIBUTING.md` | `b5a5691` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
 | `README.md` | `be70803` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
-| `SECURITY.md` | `d869b07` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
+| `SECURITY.md` | `e55ee46` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `8f3732c` | [current](pt-BR/README.md) | [current](es/README.md) |  |
 | `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [current](es/agents.md) |  |
@@ -27,12 +27,12 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-microsoft-graph.md` | `904e279` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `b2179a7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
 | `docs/onboarding-deployment.md` | `54b7b90` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `c591e1c` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/operations.md` | `51eb7f7` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
-| `docs/schedules.md` | `212ff59` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
+| `docs/schedules.md` | `c5ccfbc` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `c179d40` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `c310d71` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-threat-model.md` | `ff0e083` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `32dcdc9` | [current](pt-BR/setup.md) | [machine](es/setup.md) |  |
 | `docs/tags.md` | `12e3b25` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |

@@ -31,7 +31,7 @@ test('the D63 hover and the §14.2 anchors are present in the three languages', 
 })
 
 // sched-g-t5 (design-schedules-jobs.md §15.5): the CEO never reads "job", "notebook", "workflow", "workspace", "token" or "OAuth". The whole schedules catalog, the
-// grant window's own words (server/routes/schedulesGrant.ts) are checked in server/routes/schedulesGrant.test.ts.
+// grant window's own words (server/domains/schedules/routes/schedulesGrant.ts) are checked in server/domains/schedules/routes/schedulesGrant.test.ts.
 const CEO_BANNED = /\b(jobs?|notebooks?|workflows?|workspaces?|tokens?|o-?auth\s*2?)\b/i
 const GRANT_KEYS = [
   'schedules.grant.consent', 'schedules.grant.authorizing', 'schedules.grant.confirmWindow', 'schedules.grant.blocked', 'schedules.grant.closed', 'schedules.grant.failed',

@@ -13,7 +13,7 @@ import { canonicalizeDeckCharts, capDeckSlide, MAX_MAP_EXTRA_DECK_CHARS } from '
 import type { CapStats } from '../shared/deckChartPlaceholders.ts'
 import { logger } from './log.ts'
 import { CHART_TYPES, MAX_SPEC_BYTES } from '../shared/chartSpec.ts'
-import { sanitizeScheduleProposal } from './scheduleTool.ts'
+import { sanitizeScheduleProposal } from './domains/schedules/scheduleTool.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
