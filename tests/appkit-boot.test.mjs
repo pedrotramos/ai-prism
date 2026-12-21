@@ -270,7 +270,7 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
 
   // AppKit's terminal errorHandlerMiddleware (plugins/server/index.js:414): errors that reach it (the JSON parser's, since it runs before our
   // app) answer {error: <message>} with the error's own 4xx status and carry x-request-id (our layer sits ahead of AppKit's)
-  test('malformed JSON is a JSON 400 {error} from AppKit\'s error handler, with x-request-id', async () => {
+  void test('malformed JSON is a JSON 400 {error} from AppKit\'s error handler, with x-request-id', async () => {
     const res = await fetch(`${srv.base}/api/deck-templates`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name": ' })
     assert.equal(res.status, 400)
     assert.match(res.headers.get('content-type') || '', /json/)
