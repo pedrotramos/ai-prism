@@ -230,6 +230,33 @@ describe('startScheduledTurn', { skip: SKIP }, () => {
     assert.ok(!(rows[0]!.blocks ?? []).some((b: Loose) => b?.type === 'schedule-run-notice'), 'nothing was withheld: no notice')
   })
 
+  test('SEC-D: scheduled external MCP writes are refused as headless before dispatch', async () => {
+    gw.mcpServices(true)
+    offlineGw.setOfflineGatewayStatusForTest('ok')
+    try {
+      const before = gw.requests.length
+      const args = Buffer.from(JSON.stringify({ question: 'create a record' })).toString('base64url')
+      const prompt = `[fake:tool:mcp_genie_one_mcp__genie_ask][fake:args:${args}]`
+      const result = await (await turn.startScheduledTurn({
+        ownerEmail: OWNER,
+        token: USER_TOKEN,
+        run: run('headless-mcp-write', {
+          prompt,
+          tools: [{ kind: 'mcp-external', connectionName: 'system.ai.genie_one_mcp' }],
+        }),
+      })).done
+      const calls = gw.requests.slice(before).filter((request: Loose) => request.path === '/ai-gateway/mcp-services/system.ai.genie_one_mcp' && request.body?.method === 'tools/call')
+      const modelRequests = modelCalls(before)
+      const offered = [...new Set(modelRequests.flatMap((request: Loose) => (request.body.tools ?? []).map((tool: Loose) => tool.function?.name)))]
+      const toolResults = modelRequests.flatMap((request: Loose) => request.body.messages.filter((message: Loose) => message.role === 'tool').map((message: Loose) => message.content))
+      assert.ok(modelRequests.some((request: Loose) => JSON.stringify(request.body.messages).includes('mcp_write_headless')), `tool result should carry mcp_write_headless; turn=${JSON.stringify(result)} offered=${JSON.stringify(offered)} toolResults=${JSON.stringify(toolResults)} requests=${JSON.stringify(gw.requests.slice(before).map((request: Loose) => [request.path, request.body?.method]))}`)
+      assert.equal(calls.length, 0, 'headless write must never reach the MCP server')
+    } finally {
+      gw.mcpServices(false)
+      offlineGw.setOfflineGatewayStatusForTest('unknown')
+    }
+  })
+
   test('sched-g-journey-fix: a schedule ACCEPTED from a card that used web search + Genie One records both, and its run offers web_search and makes one search call; a tool in the accept body is ignored', async () => {
     const sched = await import('./db/schedules.ts')
     const pid = randomUUID()
