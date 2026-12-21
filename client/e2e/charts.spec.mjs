@@ -1,5 +1,5 @@
 // Charts in the chat (design-charts.md §R.5, CH2): every non-map type drawn by ECharts from a model-authored spec, with the tooltip, the legend
-// toggle, zoom, the Chart/Table switch, PNG and CSV, the families that load on demand, the XSS fixture, the legacy engine, accessibility and the
+// toggle, zoom, the Chart/Table switch, PNG and CSV, the families that load on demand, the XSS fixture, stored v1 charts, accessibility and the
 // artifact cards of the same messages. Served with page.route so the recorded fixtures stay untouched. State is read from data-* attributes
 // (data-zoom-range, data-hidden-series), never by dragging gestures.
 //
@@ -302,23 +302,36 @@ test('a family loads behind the skeleton, and a failed import offers the table, 
   await ctx.close()
 })
 
-// ---- the legacy engine -----------------------------------------------------------------------------------------------------------------
+// ---- stored v1 charts ------------------------------------------------------------------------------------------------------------------
 
-test('CHART_ENGINE=legacy keeps today\'s Recharts path for v1 kinds and shows other types as a table', async ({ browser }) => {
-  const init = () => localStorage.setItem('prism.chartEngine', 'legacy')
-  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
-  await ctx.addInitScript(init)
-  const page = await ctx.newPage()
-  await page.goto(`/#/chat/${ids.s1}`)
-  const chart = page.locator('[data-block="chart"]').first()
-  await expect.poll(() => chart.evaluate((c) => c.querySelectorAll('.recharts-bar-rectangle').length), { timeout: 15_000 }).toBe(8)
-  await expect(chart.locator(SURFACE)).toHaveCount(0)
-  await ctx.close()
+// Golden: the 8 v1 kinds as stored assistant messages (tests/fixtures/storedV1ChartMessages.json) render through the upgrade path with ECharts
+// (a pivot is the table view of a heatmap), with no error boundary, no fallback note and no page error. The old CHART_ENGINE=legacy switch
+// (localStorage `prism.chartEngine`) is gone: a stale value in a browser changes nothing.
+const STORED_V1 = JSON.parse(readFileSync(new URL('../../tests/fixtures/storedV1ChartMessages.json', import.meta.url), 'utf8'))
 
-  const r = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(FIXTURES.waterfall)], '[data-chart-note]', { init })
-  await expect(r.page.locator('[data-chart-note]')).toHaveText(/could not be drawn/)
-  await r.ctx.close()
-})
+for (const stale of [false, true]) {
+  test(`the 8 stored v1 kinds render with ECharts via the upgrade path${stale ? ' (a stale prism.chartEngine=legacy is ignored)' : ''}`, async ({ browser }) => {
+    const blocks = STORED_V1.map((m) => m.blocks[0])
+    const { ctx, page, errors } = await openBlocks(browser, { theme: 'light', mobile: false }, blocks, `[data-block="chart"] ${SURFACE}`, {
+      init: stale ? () => localStorage.setItem('prism.chartEngine', 'legacy') : undefined,
+    })
+    const charts = page.locator('[data-block="chart"]')
+    await expect(charts).toHaveCount(8)
+    for (const m of STORED_V1) {
+      const b = page.locator(`[data-block="chart"][data-chart-type="${m.kind}"]`).first()
+      if (m.kind === 'pivot') {
+        await expect(b.locator('table').first()).toBeVisible({ timeout: 20_000 })
+        continue
+      }
+      await expect(b.locator(SURFACE)).toBeVisible({ timeout: 20_000 })
+      await expect(b.locator('[data-chart-note]')).toHaveCount(0)
+    }
+    await expect(page.locator('.recharts-wrapper')).toHaveCount(0)
+    await expect(page.getByText(/something went wrong|could not be drawn/i)).toHaveCount(0)
+    expect(errors).toEqual([])
+    await ctx.close()
+  })
+}
 
 // ---- accessibility ---------------------------------------------------------------------------------------------------------------------
 

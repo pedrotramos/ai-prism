@@ -144,14 +144,6 @@ test('the table view is the keyboard path: the regions as rows; PNG export downl
   await ctx.close()
 })
 
-test('a choropleth still uses MapBlock when the legacy chart engine is selected', async ({ browser }) => {
-  const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(BR_UF)], {
-    init: () => localStorage.setItem('prism.chartEngine', 'legacy'),
-  })
-  await expect(block(page, BR_UF.format.title).locator(SURFACE)).toBeVisible({ timeout: 3_000 })
-  await ctx.close()
-})
-
 test('a map with no-data regions keeps its hatch pattern in the SVG that the PNG export serializes, and exports a PNG', async ({ browser }) => {
   const { ctx, page } = await openBlocks(browser, { theme: 'light', mobile: false }, [v2(UNMATCHED), v2(BR_UF, 1)])
   const b = block(page, UNMATCHED.format.title)

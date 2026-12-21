@@ -1,5 +1,5 @@
 // CHART_POLICY and the chart skill (design-charts.md §R.5, CH3): a short core every turn carries, the full reference only on chart or data turns,
-// and CHART_SPEC=v1 restoring the old text.
+// and the removed CHART_SPEC=v1 rollback staying removed.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildBlocksInstruction, detectCapabilities, SYSTEM_SKILLS, activeSystemSkills } from './blocks.ts'
@@ -94,26 +94,25 @@ test('the chart system skill is gated by the chart capability, and its copy is i
   assert.deepEqual(activeSystemSkills({ chart: true, deck: false }).map((x: Json) => x.name), [], 'chart stays out of the per-turn badge (it is not an artifact)')
 })
 
-test('CHART_SPEC=v1 restores the old policy text (v1 shapes, the eight chart kinds) and drops the guide', () => {
-  withEnv('CHART_SPEC', 'v1', () => {
-    const t = buildBlocksInstruction([], null, { ...NONE, chart: true })
-    assert.match(t, /chartType é um de "bar" \| "line" \| "area" \| "pie" \| "pivot" \| "heatmap" \| "scatter" \| "histogram"/)
-    assert.doesNotMatch(t, /"v":2/)
-    assert.doesNotMatch(t, /Guia de gráficos/)
-  })
-  withEnv('CHART_SPEC', 'v2', () => assert.match(buildBlocksInstruction([], null, NONE), /"v":2/))
-  withEnv('CHART_SPEC', undefined, () => assert.match(buildBlocksInstruction([], null, NONE), /"v":2/))
+test('CHART_SPEC=v1 is gone: the policy is spec v2 whatever the variable says, and the full chart guide stays', () => {
+  for (const v of ['v1', 'V1', ' v1 ', 'v2', undefined]) {
+    withEnv('CHART_SPEC', v, () => {
+      const t = buildBlocksInstruction([], null, { ...NONE, chart: true })
+      assert.match(t, /"v":2/)
+      assert.doesNotMatch(t, /chartType é um de/)
+      assert.match(t, /Guia de gráficos/)
+    })
+  }
 })
 
-test('CHART_SPEC=v1 also stores v1 blocks (the client renders them forever)', async () => {
+test('CHART_SPEC=v1 no longer stores v1 blocks: a chart fence is stored as spec v2', async () => {
   const { extractPrismBlocks } = await import('./blocks.ts')
   withEnv('CHART_SPEC', 'v1', () => {
     const fence = '```prism-block\n' + JSON.stringify({ type: 'chart', chartType: 'bar', title: 'T', series: [{ name: 's', data: [{ label: 'a', value: 1 }] }] }) + '\n```'
     const [b] = extractPrismBlocks(fence).blocks as Json[]
-    assert.equal(b.chartType, 'bar')
-    assert.equal(b.v, undefined)
-    assert.equal(b.title, 'T')
-    assert.deepEqual(b.series, [{ name: 's', data: [{ label: 'a', value: 1 }] }])
+    assert.equal(b.v, 2)
+    assert.equal(b.chartType, undefined)
+    assert.equal((b.spec as Json).type, 'bar')
   })
 })
 
