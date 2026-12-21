@@ -3,7 +3,7 @@
 // budget, the framed messages (escaping, order, byte-stable output), and the
 // provider (timeout / failure return nothing and the turn goes on).
 //
-//   node --test server/domains/projects/projectContext.test.js
+//   node --test server/domains/projects/projectContext.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
