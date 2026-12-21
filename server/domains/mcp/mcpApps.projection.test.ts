@@ -62,7 +62,7 @@ if (!SKIP) {
   raw = new pg.Client(opts())
   await raw.connect()
   if (!(await raw.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE])).rows.length && APP_ROLE === 'ai_prism_app') {
-    await raw.query(fs.readFileSync(path.join(HERE, '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
+    await raw.query(fs.readFileSync(path.join(HERE, '..', '..', '..', 'scripts', 'ci', 'pg-roles.sql'), 'utf8'))
   }
   const { migrateUp } = await import('../../db/migrate.ts')
   const { applyAppGrants } = await import('../../db/grants.ts')

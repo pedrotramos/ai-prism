@@ -14,6 +14,8 @@ import { createOauthConnection } from './oauthConnection.ts'
 import type { OauthConnectionDeps } from './oauthConnection.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+// the walk covers all of server/ (the capability must stay unimported outside the allowed files), not just this domain dir
+const SERVER_ROOT = path.resolve(HERE, '..', '..')
 const KEY = Buffer.alloc(32, 3).toString('base64')
 const FULL = { OAUTH_CONNECTION_CLIENT_ID: 'id', DATABRICKS_HOST: 'https://adb-1.example.net', A2A_OAUTH_REDIRECT_BASE: 'https://app.example.com' }
 const ON = { enabled: true, features: { offlineSchedules: true, budgetUsage: true } }
@@ -52,7 +54,7 @@ for (const [name, over] of Object.entries(configs)) {
 }
 
 test('the login and chat paths do not import the capability: /api/me, auth, the turn routes and the db pool cannot depend on it', () => {
-  const allowed = new Set(['oauthConnection.ts', 'oauthConnection.test.ts', 'oauthConnection.matrix.test.ts', 'routes/oauthConnection.ts', 'routes/oauthConnection.test.ts', 'db/oauthConnection.ts', 'db/oauthConnection.rls.test.ts'])
+  const allowed = new Set(['domains/mcp/oauthConnection.ts', 'domains/mcp/oauthConnection.test.ts', 'domains/mcp/oauthConnection.matrix.test.ts', 'domains/mcp/routes/oauthConnection.ts', 'domains/mcp/routes/oauthConnection.test.ts', 'db/oauthConnection.ts', 'db/oauthConnection.rls.test.ts'])
   const offenders: string[] = []
   const walk = (dir: string) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -60,13 +62,13 @@ test('the login and chat paths do not import the capability: /api/me, auth, the 
       if (e.isDirectory()) {
         if (e.name !== 'node_modules') walk(p)
       } else if (/\.(ts|js|mjs)$/.test(e.name)) {
-        const rel = path.relative(HERE, p)
+        const rel = path.relative(SERVER_ROOT, p)
         if (allowed.has(rel)) continue
         if (/from ['"][^'"]*(\/|^)oauthConnection(\.ts|\.js)?['"]/.test(fs.readFileSync(p, 'utf8'))) offenders.push(rel)
       }
     }
   }
-  walk(HERE)
+  walk(SERVER_ROOT)
   // index.js registers the routes; that is the only wiring allowed
   assert.deepEqual(offenders.filter((f) => f !== 'index.js'), [], 'only the routes (and later T5/T9/B2) import the capability')
 })

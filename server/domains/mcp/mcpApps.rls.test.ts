@@ -20,7 +20,7 @@ import { loadMigrations, migrateDown, migrateUp } from '../../db/migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from '../../db/grants.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const MIGRATIONS = path.join(HERE, 'migrations')
+const MIGRATIONS = path.join(HERE, '..', '..', 'migrations')
 const MIGRATIONS_ABOVE = (n: number) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v > n).sort((a, b) => a - b)
 
 const env = process.env
