@@ -1,4 +1,4 @@
--- 0062_mcp_write_approval (SEC-D, C-06): server-side approval of model-issued WRITE MCP calls, and the admin's per-tool class override.
+-- 0064_mcp_tool_approvals (SEC-D, C-06): server-side approval of model-issued WRITE MCP calls, and the admin's per-tool class override.
 --
 -- app_mcp_catalog.tool_classes   { "<tool name>": "read" | "write" }: what an admin decided for a tool of that service, over what the MCP server
 --                                declares in its annotations (server/mcpToolClass.ts). Global like the rest of the catalog; writes are admin-only at the
@@ -11,7 +11,7 @@
 -- RLS: ENABLE + FORCE, one owner policy in the InitPlan form (prefix aimw_, outside 0003's `aip\_%` drop loop). Nobody reads another user's approval,
 -- and WITH CHECK pins every write to the caller's own e-mail.
 --
--- DDL only, idempotent. Down: 0062_mcp_write_approval.down.sql.
+-- DDL only, idempotent. Down: 0064_mcp_tool_approvals.down.sql.
 
 ALTER TABLE ai_prism.app_mcp_catalog ADD COLUMN IF NOT EXISTS tool_classes JSONB NOT NULL DEFAULT '{}'::jsonb;
 

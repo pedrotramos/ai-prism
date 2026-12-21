@@ -1,4 +1,4 @@
-// SEC-D C-06 (migration 0062) on a real Postgres: mcp_tool_approvals is owner-only (RLS), a decision is one conditional UPDATE (owner, nonce hash,
+// SEC-D C-06 (migration 0064) on a real Postgres: mcp_tool_approvals is owner-only (RLS), a decision is one conditional UPDATE (owner, nonce hash,
 // pending, unexpired), and the admin's per-tool class override is written with the admin flag and audited.
 // Same harness as server/mcpApps.rls.test.ts; skipped without a local Postgres with pgvector.
 //
@@ -116,7 +116,7 @@ const WRITE_SQL = `INSERT INTO app_settings (key, value, updated_by_hash, update
 
 const INSERT_SQL = `INSERT INTO mcp_tool_approvals (owner_email, tool_call_id, server, tool, nonce_hash, expires_at) VALUES ($1, 'c1', 'x', 'create_issue', $2, now() + $3::interval) RETURNING id`
 
-test('0062: a user reads and decides only their own approval; another user sees nothing and changes nothing', { skip: SKIP }, async () => {
+test('0064: a user reads and decides only their own approval; another user sees nothing and changes nothing', { skip: SKIP }, async () => {
   const d = await deployment()
   const ana = { email: 'ana@test.invalid', admin: false }
   const bob = { email: 'bob@test.invalid', admin: false }
@@ -128,7 +128,7 @@ test('0062: a user reads and decides only their own approval; another user sees 
   assert.equal((await asApp(d, ana, (c) => c.query(`SELECT state FROM mcp_tool_approvals WHERE id = $1`, [id]))).rows[0].state, 'pending')
 })
 
-test('0062: the decision needs the right nonce, works once, and not after the deadline', { skip: SKIP }, async () => {
+test('0064: the decision needs the right nonce, works once, and not after the deadline', { skip: SKIP }, async () => {
   const d = await deployment()
   const ana = { email: 'ana@test.invalid', admin: false }
   const mk = async (ttl: string) => (await asApp(d, ana, (c) => c.query(INSERT_SQL, [ana.email, hashNonce('good'), ttl]))).rows[0].id
@@ -141,7 +141,7 @@ test('0062: the decision needs the right nonce, works once, and not after the de
   assert.equal((await asApp(d, ana, (c) => c.query(DECIDE_SQL, [late, ana.email, hashNonce('good'), 'approved']))).rowCount, 0, 'after the deadline')
 })
 
-test('0062: tool_classes is admin-written (RLS) and starts empty; a non-admin cannot set it', { skip: SKIP }, async () => {
+test('0064: tool_classes is admin-written (RLS) and starts empty; a non-admin cannot set it', { skip: SKIP }, async () => {
   const d = await deployment()
   const adm = { email: 'ana@test.invalid', admin: true }
   const user = { email: 'bob@test.invalid', admin: false }

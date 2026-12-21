@@ -1,4 +1,4 @@
-// C-06: the Postgres store of the approvals a turn waits on (migration 0062, mcp_tool_approvals). Same contract as memoryApprovalStore
+// C-06: the Postgres store of the approvals a turn waits on (migration 0064, mcp_tool_approvals). Same contract as memoryApprovalStore
 // (server/mcpApproval.ts). Every statement runs under the owner's identity (row-level security) AND names owner_email: one user can never read,
 // decide or even see another's approval, and the decision is ONE conditional UPDATE (pending, unexpired, nonce hash matches), so a nonce works
 // once and a reused or forged one changes nothing.
