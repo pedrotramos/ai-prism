@@ -8,8 +8,8 @@ import type { DbClient, Ident } from './pool.ts'
 import { summarizeDataSources } from '../dataSources.ts'
 import type { DataSource } from '../dataSources.ts'
 import { ownSessionSql } from '../ownerScopedWrites.ts'
-import { readSharingPolicy } from '../sharingPolicy.ts'
-import type { SharingPolicy } from '../sharingPolicy.ts'
+import { readSharingPolicy } from '../domains/artifacts/sharingPolicy.ts'
+import type { SharingPolicy } from '../domains/artifacts/sharingPolicy.ts'
 
 type Id = unknown
 

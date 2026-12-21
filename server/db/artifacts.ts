@@ -24,11 +24,11 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { MY_PROJECT_IDS_SQL } from '../ownerScopedWrites.ts'
-import { artifactReadSql } from '../artifactAccess.ts'
-import { ARTIFACT_KINDS, encodeArtifactCursor } from '../artifactsList.ts'
-import type { ArtifactKind, ArtifactsQuery } from '../artifactsList.ts'
-import { attachThumbnailUrls, thumbnailFlag } from '../thumbnails/urls.ts'
-import type { ThumbItem } from '../thumbnails/urls.ts'
+import { artifactReadSql } from '../domains/artifacts/artifactAccess.ts'
+import { ARTIFACT_KINDS, encodeArtifactCursor } from '../domains/artifacts/artifactsList.ts'
+import type { ArtifactKind, ArtifactsQuery } from '../domains/artifacts/artifactsList.ts'
+import { attachThumbnailUrls, thumbnailFlag } from '../domains/artifacts/thumbnails/urls.ts'
+import type { ThumbItem } from '../domains/artifacts/thumbnails/urls.ts'
 import type { ArtifactAccess, ArtifactPhase } from '../../shared/artifactVersions.ts'
 
 interface KindSpec {
@@ -66,7 +66,7 @@ export interface ArtifactItem {
   phase?: ArtifactPhase
   /** the version numbers a `versions` share lists (and nothing else of the artifact) */
   sharedVersionNos?: number[]
-  /** the card's preview (server/routes/artifactThumbnails.ts); null when ARTIFACT_THUMBNAILS is off, for an image, or when no readable head exists. Set by listArtifacts only. */
+  /** the card's preview (server/domains/artifacts/routes/artifactThumbnails.ts); null when ARTIFACT_THUMBNAILS is off, for an image, or when no readable head exists. Set by listArtifacts only. */
   thumbnailUrl?: string | null
 }
 export interface ArtifactsPage {

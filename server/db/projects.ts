@@ -14,7 +14,7 @@ import type { DbClient, Ident } from './pool.ts'
 import { decide, roleOfRank, canAssignRole, projectGroups } from '../access.ts'
 import { memberOfProjectSql, sessionAccessSql, liveSessionIdsSql } from '../ownerScopedWrites.ts'
 import { principalTarget, recordAdminAction } from '../audit.ts'
-import { readSharingPolicy } from '../sharingPolicy.ts'
+import { readSharingPolicy } from '../domains/artifacts/sharingPolicy.ts'
 import { sessionDataSources } from './sharePreview.ts'
 
 setTxGroupsResolver(projectGroups)

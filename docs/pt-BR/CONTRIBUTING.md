@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=b5a56912d53abda90cffa5850339fe32c27c9433 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=e9c514577b49f37905c1a5e3cf9933204f050165 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -96,6 +96,7 @@ frontend estático e instala o tratador de erro final.
 | `server/middleware/{requestId,security}.js` | Pontos de extensão que hoje só passam a requisição adiante. |
 | `server/domains/schedules/` | O domínio de agendamentos: o motor e o agendador de agentes (`index.ts`, também a superfície pública do domínio), grants e rotação de chaves, a tool e a diretiva de agendamento, `routes/` (dono, propostas, grant, rotate-key, admin) e os lints de identidade. |
 | `server/domains/agents/` | O domínio de agentes: definições, fontes e fluxo de agentes (`agents/`, `agentFlow/`), o cliente, o guard, os secrets e o OAuth de A2A, `routes/` (agentes, studio, catálogo, compartilhamentos, admin, OAuth A2A). Outro domínio só o importa pelo `index.ts`. |
+| `server/domains/artifacts/` | O domínio de artefatos e compartilhamentos: acesso, cabeçalhos, lease, persistência, recusa, tools e lista de artefatos, acesso, auditoria, expiração e snapshot de compartilhamentos, a política de compartilhamento, `thumbnails/`, `routes/` (artefatos, versões, miniaturas, compartilhamentos, versões de compartilhamento, admin) e `index.ts`, a superfície pública do domínio. |
 | `server/sse.ts` | `openSse(res)` e `makeSend(res)`: cabeçalhos e escrita de eventos SSE das rotas de turno. |
 | `server/turn.ts` | As três rotas que geram uma resposta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) e o que elas compartilham: janela de histórico, ferramentas, `runAssistantTurn`, avisos, deck por outline e persistência de artefatos. |
 | `server/models.ts` | Catálogo de modelos do usuário em cache, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |

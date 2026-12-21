@@ -30,10 +30,10 @@ import {
   memberOfProjectSql,
 } from './ownerScopedWrites.ts'
 import { persistableAgentMeta } from './domains/agents/agents/agentMeta.ts'
-import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './artifactAccess.ts'
-import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './artifactLease.ts'
+import { artifactReadSql, artifactWriteSql, liveSharedArtifactSql } from './domains/artifacts/artifactAccess.ts'
+import { claimArtifact, readArtifactBusy, releaseArtifact, withLeaseWrite } from './domains/artifacts/artifactLease.ts'
 import type { VersionedKind } from '../shared/artifactVersions.ts'
-import type { ArtifactKind } from './artifactAccess.ts'
+import type { ArtifactKind } from './domains/artifacts/artifactAccess.ts'
 import { runInIdentityTx, withSchemaClient, withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
 import type { DeckTemplate } from '../shared/deckTheme.js'
@@ -2221,7 +2221,7 @@ export async function createDeck(userEmail: Ident, userToken: Ident, sessionId: 
   return withTx(userEmail, userToken, (c: DbClient) => insertOwnedDeck(c, userEmail, sessionId, title, slides, meta))
 }
 
-// Read access to an artifact (N1b, SH7): the two-branch SQL of server/artifactAccess.ts. The session
+// Read access to an artifact (N1b, SH7): the two-branch SQL of server/domains/artifacts/artifactAccess.ts. The session
 // branch: her own personal chat (whoever created the artifact in it), a project chat she belongs to, a
 // chat shared with her LIVE. The artifact branch: the artifact itself is shared with her LIVE, with no
 // join to chat_sessions (an artifact-only recipient cannot read the chat row).

@@ -1,4 +1,4 @@
-// thumbnailUrl on the artifact LISTING AT THE DATABASE (v2-scope charts-c7): the real SQL of server/thumbnails/urls.ts attachThumbnailUrls runs as the app role (ai_prism_app,
+// thumbnailUrl on the artifact LISTING AT THE DATABASE (v2-scope charts-c7): the real SQL of server/domains/artifacts/thumbnails/urls.ts attachThumbnailUrls runs as the app role (ai_prism_app,
 // no BYPASSRLS) inside a transaction carrying the identity like withTx does. What is proven: one URL per READABLE head with its revision, none for a head the caller cannot read,
 // the share route for an item reached only by a `versions` share, and nothing at all when ARTIFACT_THUMBNAILS is off.
 //
@@ -89,7 +89,7 @@ let DB
 let raw
 let app
 const fx = {}
-const urls = await import('./thumbnails/urls.ts')
+const urls = await import('./domains/artifacts/thumbnails/urls.ts')
 const sv = await import('./db/shareVersions.ts')
 
 before(async () => {

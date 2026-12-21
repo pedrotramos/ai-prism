@@ -12,7 +12,7 @@ import { allocateCandidateIds } from './chartCandidateIds.ts'
 import { registerToolSources, sourcesTag, stripForgedStructural } from './citations.ts'
 import { buildUrlProvenance } from './web.ts'
 import { makeSlideStreamScanner } from './deckHtmlStream.ts'
-import { createArtifactStage } from './artifactPersist.ts'
+import { createArtifactStage } from './domains/artifacts/artifactPersist.ts'
 import { createTurnLeases } from './turnLeases.ts'
 import { turnToolBudgetMs } from './toolRouting.ts'
 
@@ -82,7 +82,7 @@ export async function runModelToolLoop({
   // the text of the round in flight: when a STOP aborts it (a detached turn keeps its partial answer), what streamed so far is not lost
   let liveContent = ''
   // artifacts the artifact tools made this turn: staged in memory, persisted by
-  // the answer commit (server/artifactPersist.js, ADR-W2-2-c), never written here
+  // the answer commit (server/domains/artifacts/artifactPersist.js, ADR-W2-2-c), never written here
   const artifacts = createArtifactStage()
   // the artifact leases this turn holds while it revises an artifact (versioning-v2): one per (turn, artifact), taken by the update_* tools before any
   // spend, handed to the commit, given back in finishTurn's `finally`. The stream carries artifact_phase for each.
