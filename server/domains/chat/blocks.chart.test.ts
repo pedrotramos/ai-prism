@@ -1,7 +1,7 @@
 // Chart blocks on the server path (design-charts.md §R.5, CH3): the model's chart reaches the renderer unchanged.
 //   Mode 1 (a ref to a type-neutral candidate) and Mode 2 (inline data), each as a v2 fence or a v1 fence, go through validateChartSpec; the
 //   type and the format are kept as given; a fatal spec is stored as a table of its data; the same data in the same type is dropped, the same
-//   data in another type is kept and counted. Candidates carry no chart form (server/analysis.ts).
+//   data in another type is kept and counted. Candidates carry no chart form (server/domains/chat/analysis.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { extractPrismBlocks, sanitizeSpreadsheet } from './blocks.ts'

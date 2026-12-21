@@ -3,7 +3,7 @@
 // is `deck-html` (server/artifactTools.ts BLOCK_TYPE), so the stickiness and the
 // intent-classifier gate must look for that type, not only the retired `deck`.
 //
-//   node --test server/blocks.sticky.test.js
+//   node --test server/domains/chat/blocks.sticky.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { detectCapabilities, shouldClassifyIntent } from './blocks.ts'

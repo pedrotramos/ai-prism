@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/mcp-connections.md source-hash=95eb9959f33213aac81c40e04ae0cc0a9057f69f status=current -->
+<!-- i18n: source=docs/mcp-connections.md source-hash=a2d96e027a4aa3cb07fc66cc7806547a1a060075 status=current -->
 # Conectar MCPs a AI Prism
 
 [English](../mcp-connections.md) · [Português (Brasil)](../pt-BR/mcp-connections.md) · **Español**

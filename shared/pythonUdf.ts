@@ -1,5 +1,5 @@
 // Canonical definition of the built-in Python execution UDF, shared by:
-//   • server/tools.js — provisions it lazily at runtime (CREATE OR REPLACE)
+//   • server/domains/chat/tools.ts — provisions it lazily at runtime (CREATE OR REPLACE)
 //   • the bundle's auto-config job — provisions it at deploy time, so every
 //     workspace gets the SAME capability without waiting for the first tool call.
 //

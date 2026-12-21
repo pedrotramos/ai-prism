@@ -763,7 +763,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   )
   const ids = r.rows.map((x: Row) => x.id)
   const toolsByMessage = new Map<unknown, unknown[]>()
-  // D84 (author-only, server/toolPayloads.ts): the raw payload (arguments and result) of a tool call is returned only for the
+  // D84 (author-only, server/domains/chat/toolPayloads.ts): the raw payload (arguments and result) of a tool call is returned only for the
   // turns the CALLER sent; the call itself (name, label, status) is still listed.
   const authorOf = new Map<unknown, string>(r.rows.map((x: Row) => [x.id, authorOfMessage(x)]))
   if (ids.length) {
@@ -803,7 +803,7 @@ export async function fetchActiveMessages(c: DbClient, sessionId: Id, userEmail:
   }
 
   // a chat other people read: in a project, or with more than one author. A summary of it is replayed to everyone, so compaction
-  // never carries a payload (server/compaction.ts); `shared` tells it so
+  // never carries a payload (server/domains/chat/compaction.ts); `shared` tells it so
   const sharedChat = r.rows.some((x: Row) => x.session_project != null) || new Set(authorOf.values()).size > 1
   const toShape = (x: Row) => ({
     ...(sharedChat ? { shared: true } : {}),

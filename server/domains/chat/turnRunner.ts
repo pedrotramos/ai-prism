@@ -11,7 +11,7 @@
 //     recovered the run) aborts without committing (`keep: false`);
 //   - one running run per chat is enforced by the database (turn_runs_one_active), across processes; TURN_MAX_ACTIVE_PER_USER bounds a user.
 //
-// The turn engine (server/turn.ts) is untouched: it still writes `data: <json>\n\n` frames to a `res` and listens to `res.on('close')`. This
+// The turn engine (server/domains/chat/turn.ts) is untouched: it still writes `data: <json>\n\n` frames to a `res` and listens to `res.on('close')`. This
 // module hands it a RunnerResponse, a superset of the Express response it already understands: `write` numbers and fans out, `on('close')` fires
 // only on a stop, and anything before the run starts (a 400, a 409) goes straight to the real response.
 //

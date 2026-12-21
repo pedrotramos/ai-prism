@@ -3,7 +3,7 @@
 // The staging rule (ADR-W2-2-c): an artifact tool (server/artifactTools.js)
 // never writes a row while it runs. It hands its finished, sanitized block to
 // the turn's stage, which lives in memory only. When the tool loop ends,
-// finishTurn (server/turn.js) writes every staged block into the answer as a
+// finishTurn (server/domains/chat/turn.ts) writes every staged block into the answer as a
 // ```prism-block fence right after its tool-call marker, so the one path that
 // persists artifacts (extractPrismBlocks → commitTurnAnswer, a single
 // transaction with the cancel check as its last step) persists these too. A

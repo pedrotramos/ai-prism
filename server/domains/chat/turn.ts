@@ -4,7 +4,7 @@
 // the tool-calling loop (runAssistantTurn), notices, deck outline expansion and
 // artifact persistence. Per-turn post-processing must run on all three routes:
 // it lives once in prepareTurn/finishTurn, and a per-session lock
-// (server/turnLock.js) lets only one turn run per session at a time.
+// (server/domains/chat/turnLock.ts) lets only one turn run per session at a time.
 import { isValidTimeZone } from '../../agents/definition.ts'
 import { provisionalTitle } from './provisionalTitle.ts'
 import {
@@ -146,7 +146,7 @@ function computeMediaProcessing(mediaProcessedFiles: Loose, answeringModel: Loos
 // loaded for capability detection and block resolution — this caps only replay.
 const MAX_HISTORY_MESSAGES = 40
 
-// Replay of the tool records of older assistant turns (server/toolRecap.js). Off
+// Replay of the tool records of older assistant turns (server/domains/chat/toolRecap.ts). Off
 // unless TOOL_RECAP=on: it adds tokens to every replayed tool turn.
 const TOOL_RECAP_ENABLED = String(process.env.TOOL_RECAP || '').trim().toLowerCase() === 'on'
 
@@ -174,11 +174,11 @@ const RETRIEVE_MIN_SIMILARITY = 0.4
 // (b) the stable system prefix / recency tail keep their shape for prompt
 // caching. Any retrieved message already inside the recency window is dropped.
 //
-// `summary` (optional): the conversation compaction in force (server/compaction.js).
+// `summary` (optional): the conversation compaction in force (server/domains/chat/compaction.ts).
 // `history` is then already the replay AFTER its anchor, and the summary goes in
 // first as one system message standing in for everything before it.
 // TOOL_RECAP=on also replays a bounded record of the tools each old assistant turn
-// ran (server/toolRecap.js); off by default, so the replay is unchanged.
+// ran (server/domains/chat/toolRecap.ts); off by default, so the replay is unchanged.
 function pushWindowedHistory(apiMessages: Loose, history: Loose, retrieved: Loose = [], summary: Loose = null) {
   // evidence: none
   if (summary) apiMessages.push({ role: 'system', content: compactionContext(summary) })
@@ -338,7 +338,7 @@ const TOOL_NARRATION_POLICY =
   'você não obteve de uma ferramenta ou do usuário como se fosse real.'
 
 // Tool-use policy for tool-enabled turns: the narration rules, plus the
-// source-routing addendum when TOOL_SOURCE_ROUTING=on (server/toolRouting.js).
+// source-routing addendum when TOOL_SOURCE_ROUTING=on (server/domains/chat/toolRouting.ts).
 // Defined after TOOL_NARRATION_POLICY (a const; referencing it earlier would throw).
 const TOOL_POLICY = toolSourceRoutingEnabled()
   ? `${TOOL_NARRATION_POLICY}\n${TOOL_SOURCE_ROUTING_POLICY}`
@@ -787,7 +787,7 @@ export function refusalCharge(e: { code: string; inflatedBytes?: number }, compr
 // Per-user archive quota (10 archives / 10 min, 1 GiB inflated / hour, 1 extraction in flight): in memory, per instance.
 const archiveQuota = createArchiveQuota()
 
-// The tool-calling loop of the turn lives in server/modelToolLoop.ts; the tool invoker is read through turnDeps at call
+// The tool-calling loop of the turn lives in server/domains/chat/modelToolLoop.ts; the tool invoker is read through turnDeps at call
 // time so a test that swaps turnDeps.invokeTool still intercepts it.
 const runAssistantTurn = (ctx: Loose) => runModelToolLoop(ctx, { invokeTool: (...a: Loose[]) => (turnDeps.invokeTool as Loose)(...a) })
 export { toolCallLabel }
@@ -1032,7 +1032,7 @@ export function createTurnCancel(res: Loose, getRelease: () => Loose = () => nul
   }
   res.on('close', () => {
     if (res.detached) {
-      // A DETACHED turn (server/turnRunner.ts): a client leaving never reaches here. This is a STOP (the user, the TURN_MAX_MS ceiling, a shutdown):
+      // A DETACHED turn (server/domains/chat/turnRunner.ts): a client leaving never reaches here. This is a STOP (the user, the TURN_MAX_MS ceiling, a shutdown):
       // abort the model and the tools, but KEEP the partial answer (finishTurn commits through the abort and appends the notice); the response
       // stays writable so the rest of the stream (the notice, `done`) is delivered. Only a lost lease (the run is no longer ours) persists nothing.
       state.stopped = res.stopped
@@ -1112,7 +1112,7 @@ function turnRoute(route: Loose, handler: Loose) {
   return (req: Loose, res0: Loose) => {
     const span = startSpan('chat.turn', { route, request_id: String(req.id || ''), 'session.id': '', model: '', caps: '' })
     const t: Loose = { span, cancel: null, failed: null, saved: false, messageId: null }
-    // TURN_RUNNER=0 keeps today's attached behaviour; otherwise the turn runs DETACHED from this request (server/turnRunner.ts)
+    // TURN_RUNNER=0 keeps today's attached behaviour; otherwise the turn runs DETACHED from this request (server/domains/chat/turnRunner.ts)
     const res: Loose = runnerEnabled() ? turnRunner.response(res0) : res0
     return context
       .with(trace.setSpan(context.active(), span), () => handler(req, res, t))
@@ -1199,7 +1199,7 @@ function applyStoppedByRunnerNotice(stopped: Loose, content: Loose, lang = 'pt')
 
 // makeSend plus a heartbeat on the session's turn lock: every event a turn
 // sends (tokens, tool progress, deck slides) marks it live, so only a turn
-// silent for the lock's stale window can be taken over (server/turnLock.js).
+// silent for the lock's stale window can be taken over (server/domains/chat/turnLock.ts).
 function heartbeatSend(res: Loose, getRelease: Loose) {
   const send = makeSend(res)
   return (obj: Loose) => {

@@ -151,7 +151,7 @@ const keepDocVersion = (d: Parameters<typeof deckDocVersion>[0]): { docVersion?:
 
 export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {}) {
   const { auth = realAuth, ensureReady = realEnsureReady, getDeck = realGetDeck, getSelectedDeckTemplate = realGetSelectedDeckTemplate, renderPptxFromOps = realRenderPptxFromOps } = deps
-  // decks the model designs as a `deck` prism-block (server/blocks.js) — edited
+  // decks the model designs as a `deck` prism-block (server/domains/chat/blocks.ts) — edited
   // and exported from the Deck Studio independent of the chat message itself
   app.get('/api/decks/:id', auth, async (req, res) => {
     try {

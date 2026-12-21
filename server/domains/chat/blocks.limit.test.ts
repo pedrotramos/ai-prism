@@ -2,7 +2,7 @@
 // longer dropped silently: extractPrismBlocks reports how many were left out and
 // the turn appends a localized notice (applyBlocksDroppedNotice).
 //
-//   node --test server/blocks.limit.test.js
+//   node --test server/domains/chat/blocks.limit.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { extractPrismBlocks } from './blocks.ts'

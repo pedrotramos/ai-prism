@@ -1,5 +1,5 @@
 // N7 item 19: the built-in ("system") skills carry pt-BR text from the server
-// (SYSTEM_SKILLS in server/blocks.js). The UI localizes them from its catalogs,
+// (SYSTEM_SKILLS in server/domains/chat/blocks.ts). The UI localizes them from its catalogs,
 // keyed by the skill's NAME, and keeps the server text as the fallback for a
 // skill the catalogs do not know (a newer server, an authored skill).
 import { test } from 'node:test'

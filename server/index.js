@@ -1,7 +1,7 @@
 // AI Prism HTTP server: builds the Express app, installs the app-level
 // middleware, mounts the route modules in order, then the static frontend and
 // the final error handler, and listens. Route code lives in server/routes/ and
-// server/turn.js; see "Server module map" in CONTRIBUTING.md.
+// server/domains/chat/turn.ts; see "Server module map" in CONTRIBUTING.md.
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -183,7 +183,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
 }
 
 // SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
-// (server/turnRunner.ts drain). Under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, so the drain is best-effort inside its
+// (server/domains/chat/turnRunner.ts drain). Under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, so the drain is best-effort inside its
 // shutdown budget; on the plain boot Node would not exit once a listener exists, so this one exits when the drain is done.
 if (!process.env.NODE_TEST_CONTEXT) {
   process.once('SIGTERM', () => {

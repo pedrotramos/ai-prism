@@ -1,6 +1,6 @@
 // The `agent` and `llm` nodes of a Studio agent graph (item 11, design-agents §6.1).
 //
-// Both run the SAME model↔tool loop as the chat (server/modelToolLoop.ts) with their own message list:
+// Both run the SAME model↔tool loop as the chat (server/domains/chat/modelToolLoop.ts) with their own message list:
 //   - the tools come from buildToolDefs with the INVOKER's token, email and org policy, never the owner's;
 //   - depth 1: an `agent` tool (a Studio, A2A or Unity agent) is never offered inside a run, even if a graph lists one
 //     or buildToolDefs returns one: that is what keeps a shared agent from laundering a call through another agent;

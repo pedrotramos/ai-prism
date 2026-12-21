@@ -1,7 +1,7 @@
 // A refusal carries the bytes the guard really inflated before it refused (0 for header-only refusals), across the
 // worker boundary, and the chat route charges max(observed, uploaded) of them to the hourly quota (B31-2 r2, D94).
 //
-//   node --test server/archive/refusalCharge.test.ts
+//   node --test server/domains/chat/archive/refusalCharge.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { craftZip, benignZip } from '../../../../tests/helpers/zipcraft.mjs'

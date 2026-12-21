@@ -6,7 +6,7 @@
 //   - ledger kind intent_openjev (0.042 / 0 per 1M), never in the picker; telemetry without message text
 // Perf-style assertions count operations (requests, aborts), never wall-clock ratios.
 //
-//   node --test server/intentRouter.test.ts
+//   node --test server/domains/chat/intentRouter.test.ts
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

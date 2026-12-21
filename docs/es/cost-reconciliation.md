@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/cost-reconciliation.md source-hash=5f2e78f7a93a1ef291ddfe82b696be3e9442b1de status=current -->
+<!-- i18n: source=docs/cost-reconciliation.md source-hash=a11f95f738f17c62c0e9de9b519e0e6e3ee79f4a status=current -->
 # Conciliación de costos: por qué difieren las cifras y qué cuenta cada una
 
 [English](../cost-reconciliation.md) · [Português (Brasil)](../pt-BR/cost-reconciliation.md) · **Español**

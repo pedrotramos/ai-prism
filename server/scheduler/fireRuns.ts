@@ -8,7 +8,7 @@
 // (TURN_MARGIN_MS), otherwise the owner's token is minted ONCE more for the batch; a second shortfall, or a failed mint, fails the rest as token_expired.
 //
 // This module knows nothing of the app service principal or the headless turn (server/scheduler/schedule.lint.test.ts): the turn is started through the
-// starter that server/turn.ts registers, which runs it with the caller's own token.
+// starter that server/domains/chat/turn.ts registers, which runs it with the caller's own token.
 import type { FiredRun } from '../db/scheduleFire.ts'
 import { logger } from '../log.ts'
 
@@ -123,7 +123,7 @@ export async function runFiredRuns(o: RunFiredOptions): Promise<void> {
   }
 }
 
-// ---- the registry server/turn.ts fills (so this path never imports the turn engine) ----
+// ---- the registry server/domains/chat/turn.ts fills (so this path never imports the turn engine) ----
 let starter: TurnStarter | null = null
 export function registerScheduledTurnStarter(fn: TurnStarter): void {
   starter = fn

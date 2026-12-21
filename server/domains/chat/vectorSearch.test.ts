@@ -2,7 +2,7 @@
 // from the client's enabledTools, so the cache must be per user, and the table
 // identifier must be quoted safely. No warehouse: `exec` is injected.
 //
-//   node --test server/vectorSearch.test.ts
+//   node --test server/domains/chat/vectorSearch.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { describeVectorIndexColumns, quoteTableName } from './vectorSearch.ts'

@@ -142,7 +142,7 @@ function userText(c) {
 async function candidatesOf(c) {
   if (!c.rows) return []
   const { chartCandidatesFromRows } = await import('../server/domains/chat/analysis.ts')
-  // the turn's own allocation (server/chartCandidateIds.ts, used by server/turn.ts): one session counter, arrival order
+  // the turn's own allocation (server/chartCandidateIds.ts, used by server/domains/chat/turn.ts): one session counter, arrival order
   const { allocateCandidateIds } = await import('../server/chartCandidateIds.ts')
   const state = { nextId: 1, items: [] }
   allocateCandidateIds(state, chartCandidatesFromRows(`${c.id}.csv`, c.rows))

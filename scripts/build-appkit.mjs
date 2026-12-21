@@ -57,8 +57,8 @@ const RENDER_HOST_EXTERNALS = ['playwright-core', '@sparticuz/chromium']
 // vendor file is a self-contained bundle of one package: same code, split across files.
 // Add a package here when legacy.cjs grows back toward the gate (see tests/appkit-boot.test.mjs).
 const LEGACY_VENDOR = [
-  { name: 'pdf-parse', request: 'pdf-parse/lib/pdf-parse.js' }, // ~4.1 MB: server/files.ts
-  { name: 'xlsx', request: 'xlsx' }, // ~1.3 MB: server/files.ts, server/analysis.ts
+  { name: 'pdf-parse', request: 'pdf-parse/lib/pdf-parse.js' }, // ~4.1 MB: server/domains/chat/files.ts
+  { name: 'xlsx', request: 'xlsx' }, // ~1.3 MB: server/domains/chat/files.ts, server/domains/chat/analysis.ts
 ]
 
 const legacyVendorFile = (v) => `legacy-vendor-${v.name}.cjs`

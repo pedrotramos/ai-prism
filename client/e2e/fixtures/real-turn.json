@@ -1,5 +1,5 @@
 {
-  "note": "Recorded from the real server by server/turnSources.client.test.ts (UPDATE_REAL_TURN=1 rewrites it).",
+  "note": "Recorded from the real server by server/domains/chat/turnSources.client.test.ts (UPDATE_REAL_TURN=1 rewrites it).",
   "events": [
     {
       "type": "tool_call",

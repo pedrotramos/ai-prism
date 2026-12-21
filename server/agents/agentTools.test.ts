@@ -1,4 +1,4 @@
-// agents-t5: the `agents` tool group and the `agent` branch of server/tools.ts, the `toolChoice` plumbing of the loop and llm.ts, and the
+// agents-t5: the `agents` tool group and the `agent` branch of server/domains/chat/tools.ts, the `toolChoice` plumbing of the loop and llm.ts, and the
 // loop's agent progress meta. Pure: the registry and the model are injected, there is no database and no gateway.
 //   node --test server/agents/agentTools.test.ts
 import test from 'node:test'

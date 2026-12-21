@@ -34,7 +34,7 @@ export interface UiToolCall {
  * project a project chat belongs to (the same rule as the sessions payload). $1 = the tool call id, $2 = the caller's e-mail.
  * A row with no UI resource is not a view: it returns nothing.
  *
- * Author-only (D84, the same rule as server/toolPayloads.ts): the call of another participant comes back with `payload_hidden` and NO
+ * Author-only (D84, the same rule as server/domains/chat/toolPayloads.ts): the call of another participant comes back with `payload_hidden` and NO
  * arguments or result (they never leave the database), unless the admin policy sharing.sharedToolPayloads is 'all'. The author is
  * chat_messages.sent_by, else the chat's creator (a row from before 0009); compared lowercase, like authorOfMessage.
  */

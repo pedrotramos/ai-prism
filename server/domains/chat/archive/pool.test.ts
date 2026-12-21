@@ -1,7 +1,7 @@
 // The extraction pool: a fresh worker_thread per job, resourceLimits, a hard
 // timeout, 2 + queue 4. Asserts on states and counts, never on wall-time ratios.
 //
-//   node --test server/archive/pool.test.ts
+//   node --test server/domains/chat/archive/pool.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { ArchiveError } from './zipGuard.ts'

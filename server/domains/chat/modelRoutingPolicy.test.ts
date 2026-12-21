@@ -1,5 +1,5 @@
 // The smart-routing policy (v2-scope routing T2): app_settings['model_routing'] = { mode, tiers }.
-//   node --test server/modelRoutingPolicy.test.ts
+//   node --test server/domains/chat/modelRoutingPolicy.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_ROUTING_POLICY, MODEL_ROUTING_KEY, effectiveMode, normalizeRoutingPolicy, validateRoutingPatch } from './modelRoutingPolicy.ts'

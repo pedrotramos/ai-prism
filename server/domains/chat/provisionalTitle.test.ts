@@ -1,6 +1,6 @@
 // The title a new chat gets the moment its first message is written (item 25):
 // the first ~40 characters of the prompt, until the model's title replaces it.
-//   node --test server/provisionalTitle.test.ts
+//   node --test server/domains/chat/provisionalTitle.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { provisionalTitle, PROVISIONAL_TITLE_MAX } from './provisionalTitle.ts'

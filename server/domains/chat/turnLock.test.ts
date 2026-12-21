@@ -1,15 +1,15 @@
-// Per-session turn lock (server/turnLock.ts): one turn at a time per chat
+// Per-session turn lock (server/domains/chat/turnLock.ts): one turn at a time per chat
 // session, refused (not queued) when busy, with a stale-holder takeover so a
 // hung turn can never leave a session busy forever.
 //
-//   node --test server/turnLock.test.ts
+//   node --test server/domains/chat/turnLock.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const mod = (await import('./turnLock.ts').catch(() => ({}))) as typeof import('./turnLock.ts') // the {} fallback makes the assert below fail loudly
 
 function lock(opts?: Parameters<typeof mod.createTurnLock>[0]) {
-  assert.equal(typeof mod.createTurnLock, 'function', 'server/turnLock.ts must export createTurnLock')
+  assert.equal(typeof mod.createTurnLock, 'function', 'server/domains/chat/turnLock.ts must export createTurnLock')
   return mod.createTurnLock(opts)
 }
 

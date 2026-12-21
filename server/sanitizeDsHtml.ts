@@ -395,7 +395,7 @@ export function sanitizeDsHtml(html: unknown): string {
   return /^\s*<!doctype html/i.test(html) ? `<!doctype html>${out}` : out
 }
 
-// ---- deck slide HTML (sanitizeHtmlDeck, server/blocks.ts) -----------------------------------------------------------
+// ---- deck slide HTML (sanitizeHtmlDeck, server/domains/chat/blocks.ts) -----------------------------------------------------------
 //
 // A slide is model-written (or tool-influenced) markup that the app renders in a sandboxed frame. The frame cannot run
 // script, but an image, a stylesheet or a CSS url() still makes the browser call a host the page names, with whatever

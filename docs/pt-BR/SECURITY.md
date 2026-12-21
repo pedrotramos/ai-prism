@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=18f0f25e43d27d80aaafee200dac8b01d846af37 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=c6d5239720ef132ab5784d60ec06570d2573f094 status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)

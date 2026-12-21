@@ -1,6 +1,6 @@
 // Org instructions (W2-5): the text an admin sets in app_settings.org_instructions
 // reaches every turn as ONE system message, through the turn context-provider
-// registry (registerTurnContextProvider, server/turn.js) — never by editing
+// registry (registerTurnContextProvider, server/domains/chat/turn.ts) — never by editing
 // the prompt at each call site. The registry runs providers on all three turn
 // routes (chat / continue / regenerate), after the skills message and before
 // the history replay. Empty text = no message.

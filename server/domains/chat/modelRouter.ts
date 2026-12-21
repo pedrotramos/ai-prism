@@ -6,7 +6,7 @@
 // (sentinel model id `auto`); this module only answers "which model and how hard".
 //
 // Not here: intent routing (intentRouter.ts, untouched), the turn wiring and the ledger row (T4).
-// Tier / RouterReasoning / RoutingMode / the policy shape mirror server/modelRoutingPolicy.ts (T2)
+// Tier / RouterReasoning / RoutingMode / the policy shape mirror server/domains/chat/modelRoutingPolicy.ts (T2)
 // structurally; T4 can re-point them at that module once both are merged.
 import { modelById } from '../../llm.ts'
 import { systemOneRequest } from '../../systemOne.ts'

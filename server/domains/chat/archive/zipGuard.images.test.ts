@@ -1,6 +1,6 @@
 // Images nested in a zip reach the model (release 2.1.0, zip-nested-assets): any depth, labeled by path, capped, skips named.
 //
-//   node --test server/archive/zipGuard.images.test.ts
+//   node --test server/domains/chat/archive/zipGuard.images.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { extractZip } from './zipGuard.ts'

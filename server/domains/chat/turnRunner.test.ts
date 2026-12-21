@@ -2,7 +2,7 @@
 // The store is an in-memory fake with the same shape as server/db/turnRuns.ts, the clock is node:test's fake timers, and every "how much work"
 // claim counts calls (never wall time, memory `feedback_perf_tests_count_work`). The routes and the real database are in turnRunner.routes.test.ts.
 //
-//   node --test server/turnRunner.test.ts
+//   node --test server/domains/chat/turnRunner.test.ts
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'

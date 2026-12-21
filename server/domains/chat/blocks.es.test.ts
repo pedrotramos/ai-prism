@@ -2,7 +2,7 @@
 // intent classifier (shouldClassifyIntent) and light the right regex capability (detectCapabilities),
 // with and without accents. Held-out items #132-#134 were silently skipped by the gate before.
 //
-//   node --test server/blocks.es.test.ts
+//   node --test server/domains/chat/blocks.es.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

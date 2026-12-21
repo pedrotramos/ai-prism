@@ -1,5 +1,5 @@
-// The chip label of a tool call (shown before and after the tool runs), split out of server/turn.ts so the model↔tool loop
-// (server/modelToolLoop.ts) and the turn both use it without importing each other. Deterministic: no model call.
+// The chip label of a tool call (shown before and after the tool runs), split out of server/domains/chat/turn.ts so the model↔tool loop
+// (server/domains/chat/modelToolLoop.ts) and the turn both use it without importing each other. Deterministic: no model call.
 // Loose: express/db/gateway payloads are untyped JS; this conversion adds types without changing runtime.
 type Loose = any
 

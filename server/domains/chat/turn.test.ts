@@ -1,4 +1,4 @@
-// The chat turn (server/turn.js).
+// The chat turn (server/domains/chat/turn.ts).
 //
 // Unit part: the tool-call chip labels built by the turn loop (toolCallLabel). A
 // label error is not cosmetic: the label is built inside runAssistantTurn's tool
@@ -15,7 +15,7 @@
 // the lock at once and persists nothing) and the chat.turn root span. Without
 // the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
-//   node --test server/turn.test.js
+//   node --test server/domains/chat/turn.test.ts
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -288,7 +288,7 @@ function roundsFor(marker: Loose) {
  * "turn in flight". `entered` resolves once a held turn is inside the provider.
  */
 function holdTurns(marker: Loose) {
-  assert.equal(typeof turn.registerTurnContextProvider, 'function', 'server/turn.js must export registerTurnContextProvider')
+  assert.equal(typeof turn.registerTurnContextProvider, 'function', 'server/domains/chat/turn.ts must export registerTurnContextProvider')
   let open: Loose
   const gate = new Promise((r: Loose) => (open = r))
   let entered: Loose
@@ -321,7 +321,7 @@ function shape(events: Loose) {
 }
 
 // The tests whose subject is "a client that goes away cancels the turn" are about the ATTACHED path, which TURN_RUNNER=0 keeps (the escape hatch).
-// With the runner on, a disconnect detaches instead (server/turnRunner.routes.test.ts covers that: the gateway is not aborted and the answer commits).
+// With the runner on, a disconnect detaches instead (server/domains/chat/turnRunner.routes.test.ts covers that: the gateway is not aborted and the answer commits).
 const ATTACHED_ONLY = /disconnect|client that leaves|a cancel while finishTurn|a cancel after|a cancelled turn does not leak|a cancel after the answer COMMIT/i
 describe('turn routes', { skip: SKIP }, () => {
   beforeEach((t: Loose) => {
@@ -670,7 +670,7 @@ describe('turn routes', { skip: SKIP }, () => {
   // ------------------------------------------------------------ AC6: lazy template
 
   test('no route loads the deck template on a turn that is not about a deck', async () => {
-    assert.equal(typeof turn.turnDeps?.getSelectedDeckTemplate, 'function', 'server/turn.js must export turnDeps.getSelectedDeckTemplate')
+    assert.equal(typeof turn.turnDeps?.getSelectedDeckTemplate, 'function', 'server/domains/chat/turn.ts must export turnDeps.getSelectedDeckTemplate')
     const real = turn.turnDeps.getSelectedDeckTemplate
     let loads = 0
     turn.turnDeps.getSelectedDeckTemplate = (...a) => {
@@ -689,7 +689,7 @@ describe('turn routes', { skip: SKIP }, () => {
   })
 
   test('/chat, /continue and /regenerate load the deck template when the turn is about a deck', async () => {
-    assert.equal(typeof turn.turnDeps?.getSelectedDeckTemplate, 'function', 'server/turn.js must export turnDeps.getSelectedDeckTemplate')
+    assert.equal(typeof turn.turnDeps?.getSelectedDeckTemplate, 'function', 'server/domains/chat/turn.ts must export turnDeps.getSelectedDeckTemplate')
     const real = turn.turnDeps.getSelectedDeckTemplate
     let loads = 0
     turn.turnDeps.getSelectedDeckTemplate = (...a) => {

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=7f6d641618539db3376e2cb77d9f93d634b61127 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=bf5238997ac05affe9a110f24739a0d40211f503 status=current -->
 # Preguntas frecuentes de seguridad de AI Prism
 
 [English](../security-faq.md) · [Português (Brasil)](../pt-BR/security-faq.md) · **Español**

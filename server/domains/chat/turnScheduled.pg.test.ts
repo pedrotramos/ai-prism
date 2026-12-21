@@ -5,7 +5,7 @@
 //   + one NEW chat per run, titled with the schedule's name; the ledger rows are the user's with kind 'scheduled'; the user's token (never an SP token) is what the gateway sees;
 //     the per-user turn cap (TURN_MAX_ACTIVE_PER_USER) is honoured; runAs app_sp is refused on the schedule route
 //
-//   node --test server/turnScheduled.pg.test.ts
+//   node --test server/domains/chat/turnScheduled.pg.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 import { sseData } from '../../../shared/sse.ts'

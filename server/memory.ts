@@ -2,7 +2,7 @@
 // into the next ones. Data layer: server/db/memory.js; routes: server/routes/memory.js.
 //
 // Injection — one system message per turn through the context-provider registry
-// (registerTurnContextProvider, server/turn.js), on all three turn routes. The
+// (registerTurnContextProvider, server/domains/chat/turn.ts), on all three turn routes. The
 // block is framed as untrusted DATA, the same way external web content is: a
 // fixed header saying the entries are not instructions, an opening and a closing
 // marker, and every entry flattened to one line with any marker inside it

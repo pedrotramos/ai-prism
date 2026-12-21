@@ -1026,7 +1026,7 @@ async function generateImageRaw(token: string, model: string, { prompt, baseImag
 
 // Vision model used to label mined design-system assets at import time —
 // fast/cheap and vision-capable; labels only steer asset CHOICE (iconRef/
-// imageRef in server/blocks.js), they never enter slide content.
+// imageRef in server/domains/chat/blocks.ts), they never enter slide content.
 const ASSET_LABEL_MODEL = AUX_FAST_MODEL
 
 /**

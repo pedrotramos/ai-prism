@@ -209,7 +209,7 @@ export const isOutwardTool = (kind: string): boolean => OUTWARD.has(kind)
  * are switched on for it), so the Studio offers only these. Groups the catalog lists beyond them would be a checkbox that does nothing.
  */
 export const STUDIO_TOOL_KINDS: readonly string[] = Object.freeze(['genie-one', 'genie', 'vector-search', 'uc', 'mcp-external'])
-/** Groups whose ref needs a target (server/tools.ts: spaceId, indexName, connectionName, the UC function): a bare `{kind}` is skipped at run time. */
+/** Groups whose ref needs a target (server/domains/chat/tools.ts: spaceId, indexName, connectionName, the UC function): a bare `{kind}` is skipped at run time. */
 export const TARGETED_TOOL_KINDS: readonly string[] = Object.freeze(['genie', 'vector-search', 'mcp-external', 'uc'])
 
 /** Where the caller's own targets of a group are listed (the routes ToolsPicker uses: they run with the caller's token, nothing new). */

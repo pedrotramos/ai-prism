@@ -321,7 +321,7 @@ describe('web search turns', { skip: SKIP }, () => {
   })
 
   test('AC12: a cancelled turn writes no web_search row, even when the search answers after the cancel', async (t: Loose) => {
-    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/domains/chat/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
     process.env.TURN_RUNNER = '0'
     t.after(() => delete process.env.TURN_RUNNER)
     env.WEB_SEARCH_MCP_SERVICE = EXT

@@ -4,8 +4,8 @@
 // replays into the real client. This test fails when the committed fixture no longer matches what the server emits,
 // so the client e2e can never drift from C2's frames (design §5).
 //
-//   node --test server/turnSources.client.test.ts                       # check
-//   UPDATE_REAL_TURN=1 node --test server/turnSources.client.test.ts    # rewrite the fixture
+//   node --test server/domains/chat/turnSources.client.test.ts                       # check
+//   UPDATE_REAL_TURN=1 node --test server/domains/chat/turnSources.client.test.ts    # rewrite the fixture
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
@@ -134,7 +134,7 @@ describe('C4 against the real C2 server', { skip: SKIP }, () => {
 
     const tokens = events.filter((e) => e.type === 'token').map((e) => e.value)
     const recorded = {
-      note: 'Recorded from the real server by server/turnSources.client.test.ts (UPDATE_REAL_TURN=1 rewrites it).',
+      note: 'Recorded from the real server by server/domains/chat/turnSources.client.test.ts (UPDATE_REAL_TURN=1 rewrites it).',
       // the raw stream, token by token as the gateway sent it, then the server's own frames
       events: events.filter((e) => ['tool_call', 'tool_result', 'source', 'token', 'blocks', 'done'].includes(e.type)).map((e) => (e.type === 'tool_result' ? { ...e, durationMs: 1 } : e)),
       tokenText: tokens.join(''),
@@ -151,6 +151,6 @@ describe('C4 against the real C2 server', { skip: SKIP }, () => {
       tokenText: r.tokenText,
       reloaded: r.reloaded,
     })
-    assert.deepEqual(pick(committed), pick(recorded), 'client/e2e/fixtures/real-turn.json is stale: UPDATE_REAL_TURN=1 node --test server/turnSources.client.test.ts')
+    assert.deepEqual(pick(committed), pick(recorded), 'client/e2e/fixtures/real-turn.json is stale: UPDATE_REAL_TURN=1 node --test server/domains/chat/turnSources.client.test.ts')
   })
 })

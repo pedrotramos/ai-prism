@@ -85,7 +85,7 @@ interface ToolCtx {
   onProgress?: (p: Json) => void
   send?: (event: unknown) => void
   artifacts?: Json
-  // versioning-v2: the turn's artifact lease registry (server/turnLeases.ts); only the artifact tools read it
+  // versioning-v2: the turn's artifact lease registry (server/domains/chat/turnLeases.ts); only the artifact tools read it
   leases?: Json
   toolCallId?: unknown
   // MCP Apps: how many Apps this turn captured so far (the turn owns it); absent = never capture
@@ -1114,7 +1114,7 @@ async function captureUiResource(token: string, resolver: ToolResolver, ctx: Too
 // A source exists only if a tool produced it, and its metadata comes from the STRUCTURED data the tool already held (the
 // SQL Genie executed, the Vector Search rows, the search items, the fetched URL, the resolver), never from model text and
 // never from an external MCP result. Python, image generation and the artifact tools produce none: a computation is not
-// a source. The turn registers these seeds (server/citations.ts) and assigns the ids.
+// a source. The turn registers these seeds (server/domains/chat/citations.ts) and assigns the ids.
 
 /** The tool kinds that can produce a source: the policy and the per-result tag exist only when one of them is in the turn. */
 export const SOURCE_TOOL_KINDS: ReadonlySet<string> = new Set(['genie', 'genie-one', 'vector-search', 'web-search', 'web-fetch', 'uc', 'mcp-external'])

@@ -1,6 +1,6 @@
 // The model receives each zip image right after a text line naming its path inside the zip.
 //
-//   node --test server/turn.zipImages.test.ts
+//   node --test server/domains/chat/turn.zipImages.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attachImagesToLastUserTurn } from './turn.ts'

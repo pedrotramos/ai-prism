@@ -288,7 +288,7 @@ function shapeFillHex(sp: Element, spPr: Element, schemeMap: SchemeMap): string 
 // template's own slides are one of its most valuable assets — this captures
 // them as a normalized vector spec (shapes + connectors, fractions of the
 // slide) that server/decks.js re-draws inside generated slides via
-// `diagramRef` (see sanitizeDiagramSpec in server/blocks.js for the shape).
+// `diagramRef` (see sanitizeDiagramSpec in server/domains/chat/blocks.ts for the shape).
 const DIAGRAM_GEOMS = new Set([
   'rect', 'roundRect', 'ellipse', 'diamond', 'triangle', 'hexagon', 'pentagon',
   'chevron', 'homePlate', 'parallelogram', 'trapezoid', 'can', 'cube', 'pie',
@@ -845,7 +845,7 @@ async function mediaDataUrl(zip: JSZip, path: string, maxChars = IMAGE_MAX_BASE6
 }
 
 // Near-square and small (icon-sized) embeds become pickable icons for
-// `iconRef` (see server/blocks.js); anything bigger/more rectangular is kept
+// `iconRef` (see server/domains/chat/blocks.ts); anything bigger/more rectangular is kept
 // only for the Design System inspector's "Ícones e imagens" gallery, tagged
 // `kind: 'image'` so the model never picks a logo/photo as a card icon.
 // Second signal: media reused on a large share of the slides is a watermark/
@@ -854,7 +854,7 @@ async function mediaDataUrl(zip: JSZip, path: string, maxChars = IMAGE_MAX_BASE6
 // a logo shows up on nearly all of them. Watermarks get their own kind so
 // they are NEVER offered to the model (neither as `iconRef` nor `imageRef`)
 // — a generated deck must never carry a watermark (see isModelUsableAsset in
-// server/blocks.js); they stay visible in the Design System inspector only.
+// server/domains/chat/blocks.ts); they stay visible in the Design System inspector only.
 export function classifyMedia(entry: { count: number; widthIn: number; heightIn: number }, slideCount: number): 'watermark' | 'icon' | 'image' {
   if (slideCount >= 5 && entry.count / slideCount > 0.4) return 'watermark'
   const maxSide = Math.max(entry.widthIn, entry.heightIn)
@@ -986,7 +986,7 @@ export async function extractPptxTheme(file: Blob | ArrayBuffer): Promise<Partia
       sectionPlateDataUrl: sectionPlateDataUrl || '',
       motif: motif || null,
       // mined vector diagrams, id'd so the model can reference them via
-      // `diagramRef` (see templateHint in server/blocks.js)
+      // `diagramRef` (see templateHint in server/domains/chat/blocks.ts)
       diagrams: (diagrams || []).map((d, i) => ({ id: `diag_${i + 1}`, ...d })),
       headingColor: topOf(titleColorCount) || typography?.titleColor || '',
       titleFont: topOf(titleFontCount) || typography?.titleFont || '',

@@ -3,7 +3,7 @@
 // both, on /api/chat, /continue, /regenerate and the headless turn. Each way offers the same tool, calls it as the invoker, and never offers an
 // agent that is not the caller's. Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
-//   node --test server/turnAgents.test.ts
+//   node --test server/domains/chat/turnAgents.test.ts
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'

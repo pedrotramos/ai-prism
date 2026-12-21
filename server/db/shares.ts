@@ -157,7 +157,7 @@ export async function previewShare(email: Ident, token: Ident, input: SourceInpu
     } catch {
       snapshotBytes = null
     }
-    // an unstamped message (sent_by NULL) is the chat creator's, the rule server/toolPayloads.ts authorOfMessage applies
+    // an unstamped message (sent_by NULL) is the chat creator's, the rule server/domains/chat/toolPayloads.ts authorOfMessage applies
     const chatOwner = String((await c.query(`SELECT user_email FROM chat_sessions WHERE id = $1`, [source.sessionId])).rows[0]?.user_email ?? '').trim().toLowerCase()
     const authorCount = Math.max(1, new Set(messages.map((m) => String(m.sent_by ?? chatOwner).trim().toLowerCase()).filter(Boolean)).size)
     const toolPayloadsPresent = messages.some((m) => Array.isArray(m.tool_calls) && m.tool_calls.length > 0)

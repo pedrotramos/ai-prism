@@ -1,10 +1,10 @@
-// versioning-v2: server/turnLeases.ts, the turn's lease registry: ONE lease per (turn, artifact), taken before any model spend (the update_* tools),
+// versioning-v2: server/domains/chat/turnLeases.ts, the turn's lease registry: ONE lease per (turn, artifact), taken before any model spend (the update_* tools),
 // renewed every 30 s while the turn runs, handed to the commit as the holder, and given back in `finally` (idempotent). It announces the phase on the
 // turn's SSE stream: artifact_phase { artifactKind, artifactId, phase, versionNo } when it takes a lease and again (idle) when it gives it back.
 //
 // Scratch database migrated as the owner, db.ts connected as the app role. No Postgres with pgvector -> skipped.
 //
-//   node --test server/turnLeases.test.ts
+//   node --test server/domains/chat/turnLeases.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

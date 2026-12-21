@@ -1,11 +1,11 @@
 // Abort threading below the turn routes (W2-2), against the fake AI Gateway, no
 // database: a turn's AbortSignal reaches the gateway request (server/llm.js),
-// the tool call (server/tools.js) and the deck slide queue
+// the tool call (server/domains/chat/tools.ts) and the deck slide queue
 // (server/deckHtmlGenerate.js), and the turn's cancellation state
-// (createTurnCancel in server/turn.js) frees the session lock at once unless
+// (createTurnCancel in server/domains/chat/turn.ts) frees the session lock at once unless
 // the turn is already writing its answer.
 //
-//   node --test server/turnAbort.test.js
+//   node --test server/domains/chat/turnAbort.test.ts
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'

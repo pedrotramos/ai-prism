@@ -1,7 +1,7 @@
 // The deck generation brief advertises the logos the admin MARKED among the uploaded DS assets (with their
 // variant), not the importer's guess; an old template without marks keeps using logoDataUrl.
 //
-//   node --test server/blocks.logos.test.ts
+//   node --test server/domains/chat/blocks.logos.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildBlocksInstruction } from './blocks.ts'

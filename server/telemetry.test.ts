@@ -1,5 +1,5 @@
 // OTel core spans, asserted in memory: `llm.call` around every gateway call
-// (server/llm.js) and `tool.call` around every tool invocation (server/tools.js),
+// (server/llm.js) and `tool.call` around every tool invocation (server/domains/chat/tools.ts),
 // with exactly the attribute names of the design row. A test tracer provider
 // with an InMemorySpanExporter stands in for the one AppKit registers when
 // OTEL_EXPORTER_OTLP_ENDPOINT is set.

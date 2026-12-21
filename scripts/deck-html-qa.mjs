@@ -4,7 +4,7 @@
 //   node scripts/deck-html-qa.mjs
 //
 // Covers the two server-side guarantees the HTML deck path relies on:
-//   1. sanitizeHtmlDeck (server/blocks.js) — the shape gate + <script> strip that
+//   1. sanitizeHtmlDeck (server/domains/chat/blocks.ts) — the shape gate + <script> strip that
 //      every generated/edited deck round-trips through before it's persisted.
 //   2. renderPptxFromOps (server/decks.js) — the native .pptx assembler that
 //      turns the paint-ops the client extracts off the rendered DOM into a real

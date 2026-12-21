@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=c0bd09bb70ed9ab78d917dc399ebe74082f27bbd status=current -->
+<!-- i18n: source=README.md source-hash=d2b42aa07e8045ea24e68085ace4368692fa2f3b status=current -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**

@@ -4,7 +4,7 @@
 //   2. a symlink-marked OOXML part must not skip the caps: the downstream parser (JSZip, mammoth)
 //      ignores the unix mode and inflates it anyway.
 //
-//   node --test server/archive/zipGuard.forgedCompressedSize.test.ts
+//   node --test server/domains/chat/archive/zipGuard.forgedCompressedSize.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import zlib from 'node:zlib'

@@ -1,7 +1,7 @@
 // SH1 (D84): the author-only rule for tool payloads, and its COST: the admin policy is read at most once per thread, and not at all
 // for a thread of one's own (operation counts, not wall time).
 //
-//   node --test server/toolPayloads.test.ts
+//   node --test server/domains/chat/toolPayloads.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { authorOfMessage, payloadHiddenFor } from './toolPayloads.ts'

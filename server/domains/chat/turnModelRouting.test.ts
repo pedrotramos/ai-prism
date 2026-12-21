@@ -7,7 +7,7 @@
 // routed, the `model_route` record persisted and returned by listMessages, the ledger kind `model_route` dropped on cancel, and
 // a telemetry event with no prompt or answer text. Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 //
-//   node --test server/turnModelRouting.test.ts
+//   node --test server/domains/chat/turnModelRouting.test.ts
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
@@ -559,7 +559,7 @@ describe('model routing in the turn', { skip: SKIP }, () => {
   })
 
   test('the model_route ledger row is dropped when the client cancels the turn', async (t: Loose) => {
-    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
+    // the ATTACHED path: with the runner a disconnect detaches instead of cancelling (server/domains/chat/turnRunner.routes.test.ts); TURN_RUNNER=0 keeps this behaviour
     process.env.TURN_RUNNER = '0'
     t.after(() => delete process.env.TURN_RUNNER)
     reset('on')

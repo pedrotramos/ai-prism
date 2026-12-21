@@ -1,5 +1,5 @@
 // Localized text of the built-in ("system") skills. The server sends pt-BR text
-// (SYSTEM_SKILLS in server/blocks.js); the UI shows the catalog text keyed by the
+// (SYSTEM_SKILLS in server/domains/chat/blocks.ts); the UI shows the catalog text keyed by the
 // skill's name (skills.system.<name>.title / .description), and keeps the server
 // text when the catalogs do not know the name (a newer server, a future skill).
 // Only a system skill is touched: an authored skill's title is the user's own.

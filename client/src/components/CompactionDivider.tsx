@@ -1,6 +1,6 @@
 import { useT } from '../lib/i18n.tsx'
 
-// Divider in the thread where the conversation was compacted (server/compaction.js).
+// Divider in the thread where the conversation was compacted (server/domains/chat/compaction.ts).
 // The messages above it stay visible; the model replays them only as the summary
 // that this marker stands for.
 interface CompactionDividerProps {

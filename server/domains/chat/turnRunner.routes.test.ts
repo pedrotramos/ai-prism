@@ -3,7 +3,7 @@
 // re-attaches with Last-Event-ID; stop keeps the partial answer; one run per chat; TURN_RUNNER=0 restores the attached behaviour.
 // Skipped without a local Postgres with pgvector.
 //
-//   PGPORT=<port> node --test server/turnRunner.routes.test.ts
+//   PGPORT=<port> node --test server/domains/chat/turnRunner.routes.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

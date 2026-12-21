@@ -1,4 +1,4 @@
-// item 11 / T3: the model↔tool loop, extracted from server/turn.ts with no behaviour change. The turn tests
+// item 11 / T3: the model↔tool loop, extracted from server/domains/chat/turn.ts with no behaviour change. The turn tests
 // (turn.test.ts, turnHeadless.test.ts, the route suites) are the parity net for chat, continue and regenerate;
 // these pin the loop's own contract with the model and the tool invoker injected.
 import test from 'node:test'

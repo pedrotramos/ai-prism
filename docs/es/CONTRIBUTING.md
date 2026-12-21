@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=334c4afe13ee730bec9793794f8a01300c024782 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=96b37157aa9de29145c9a538200259d85737e99b status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**

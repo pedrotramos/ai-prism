@@ -1,6 +1,6 @@
 // The member path and type rules (design B.4 "Path policy" and "Type"). Pure.
 //
-//   node --test server/archive/memberPolicy.test.ts
+//   node --test server/domains/chat/archive/memberPolicy.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { MEMBER_EXTENSIONS, classifyPath, looksBinary, magicMatches, normalizePath, extOf } from './memberPolicy.ts'

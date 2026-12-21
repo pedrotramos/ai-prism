@@ -1,4 +1,4 @@
-// The one place `candidate_N` ids are handed out (server/turn.ts for tool results and attached files, scripts/chart-eval.mjs for the CH9 eval): numbered from
+// The one place `candidate_N` ids are handed out (server/domains/chat/turn.ts for tool results and attached files, scripts/chart-eval.mjs for the CH9 eval): numbered from
 // the session-wide counter in arrival order, then joined to the session's items. Mutates `state` and the candidates in place, as the turn always did.
 type Candidate = { id?: unknown; [k: string]: unknown }
 

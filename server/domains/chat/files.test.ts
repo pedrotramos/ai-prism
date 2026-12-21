@@ -1,7 +1,7 @@
 // First tests of extractText: the OOXML bomb guard (E1) runs before mammoth,
 // xlsx and the pptx reader, and benign documents still extract.
 //
-//   node --test server/files.test.ts
+//   node --test server/domains/chat/files.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { extractText } from './files.ts'

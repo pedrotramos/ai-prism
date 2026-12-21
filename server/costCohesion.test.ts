@@ -2,7 +2,7 @@
 //
 // Everything here goes through the PRODUCTION write path: real turns on the real Express app (fake AI Gateway, local
 // pgvector Postgres) on /api/chat, /continue and /regenerate, so `chat_messages.cost_usd` is written by finishTurn
-// (server/turn.ts) and not by the test. Removing the `costUsd: turnAnswerCost(...)` assignment there makes the
+// (server/domains/chat/turn.ts) and not by the test. Removing the `costUsd: turnAnswerCost(...)` assignment there makes the
 // per-route tests fail. The gateway reports no prompt cache, so the usage sink is wrapped to report 90% of every chat
 // call's prompt as cache reads, like a real Claude endpoint: the ledger prices them at 0.1x, a list-price footer would not.
 //

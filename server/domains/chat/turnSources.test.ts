@@ -4,7 +4,7 @@
 // ownership. Real Express app + fake AI Gateway + local pgvector Postgres; the tool itself is stubbed through
 // turnDeps.invokeTool (its result shapes are covered by toolSources.test.ts).
 //
-//   node --test server/turnSources.test.ts
+//   node --test server/domains/chat/turnSources.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 import { sseData } from '../../../shared/sse.ts'
@@ -308,7 +308,7 @@ describe('turn sources', { skip: SKIP }, () => {
     }
   })
 
-  test('SH8: the REAL Genie One tool (server/tools.ts, no invokeTool stub) returns the seed text, its source and its size; a call with no seed returns none', async () => {
+  test('SH8: the REAL Genie One tool (server/domains/chat/tools.ts, no invokeTool stub) returns the seed text, its source and its size; a call with no seed returns none', async () => {
     const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js')
     const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js')
     const { z } = await import('zod')

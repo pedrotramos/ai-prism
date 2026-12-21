@@ -1,6 +1,6 @@
 // members -> `### Arquivo: zip/path` blocks within the text budget, plus the manifest.
 //
-//   node --test server/archive/bundle.test.ts
+//   node --test server/domains/chat/archive/bundle.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildBundle, sanitizeName } from './bundle.ts'

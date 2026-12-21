@@ -145,7 +145,7 @@ export function refusalToolText(r: RefusedEdit): string {
 const KIND_OF_BLOCK: Record<string, VersionedKind> = { 'deck-html': 'deck', spreadsheet: 'spreadsheet', document: 'document' }
 type Block = Record<string, any> // an open bag: the block shapes belong to blocks.ts
 
-/** The turn's lease registry, as the fence pass uses it (server/turnLeases.ts). */
+/** The turn's lease registry, as the fence pass uses it (server/domains/chat/turnLeases.ts). */
 export interface RefusalLeases {
   acquire(kind: VersionedKind, id: string): Promise<{ lease: unknown } | { busy: true; phase: 'generating' | 'reviewing'; retryAfterMs: number } | null>
   classify(kind: VersionedKind, id: string): Promise<RefusedEdit>

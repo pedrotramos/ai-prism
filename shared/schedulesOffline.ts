@@ -151,7 +151,7 @@ export function offlineNotice(dropped: readonly DroppedTool[], lang: string = 'p
 /** The ids a proposal may carry: the three above and the tools that stay offline_ok (kept so the card can say what the question used). */
 export const PROPOSAL_TOOL_IDS: readonly string[] = ['genie_one', 'web_search', 'image_generation', 'genie_spaces', 'vector_search']
 
-// The function names the turn gives the model (server/tools.ts: GENIE_ONE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME); a test pins them.
+// The function names the turn gives the model (server/domains/chat/tools.ts: GENIE_ONE_TOOL_FN_NAME, WEB_SEARCH_TOOL_FN_NAME, WEB_FETCH_TOOL_FN_NAME, IMAGE_TOOL_FN_NAME); a test pins them.
 export const TOOL_FN_NAMES = Object.freeze({ genieOne: 'ask_genie_one', webSearch: 'web_search', webFetch: 'web_fetch', image: 'generate_image', genieSpacePrefix: 'genie__', vectorSearchPrefix: 'vs__' })
 
 /** The tool ids a turn used, from its tool-call NAMES (in first-use order, deduplicated): only the fixed ids, never a name from the model. */

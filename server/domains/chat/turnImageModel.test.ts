@@ -6,7 +6,7 @@
 //                                             persisted in the answer
 //   - no image model is enabled            -> generate_image is NOT offered, no notice
 //
-//   node --test server/turnImageModel.test.ts          (SKIPPED with the reason when there is no Postgres)
+//   node --test server/domains/chat/turnImageModel.test.ts          (SKIPPED with the reason when there is no Postgres)
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'

@@ -33,7 +33,7 @@ const OBO_KINDS: ReadonlySet<string> = new Set(['uc-table', 'genie', 'genie-one'
 const SOURCE_KINDS: ReadonlySet<string> = new Set(['uc-table', 'genie', 'document', 'index', 'web', 'file', 'uc-function', 'mcp'])
 const LABEL_MAX = 200
 
-/** The data kind of a tool call by its name (server/tools.ts: genie__<space>, ask_genie_one, vs__<index>, mcp_<slug>__<tool>, uc__<catalog>__<schema>__<name>); null for a tool that fetches no governed data. */
+/** The data kind of a tool call by its name (server/domains/chat/tools.ts: genie__<space>, ask_genie_one, vs__<index>, mcp_<slug>__<tool>, uc__<catalog>__<schema>__<name>); null for a tool that fetches no governed data. */
 export function kindOfToolName(name: unknown): DataSourceKind | null {
   const n = typeof name === 'string' ? name : ''
   if (n === 'ask_genie_one') return 'genie-one'

@@ -1,5 +1,5 @@
 // The model↔tool loop: stream a round, run the tool calls it asks for, feed the results back, repeat until the model answers
-// (or a ceiling, a spin or the tool-time budget cuts it). Extracted from server/turn.ts (item 11) with no behaviour change:
+// (or a ceiling, a spin or the tool-time budget cuts it). Extracted from server/domains/chat/turn.ts (item 11) with no behaviour change:
 // the chat turn (all three routes and the headless run) calls it through runAssistantTurn, and the Studio agent node
 // (server/agentFlow/agentNode.ts) calls it with its own message list and a response that never ends.
 // `deps` is a test seam and the way turn.ts keeps its `turnDeps.invokeTool` indirection; production passes nothing else.
@@ -29,7 +29,7 @@ export interface ModelToolLoopDeps {
   approvals?: ApprovalStore
 }
 
-// Per-turn budget for tool time (server/toolRouting.js); 0 = off.
+// Per-turn budget for tool time (server/domains/chat/toolRouting.ts); 0 = off.
 const TURN_TOOL_BUDGET_MS = turnToolBudgetMs()
 
 // C-07: said to the user when a write call was sent and the turn stopped (or the call timed out) before a reply: the outcome is unknown.
@@ -86,7 +86,7 @@ export async function runModelToolLoop({
   let hadUsage = false
   const toolTrace = []
   const toolCallIds: string[] = [] // every chip the server wrote into the answer ({{toolcall:ID}})
-  const uiCapture = { count: 0 } // MCP Apps captured so far this turn (server/tools.ts caps it)
+  const uiCapture = { count: 0 } // MCP Apps captured so far this turn (server/domains/chat/tools.ts caps it)
   // image refs produced by the generate_image tool this turn — returned so the
   // caller can resolve `image` prism-block fences against real image ids.
   const imageRefs = []

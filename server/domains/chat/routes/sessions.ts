@@ -111,7 +111,7 @@ export default function registerSessionRoutes(app: Express) {
 
   // One session the caller can use (her own, or a chat of a project she is a
   // member of: W2-3) plus `busy: { since, by }` while a turn runs on it
-  // (server/turnLock.js; `by` = who sent it; a second turn meanwhile gets 409
+  // (server/domains/chat/turnLock.ts; `by` = who sent it; a second turn meanwhile gets 409
   // turn_in_flight), else `busy: null`; `role` = the caller's project role (null
   // for a personal chat). 404 for anything else, app admins included.
   app.get('/api/sessions/:id', auth, async (req, res) => {
@@ -134,7 +134,7 @@ export default function registerSessionRoutes(app: Express) {
         listCompactions(authed(req).email, authed(req).token, (req.params.id as string)),
       ])
       // compaction dividers are merged in for display only; the turn routes replay
-      // from the compaction anchor (server/compaction.js)
+      // from the compaction anchor (server/domains/chat/compaction.ts)
       res.json({ messages: withCompactionMarkers(msgs, compactions).map((m: { blocks?: unknown }) => (m && m.blocks ? { ...m, blocks: cleanStoredBlocks(m.blocks) } : m)) })
     } catch (e) {
       res.status(500).json({ error: (e as Error).message })

@@ -39,7 +39,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 // ------------------------------------------------------------ AC4: directive
 
 // sha256 of buildBlocksInstruction([], null, caps): pinned on main@dcf4e68 (before W2-11a), re-pinned by CH3, which rewrote CHART_POLICY on purpose, and by C5, which added the two map types, and by CH9, which added one clause to CHART_SKILL (only the all-on `undefined` caps case carries the skill)
-// (the v2 chart contract, see server/blocks.chartPolicy.test.ts); what this test guards is that the web-search option adds nothing when it is off
+// (the v2 chart contract, see server/domains/chat/blocks.chartPolicy.test.ts); what this test guards is that the web-search option adds nothing when it is off
 const MAIN_HASHES = [
   [{ document: true }, 'd7c6fdcb6d2b629437c665af5ebb64e1389756b35c1daeb376de56ecd0daa29a'],
   [{ deck: true }, 'fb16ae8a8b8e8091c108b57fd72af8fe668849c248e1cf120ff12560e92a4672'],

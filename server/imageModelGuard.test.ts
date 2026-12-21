@@ -101,7 +101,7 @@ test('generate_image without a resolved model is a tool error and never reaches 
   assert.equal(called, 0)
 })
 
-// Structural backstop only: the behavioural parity (tool offered/omitted + notice on each route) is server/turnImageModel.test.ts.
+// Structural backstop only: the behavioural parity (tool offered/omitted + notice on each route) is server/domains/chat/turnImageModel.test.ts.
 test('chat, continue and regenerate all resolve the image model through prepareTurn', () => {
   const src = fs.readFileSync(new URL('./domains/chat/turn.ts', import.meta.url), 'utf8')
   // the three routes + the headless run build their turn with prepareTurn, which is the only place that resolves

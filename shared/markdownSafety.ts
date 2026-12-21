@@ -1,7 +1,7 @@
 // Raw HTML and script-bearing URLs out of markdown that one user (or a model)
 // writes and another opens (2.3.0 security review): a project document can be
 // edited by any member and is rendered with innerHTML by the WYSIWYG editor.
-// Applied on every document write (server/blocks.js sanitizeDocument) and again
+// Applied on every document write (server/domains/chat/blocks.ts sanitizeDocument) and again
 // in the browser before marked renders it (client/src/lib/safeMarkdown.js,
 // which then runs DOMPurify over the HTML).
 //

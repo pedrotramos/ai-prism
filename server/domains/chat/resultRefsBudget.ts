@@ -12,7 +12,7 @@
 //      items and the columns have a count cap, and the characters Postgres jsonb refuses (NUL, a lone surrogate) are cleaned;
 //   2. what is left is measured against REFS_MAX_BYTES, and the LAST items go until it fits (the first ones are the answer's main results);
 //   3. if it STILL does not fit, the deep link goes, and then nothing is stored (null).
-// A reason is logged without any SQL. server/resultRefsBudget.test.ts ties the two constants to the migration text and runs the worst inputs.
+// A reason is logged without any SQL. server/domains/chat/resultRefsBudget.test.ts ties the two constants to the migration text and runs the worst inputs.
 import { logger } from '../../log.ts'
 
 export const REFS_MAX_BYTES = 512 * 1024

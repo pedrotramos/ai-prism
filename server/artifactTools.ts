@@ -73,7 +73,7 @@ interface ToolCtx {
   send?: (event: unknown) => void
   artifacts?: ReturnType<typeof createArtifactStage>
   toolCallId?: unknown
-  /** the turn's lease registry (server/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
+  /** the turn's lease registry (server/domains/chat/turnLeases.ts): an update_* takes the artifact's lease before it reads or spends */
   leases?: TurnLeases
   /** the chat this turn belongs to: an artifact of another chat is refused (other_chat) */
   sessionId?: string

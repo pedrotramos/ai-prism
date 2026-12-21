@@ -1,7 +1,7 @@
 // runTurnHeadless (W4-4b): the chat turn without a browser. Same prepareTurn → runAssistantTurn → finishTurn
 // as the three routes, on the fake AI Gateway and the local pgvector Postgres, as the app's service principal.
 //
-//   node --test server/turnHeadless.test.ts
+//   node --test server/domains/chat/turnHeadless.test.ts
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 import { sseData } from '../../../shared/sse.ts'

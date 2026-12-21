@@ -1,7 +1,7 @@
 // Model router core (design-routing.md T3). Pure rule tables for decideRoute / effectiveReasoning,
 // and a mocked-fetch matrix for startModelRoute. No live calls.
 //
-//   node --test server/modelRouter.test.ts
+//   node --test server/domains/chat/modelRouter.test.ts
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 

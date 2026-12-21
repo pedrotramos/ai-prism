@@ -2,7 +2,7 @@
 // ref can never fail the answer's commit. Over the budget the ref is trimmed at WRITE time (the last items go first) and the reason is
 // logged without any SQL; nothing here ever throws.
 //
-//   node --test server/resultRefsBudget.test.ts
+//   node --test server/domains/chat/resultRefsBudget.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

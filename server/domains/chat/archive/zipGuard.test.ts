@@ -1,7 +1,7 @@
 // The archive guard, one test per row of the attack table (design B.5), built
 // with tests/helpers/zipcraft.mjs (no binary fixtures committed).
 //
-//   node --test server/archive/zipGuard.test.ts
+//   node --test server/domains/chat/archive/zipGuard.test.ts
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import zlib from 'node:zlib'

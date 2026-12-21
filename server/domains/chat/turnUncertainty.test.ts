@@ -3,8 +3,8 @@
 // (chat, continue, regenerate, headless). It also records the real frames as client/e2e/fixtures/uncertainty-turn.json,
 // which the client e2e can replay; the test fails when the committed fixture no longer matches what the server emits.
 //
-//   node --test server/turnUncertainty.test.ts                       # check
-//   UPDATE_UNCERTAINTY_TURN=1 node --test server/turnUncertainty.test.ts   # rewrite the fixture
+//   node --test server/domains/chat/turnUncertainty.test.ts                       # check
+//   UPDATE_UNCERTAINTY_TURN=1 node --test server/domains/chat/turnUncertainty.test.ts   # rewrite the fixture
 //
 // Without the database these are SKIPPED with the reason; CI runs --fail-on-skip.
 import { sseData } from '../../../shared/sse.ts'
@@ -299,7 +299,7 @@ describe('uncertainty turns', { skip: SKIP }, () => {
     assert.deepEqual(fin.blocks, reloaded.blocks)
     assert.equal(fin.content, reloaded.content)
     const recorded = {
-      note: 'Recorded from the real server by server/turnUncertainty.test.ts (UPDATE_UNCERTAINTY_TURN=1 rewrites it).',
+      note: 'Recorded from the real server by server/domains/chat/turnUncertainty.test.ts (UPDATE_UNCERTAINTY_TURN=1 rewrites it).',
       events: r.events.filter((e: Loose) => ['tool_call', 'tool_result', 'source', 'token', 'blocks', 'done'].includes(e.type)).map((e: Loose) => (e.type === 'tool_result' ? { ...e, durationMs: 1 } : e)),
       tokenText: r.events.filter((e: Loose) => e.type === 'token').map((e: Loose) => e.value).join(''),
       reloaded: { role: 'assistant', content: reloaded.content, sources: reloaded.sources, blocks: reloaded.blocks ?? [] },
@@ -314,6 +314,6 @@ describe('uncertainty turns', { skip: SKIP }, () => {
       tokenText: x.tokenText,
       reloaded: x.reloaded,
     })
-    assert.deepEqual(pick(committed), pick(recorded), 'client/e2e/fixtures/uncertainty-turn.json is stale: UPDATE_UNCERTAINTY_TURN=1 node --test server/turnUncertainty.test.ts')
+    assert.deepEqual(pick(committed), pick(recorded), 'client/e2e/fixtures/uncertainty-turn.json is stale: UPDATE_UNCERTAINTY_TURN=1 node --test server/domains/chat/turnUncertainty.test.ts')
   })
 })

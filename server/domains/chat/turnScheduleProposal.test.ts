@@ -2,7 +2,7 @@
 // Gateway, local pgvector Postgres). On a turn that asks for a recurring task, `propose_schedule` is offered and the answer persists ONE
 // `schedule-proposal` block; a trivial turn is not offered the tool; and NOTHING is written to `schedules` on any route (the click writes).
 //
-//   node --test server/turnScheduleProposal.test.ts          (SKIPPED with the reason when there is no Postgres)
+//   node --test server/domains/chat/turnScheduleProposal.test.ts          (SKIPPED with the reason when there is no Postgres)
 import { sseData } from '../../../shared/sse.ts'
 import test, { before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'

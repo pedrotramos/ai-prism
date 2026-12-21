@@ -31,7 +31,7 @@ const PRICE_IN_PER_M = 0.02 // server/serving.ts, USD per 1M input tokens
 const BENCH_ROLE = 'n3_bench'
 const BENCH_DB = 'ai_prism_n3'
 const TOPICAL_QUERIES = [0, 25, 50] // indexes into queries.jsonl: first pt-BR, first en, first es
-const QUERY_PREFIX = 'Instruct: Dada uma busca do usuário, recupere conversas de chat relevantes.\nQuery: ' // server/routes/sessions.js
+const QUERY_PREFIX = 'Instruct: Dada uma busca do usuário, recupere conversas de chat relevantes.\nQuery: ' // server/domains/chat/routes/sessions.js
 
 const args = process.argv.slice(3)
 const opt = (name, dflt) => {
