@@ -9,7 +9,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -21,8 +21,21 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BUDGET_MS = 15_000
 const skip = disposableDbSkipReason(process.env) || false
 const work = mkdtempSync(path.join(tmpdir(), 'ai-prism-shutdown-'))
-const EMAIL = 'shutdown-test@example.com'
+const EMAIL = `shutdown-${process.pid}-${Date.now()}@example.com` // a fresh user per run: no turn_limit from a previous run
 
+const DB = `ai_prism_shutdown_${process.pid}`
+const conn = (database) => ({ host: process.env.PGHOST || '127.0.0.1', port: Number(process.env.PGPORT), user: process.env.PGUSER || 'ai_prism', password: process.env.PGPASSWORD || 'ai_prism', database })
+async function withClient(database, fn) {
+  const pg = (await import('pg')).default
+  const c = new pg.Client(conn(database))
+  await c.connect()
+  try {
+    return await fn(c)
+  } finally {
+    await c.end()
+  }
+}
+let dbCreated = false
 let gw
 let front
 let app
@@ -71,17 +84,22 @@ before(async () => {
   cpSync(path.join(ROOT, 'server', 'migrations'), path.join(dir, 'server', 'migrations'), { recursive: true }) // the deploy ships server/
   mkdirSync(path.join(dir, 'client', 'dist'), { recursive: true })
   writeFileSync(path.join(dir, 'client', 'dist', 'index.html'), '<!doctype html><div id="root"></div>')
+  // its own database: the shared test one carries state from other suites (turn limits, budgets)
+  await withClient(process.env.PGDATABASE || 'ai_prism', (c) => c.query(`CREATE DATABASE ${DB}`))
+  dbCreated = true
+  await withClient(DB, (c) => c.query('CREATE EXTENSION IF NOT EXISTS vector'))
   gw = await startFakeGateway({ port: 0 })
   front = await startFront(gw.url)
   const port = await freePort()
   const home = path.join(work, 'home')
   mkdirSync(home, { recursive: true })
   writeFileSync(path.join(home, 'empty-databrickscfg'), '')
+  // no DATABRICKS_APP_*: those switch on the Lakebase per-user-role guard, which refuses the superuser the CI database uses
   const env = {
-    PATH: process.env.PATH, HOME: home, NODE_ENV: 'production', PORT: String(port), DATABRICKS_APP_NAME: 'ai-prism',
+    PATH: process.env.PATH, HOME: home, NODE_ENV: 'production', PORT: String(port),
     DATABRICKS_HOST: front.url, DATABRICKS_TOKEN: 'fake-token', DATABRICKS_CONFIG_FILE: path.join(home, 'empty-databrickscfg'),
     PGHOST: process.env.PGHOST || '127.0.0.1', PGPORT: process.env.PGPORT, PGUSER: process.env.PGUSER || 'ai_prism', PGPASSWORD: process.env.PGPASSWORD || 'ai_prism',
-    PGDATABASE: process.env.PGDATABASE || 'ai_prism', PGSSLMODE: 'disable', LOCAL_PGVECTOR: '1',
+    PGDATABASE: DB, PGSSLMODE: 'disable', LOCAL_PGVECTOR: '1',
   }
   const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', (d) => (appOutput += d))
@@ -100,34 +118,41 @@ after(async () => {
   if (app?.child.exitCode === null && app.child.signalCode === null) app.child.kill('SIGKILL')
   await front?.close()
   await gw?.close()
+  if (dbCreated) await withClient(process.env.PGDATABASE || 'ai_prism', (c) => c.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`))
   rmSync(work, { recursive: true, force: true })
 })
 
 const headers = { 'x-forwarded-email': EMAIL, 'x-forwarded-access-token': 'user-token' }
 
 void test('SIGTERM with a turn streaming over SSE: exits inside the 15 s AppKit budget and commits the partial answer', { skip }, async () => {
-  const held = gw.hold((r) => r.method === 'POST' && r.path === '/serving-endpoints/chat/completions' && r.body?.stream, { head: 4 })
   const models = await (await fetch(`${app.base}/api/models`, { headers })).json()
   const model = (models.models || models)[0]?.id || (models.models || models)[0]
+  // only the turn's own model call is parked: other streamed calls (intent classifier, title) must go through
+  const held = gw.hold((r) => r.method === 'POST' && r.path === '/serving-endpoints/chat/completions' && r.body?.stream && r.body?.model === model, { head: 4 })
   const form = new FormData()
   form.append('payload', JSON.stringify({ prompt: 'Tell me a long story', model, temperature: 0, enabledTools: [] }))
-  const res = await fetch(`${app.base}/api/chat`, { method: 'POST', headers, body: form })
-  assert.equal(res.status, 200, `${await res.clone().text()}\n${appOutput.slice(-1500)}`)
-  const reader = res.body.getReader()
-  const dec = new TextDecoder()
+  // node:http, not fetch: undici does not resolve a multipart POST whose SSE answer is still open
+  const r0 = new Response(form)
+  const buf = Buffer.from(await r0.arrayBuffer())
+  const u = new URL(app.base)
   let seen = ''
   let sessionId = null
-  const clientEnded = (async () => {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) return 'end'
-        seen += dec.decode(value, { stream: true })
+  let status = 0
+  const clientEnded = new Promise((resolve) => {
+    const rq = httpRequest({ host: u.hostname, port: u.port, method: 'POST', path: '/api/chat', headers: { ...headers, 'content-type': r0.headers.get('content-type'), 'content-length': buf.length } }, (rs) => {
+      status = rs.statusCode
+      rs.on('data', (d) => {
+        seen += d.toString()
         sessionId ??= seen.match(/"sessionId":\s*"?(\d+)/)?.[1] ?? null
-      }
-    } catch { return 'reset' }
-  })()
-  await held.entered
+      })
+      rs.on('end', () => resolve('end'))
+      rs.on('error', () => resolve('reset'))
+    })
+    rq.on('error', () => resolve('reset'))
+    rq.end(buf)
+  })
+  assert.ok(status === 0 || status === 200, `chat answered ${status}`)
+  await Promise.race([held.entered, new Promise((_, rej) => setTimeout(() => rej(new Error('the model stream was never opened')), 15_000).unref())])
   for (let i = 0; i < 100 && !(seen.includes('"token"') && sessionId); i++) await new Promise((r) => setTimeout(r, 50))
   assert.ok(sessionId && seen.includes('"token"'), 'a token reached the client before SIGTERM')
 
@@ -142,10 +167,7 @@ void test('SIGTERM with a turn streaming over SSE: exits inside the 15 s AppKit 
   assert.equal(exit.signal, null, `exited by itself, not killed (took ${took} ms)\n${appOutput.slice(-1500)}`)
   assert.ok(took < BUDGET_MS, `shutdown took ${took} ms, budget ${BUDGET_MS} ms`)
 
-  const pg = (await import('pg')).default
-  const db = new pg.Client({ host: process.env.PGHOST || '127.0.0.1', port: Number(process.env.PGPORT), user: process.env.PGUSER || 'ai_prism', password: process.env.PGPASSWORD || 'ai_prism', database: process.env.PGDATABASE || 'ai_prism' })
-  await db.connect()
-  try {
+  await withClient(DB, async (db) => {
     await db.query("SELECT set_config('app.user_email', $1, false)", [EMAIL]) // RLS: the owner's rows
     const run = await db.query('SELECT status, error_code FROM ai_prism.turn_runs WHERE session_id = $1', [sessionId])
     console.log(`# turn_run: ${JSON.stringify(run.rows)}; client saw: ${seen.replace(/\s+/g, ' ').slice(-300)}`)
@@ -153,7 +175,5 @@ void test('SIGTERM with a turn streaming over SSE: exits inside the 15 s AppKit 
     console.log(`# shutdown took ${took} ms; assistant rows: ${JSON.stringify(rows.map((r) => ({ chars: String(r.content || '').length })))}`)
     assert.equal(rows.length, 1, 'the partial answer was committed before the process exited')
     assert.ok(String(rows[0].content).length > 0)
-  } finally {
-    await db.end()
-  }
+  })
 })
