@@ -2,7 +2,7 @@
 //
 //   GET  /api/admin/settings          { retentionDays, orgInstructions, retentionLastSweepAt, sharing, limits }
 //   PUT  /api/admin/settings          { retentionDays?, orgInstructions?, sharing? } → the saved settings
-//                                     sharing: a PARTIAL policy (server/sharingPolicy.ts): { projects: 'on'|'off', sharedToolPayloads:
+//                                     sharing: a PARTIAL policy (server/domains/artifacts/sharingPolicy.ts): { projects: 'on'|'off', sharedToolPayloads:
 //                                     'author_only'|'all', ... }, merged over the stored one and audited ('settings.update')
 //   GET  /api/admin/audit?cursor&limit&action&actor newest first: { items, nextCursor }; `action` is a literal prefix ('share.'),
 //                                     `actor` an exact actor hash; `actorLabel` (the e-mail) is set only for a current admin

@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process'
 import http from 'node:http'
 import express from 'express'
 import * as web from './web.ts'
-import { blockedAddressReason } from '../../a2aGuard.ts'
+import { blockedAddressReason } from '../agents/a2aGuard.ts'
 import * as externalMcp from '../mcp/externalMcp.ts'
 import registerMcpConnectionRoutes from '../mcp/routes/mcpConnections.ts'
 

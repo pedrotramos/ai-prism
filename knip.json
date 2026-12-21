@@ -1,0 +1,51 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "server/index.ts",
+    "server/appkit.ts",
+    "server/boot.cjs",
+    "server/domains/chat/archive/worker.ts",
+    "client/src/main.tsx",
+    "tests/run.mjs",
+    "**/*.test.{js,mjs,cjs,ts,mts}",
+    "client/e2e/*.spec.mjs",
+    "client/e2e/fixture-server.mjs",
+    "scripts/*.{mjs,cjs,js,ts}",
+    "scripts/{ci,bench,probe,spikes,telemetry}/*.{mjs,cjs,js,ts}",
+    "playwright.config.js",
+    "vite.config.js",
+    "postcss.config.js",
+    "tailwind.config.js",
+    "client/e2e/journey-stack.mjs",
+    "client/e2e/record/*.mjs",
+    "tests/live/*.mjs"
+  ],
+  "project": [
+    "server/**/*.{js,mjs,cjs,ts,mts}",
+    "shared/**/*.{js,mjs,cjs,ts,mts}",
+    "client/src/**/*.{js,jsx,ts,tsx}",
+    "client/e2e/**/*.{mjs,cjs,js}",
+    "scripts/**/*.{mjs,cjs,js,ts}",
+    "tests/**/*.{mjs,cjs,js,ts}"
+  ],
+  "ignore": [
+    "**/dist/**",
+    "server-dist/**",
+    "**/__fixtures__/**",
+    "**/__golden__/**",
+    "**/fixtures/**",
+    "scripts/appkit/stubs/**",
+    "docs/**"
+  ],
+  "ignoreBinaries": [
+    "tarball",
+    "appkit",
+    "databricks"
+  ],
+  "ignoreDependencies": [
+    "oxlint-tsgolint"
+  ],
+  "ignoreUnresolved": [
+    "^\\./(legacy\\.cjs|appkit\\.mjs)$"
+  ]
+}

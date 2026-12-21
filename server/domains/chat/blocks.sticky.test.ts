@@ -1,6 +1,6 @@
 // N7 item 11: the capability of an artifact already in the thread stays warm on
 // a follow-up with no artifact noun ("deixe mais escuro"). The stored deck block
-// is `deck-html` (server/artifactTools.ts BLOCK_TYPE), so the stickiness and the
+// is `deck-html` (server/domains/artifacts/artifactTools.ts BLOCK_TYPE), so the stickiness and the
 // intent-classifier gate must look for that type, not only the retired `deck`.
 //
 //   node --test server/domains/chat/blocks.sticky.test.ts

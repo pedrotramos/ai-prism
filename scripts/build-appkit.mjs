@@ -1,9 +1,9 @@
 // Builds the production server artifacts (`npm run build:server`, docs/adr/0001-appkit.md):
 //
 //   server-dist/index.cjs   launcher (server/boot.cjs, copied as is): AppKit unless APPKIT_BOOT=0
-//   server-dist/appkit.mjs  AppKit boot (server/appkit.js), ESM, Node 22, plus its split
+//   server-dist/appkit.mjs  AppKit boot (server/appkit.ts), ESM, Node 22, plus its split
 //                           chunks server-dist/appkit-*.mjs (our Express app is one of them)
-//   server-dist/legacy.cjs  legacy Express listener (server/index.js), CJS — the rollback path,
+//   server-dist/legacy.cjs  legacy Express listener (server/index.ts), CJS — the rollback path,
 //                           plus server-dist/legacy-vendor-*.cjs (heavy deps it require()s, see LEGACY_VENDOR)
 //   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/domains/chat/archive/worker.ts)
 //
@@ -17,9 +17,9 @@
 // The deploy ships no node_modules: everything the server needs is in these files.
 //
 // Databricks Apps rejects a deploy when ANY app file exceeds 10 MB, so the AppKit side
-// is split (esbuild `splitting`): server/appkit.js loads index.js through a dynamic
+// is split (esbuild `splitting`): server/appkit.ts loads index.ts through a dynamic
 // import(), which becomes its own chunk. Chunks sit flat in server-dist/ (not in a
-// subfolder) because index.js and db/migrate.js resolve client/dist and the
+// subfolder) because index.ts and db/migrate.js resolve client/dist and the
 // migrations relative to their own file. tests/appkit-boot.test.mjs gates every file.
 import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -37,7 +37,7 @@ export const RASTER_ASSETS_BUILD = {
   wasmSource: createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm'),
 }
 
-// The legacy server/index.js and server/db/migrate.js read import.meta.url only when
+// The legacy server/index.ts and server/db/migrate.js read import.meta.url only when
 // __dirname is undefined (ESM dev); in the CJS bundle __dirname is server-dist/.
 const quietImportMeta = { 'empty-import-meta': 'silent' }
 
@@ -92,7 +92,7 @@ function buildLegacyVendor(outdir, v) {
 
 function buildLegacy(outfile) {
   return build({
-    entryPoints: [path.join(root, 'server/index.js')],
+    entryPoints: [path.join(root, 'server/index.ts')],
     outfile,
     bundle: true,
     platform: 'node',
@@ -118,7 +118,7 @@ function buildLegacy(outfile) {
 
 function buildAppkit(outdir) {
   return build({
-    entryPoints: { appkit: path.join(root, 'server/appkit.js') },
+    entryPoints: { appkit: path.join(root, 'server/appkit.ts') },
     outdir,
     outExtension: { '.js': '.mjs' },
     splitting: true,
@@ -142,7 +142,9 @@ function buildAppkit(outdir) {
       fsevents: path.join(stub, 'native-dev.mjs'),
     },
     // Optional native accelerators: pg/ws probe for them inside try/catch at runtime.
-    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', ...RENDER_HOST_EXTERNALS],
+    // @mlflow/core: optional peer that AppKit >= 0.77 imports dynamically from its agents
+    // plugin (not used here); left unresolved instead of failing the bundle.
+    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', '@mlflow/core', '@mlflow/core/*', ...RENDER_HOST_EXTERNALS],
   })
 }
 

@@ -1,4 +1,4 @@
-// versioning-v4: the client of the versions API (server/routes/artifactVersions.ts). One place that:
+// versioning-v4: the client of the versions API (server/domains/artifacts/routes/artifactVersions.ts). One place that:
 //  - sends Accept-Language on every call, so error bodies come back in the UI language;
 //  - sends the revision a write is based on as an If-Match header (never a blind write: with no known revision it refuses before the network);
 //  - sorts a refusal: 409 conflict (the existing conflict dialog), 409 busy (the lock; phase and retryAfterMs), 428 (a client bug: logged, never retried);

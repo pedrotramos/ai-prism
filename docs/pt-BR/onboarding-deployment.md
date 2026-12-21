@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=54b7b90356c044998e7b4964664056d2414d7648 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=2024274985436e947c55a36a25e6ccf293d71d31 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -300,7 +300,7 @@ O AI Prism embarca a própria UDF (`ai_prism_python_exec`) em vez de usar
 `system.ai.python_exec`: a nossa respeita uma variável `result`, captura `stdout`
 **e** trata exceções retornando `"ERROR: ..."` sem derrubar a query — a função de
 plataforma falha a statement inteira em qualquer erro. A definição vive em
-`shared/pythonUdf.js` (fonte única); o job de deploy usa a versão gerada em
+`shared/pythonUdf.ts` (fonte única); o job de deploy usa a versão gerada em
 `bundle/python_udf_ddl.py` (via `node scripts/gen-python-udf-ddl.mjs`), e o app a
 provisiona também em runtime — as duas são idênticas byte a byte.
 
@@ -377,10 +377,10 @@ O client id do SP é o `service_principal_client_id` de
 `databricks apps get ai-prism -p <PROFILE> -o json`. Nunca cole a credencial num
 arquivo ou num chat; ela expira em até uma hora.
 
-**TLS.** A conexão é sempre criptografada. A cadeia do servidor só é verificada com
-`PG_SSL_VERIFY=1` (trust store do Node) ou `PG_SSL_CA` (uma CA fixada, que liga a
-verificação). `PG_SSL_VERIFY=0` desliga a verificação para diagnóstico.
-`PG_SSL_REJECT_UNAUTHORIZED` continua aceito como nome antigo de `PG_SSL_VERIFY`.
+**TLS.** A conexão é sempre criptografada e, desde a 2.1.0, a cadeia do servidor é
+verificada contra o trust store do Node (o certificado do Lakebase é publicamente confiável).
+`PG_SSL_CA` fixa uma CA no lugar. `PGSSL_ALLOW_UNVERIFIED=1` é a exceção explícita
+(um aviso na subida; `PG_SSL_VERIFY=0` e `PG_SSL_REJECT_UNAUTHORIZED=0` são os nomes antigos).
 
 ---
 

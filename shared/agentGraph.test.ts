@@ -128,3 +128,30 @@ test('outward sends: what an agent node can send out of the workspace is listed 
   const gr = g([{ id: 't', type: 'trigger_chat' }, { id: 'a', type: 'agent', config: { instructions: 'i', prompt: 'p', tools: [{ kind: 'web-fetch' }, { kind: 'genie-one' }] } }, { id: 'o', type: 'output_reply', config: { template: 'x' } }], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
   assert.deepEqual(outwardSends(gr), [{ nodeId: 'a', kind: 'web-fetch', target: null, sends: true }])
 })
+
+// security C-12: an oversized tools list is refused by length, before any item is validated
+test('a near-1 MiB body with thousands of malformed tools is refused by the cap, with no per-item work', () => {
+  const bad = Array.from({ length: 20_000 }, () => ({ kind: 7 })) // 20k malformed refs (each would be a zod issue)
+  assert.ok(JSON.stringify(bad).length > 200_000 && JSON.stringify(bad).length < 1024 * 1024)
+  let itemReads = 0
+  const tools = new Proxy(bad, { get: (t, k, r) => (typeof k === 'string' && /^\d+$/.test(k) ? (itemReads++, Reflect.get(t, k, r)) : Reflect.get(t, k, r)) })
+  const graph = g([{ id: 't', type: 'trigger_manual' }, { id: 'a', type: 'agent', config: { instructions: '', prompt: 'x', tools: tools as unknown as unknown[] } }, { id: 'o', type: 'output_reply', config: { template: '{{a.output}}' } }], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
+  const r = validateGraph(graph, { trigger: 'manual' })
+  assert.equal(r.ok, false)
+  assert.deepEqual(r.errors.filter((e) => e.code === 'tools_too_many').length, 1)
+  assert.ok(r.errors.length <= 3, `issues: ${r.errors.length}`) // not one issue per malformed item
+  assert.equal(itemReads, 0, 'no tool item was read')
+  // over the cap by one is refused; exactly at the cap is still accepted
+  const at = (n: number) => g([{ id: 't', type: 'trigger_manual' }, { id: 'a', type: 'agent', config: { instructions: '', prompt: 'x', tools: Array.from({ length: n }, () => ({ kind: 'web_search' })) } }, { id: 'o', type: 'output_reply', config: { template: '{{a.output}}' } }], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }])
+  assert.ok(codes(validateGraph(at(21), { trigger: 'manual' })).includes('tools_too_many'))
+  assert.ok(!codes(validateGraph(at(20), { trigger: 'manual' })).includes('tools_too_many'))
+})
+
+// #414 runs zod in the browser in jitless mode (CSP without unsafe-eval): the capped schema must behave the same there
+test('zod 4.6.6 jitless: the agent tools cap still holds', async () => {
+  const { z } = await import('zod')
+  z.config({ jitless: true })
+  const graph = { nodes: [{ id: 'a', type: 'agent', config: { instructions: '', prompt: 'x', tools: Array.from({ length: 21 }, () => ({ kind: 'web_search' })) } }], edges: [] }
+  assert.ok(codes(validateGraph(graph, { trigger: 'manual' })).includes('tools_too_many'))
+  assert.equal(z.array(z.string()).max(2).safeParse(['a', 'b', 'c']).success, false)
+})

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { ChartBlockData } from './blockData.ts'
 import { documentTeaser, chartToTable, seriesPalette, heatmapPalette, heatCell, chartViews, readChartSpec, resolveChartEngine, chartViewOptions, rawSpecTable, rawSpecTitle } from './blockData.ts'
-import { contrastRatio, parseColor } from '../../../../shared/chartValue.js'
+import { contrastRatio, parseColor } from '../../../../shared/chartValue.ts'
 
 // --- document teaser (ux#20: first paragraph, never raw table syntax)
 

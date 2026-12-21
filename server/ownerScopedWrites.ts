@@ -11,7 +11,7 @@
 // recebem um `client` com `query()` (pg Client/PoolClient ou um fake nos testes)
 // e não importam db.js, então não há ciclo.
 import { fitRefsToBudget } from './domains/chat/resultRefsBudget.ts'
-import { persistableAgentMeta } from './agents/agentMeta.ts'
+import { persistableAgentMeta } from './domains/agents/agents/agentMeta.ts'
 import { stampChartIds } from './chartIds.ts'
 
 // W2-3 (projetos, design D4): uma conversa pode estar num projeto. Aí quem a

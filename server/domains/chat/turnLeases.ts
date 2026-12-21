@@ -1,5 +1,5 @@
 // The turn's lease registry (versioning-v2, design-versioning.md §4.2 / §4.9 and the §12 deltas e-i): a chat turn that revises an artifact (update_deck /
-// update_spreadsheet / update_document, or a text fence naming `of`) holds the artifact's lease (server/artifactLease.ts) for as long as the turn works on it:
+// update_spreadsheet / update_document, or a text fence naming `of`) holds the artifact's lease (server/domains/artifacts/artifactLease.ts) for as long as the turn works on it:
 //
 //   acquire   ONE lease per (turn, artifact), taken BEFORE the model is called and before the source is read, so a busy artifact costs nothing and nobody can
 //             write between the read and the commit. Two update_deck calls in one turn share it. Announces artifact_phase `generating` on the turn's stream.
@@ -18,10 +18,10 @@
 //
 // It never throws into the turn: a lease that cannot be taken reads as busy / null, a release that fails is logged and left to expire (120 s). The claim UUID
 // never leaves the server: the stream carries the phase and the version only.
-import { claimArtifact, keepLease, releaseArtifact, LEASE_RENEW_MS } from '../../artifactLease.ts'
-import type { ArtifactLease } from '../../artifactLease.ts'
-import { refusalEvent } from '../../artifactRefusal.ts'
-import type { RefusedEdit } from '../../artifactRefusal.ts'
+import { claimArtifact, keepLease, releaseArtifact, LEASE_RENEW_MS } from '../artifacts/artifactLease.ts'
+import type { ArtifactLease } from '../artifacts/artifactLease.ts'
+import { refusalEvent } from '../artifacts/artifactRefusal.ts'
+import type { RefusedEdit } from '../artifacts/artifactRefusal.ts'
 import { classifyRefusal } from '../../db/artifactRevise.ts'
 import { withTx } from '../../db/pool.ts'
 import type { Ident } from '../../db/pool.ts'

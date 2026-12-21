@@ -142,7 +142,7 @@ const core = (events: Loose[]) => events.filter((e) => !ENVELOPE.has(e.type)).ma
 async function headless(prompt: string, toolRefs: string[]) {
   const sessionId = String(await db.createSession(USER, SP, `agent · ${RUN}`, MODEL, '', []))
   await db.addMessage(USER, SP, { sessionId, role: 'user', content: prompt, attachments: null })
-  await withRunIdentity({ runAs: 'app_sp' }, () =>
+  await withRunIdentity({ runAs: 'user' }, () =>
     usage.runWithUsageScope({ email: USER, token: SP, kind: 'scheduled', sessionId, tags: { agent_id: '7', agent_run_id: '42' } }, () =>
       turn.runTurnHeadless({
         email: USER,
@@ -160,7 +160,7 @@ async function headless(prompt: string, toolRefs: string[]) {
 
 describe('turn sources', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('../../index.js')
+    const { app }: Loose = await import('../../index.ts')
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

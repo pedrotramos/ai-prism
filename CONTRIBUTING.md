@@ -82,42 +82,47 @@ to a running app: [docs/setup.md](docs/setup.md).
 
 ## Server module map
 
-The Express server (`server/`) is split by responsibility. `server/index.js` only assembles the
+The Express server (`server/`) is split by responsibility. `server/index.ts` only assembles the
 app: it installs the middleware, registers the route modules in the order of the `routes` list,
 serves the static frontend, and installs the final error handler.
 
 | Module | What it contains |
 | --- | --- |
-| `server/index.js` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler, and the `listen` (skipped with `APPKIT_BOOT=1`). |
+| `server/index.ts` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler, and the `listen` (skipped with `APPKIT_BOOT=1`). |
 | `server/middleware/index.ts` | `installMiddleware(app)` in this order: request id, security headers, `security`, CSRF guard on `/api`, numeric validation of `:id`/`:messageId`, `express.json`. It also exports `upload` (multer) and `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: proxy identity, email-to-token binding, and the cost meter scope. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 for anyone who is not an admin. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: creates the schema once per process (a promise latch, so simultaneous requests wait for the same DDL) and tries the SP grants on every request. |
 | `server/middleware/{requestId,security}.js` | Extension points that, for now, only pass the request along. |
+| `server/domains/schedules/` | The schedules domain: the engine and the agent scheduler (`index.ts`, also the domain's public surface), grants and key rotation, the schedule tool and directive, `routes/` (owner, proposals, grant, rotate-key, admin) and the identity lints. |
+| `server/domains/agents/` | The agents domain: agent definitions, sources and flow (`agents/`, `agentFlow/`), the A2A client, guard, secrets and OAuth, `routes/` (agents, studio, catalog, shares, admin, A2A OAuth). Another domain imports it only through `index.ts`. |
+| `server/domains/artifacts/` | The artifacts and shares domain: artifact access, headers, lease, persist, refusal, tools and list, share access, audit, expiry and snapshot, the sharing policy, `thumbnails/`, `routes/` (artifacts, versions, thumbnails, shares, share versions, admin shares) and `index.ts`, the domain's public surface. |
 | `server/sse.ts` | `openSse(res)` and `makeSend(res)`: headers and SSE event writing for the turn routes. |
 | `server/domains/chat/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilities for the AI "tweaks" (deck, spreadsheet, document). |
 | `server/lib/embeddings.ts` | Session and message embeddings, and the history backfill. |
-| `server/routes/admins.js` | `/api/me` and the app administrators. |
-| `server/routes/models.js` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
-| `server/domains/chat/routes/sessions.js` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
-| `server/domains/chat/routes/toolsSearch.js` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
-| `server/domains/mcp/routes/mcpConnections.js` | The user's MCP connections. |
-| `server/domains/mcp/routes/mcpCatalog.js` | The admin's MCP catalog. |
-| `server/routes/skills.js` | Authored skills. |
-| `server/routes/deckTemplates.js` | Design systems (presentation templates). |
-| `server/routes/decks.js` | Deck Studio: read, edit, tweak, and `.pptx` export. |
-| `server/routes/images.js` | Bytes of the generated images. |
-| `server/routes/spreadsheets.js` | Spreadsheet studio. |
-| `server/routes/documents.js` | Document studio. |
-| `server/domains/chat/routes/messages.js` | Active variant, prompt editing, and `deck-questions` answers. |
-| `server/routes/static.js` | `client/dist` and the SPA fallback; registered after all the API routes. |
+| `server/routes/admins.ts` | `/api/me` and the app administrators. |
+| `server/routes/models.ts` | Chat and image models, tool policy, cost summary, and the admin model catalog. |
+| `server/domains/chat/routes/sessions.ts` | Sessions: list, search, keep-alive, messages, compaction, edit, and delete. |
+| `server/domains/chat/routes/toolsSearch.ts` | Search for attachable tools (UC Functions, Genie, Vector Search, external MCP). |
+| `server/domains/mcp/routes/mcpConnections.ts` | The user's MCP connections. |
+| `server/domains/mcp/routes/mcpCatalog.ts` | The admin's MCP catalog. |
+| `server/domains/projects/` | The projects domain: project context for the turn (`projectContext.ts`) and `routes/projects.ts`. |
+| `server/domains/memory/` | The memory domain: extraction and injection of user memories (`memory.ts`) and `routes/memory.ts`. |
+| `server/domains/skills/` | The skills domain: authored skills (`skills.ts`), Unity Catalog skills (`ucSkills/`) and secrets (`ucSecrets.ts`), and `routes/` (skills, UC skills admin and user). |
+| `server/routes/deckTemplates.ts` | Design systems (presentation templates). |
+| `server/routes/decks.ts` | Deck Studio: read, edit, tweak, and `.pptx` export. |
+| `server/routes/images.ts` | Bytes of the generated images. |
+| `server/routes/spreadsheets.ts` | Spreadsheet studio. |
+| `server/routes/documents.ts` | Document studio. |
+| `server/domains/chat/routes/messages.ts` | Active variant, prompt editing, and `deck-questions` answers. |
+| `server/routes/static.ts` | `client/dist` and the SPA fallback; registered after all the API routes. |
 
 Rules:
 
 - **New endpoint** = a new file `server/routes/<name>.js` that exports `register(app)` + **one
-  line** at the end of the `routes` list in `server/index.js`.
+  line** at the end of the `routes` list in `server/index.ts`.
 - Routes are registered **directly on the `app`**, not on an `express.Router`: the
   `app.param(['id', 'messageId'])` does not apply inside a router, and the routes would lose the
   numeric validation of the ids.
@@ -145,7 +150,7 @@ The code moves to TypeScript **by ownership**: a file you own and materially cha
   4. Update every importer to the real extension (`./foo.ts`, `../foo.ts`, and dynamic
      `import('./foo.ts')`). Keep a one-line `foo.js` shim (`export * from './foo.ts'`, plus
      `export { default } from './foo.ts'` for a default export) only when some importer cannot
-     import `.ts`. `shared/**` keeps its shims.
+     import `.ts`. `shared/**` no longer has shims (deleted in RS-3).
   5. Check the three consumers: `npm run typecheck`, `node tests/run.mjs --list` (the
      `foo.test.ts` is listed) and `npm run bundle` (esbuild compiles the `.ts` into
      `server-dist`; never commit `client/dist` or `server-dist`).
@@ -266,6 +271,12 @@ Always use `npm test` (or `node tests/run.mjs`), not a bare `node --test`. With 
 list, Node falls back to its default glob, which also matches `scripts/load-test.mjs`
 (`*-test.mjs`).
 
+`node tests/run.mjs` kills its `node --test` child when a watchdog expires, so a hung file cannot eat a whole
+job. The budget is 60 minutes for a full local run (the suite takes about 15 minutes on an idle machine and
+more than 30 on a busy one) and `60 / n` minutes, never under 15, for `--shard i/n` (CI uses 4 shards, so 15).
+Set `TEST_RUN_TIMEOUT_MS` (a positive number of milliseconds) to override it. A timeout is not proof of a
+hang: the runner names the file it was in, and a file that runs alone to its end is only slow.
+
 The route tests (`tests/routes.test.mjs`) start the real `app` on an ephemeral port
 (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`) with the fake gateway and two `*.test.invalid`
 users. The rows they create are deleted at the end.
@@ -304,7 +315,7 @@ The same script as post-deploy, against the local server and the fake:
 ```bash
 npm run fake-gateway -- --port 8787 &
 LOCAL_DEV_MODE=1 DATABRICKS_HOST=http://127.0.0.1:8787 PGHOST=127.0.0.1 PGPORT=55432 \
-  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.js &
+  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.ts &
 APP_URL=http://127.0.0.1:8000 SMOKE_SKIP_ARTIFACT=0 npm run smoke
 ```
 

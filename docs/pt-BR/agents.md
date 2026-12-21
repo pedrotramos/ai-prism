@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/agents.md source-hash=679d3c536d06ae88c7951c15095791d8e7ec80fd status=current -->
+<!-- i18n: source=docs/agents.md source-hash=dc6e7e3d78df1fd9e14d1422c26439c67dfc3a4d status=current -->
 # Agentes
 
 [English](../agents.md) · **Português (Brasil)** · [Español](../es/agents.md)
@@ -12,9 +12,9 @@ Duas regras valem para toda origem, e são as que se deve ler antes de qualquer 
 
 - **Uma execução age como a pessoa que a iniciou, com as credenciais dela.** Isso vale para agentes do Studio, agentes
   Unity Gateway e agentes A2A em `databricks-obo` ou `oauth2-user`. Compartilhar um agente nunca compartilha acesso a
-  dados: quem o executa usa o próprio token, então vê só os dados que já podia ver. Há duas exceções, ambas visíveis: um
-  agente A2A em `app-credential` executa como o app (mostra **Executa como o app**), e os
-  [agentes agendados](#agentes-agendados) executam sem supervisão como o service principal do app.
+  dados: quem o executa usa o próprio token, então vê só os dados que já podia ver. Há uma exceção, e ela é visível: um
+  agente A2A em `app-credential` executa como o app (mostra **Executa como o app**). Um
+  [agente agendado](#agentes-agendados) também age como o seu **dono**, pela autorização offline dele.
 - **Um agente que chama outro agente não é permitido.** A execução tem um nível só: dentro dela, nenhum agente do
   Studio, A2A ou Unity é oferecido como ferramenta.
 
@@ -245,12 +245,20 @@ ainda é válida.
 
 | Parte da execução | Identidade |
 |---|---|
-| O gateway de modelos, cada ferramenta e cada chamada MCP | **O service principal do app**, não o dono |
+| O gateway de modelos, cada ferramenta e cada chamada MCP | **O dono**, pela autorização offline dele (a mesma das tarefas agendadas) |
 | O chat, suas mensagens e artefatos, o registro de uso | O **dono**: as linhas são dele, como se ele tivesse enviado a mensagem |
-| O registro de que a execução começou e terminou | Um ator de sistema na auditoria de administração (só códigos e ids, sem e-mail nem texto) |
+| Reivindicar um horário, o lease e o registro do resultado | A identidade de sistema do agendador (só contabilidade no banco; sem plano de dados) |
+| O registro de que a execução começou e terminou | Um ator de sistema na auditoria de administração (só códigos e ids, sem e-mail nem texto), com `run_as: user` |
 
-A execução usa o service principal porque não há ninguém para entrar: o token do usuário só existe enquanto ele está
-no app.
+Ninguém está conectado quando uma execução começa, então ela usa a **autorização offline** do dono: a que ele deu em
+**Meus agendamentos** (ADR-0026, ADR-0031). O app gera um token de curta duração para o dono a cada execução e gera outro
+uma vez se o token não durasse até o fim. **Não há fallback para o service principal do app nem chave para
+reativá-lo**; a chave de desligamento do recurso continua sendo `AGENTS_ENABLED`.
+
+Se a autorização do dono não existe, expirou ou foi revogada, a execução falha com `grant_required` e o agente é
+**desligado** (o cartão diz que precisa de autorização; o dono autoriza de novo e o ativa). Se o endpoint de tokens só
+está indisponível (`grant_unavailable`), a execução conta como falha transitória e o próximo horário tenta de novo.
+Enquanto o administrador não configura a integração (`grant_held`), as execuções são puladas sem contar como falha.
 
 #### O que ela pode fazer
 
@@ -263,8 +271,8 @@ no app.
 
 - Ler os outros chats do dono: a execução começa num chat novo e vazio, e a busca no histórico entre chats não é usada.
 - Ler ou gravar as memórias do dono, nem usar o contexto de projetos.
-- Usar qualquer credencial por usuário, como uma conexão MCP pessoal. Uma execução que precise de uma falha com
-  `sp_no_user_credentials` e a agenda é desligada.
+- Usar as conexões MCP adotadas pelo dono que não estejam listadas no agente: uma execução tem exatamente as
+  ferramentas que o administrador aprovou.
 - Usar serviços MCP cuja classe de credencial seja `per_user`, `shared` ou `unverified`. Só a classe `databricks` é
   admitida, e só serviços do catálogo MCP dos administradores.
 - Chamar `web_search` enquanto a política de ferramentas da organização a mantiver desligada.
@@ -274,25 +282,26 @@ no app.
 
 Este é o ponto a ler antes de aprovar.
 
-`genie_one` e as ferramentas MCP da classe `databricks` leem dados do Unity Catalog **com as permissões do service
-principal, não as do dono**. Portanto um agente agendado pode ver dados que o dono não vê, se o service principal
-recebeu acesso a eles, e não vê dados que o dono vê, se o service principal não recebeu.
+`genie_one` e as ferramentas MCP da classe `databricks` leem dados do Unity Catalog **com as permissões do dono**, exatamente
+como se o dono as executasse no chat. Um agente agendado nunca vê dados que o dono não vê: uma tabela que o dono não
+pode ler faz a chamada da ferramenta falhar, como falharia para o dono.
 
 O que decorre disso para os administradores:
 
-- **Conceda ao service principal apenas dados que todo dono de agente possa ver.** Trate as permissões do service
-  principal como o teto do que qualquer agente agendado pode ler.
+- **Atualizar a partir da 2.0.x muda como quem os dados são lidos.** Antes, os agentes agendados liam pelo service
+  principal do app. Um agente que dependia de dados que só o service principal alcançava agora falha com um erro claro
+  (`owner_permission_denied` da ferramenta, ou `grant_required` quando o dono nunca autorizou). Dê ao dono acesso aos
+  dados, ou peça que ele autorize em **Meus agendamentos**, e ative o agente de novo. As execuções passadas mantêm
+  `run_as = app_sp` no histórico.
 - A tela de aprovação lista cada ferramenta do agente e marca as que leem dados do workspace. Aprove essas com
-  critério.
+  critério: elas rodam com o acesso do dono.
 - Um agente que só usa `web_search`, `generate_image` ou as ferramentas de deck, planilha e documento não lê dados do
   workspace.
 - O resultado vai apenas para o chat do dono. Não existe canal de entrega por e-mail, webhook ou outro.
 - Trate a saída das ferramentas como não confiável: uma página ou uma tabela pode conter texto que tenta conduzir o
-  agente. Por isso o conjunto de ferramentas é fixado na aprovação, cada ferramenta tem o mínimo de privilégio e a
-  execução não tem credenciais por usuário.
+  agente. Por isso o conjunto de ferramentas é fixado na aprovação e cada ferramenta tem o mínimo de privilégio.
 
-O AI Prism não altera nenhuma permissão no workspace. Dar acesso ao service principal é uma decisão do operador, tomada
-no Unity Catalog.
+O AI Prism não altera nenhuma permissão no workspace.
 
 ### Referência: API HTTP
 
@@ -306,6 +315,6 @@ Administradores (`/api/admin/agents`): a fila de revisão com o hash atual e a i
 (`expectedHash`, `days` opcional), `reject` (`reason`), `revoke` e `settings` (leitura e escrita).
 
 Os erros trazem um código estável em `error` e em `code`; a interface o traduz. Erros de execução que desligam a agenda
-na hora: `approval_expired`, `approval_changed`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
-`sp_no_user_credentials`, `sp_permission_denied`. Três falhas transitórias seguidas (`sp_unavailable`, `gateway_error`,
+na hora: `approval_expired`, `approval_changed`, `grant_required`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
+`sp_no_user_credentials`, `owner_permission_denied`. Três falhas transitórias seguidas (`grant_unavailable`, `gateway_error`,
 `timeout`, `lease_lost`, `lease_expired`, `db_error`) também a desligam.

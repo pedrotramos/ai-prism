@@ -121,6 +121,9 @@ It is safe to run again. The first run takes 10 to 20 minutes (dependencies, bui
 policy, classic cluster, `--skip-smoke`) are in `./deploy.sh --help` and in
 [onboarding and deployment details](onboarding-deployment.md).
 
+With horizontal scaling (more than one app instance), leave `EVENTS_POLL_MS` at its default: it is what lets a tab on one instance learn that a
+scheduled run finished on another ([operations §6.23](operations.md#623-realtime-events-210-events_push-events_poll_ms)).
+
 If you prefer the manual commands, see Option B in that page; the build step there is
 the same two commands.
 

@@ -2,10 +2,10 @@
 //
 // shared/** is imported by the server (esbuild bundle), the client (Vite) and
 // plain-Node scripts, so it is the first folder written in TypeScript. Each
-// module's source is `<name>.ts`; `<name>.js` is a one-line re-export shim so
-// that no importer has to change its specifier. These tests pin that layout,
-// the strict compiler options that apply to `.ts` files, the public API the
-// shims expose, and a clean `tsc --noEmit` over the whole project.
+// module's source is `<name>.ts`; importers use the `.ts` specifier directly (the
+// one-line `.js` re-export shims were deleted in RS-3). These tests pin that layout,
+// the strict compiler options that apply to `.ts` files and the public API the
+// modules expose. The clean `tsc --noEmit` over the whole project is the CI `typecheck` job (`npm run typecheck`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -61,33 +61,16 @@ test('tsconfig applies the strict TypeScript options to .ts files and leaves JS 
 })
 
 for (const name of MODULES) {
-  test(`shared/${name}: the source is ${name}.ts and ${name}.js is only a re-export shim`, () => {
+  test(`shared/${name}: the source is ${name}.ts and no ${name}.js shim remains`, () => {
     assert.ok(existsSync(path.join(ROOT, 'shared', `${name}.ts`)), `shared/${name}.ts missing`)
-    const code = readFileSync(path.join(ROOT, 'shared', `${name}.js`), 'utf8')
-      .replace(/^\s*\/\/.*$/gm, '')
-      .trim()
-    assert.equal(code, `export * from './${name}.ts'`)
+    assert.equal(existsSync(path.join(ROOT, 'shared', `${name}.js`)), false, `shared/${name}.js shim must stay deleted`)
   })
 
-  test(`shared/${name}.js exposes the same public API as before the conversion`, async () => {
-    const mod = await import(`./${name}.js`)
+  test(`shared/${name}.ts exposes the same public API as before the conversion`, async () => {
+    const mod = await import(`./${name}.ts`)
     assert.deepEqual(Object.keys(mod).sort(), [...PUBLIC_API[name]].sort())
   })
 }
-
-test('tsc --noEmit over tsconfig.json reports 0 errors and type-checks every shared/*.ts', () => {
-  const { options, fileNames } = loadTsconfig()
-  const program = ts.createProgram(fileNames, options)
-  const checked = new Set(program.getSourceFiles().map((f) => path.relative(ROOT, f.fileName)))
-  for (const name of MODULES) assert.ok(checked.has(`shared/${name}.ts`), `shared/${name}.ts not in the program`)
-  const diagnostics = ts.getPreEmitDiagnostics(program)
-  const text = ts.formatDiagnostics(diagnostics, {
-    getCanonicalFileName: (f) => f,
-    getCurrentDirectory: () => ROOT,
-    getNewLine: () => '\n',
-  })
-  assert.equal(diagnostics.length, 0, text)
-})
 
 test('the esbuild server bundle of a shared .ts module adds no "use strict" directive', async () => {
   // `strict` implies `alwaysStrict`, which esbuild reads from tsconfig and turns
@@ -96,7 +79,7 @@ test('the esbuild server bundle of a shared .ts module adds no "use strict" dire
   // `npm run build:server`.
   const { build } = await import('esbuild')
   const out = await build({
-    entryPoints: [path.join(ROOT, 'shared', 'sheetModel.js')],
+    entryPoints: [path.join(ROOT, 'shared', 'sheetModel.ts')],
     bundle: true,
     platform: 'node',
     format: 'cjs',
@@ -111,7 +94,7 @@ test('the esbuild server bundle of a shared .ts module adds no "use strict" dire
 
 // The first Node release that runs `.ts` without a flag (type stripping on by
 // default). Verified with real runs, not taken from release notes: on 22.17.0
-// `import('./shared/deckTheme.js')` fails with ERR_UNKNOWN_FILE_EXTENSION and
+// `import('./deckTheme.ts')` fails with ERR_UNKNOWN_FILE_EXTENSION and
 // `process.features.typescript` is false; on 22.18.0 it imports and is 'strip'.
 const TYPE_STRIPPING_FLOOR = [22, 18, 0]
 

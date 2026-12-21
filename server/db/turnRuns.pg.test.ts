@@ -10,6 +10,7 @@ import pg from 'pg'
 
 import { migrateUp } from './migrate.ts'
 import { applyAppGrants, prepareOwnerHandoff } from './grants.ts'
+import { insertOwnedMessage } from '../ownerScopedWrites.ts'
 import {
   activeTurnForSessionTx,
   appendTurnEventsTx,
@@ -20,6 +21,7 @@ import {
   finishTurnRunTx,
   readTurnEventsTx,
   recoverExpiredTx,
+  salvageTurnRunTx,
   requestCancelTx,
   TurnSeqError,
 } from './turnRuns.ts'
@@ -560,4 +562,287 @@ test('runner-t2 QA r1: concurrent starts on different chats cannot exceed maxAct
   const s5 = await session(d, ANA)
   assert.equal(await start(d, ANA, s5, { maxActive: 2 }), 'limit')
   assert.ok(typeof (await start(d, ANA, s5, { maxActive: 2, now: at(120_000) })) === 'object', 'both earlier leases (60 s) have lapsed by then')
+})
+
+// RS-5 r2: the shutdown salvage (the drain deadline's last resort) writes ONE assistant row per run, guarded in SQL by the run id, however many
+// callers race to it, and never after the run ended or when the engine already saved the turn's answer.
+const salvage = async (d: Dep, email: string, runId: string, content: string, instanceId = 'inst-1') => {
+  return asApp(d, email, (c) => salvageTurnRunTx(c, email, runId, instanceId, { content }))
+}
+const assistantRows = (d: Dep, email: string, sessionId: string) =>
+  asApp(d, email, async (c) => (await c.query(`SELECT id, content FROM chat_messages WHERE session_id = $1 AND role = 'assistant' ORDER BY id`, [sessionId])).rows)
+
+test('salvageTurnRun: two racing callers write exactly one assistant row, both get its id, and the run keeps it as message_id', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s)) as { runId: string }
+  const [a, b] = await Promise.all([salvage(d, ANA, run.runId, 'partial one'), salvage(d, ANA, run.runId, 'partial two')])
+  const rows = await assistantRows(d, ANA, s)
+  assert.equal(rows.length, 1, 'one assistant row for the run')
+  assert.equal(a.messageId, rows[0].id)
+  assert.equal(b.messageId, rows[0].id)
+  assert.deepEqual([a.saved, b.saved].sort(), [false, true], 'exactly one of the two callers wrote it')
+  const meta = await asApp(d, ANA, async (c) => (await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [run.runId])).rows[0])
+  assert.equal(String(meta.message_id), String(rows[0].id))
+})
+
+test('salvageTurnRun: a run that already ended, another instance\'s run and another owner\'s run get no row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s)) as { runId: string }
+  assert.equal((await salvage(d, ANA, run.runId, 'x', 'inst-other')).saved, false, 'another instance does not hold the run')
+  assert.equal((await salvage(d, BIA, run.runId, 'x')).saved, false, 'another owner cannot reach the run')
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, run.runId, 'inst-1', { status: 'cancelled', errorCode: null, messageId: null, now: at(1000) }))
+  assert.equal((await salvage(d, ANA, run.runId, 'late')).saved, false, 'an ended run is not salvaged')
+  assert.equal((await assistantRows(d, ANA, s)).length, 0)
+})
+
+test('salvageTurnRun: when the engine already saved this turn\'s answer, the salvage adopts it instead of writing a second one', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string } // started_at on the real clock: the chat's rows are compared to it
+  const saved = await asApp(d, ANA, async (c) => (await c.query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'assistant', 'the engine got there first') RETURNING id`, [s])).rows[0].id as string)
+  const out = await salvage(d, ANA, run.runId, 'partial')
+  assert.deepEqual(out, { messageId: saved, saved: false })
+  assert.equal((await assistantRows(d, ANA, s)).length, 1)
+})
+
+test('r3 QA race: a late normal assistant insert while salvage is in flight still commits only one row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const lockKey = 918273645
+  await admin(`CREATE FUNCTION ai_prism.qa_pause_salvage() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.role = 'assistant' AND NEW.content = 'salvage-partial' THEN
+        PERFORM pg_advisory_xact_lock(${lockKey});
+      END IF;
+      RETURN NEW;
+    END
+    $$`, d.db)
+  await admin(`CREATE TRIGGER qa_pause_salvage BEFORE INSERT ON ai_prism.chat_messages FOR EACH ROW EXECUTE FUNCTION ai_prism.qa_pause_salvage()`, d.db)
+  const blocker = new pg.Client(opts(d.db))
+  await blocker.connect()
+  let salvagePromise: Promise<{ messageId: string | null; saved: boolean }> | null = null
+  try {
+    await blocker.query(`SELECT pg_advisory_lock(${lockKey})`)
+    salvagePromise = salvage(d, ANA, run.runId, 'salvage-partial')
+    const expiresAt = Date.now() + 5000
+    let blocked = false
+    while (Date.now() < expiresAt) {
+      const waiters = await admin(`SELECT 1 FROM pg_stat_activity WHERE datname = '${d.db}' AND usename = '${d.sp}' AND wait_event_type = 'Lock' AND state = 'active'`, d.db)
+      if (waiters.rowCount) { blocked = true; break }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(blocked, 'salvage reached its INSERT after observing no existing answer')
+    await asApp(d, ANA, (c) => insertOwnedMessage(c, ANA, { sessionId: s, role: 'assistant', content: 'late-engine-answer' }))
+  } finally {
+    await blocker.query(`SELECT pg_advisory_unlock(${lockKey})`).catch(() => {})
+    await blocker.end()
+    if (salvagePromise) await salvagePromise
+  }
+  assert.equal((await assistantRows(d, ANA, s)).length, 1, 'the normal answer and shutdown salvage cannot both persist')
+})
+
+// RS-5 r3: the engine's normal commit (commitTurnAnswer) and the shutdown salvage arbitrate on ONE key, turn_runs.message_id: the first to claim it
+// wins and the other adopts the winner's row, whichever order they run in and however they interleave.
+type Committed = { id: string; content: string; dropped?: boolean }
+type RunRef = { id: string; instanceId: string }
+type CommitFn = (c: pg.Client, email: string, a: { sessionId: string; message: { content: string }; run?: RunRef }) => Promise<Committed>
+const commitNormal = async (d: Dep, email: string, sessionId: string, content: string, run?: RunRef): Promise<Committed> => {
+  const m = (await import('./turnCommit.ts')) as unknown as { commitTurnAnswerTx: CommitFn }
+  return asApp(d, email, (c) => m.commitTurnAnswerTx(c, email, { sessionId, message: { content }, ...(run ? { run } : {}) }))
+}
+const runMessage = (d: Dep, email: string, runId: string) =>
+  asApp(d, email, async (c) => String((await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [runId])).rows[0].message_id))
+/** An identity transaction left open: the caller commits it. */
+async function openTx(d: Dep, email: string) {
+  const c = new pg.Client(opts(d.db, d.sp))
+  await c.connect()
+  await c.query(`SET search_path TO ai_prism, public`)
+  await c.query('BEGIN')
+  await c.query(`SELECT set_config('app.user_email', $1, true), set_config('app.is_admin', 'off', true)`, [email])
+  return c
+}
+const waitUntilBlocked = async (d: Dep) => {
+  for (let i = 0; i < 200; i++) {
+    const w = await admin(`SELECT 1 FROM pg_stat_activity WHERE datname = '${d.db}' AND usename = '${d.sp}' AND wait_event_type = 'Lock' AND state = 'active'`, d.db)
+    if (w.rowCount) return
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  throw new Error('the second writer never blocked on the first')
+}
+
+test('normal commit first, salvage second: one row, the engine\'s; the salvage adopts it and the run keeps its id', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const normal = await commitNormal(d, ANA, s, 'the engine answer', { id: run.runId, instanceId: 'inst-1' })
+  const out = await salvage(d, ANA, run.runId, 'the partial')
+  assert.deepEqual(out, { messageId: normal.id, saved: false })
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the engine answer'])
+  assert.equal(await runMessage(d, ANA, run.runId), normal.id)
+})
+
+test('salvage first, normal commit second: one row, the salvage\'s; the engine\'s commit adopts it instead of writing a second', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const sv = await salvage(d, ANA, run.runId, 'the partial')
+  const normal = await commitNormal(d, ANA, s, 'the engine answer', { id: run.runId, instanceId: 'inst-1' })
+  assert.equal(normal.id, sv.messageId, 'the engine got the salvage row back')
+  assert.equal(normal.content, 'the partial')
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the partial'])
+})
+
+test('salvage in flight (claimed, uncommitted), normal commit arrives: it waits for the salvage, then adopts', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const a = await openTx(d, ANA)
+  const sv = await salvageTurnRunTx(a as never, ANA, run.runId, 'inst-1', { content: 'the partial' })
+  assert.equal(sv.saved, true)
+  const normalP = commitNormal(d, ANA, s, 'the engine answer', { id: run.runId, instanceId: 'inst-1' })
+  await waitUntilBlocked(d)
+  await a.query('COMMIT')
+  await a.end()
+  const normal = await normalP
+  assert.equal(normal.id, sv.messageId)
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the partial'])
+})
+
+test('normal commit in flight (claimed, uncommitted), salvage arrives: it waits for the engine, then adopts', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const m = (await import('./turnCommit.ts')) as unknown as { commitTurnAnswerTx: CommitFn }
+  const a = await openTx(d, ANA)
+  const normal = await m.commitTurnAnswerTx(a, ANA, { sessionId: s, message: { content: 'the engine answer' }, run: { id: run.runId, instanceId: 'inst-1' } })
+  const salvageP = salvage(d, ANA, run.runId, 'the partial')
+  await waitUntilBlocked(d)
+  await a.query('COMMIT')
+  await a.end()
+  assert.deepEqual(await salvageP, { messageId: normal.id, saved: false })
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the engine answer'])
+})
+
+test('a turn with no turn_runs row (the legacy boot) commits its answer as before', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const normal = await commitNormal(d, ANA, s, 'no run row here')
+  assert.equal(normal.content, 'no run row here')
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['no run row here'])
+})
+
+test('r4 QA: a late engine commit from an ended instance cannot claim the successor run', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const oldRun = (await start(d, ANA, s, { instanceId: 'old-instance' })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, oldRun.runId, 'old-instance', {
+    status: 'interrupted', errorCode: 'turn_interrupted', messageId: null,
+  }))
+  const newRun = (await start(d, ANA, s, { instanceId: 'new-instance' })) as { runId: string }
+  await commitNormal(d, ANA, s, 'stale answer from old instance')
+  const messageId = await asApp(d, ANA, async (c) => (await c.query(
+    `SELECT message_id FROM turn_runs WHERE id = $1`, [newRun.runId]
+  )).rows[0].message_id)
+  assert.equal(messageId, null, 'a commit from the ended instance must not claim the newer run')
+})
+
+// RS-5 r4: the engine claims ITS OWN run (id + instance + running), never the chat's current one.
+test('stale run vs successor: a late commit from the ended run is dropped; the successor keeps its claim free and the chat gets no row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const a = (await start(d, ANA, s, { instanceId: 'old-instance', now: new Date(Date.now() - 60_000) })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, a.runId, 'old-instance', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
+  const b = (await start(d, ANA, s, { instanceId: 'new-instance', now: new Date(Date.now() - 30_000) })) as { runId: string }
+  const late = await commitNormal(d, ANA, s, 'stale answer', { id: a.runId, instanceId: 'old-instance' })
+  assert.equal(late.dropped, true)
+  assert.equal((await assistantRows(d, ANA, s)).length, 0, 'no assistant row written into a chat that has a newer run')
+  assert.equal(await asApp(d, ANA, async (c) => (await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [b.runId])).rows[0].message_id), null)
+  const fresh = await commitNormal(d, ANA, s, 'the successor answer', { id: b.runId, instanceId: 'new-instance' })
+  assert.equal(await runMessage(d, ANA, b.runId), fresh.id, 'the successor still claims its own answer')
+})
+
+test('a run held by ANOTHER instance is not this engine\'s run: its late commit is dropped when a run is live, and never claims it', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const live = (await start(d, ANA, s, { instanceId: 'inst-2', now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const late = await commitNormal(d, ANA, s, 'from the wrong instance', { id: live.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  assert.equal(await asApp(d, ANA, async (c) => (await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [live.runId])).rows[0].message_id), null)
+})
+
+test('ended run, no successor, no recorded answer: the late commit is dropped too (nothing written, unclaimed)', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const a = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, a.runId, 'inst-1', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
+  const late = await commitNormal(d, ANA, s, 'a late answer', { id: a.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  assert.equal((await assistantRows(d, ANA, s)).length, 0, 'without a fence the late row could land after a newer answer: it is not written')
+})
+
+test('ended run, no successor, answer already recorded on it (a salvaged, cancelled run): the late commit adopts that row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const a = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  const sv = await salvage(d, ANA, a.runId, 'the partial')
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, a.runId, 'inst-1', { status: 'cancelled', errorCode: 'shutdown_deadline', messageId: sv.messageId }))
+  const late = await commitNormal(d, ANA, s, 'the engine finally answers', { id: a.runId, instanceId: 'inst-1' })
+  assert.equal(late.id, sv.messageId)
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => r.content), ['the partial'])
+})
+
+// RS-5 r5: a late commit from an ended run is ALWAYS dropped, so it can never become the newest answer of a chat whose newer turn already completed.
+const regenerate = async (d: Dep, s: string, runId: string, instanceId: string, content: string, variantGroup?: string) => {
+  const m = (await import('./turnCommit.ts')) as unknown as {
+    commitTurnAnswerTx: (c: pg.Client, email: string, a: { sessionId: string; run: RunRef; message: { content: string; variantGroup?: string } }) => Promise<Committed>
+  }
+  return asApp(d, ANA, (c) => m.commitTurnAnswerTx(c, ANA, { sessionId: s, run: { id: runId, instanceId }, message: { content, ...(variantGroup ? { variantGroup } : {}) } }))
+}
+
+test('r5 (QA kept probe, adapted): a late commit from an ended run, then a regenerate: exactly one assistant row, the regenerate\'s', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  await asApp(d, ANA, (c) => insertOwnedMessage(c, ANA, { sessionId: s, role: 'user', content: 'one user turn' }))
+  const old = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, old.runId, 'inst-1', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
+  const late = await commitNormal(d, ANA, s, 'late answer', { id: old.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  const next = (await start(d, ANA, s, { route: 'regenerate', instanceId: 'inst-2', now: new Date(Date.now() + 1_000) })) as { runId: string }
+  await regenerate(d, s, next.runId, 'inst-2', 'regenerated answer')
+  const rows = await asApp(d, ANA, async (c) => (await c.query(`SELECT content, active FROM chat_messages WHERE session_id = $1 AND role = 'assistant' ORDER BY id`, [s])).rows)
+  assert.deepEqual(rows.map((r) => [r.content, r.active]), [['regenerated answer', true]])
+})
+
+test('r5: the successor completes FIRST, then the old run\'s late commit arrives: no new row, the successor\'s answer stays the newest', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const old = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, old.runId, 'inst-1', { status: 'interrupted', errorCode: 'turn_interrupted', messageId: null }))
+  const next = (await start(d, ANA, s, { route: 'regenerate', instanceId: 'inst-2', now: new Date(Date.now() - 30_000) })) as { runId: string }
+  const won = await regenerate(d, s, next.runId, 'inst-2', 'the successor answer')
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, next.runId, 'inst-2', { status: 'succeeded', errorCode: null, messageId: won.id }))
+  const late = await commitNormal(d, ANA, s, 'the old run finally answers', { id: old.runId, instanceId: 'inst-1' })
+  assert.equal(late.dropped, true)
+  assert.deepEqual((await assistantRows(d, ANA, s)).map((r) => [r.id, r.content]), [[won.id, 'the successor answer']])
+})
+
+test('F5: finishing a BACKGROUNDED run publishes ONE turn_finished (ids and status); a run in the foreground publishes nothing', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const events = () => as(d.db, SUPERUSER, async (c) => (await c.query(`SELECT seq::int, kind, payload FROM ai_prism.user_events WHERE user_email = $1 ORDER BY seq`, [ANA])).rows)
+  const s1 = await session(d, ANA)
+  const fg = (await start(d, ANA, s1)) as { runId: string }
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, fg.runId, 'inst-1', { status: 'succeeded', errorCode: null, messageId: null }))
+  assert.deepEqual(await events(), [], 'a run the user watched needs no push')
+  const s2 = await session(d, ANA)
+  const bg = (await start(d, ANA, s2)) as { runId: string }
+  await as(d.db, SUPERUSER, (c) => c.query(`UPDATE ai_prism.turn_runs SET backgrounded_at = now() WHERE id = $1`, [bg.runId]))
+  assert.equal(await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, bg.runId, 'inst-1', { status: 'failed', errorCode: 'gateway_error', messageId: null })), true)
+  assert.equal(await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, bg.runId, 'inst-1', { status: 'failed', errorCode: 'gateway_error', messageId: null })), false)
+  const ev = await events()
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'turn_finished')
+  assert.deepEqual(ev[0].payload, { runId: bg.runId, sessionId: s2, status: 'failed' })
 })

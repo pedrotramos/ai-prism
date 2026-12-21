@@ -78,7 +78,7 @@ if (!SKIP) {
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
 }
-const lease = await import('../../artifactLease.ts')
+const lease = await import('../artifacts/artifactLease.ts')
 const dbmod = await import('../../db.ts')
 const { withTx } = await import('../../db/pool.ts')
 

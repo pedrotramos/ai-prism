@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=212ff5960b716bbc21808d05d622fb32fac261b9 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=406cc25a2c1bf6aebe6e9a89e1fa6141f32fe0d7 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -76,7 +76,7 @@ Dos personas, una vez. Nada de esto se repite.
       apagado o falla. El service principal de la app **crea por sí mismo el secret scope del workspace**, llamado
       `aiprism-<app name>-schedule-keys`, y el despliegue no concede nada. Antes de crear cualquier clave, la app lee la ACL del
       scope y exige que sea **exactamente `{service principal de la app: MANAGE}`**
-      (`server/scheduler/keyRotation.ts:7-8,144-148`). Conceder ACLs de scope exige un workspace Premium o superior; en uno que
+      (`server/domains/schedules/keyRotation.ts:7-8,144-148`). Conceder ACLs de scope exige un workspace Premium o superior; en uno que
       no pueda, la comprobación falla de forma cerrada (consulta [los estados](#la-tarjeta-del-admin-y-los-estados-del-key-store)).
    4. **Desactivado.** Cualquier otro fallo al conceder (por ejemplo, que quien despliega no sea dueño del schema) deja las
       programaciones **desactivadas**: el secret scope es para metastores antiguos, no una forma de ocultar un problema de
@@ -117,10 +117,10 @@ inválida, nunca cambia nada).
 migraciones de la base de datos, y la primera clave `k1` necesita la migración 0057. La comprobación de rotación de claves del
 motor puede correr antes, así que primero pregunta si el schema está al día (existe la función `aip_token_key_refs()`) y, si no,
 **aplaza**: no crea nada, no toma ningún lock y no gasta su límite de una hora
-(`server/scheduler/keyRotationWiring.ts:44-77`). El motor lo reintenta en el siguiente despertar de la base de datos: una
+(`server/domains/schedules/keyRotationWiring.ts:44-77`). El motor lo reintenta en el siguiente despertar de la base de datos: una
 lectura de arranque, un horario vencido o una solicitud de usuario, que actualiza la caché del motor como máximo cada 5
-minutos. Son hasta 12 reintentos y luego cada hora (`server/scheduler/engine.ts:90-94,148-171,355-359`). Cuando el schema está
-al día, el líder crea `k1` y registra `key rotation: created k1` (`server/scheduler/keyRotation.ts:280`). Nadie reinicia nada.
+minutos. Son hasta 12 reintentos y luego cada hora (`server/domains/schedules/engine.ts:90-94,148-171,355-359`). Cuando el schema está
+al día, el líder crea `k1` y registra `key rotation: created k1` (`server/domains/schedules/keyRotation.ts:280`). Nadie reinicia nada.
 Como comprobación de cordura tras el primer despliegue, busca esa línea (o una clave principal en la tarjeta del admin) antes
 de depender de las programaciones; hasta que exista, el estado del key store en la tarjeta es "aún no hay una clave
 utilizable", el panel de Tareas programadas dice que el key store no está listo, y un usuario que intente autorizar ve la
@@ -150,7 +150,7 @@ Después de ese paso nadie rota nada, nunca.
   días sin renovarse y se marca como vencida. Una rotación que falla deja funcionando la clave anterior. Solo una réplica
   rota a la vez (un advisory lock) y la base de datos no guarda material de clave, solo ids y fechas.
 
-**Nada depende de un administrador.** La clave y el refresh se rotan solos; la única acción recurrente es el **Renovar** de un clic del propio usuario, una vez al año, mostrado 30 días antes. La tarjeta del admin tiene un botón **Rotar clave ahora**, solo para incidentes (consulta el [runbook](#runbook-de-incidente)): llama a `POST /api/admin/schedules/rotate-key`, solo para administradores, y escribe una fila de auditoría `started` **antes** de actuar, así que si la auditoría no se puede escribir no se rota nada; una segunda fila registra cómo terminó (`server/routes/schedulesRotateKey.ts:1-11,39-62`).
+**Nada depende de un administrador.** La clave y el refresh se rotan solos; la única acción recurrente es el **Renovar** de un clic del propio usuario, una vez al año, mostrado 30 días antes. La tarjeta del admin tiene un botón **Rotar clave ahora**, solo para incidentes (consulta el [runbook](#runbook-de-incidente)): llama a `POST /api/admin/schedules/rotate-key`, solo para administradores, y escribe una fila de auditoría `started` **antes** de actuar, así que si la auditoría no se puede escribir no se rota nada; una segunda fila registra cómo terminó (`server/domains/schedules/routes/schedulesRotateKey.ts:1-11,39-62`).
 
 ## Qué se guarda y dónde
 
@@ -167,12 +167,12 @@ Después de ese paso nadie rota nada, nunca.
 Ningún token, refresh token, clave ni código se escribe en un log, un cuerpo de respuesta ni una fila de auditoría. Solo
 códigos fijos.
 
-**La lista de scopes permitidos.** Un turno programado solicita `OFFLINE_SCOPES` más los scopes de inicio de sesión `BASE_SCOPES` (`openid`, `email`, `offline_access`) y nada más (`server/scheduler/offlineGrant.ts:381`). `OFFLINE_SCOPES` (`shared/schedulesOauth.ts:7`) es: model serving, SQL, Genie, vector search, AI Gateway y lectura del usuario
+**La lista de scopes permitidos.** Un turno programado solicita `OFFLINE_SCOPES` más los scopes de inicio de sesión `BASE_SCOPES` (`openid`, `email`, `offline_access`) y nada más (`server/domains/schedules/offlineGrant.ts:381`). `OFFLINE_SCOPES` (`shared/schedulesOauth.ts:7`) es: model serving, SQL, Genie, vector search, AI Gateway y lectura del usuario
 actual. Nunca tiene `all-apis`, `jobs`, `workspace`, `sandbox`, `files`, `apps`, `clusters`, `pipelines` ni `postgres`
 (`FORBIDDEN_SCOPES`): nada que pueda escribir o ejecutar código como el usuario. Esto se impone tres veces: el script de
 despliegue, una prueba de lint sobre las dos listas y el callback de autorización, que rechaza una autorización que traiga alguno (`grant_scope_invalid`). El callback solo acepta una autorización que tenga todos los scopes offline y ninguno de los prohibidos; no exige que el eco de la plataforma sea idéntico y compara nombres de scope equivalentes por alias (`SCOPE_ALIASES`, `shared/schedulesOauth.ts:95-100`).
 
-**Qué puede hacer el scope `genie`.** El scope `genie` de la plataforma permite a AI Prism, actuando como tú, también editar los espacios de Genie que tú puedes editar. Las ejecuciones programadas de AI Prism solo listan, leen y preguntan: una prueba de lint hace fallar el build si algún código del servidor llama a PATCH, PUT o DELETE sobre `/api/2.0/genie/spaces` (`server/scheduler/schedule.lint.test.ts:128-142`). `dashboards.genie` no se solicita.
+**Qué puede hacer el scope `genie`.** El scope `genie` de la plataforma permite a AI Prism, actuando como tú, también editar los espacios de Genie que tú puedes editar. Las ejecuciones programadas de AI Prism solo listan, leen y preguntan: una prueba de lint hace fallar el build si algún código del servidor llama a PATCH, PUT o DELETE sobre `/api/2.0/genie/spaces` (`server/domains/schedules/schedule.lint.test.ts:128-142`). `dashboards.genie` no se solicita.
 
 ## Qué puede usar una ejecución programada sin conexión
 
@@ -210,11 +210,11 @@ Si la comprobación de arranque de la propia app descubre que el gateway rechaza
   horario, un keep-alive, un reintento) y cada intercambio de código de autorización lee el interruptor persistido en la base
   de datos inmediatamente antes de presentar una credencial de usuario, e iniciar una autorización también lo lee. Apagado no
   presenta nada y responde `admin_off`; un token que vuelva después de apagar el interruptor se descarta
-  (`server/scheduler/offlineGrant.ts:432,540`, `server/routes/schedulesGrant.ts:219,261`). El límite aceptado: una llamada que
+  (`server/domains/schedules/offlineGrant.ts:432,540`, `server/domains/schedules/routes/schedulesGrant.ts:219,261`). El límite aceptado: una llamada que
   ya pasó la puerta aún puede salir, así que **como máximo una llamada en curso por flujo (la renovación programada y el
   callback de autorización) por usuario por réplica, es decir, como máximo dos**, dentro de una ida y vuelta a la base de datos
   más el timeout de 10 segundos del endpoint de token.
-- **Nunca ejecutes el motor en local contra una base de datos compartida.** El motor, el keep-alive y la rotación de claves solo arrancan dentro del despliegue de referencia (`DATABRICKS_APP_NAME`, comparado con `SCHEDULES_APP_NAME` cuando está definido), o con `SCHEDULES_ENGINE_LOCAL=1` en una base cuyo `app_settings` la marque como no productiva (`server/scheduler/engineGuard.ts:1-23`). Un proceso local sobre la base compartida presentaría refresh tokens de usuarios reales, lo que puede destruirlos. **Una restauración point-in-time o una copia por branch de la base de datos termina con todas las autorizaciones** (la copia guarda refresh tokens ya gastados de una familia de un solo uso): después de una, cada usuario elige **Renovar** una vez.
+- **Nunca ejecutes el motor en local contra una base de datos compartida.** El motor, el keep-alive y la rotación de claves solo arrancan dentro del despliegue de referencia (`DATABRICKS_APP_NAME`, comparado con `SCHEDULES_APP_NAME` cuando está definido), o con `SCHEDULES_ENGINE_LOCAL=1` en una base cuyo `app_settings` la marque como no productiva (`server/domains/schedules/engineGuard.ts:1-23`). Un proceso local sobre la base compartida presentaría refresh tokens de usuarios reales, lo que puede destruirlos. **Una restauración point-in-time o una copia por branch de la base de datos termina con todas las autorizaciones** (la copia guarda refresh tokens ya gastados de una familia de un solo uso): después de una, cada usuario elige **Renovar** una vez.
 - **Costo.** Cero cómputo de jobs: no hay job, notebook ni clúster. El costo del LLM recae en el usuario (`requester` es el
   usuario, con el contexto de uso de la app) en el ledger de uso con el tipo `scheduled`, y se aplican los budgets del
   usuario.
@@ -271,7 +271,7 @@ en `client/src/lib/keyStoreCard.ts:33-47`):
 | "Aún no hay una clave utilizable" (`missing`) | no se pudo cargar el llavero (`keyRingState = key_unavailable`) | no hay nada en caché y aún no existe una clave, o no se pudo alcanzar el store: transitorio. La app crea la primera clave por sí misma poco después del primer acceso (consulta [primer despliegue](#el-paso-único-del-despliegue)); si sigue así, comprueba que la app llega al store o vuelve a ejecutar el despliegue con `--account-profile` |
 | "El almacén de claves no está disponible para la app, así que las programaciones están desactivadas" (`unavailable`) | `keyRingState = uc_secrets_unavailable` o `key_store_unavailable`: la app no puede usar los secretos de Unity Catalog (o no tiene un scope utilizable) | **las programaciones están desactivadas.** Corrige la causa y vuelve a ejecutar el despliegue con `--account-profile`. En un metastore 1.0 el despliegue elige por sí mismo el secret scope, así que solo deberías ver esto cuando la concesión falló por otro motivo |
 | "El almacén de claves no está configurado correctamente, así que las programaciones están desactivadas" (`not_configured`) | `keyRingState = not_configured`: faltan los valores del key store o están mal formados (`key_store_misconfigured`; falla de forma cerrada) | vuelve a ejecutar el despliegue |
-| "El secret scope puede ser leído por otras personas, así que no se crea ninguna clave nueva ni se sella nada nuevo" (`exposed`) | la ACL del scope no es exactamente `{service principal de la app: MANAGE}`: una entrada extra, un nombre que tomó otra persona, o una ACL que la app no puede leer (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/scheduler/keyRotation.ts:141-148`) | las autorizaciones guardadas siguen descifrando. La app nunca quita la ACL de otra persona: un administrador del workspace quita la entrada extra una vez, y el estado desaparece en la siguiente comprobación de la rotación. La vista también lista las entidades extra (`exposedPrincipals`), que la tarjeta no muestra |
+| "El secret scope puede ser leído por otras personas, así que no se crea ninguna clave nueva ni se sella nada nuevo" (`exposed`) | la ACL del scope no es exactamente `{service principal de la app: MANAGE}`: una entrada extra, un nombre que tomó otra persona, o una ACL que la app no puede leer (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/domains/schedules/keyRotation.ts:141-148`) | las autorizaciones guardadas siguen descifrando. La app nunca quita la ACL de otra persona: un administrador del workspace quita la entrada extra una vez, y el estado desaparece en la siguiente comprobación de la rotación. La vista también lista las entidades extra (`exposedPrincipals`), que la tarjeta no muestra |
 | "Aún se leen claves antiguas de otro lugar tras un cambio de backend ({n})" (`draining`) | `keyStore.draining > 0` | nada que hacer: se retiran solas |
 | "El llavero está cargado" (`ok`) | ninguna de las anteriores | nada que hacer |
 
@@ -284,12 +284,12 @@ línea anterior "UC secrets no está disponible para la app, así que las progra
 
 Configuración → Agentes → Tareas programadas dice **por qué las programaciones aún no pueden ejecutarse**, con las mismas
 comprobaciones que usa el inicio de la autorización del usuario
-(`client/src/components/schedules/AdminSchedulesPanel.tsx:98-112`, `server/routes/adminSchedules.ts:60-86`). La respuesta son
+(`client/src/components/schedules/AdminSchedulesPanel.tsx:98-112`, `server/domains/schedules/routes/adminSchedules.ts:60-86`). La respuesta son
 solo booleanos (ningún client id, host ni nombre de scope sale del servidor):
 
 - `integration`: la integración de inicio de sesión que configuró el despliegue está presente: el client id
   (`OAUTH_CONNECTION_CLIENT_ID`), el host del workspace y la dirección de la propia app para la redirección
-  (`server/scheduler/offlineGrant.ts:173-179`);
+  (`server/domains/schedules/offlineGrant.ts:173-179`);
 - `keyStore`: **el llavero puede cifrar**, la misma comprobación que hace el inicio de la autorización. Una configuración de
   store que la app sabe interpretar no basta: un store sin definir asume Unity Catalog y se interpreta bien aunque no tenga
   ninguna clave, así que "listo" ya no dice listo antes de que exista la primera clave;
@@ -324,7 +324,7 @@ porque cada uno puede crear una integración; si ocurre, conserva una y borra la
 
 ### Códigos de autorización (`GrantCode`, `shared/schedulesOauth.ts`)
 
-Lo que ocurre con un horario vencido está en `grantDisposition` (`server/scheduler/grantDispatch.ts`): **pausa** (las
+Lo que ocurre con un horario vencido está en `grantDisposition` (`server/domains/schedules/grantDispatch.ts`): **pausa** (las
 programaciones del dueño se pausan como `paused_system` con este motivo), **reintento** (se reintenta en el siguiente tick
 dentro del período de gracia; después la ejecución queda `skipped`; nada se pausa) u **omitir** (se omite el horario; nada se
 cuenta como fallo; nada se pausa).
@@ -333,7 +333,7 @@ cuenta como fallo; nada se pausa).
 |---|---|---|---|
 | `not_authorized` | pausa | Sin autorización (nunca autorizó, o Desactivar) | Programa de nuevo o **Renovar** |
 | `grant_expired` | pausa | La autorización de 365 días terminó, el refresh caducó (90 días sin uso), o la fila estaba en una clave retirada | **Renovar** |
-| `grant_revoked` | pausa | La plataforma respondió que la autorización fue revocada, **o se recreó la integración**: el client id de la autorización ya no coincide, así que no se envía nada a la plataforma y no se escribe nada (`server/scheduler/offlineGrant.ts:518`) | **Renovar**; si es inesperado, consulta el [runbook](#runbook-de-incidente) |
+| `grant_revoked` | pausa | La plataforma respondió que la autorización fue revocada, **o se recreó la integración**: el client id de la autorización ya no coincide, así que no se envía nada a la plataforma y no se escribe nada (`server/domains/schedules/offlineGrant.ts:518`) | **Renovar**; si es inesperado, consulta el [runbook](#runbook-de-incidente) |
 | `owner_inactive` | pausa | El dueño no es un miembro activo del workspace | Reactiva la cuenta y luego reanuda las programaciones |
 | `app_access_revoked` | pausa | El dueño ya no tiene `CAN_USE` en la app | Concede `CAN_USE` y reanuda |
 | `grant_identity_mismatch` | pausa | La cuenta que autorizó no es el usuario con sesión (un navegador compartido) | Entra como el usuario correcto y **Renovar** |
@@ -354,10 +354,10 @@ cuenta como fallo; nada se pausa).
 | `denied` (400) | callback | El usuario rechazó en la ventana |
 | `grant_scope_invalid` / `grant_expired` / `grant_revoked` / `grant_undecryptable` / `not_authorized` (400) | callback | Consulta la tabla anterior |
 | `app_access_revoked` / `owner_inactive` / `grant_identity_mismatch` (403) | callback | Consulta la tabla anterior |
-| `key_unavailable` (503, `Retry-After: 30`) | start, callback | Transitorio; inténtalo de nuevo (`server/routes/schedulesGrant.ts:151,228`) |
+| `key_unavailable` (503, `Retry-After: 30`) | start, callback | Transitorio; inténtalo de nuevo (`server/domains/schedules/routes/schedulesGrant.ts:151,228`) |
 | `token_endpoint_unavailable` (503, `Retry-After: 30`) | callback | Transitorio; empieza de nuevo |
 | `oauth_not_configured` (503, sin `Retry-After`) | start, callback | Nivel admin; el administrador debe corregir la integración |
-| `admin_off` (403) | start, callback | El interruptor del administrador está apagado: no empieza ninguna autorización y no se intercambia nada (`server/routes/schedulesGrant.ts:219,261`) |
+| `admin_off` (403) | start, callback | El interruptor del administrador está apagado: no empieza ninguna autorización y no se intercambia nada (`server/domains/schedules/routes/schedulesGrant.ts:219,261`) |
 | `invalid_return` / `invalid_request` (400) | start | La ruta de retorno no es una ruta hash permitida |
 | `internal_error` (500) | cualquiera | El log del servidor tiene un código fijo; inténtalo de nuevo y luego revisa la base de datos y el log de la app |
 
@@ -370,7 +370,7 @@ incluidos la integración sin configurar y el interruptor apagado), avisa a la p
 la pestaña (`BroadcastChannel`, con `localStorage` de respaldo) y se cierra sola, o, tras cerca de un segundo, muestra la frase
 y un enlace "Volver a AI Prism" si el navegador no la cierra. `Retry-After: 30` solo se envía para los dos códigos que admiten
 reintento. La página nunca trae causa, host ni secreto. Los llamadores programáticos (fetch/XHR) siguen recibiendo el JSON
-(`server/routes/schedulesGrant.ts:59,88-91,121-154,200-235`).
+(`server/domains/schedules/routes/schedulesGrant.ts:59,88-91,121-154,200-235`).
 
 `token_expired`, `turn_limit`, `turn_start_failed`, `turn_failed` y `no_turn_starter` describen el turno en sí: el chat muestra
 el error, `turn_limit` espera un slot libre y, tras el umbral de fallos, la programación se pausa como `failing`. Un access
@@ -466,4 +466,4 @@ administrador aún no las configuró).
 - [Modelo de amenazas](security-threat-model.md#322-programaciones-offline-el-borde-de-la-autorización-offline): el borde de la autorización offline y las alternativas rechazadas.
 - [Onboarding y despliegue](onboarding-deployment.md): los requisitos y el paso único.
 - [Tags y atribución de costos](tags.md): las tags de los jobs bridge que hayan quedado.
-- [Agentes](agents.md): agentes programados (otra función: el programador de la plataforma, el service principal de la app).
+- [Agentes](agents.md): agentes programados (otra función, con programador propio; también se ejecutan como el dueño, mediante esta autorización, ADR-0031).

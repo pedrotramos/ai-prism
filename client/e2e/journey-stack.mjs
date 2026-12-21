@@ -1,4 +1,4 @@
-// The real server for the schedules journey (sched-g-journey-e2e, design-schedules-jobs.md §15.9 T-journey part 1): server/index.js on a local Postgres, a stub of the
+// The real server for the schedules journey (sched-g-journey-e2e, design-schedules-jobs.md §15.9 T-journey part 1): server/index.ts on a local Postgres, a stub of the
 // Databricks platform (OIDC authorize/token, SCIM `Me`, the AI Gateway = scripts/fake-gateway.mjs) and the schedule engine on a FAKE CLOCK. Spawned by
 // client/e2e/schedules-journey.spec.mjs; it is not a spec.
 //
@@ -50,7 +50,7 @@ env.PGSSLMODE = 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
 delete env.DATABRICKS_APP_NAME
-env.NODE_ENV = 'development' // plain-http loopback is refused under production (server/a2aGuard.ts), and npm sets production here
+env.NODE_ENV = 'development' // plain-http loopback is refused under production (server/domains/agents/a2aGuard.ts), and npm sets production here
 const quiet = { log() {}, warn() {} }
 const { migrateUp } = await import('../../server/db/migrate.ts')
 const { applyAppGrants } = await import('../../server/db/grants.ts')
@@ -61,7 +61,7 @@ await applyAppGrants(raw, { role: SP_ID, log: quiet })
 // ahead of the DB's now() (0052's insert policy). Only that bound is dropped, in THIS scratch database: the owner check of the policy stays.
 await raw.query(`DROP POLICY IF EXISTS aipag_oauth_state_insert ON ai_prism.a2a_oauth_states`)
 await raw.query(`CREATE POLICY aipag_oauth_state_insert ON ai_prism.a2a_oauth_states FOR INSERT WITH CHECK ((SELECT NULLIF(current_setting('app.user_email', true), '')) IS NOT NULL)`)
-// the admin's switch is on, and this database is marked non-prod (server/scheduler/engineGuard.ts) so the engine may start
+// the admin's switch is on, and this database is marked non-prod (server/domains/schedules/engineGuard.ts) so the engine may start
 for (const [k, v] of [['schedules_enabled', true], ['schedules_non_prod', true]]) {
   await raw.query(`INSERT INTO app_settings (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, JSON.stringify(v)])
 }
@@ -215,7 +215,7 @@ Object.assign(env, {
   DATABRICKS_CLIENT_ID: SP_ID, // the app connects as its own role, with the SP's token as the password (trust auth locally), as deployed
   DATABRICKS_CLIENT_SECRET: SP_SECRET,
   AGENTS_ENABLED: '0',
-  NODE_TEST_CONTEXT: 'journey', // server/index.js then starts neither scheduler: this file starts the engine, on the fake clock
+  NODE_TEST_CONTEXT: 'journey', // server/index.ts then starts neither scheduler: this file starts the engine, on the fake clock
   PGDATABASE: DB,
   PGUSER: SP_ID,
   PGPASSWORD: 'ai_prism',
@@ -245,10 +245,10 @@ http.Server.prototype.emit = function (ev, ...a) {
   if (ev === 'request' && this.address?.()?.port === APP_PORT) appRequests++
   return emit.call(this, ev, ...a)
 }
-const { app } = await import('../../server/index.js')
+const { app } = await import('../../server/index.ts')
 void app
-const { wireScheduleFire, onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation } = await import('../../server/scheduler/fireWiring.ts')
-const { startScheduleEngine } = await import('../../server/scheduler/index.ts')
+const { wireScheduleFire, onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation } = await import('../../server/domains/schedules/fireWiring.ts')
+const { startScheduleEngine } = await import('../../server/domains/schedules/index.ts')
 const { claimScheduleDispatches } = await import('../../server/db/agentScheduler.ts')
 wireScheduleFire()
 const engine = startScheduleEngine({

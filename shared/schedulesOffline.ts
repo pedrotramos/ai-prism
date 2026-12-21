@@ -7,7 +7,7 @@
 
 export type OfflineClass = 'offline_ok' | 'interactive_only'
 export type OfflineReason = 'files' | 'gateway_mcp' | 'unproven'
-/** the boot-time fact the engine's self-check records (server/scheduler/offlineGateway.ts): does the gateway MCP accept the offline grant? */
+/** the boot-time fact the engine's self-check records (server/domains/schedules/offlineGateway.ts): does the gateway MCP accept the offline grant? */
 export type OfflineGatewayStatus = 'ok' | 'denied' | 'unknown'
 export type OfflineToolId = 'genie_one' | 'web_search' | 'image_generation' | 'skills' | 'external_mcp' | 'agents' | 'other'
 export interface DroppedTool {
@@ -23,7 +23,7 @@ type Ref = Record<string, unknown> | string | null | undefined
 
 const kindOf = (ref: Ref): string | null => (ref && typeof ref === 'object' && typeof ref.kind === 'string' ? ref.kind : null)
 
-/** A turn ref as a schedule records it (server/scheduler/admission.ts: 'genie-one', 'web-search', 'image-gen', 'mcp-external:<service>', 'agent:<key>', 'artifact:*') as the object form. */
+/** A turn ref as a schedule records it (server/domains/schedules/admission.ts: 'genie-one', 'web-search', 'image-gen', 'mcp-external:<service>', 'agent:<key>', 'artifact:*') as the object form. */
 function normalize(ref: Ref): Ref {
   if (typeof ref !== 'string') return ref
   if (ref === 'genie-one' || ref === 'web-search' || ref === 'image-gen') return { kind: ref }
@@ -172,7 +172,7 @@ export function usedToolIds(names: readonly string[] | null | undefined): string
 }
 
 /**
- * A proposal's tool ids (what the card promised) -> the refs a schedule RECORDS (the vocabulary of server/scheduler/admission.ts FIXED_TOOL_REFS that the run reads back through
+ * A proposal's tool ids (what the card promised) -> the refs a schedule RECORDS (the vocabulary of server/domains/schedules/admission.ts FIXED_TOOL_REFS that the run reads back through
  * toTurnRef / hasRecordedWebSearch). Only the fixed list is understood: any other string is dropped, and ids with no fixed ref (Genie spaces and vector search need a specific
  * space/index the card never names) are not recordable. Pure and deterministic, so the server's own staged record is the only input.
  */

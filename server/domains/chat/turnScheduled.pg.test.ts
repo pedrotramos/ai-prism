@@ -59,7 +59,7 @@ if (gw) env.DATABRICKS_HOST = gw.url
 const turn = await import('./turn.ts')
 const db = await import('../../db.ts')
 const { turnRunner } = await import('./turnRunner.ts')
-const offlineGw = await import('../../scheduler/offlineGateway.ts')
+const offlineGw = await import('../schedules/offlineGateway.ts')
 const offlineCopy = await import('../../../shared/schedulesOffline.ts')
 
 const RUN = randomUUID().slice(0, 8)
@@ -84,7 +84,7 @@ const modelCalls = (before: number) => gw.requests.slice(before).filter((r: Loos
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('../../index.js')
+  const { app }: Loose = await import('../../index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

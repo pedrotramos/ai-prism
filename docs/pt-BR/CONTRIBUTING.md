@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=96b37157aa9de29145c9a538200259d85737e99b status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=2ba5a15b9b09bdb4fe7f75368275564ca56d697b status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -82,42 +82,47 @@ limpo a um app rodando: [docs/setup.md](setup.md).
 
 ## Mapa de módulos do servidor
 
-O servidor Express (`server/`) é dividido por responsabilidade. `server/index.js` só monta o
+O servidor Express (`server/`) é dividido por responsabilidade. `server/index.ts` só monta o
 app: instala o middleware, registra os módulos de rota na ordem da lista `routes`, serve o
 frontend estático e instala o tratador de erro final.
 
 | Módulo | O que contém |
 | --- | --- |
-| `server/index.js` | Cria o `app`, `installMiddleware(app)`, a lista `routes`, o frontend estático, o tratador de erro final e o `listen` (pulado com `APPKIT_BOOT=1`). |
+| `server/index.ts` | Cria o `app`, `installMiddleware(app)`, a lista `routes`, o frontend estático, o tratador de erro final e o `listen` (pulado com `APPKIT_BOOT=1`). |
 | `server/middleware/index.ts` | `installMiddleware(app)` na ordem: request id, cabeçalhos de segurança, `security`, guarda CSRF em `/api`, validação numérica de `:id`/`:messageId`, `express.json`. Também exporta `upload` (multer) e `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: identidade do proxy, vínculo e-mail↔token e escopo do taxímetro. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 para quem não é admin. |
 | `server/middleware/ensureReady.ts` | `ensureReady`: cria o schema uma vez por processo (latch de promise: requisições simultâneas esperam o mesmo DDL) e tenta os grants do SP a cada requisição. |
 | `server/middleware/{requestId,security}.js` | Pontos de extensão que hoje só passam a requisição adiante. |
+| `server/domains/schedules/` | O domínio de agendamentos: o motor e o agendador de agentes (`index.ts`, também a superfície pública do domínio), grants e rotação de chaves, a tool e a diretiva de agendamento, `routes/` (dono, propostas, grant, rotate-key, admin) e os lints de identidade. |
+| `server/domains/agents/` | O domínio de agentes: definições, fontes e fluxo de agentes (`agents/`, `agentFlow/`), o cliente, o guard, os secrets e o OAuth de A2A, `routes/` (agentes, studio, catálogo, compartilhamentos, admin, OAuth A2A). Outro domínio só o importa pelo `index.ts`. |
+| `server/domains/artifacts/` | O domínio de artefatos e compartilhamentos: acesso, cabeçalhos, lease, persistência, recusa, tools e lista de artefatos, acesso, auditoria, expiração e snapshot de compartilhamentos, a política de compartilhamento, `thumbnails/`, `routes/` (artefatos, versões, miniaturas, compartilhamentos, versões de compartilhamento, admin) e `index.ts`, a superfície pública do domínio. |
 | `server/sse.ts` | `openSse(res)` e `makeSend(res)`: cabeçalhos e escrita de eventos SSE das rotas de turno. |
 | `server/domains/chat/turn.ts` | As três rotas que geram uma resposta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) e o que elas compartilham: janela de histórico, ferramentas, `runAssistantTurn`, avisos, deck por outline e persistência de artefatos. |
 | `server/models.ts` | Catálogo de modelos do usuário em cache, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
 | `server/lib/tweak.ts` | Utilitários dos "tweaks" de IA (deck, planilha, documento). |
 | `server/lib/embeddings.ts` | Embeddings de sessão e de mensagem, e o backfill do histórico. |
-| `server/routes/admins.js` | `/api/me` e administradores do app. |
-| `server/routes/models.js` | Modelos de chat e de imagem, política de ferramentas, resumo de custo, catálogo de modelos do admin. |
-| `server/domains/chat/routes/sessions.js` | Sessões: lista, busca, keep-alive, mensagens, compactação, edição e exclusão. |
-| `server/domains/chat/routes/toolsSearch.js` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
-| `server/domains/mcp/routes/mcpConnections.js` | Conexões MCP do usuário. |
-| `server/domains/mcp/routes/mcpCatalog.js` | Catálogo MCP do admin. |
-| `server/routes/skills.js` | Skills autorais. |
-| `server/routes/deckTemplates.js` | Design systems (modelos de apresentação). |
-| `server/routes/decks.js` | Deck Studio: leitura, edição, tweak e export `.pptx`. |
-| `server/routes/images.js` | Bytes das imagens geradas. |
-| `server/routes/spreadsheets.js` | Estúdio de planilhas. |
-| `server/routes/documents.js` | Estúdio de documentos. |
-| `server/domains/chat/routes/messages.js` | Variante ativa, edição de prompt, respostas de `deck-questions`. |
-| `server/routes/static.js` | `client/dist` e o fallback da SPA; registrado depois de todas as rotas de API. |
+| `server/routes/admins.ts` | `/api/me` e administradores do app. |
+| `server/routes/models.ts` | Modelos de chat e de imagem, política de ferramentas, resumo de custo, catálogo de modelos do admin. |
+| `server/domains/chat/routes/sessions.ts` | Sessões: lista, busca, keep-alive, mensagens, compactação, edição e exclusão. |
+| `server/domains/chat/routes/toolsSearch.ts` | Busca de ferramentas anexáveis (UC Functions, Genie, Vector Search, MCP externo). |
+| `server/domains/mcp/routes/mcpConnections.ts` | Conexões MCP do usuário. |
+| `server/domains/mcp/routes/mcpCatalog.ts` | Catálogo MCP do admin. |
+| `server/domains/projects/` | O domínio de projetos: contexto do projeto no turno (`projectContext.ts`) e `routes/projects.ts`. |
+| `server/domains/memory/` | O domínio de memória: extração e injeção das memórias do usuário (`memory.ts`) e `routes/memory.ts`. |
+| `server/domains/skills/` | O domínio de skills: skills autorais (`skills.ts`), skills do Unity Catalog (`ucSkills/`) e segredos (`ucSecrets.ts`), e `routes/` (skills, admin e usuário das UC skills). |
+| `server/routes/deckTemplates.ts` | Design systems (modelos de apresentação). |
+| `server/routes/decks.ts` | Deck Studio: leitura, edição, tweak e export `.pptx`. |
+| `server/routes/images.ts` | Bytes das imagens geradas. |
+| `server/routes/spreadsheets.ts` | Estúdio de planilhas. |
+| `server/routes/documents.ts` | Estúdio de documentos. |
+| `server/domains/chat/routes/messages.ts` | Variante ativa, edição de prompt, respostas de `deck-questions`. |
+| `server/routes/static.ts` | `client/dist` e o fallback da SPA; registrado depois de todas as rotas de API. |
 
 Regras:
 
 - **Endpoint novo** = arquivo novo `server/routes/<nome>.js` que exporta
-  `register(app)` + **uma linha** no fim da lista `routes` em `server/index.js`.
+  `register(app)` + **uma linha** no fim da lista `routes` em `server/index.ts`.
 - As rotas são registradas **direto no `app`**, não num `express.Router`: o
   `app.param(['id', 'messageId'])` não vale dentro de um router, e as rotas perderiam a
   validação numérica dos ids.
@@ -145,7 +150,7 @@ relevante vira `.ts` no mesmo PR. A decisão e o porquê estão no
   4. Atualize cada importador para a extensão real (`./foo.ts`, `../foo.ts` e o
      `import('./foo.ts')` dinâmico). Mantenha um shim `foo.js` de uma linha
      (`export * from './foo.ts'`, mais `export { default } from './foo.ts'` se houver default)
-     só quando algum importador não consegue importar `.ts`. `shared/**` mantém seus shims.
+     só quando algum importador não consegue importar `.ts`. `shared/**` não tem mais shims (removidos no RS-3).
   5. Confira os três consumidores: `npm run typecheck`, `node tests/run.mjs --list` (o
      `foo.test.ts` aparece) e `npm run bundle` (o esbuild compila o `.ts` para o `server-dist`;
      nunca commite `client/dist` nem `server-dist`).
@@ -264,6 +269,13 @@ Use sempre `npm test` (ou `node tests/run.mjs`) e não `node --test` sem argumen
 Sem lista de arquivos, o Node cai no glob padrão, que também casa com
 `scripts/load-test.mjs` (`*-test.mjs`).
 
+O `node tests/run.mjs` mata o filho `node --test` quando um watchdog expira, para que um arquivo travado não
+consuma um job inteiro. O orçamento é de 60 minutos para uma execução local completa (a suíte leva cerca de
+15 minutos numa máquina ociosa e mais de 30 numa ocupada) e `60 / n` minutos, nunca menos de 15, para
+`--shard i/n` (o CI usa 4 shards, ou seja, 15). Defina `TEST_RUN_TIMEOUT_MS` (um número positivo de
+milissegundos) para sobrescrevê-lo. Um timeout não prova que houve travamento: o runner informa em qual arquivo
+estava, e um arquivo que roda sozinho até o fim está apenas lento.
+
 Os testes de rota (`tests/routes.test.mjs`) sobem o `app` real numa porta efêmera
 (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`), com o fake do gateway e dois usuários
 `*.test.invalid`. As linhas criadas são apagadas no fim.
@@ -298,7 +310,7 @@ O mesmo script do pós-deploy, contra o servidor local e o fake:
 ```bash
 npm run fake-gateway -- --port 8787 &
 LOCAL_DEV_MODE=1 DATABRICKS_HOST=http://127.0.0.1:8787 PGHOST=127.0.0.1 PGPORT=55432 \
-  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.js &
+  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.ts &
 APP_URL=http://127.0.0.1:8000 SMOKE_SKIP_ARTIFACT=0 npm run smoke
 ```
 

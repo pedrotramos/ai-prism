@@ -132,9 +132,9 @@ if (!SKIP) {
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
 }
-const { app } = await import('./index.js')
+const { app } = await import('./index.ts')
 eph = await import('./db/ephemeral.ts')
-memory = await import('./memory.ts')
+memory = await import('./domains/memory/memory.ts')
 embeddings = await import('./lib/embeddings.ts')
 const { fakeEmbedding } = await import('../scripts/fake-gateway.mjs')
 if (!SKIP) {
@@ -351,7 +351,7 @@ test('AC2: semantic skill routing is off for a temporary chat (lexical hits and 
 })
 
 test('AC2: routeSkills with semantic:false (the async form turn.js passes) embeds nothing', { skip: SKIP }, async () => {
-  const { routeSkills } = await import('./skills.ts')
+  const { routeSkills } = await import('./domains/skills/skills.ts')
   await reset()
   const before = embedCalls()
   const out = await routeSkills({ email: A, token: 'tok' }, 'um texto longo sem gatilho nenhum', { semantic: async () => false })

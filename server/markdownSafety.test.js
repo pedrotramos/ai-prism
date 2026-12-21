@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { safeLinkDestination, stripUnsafeMarkdownHtml } from '../shared/markdownSafety.js'
+import { safeLinkDestination, stripUnsafeMarkdownHtml } from '../shared/markdownSafety.ts'
 import { sanitizeDocument } from './domains/chat/blocks.ts'
 
 test('raw tags become text; the harmless formatting tags stay', () => {

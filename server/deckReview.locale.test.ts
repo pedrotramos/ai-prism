@@ -3,8 +3,8 @@
 //   node --test server/deckReview.locale.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
-import { createArtifactStage } from './artifactPersist.ts'
+import { artifactToolDefs, invokeArtifactTool } from './domains/artifacts/artifactTools.ts'
+import { createArtifactStage } from './domains/artifacts/artifactPersist.ts'
 import { createDeckReviewer, reviewDeps } from './deckReview.ts'
 import { resolveSlideCharts } from './slideRender/charts.ts'
 import { encodeChartAttr } from '../shared/deckChartPlaceholders.ts'

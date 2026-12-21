@@ -1,10 +1,10 @@
 // Verifies the assets Genie One named, with the USER's token against DATABRICKS_HOST only (the same rule as apiFetch in
-// server/genie.ts). One GET per asset: it both types a UC asset (table_type) and proves the user can see it (a 403/404
+// server/domains/genie/genie.ts). One GET per asset: it both types a UC asset (table_type) and proves the user can see it (a 403/404
 // means the name stays but no link is made). Bounded (4 in parallel, 2.5 s per GET, 3 s overall) and it never throws:
 // a slow or degraded workspace only means fewer links. Only table_type and title are read: a table comment or a space
 // description is user-authored text and must never reach the model this way. Design: A.4 "Verifier".
 
-import type { GenieAssetRefs } from './genieProvenance.ts'
+import type { GenieAssetRefs } from './domains/genie/genieProvenance.ts'
 import { sanitizeLabel } from './domains/chat/toolMetadata.ts'
 import { workspaceHostOf } from './domains/chat/citations.ts'
 

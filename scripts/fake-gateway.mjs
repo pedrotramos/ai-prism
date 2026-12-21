@@ -38,7 +38,7 @@
 //   - "[fake:fence:<base64url JSON>]" → the answer carries that JSON as a ```prism-block``` fence: right away, or (with a tool call in the same prompt)
 //       after the tool result, which is what a model does when a tool refused and it writes the artifact inline anyway
 //   - "[fake:error]" → HTTP 503 with a gateway-style error body
-//   - the memory extractor (server/memory.js, non-streaming) answers the JSON
+//   - the memory extractor (server/domains/memory/memory.ts, non-streaming) answers the JSON
 //       of "[fake:memory:<base64url JSON>]" when the message carries one, else
 //       {"memories":[]}
 //   - "[fake:deck]" → a ```prism-block``` of type "deck-outline" (3 slides);
@@ -60,7 +60,7 @@
 // app cancelled its gateway call.
 //
 //   node scripts/fake-gateway.mjs [--port 8787]     # prints the base URL
-//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/index.js
+//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/index.ts
 //
 // Never use it as DATABRICKS_HOST for a deployed app: it answers every caller.
 import http from 'node:http'
@@ -145,7 +145,7 @@ function documentAnswer(prompt) {
   return `Here is the document.\n\n\`\`\`prism-block\n${JSON.stringify(block)}\n\`\`\`\n`
 }
 
-// Canned arguments for the artifact tools (server/artifactTools.js), so a test can
+// Canned arguments for the artifact tools (server/domains/artifacts/artifactTools.js), so a test can
 // drive a tool-created artifact with a short prompt.
 export const FAKE_TOOL_ARGS = {
   create_deck: {

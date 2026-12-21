@@ -5,8 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { isDeckChartId, knownCharts, applyDeckChartEdit, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
-import { artifactToolDefs, invokeArtifactTool } from './artifactTools.ts'
-import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
+import { artifactToolDefs, invokeArtifactTool } from './domains/artifacts/artifactTools.ts'
+import { createArtifactStage, applyStagedArtifacts } from './domains/artifacts/artifactPersist.ts'
 import { extractPrismBlocks, sanitizeHtmlDeck } from './domains/chat/blocks.ts'
 import { findChartFigures } from '../shared/deckChartPlaceholders.ts'
 

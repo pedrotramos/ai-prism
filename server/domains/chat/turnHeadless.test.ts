@@ -59,8 +59,8 @@ const tools = await import('./tools.ts')
 const mcpWarm = await import('../mcp/mcpWarm.ts')
 const { primeMcpServerCache } = await import('../mcp/mcpClient.ts')
 const ext = await import('../mcp/externalMcp.ts')
-const { executeAgentRun } = await import('../../scheduler/run.ts')
-const { approvalHash } = await import('../../agents/definition.ts')
+const { executeAgentRun } = await import('../schedules/run.ts')
+const { approvalHash } = await import('../agents/agents/definition.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `headless-${RUN}@test.invalid`
@@ -90,9 +90,10 @@ async function until(cond: () => boolean, what: string, ms = 5000) {
   }
 }
 
-const asSp = <T>(fn: () => Promise<T>) => withRunIdentity({ runAs: 'app_sp' }, fn)
+const asAppSp = <T>(fn: () => Promise<T>) => withRunIdentity({ runAs: 'app_sp' }, fn) // the generic fail-closed guard of the app SP identity is still tested
+const asSp = <T>(fn: () => Promise<T>) => withRunIdentity({ runAs: 'user' }, fn) // C-09: an unattended run is the OWNER's (name kept to keep the diff small)
 
-/** One headless turn the way executeAgentRun drives it: a session, its user message, the usage scope, the SP identity. */
+/** One headless turn the way executeAgentRun drives it: a session, its user message, the usage scope, the owner identity. */
 async function headless(prompt: string, o: { toolRefs?: string[]; signal?: AbortSignal; onEvent?: (e: Loose) => void; agentId?: string; runId?: string } = {}) {
   const sessionId = String(await db.createSession(OWNER, SP, `agent · ${RUN}`, MODEL, '', []))
   await db.addMessage(OWNER, SP, { sessionId, role: 'user', content: prompt, attachments: null })
@@ -133,7 +134,7 @@ function shape(msgs: Loose[]) {
 
 before(async () => {
   if (SKIP) return
-  const { app }: Loose = await import('../../index.js')
+  const { app }: Loose = await import('../../index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
@@ -152,10 +153,10 @@ after(async () => {
 })
 
 describe('runTurnHeadless', { skip: SKIP }, () => {
-  test('AC2: outside app_sp it throws, before touching anything', async () => {
+  test('AC2 (C-09): outside a run identity, and under the app SP, it throws before touching anything: only the owner\'s run may drive it', async () => {
     const input = { email: OWNER, token: SP, requestId: 'r', sessionId: '1', userText: 'x', opts: { model: MODEL, systemPrompt: '', reasoningEffort: null, toolRefs: [], lang: 'en' as const }, signal: new AbortController().signal }
-    await assert.rejects(() => turn.runTurnHeadless(input), /app_sp/)
-    await assert.rejects(() => withRunIdentity({ runAs: 'user' }, () => turn.runTurnHeadless(input)), /app_sp/)
+    await assert.rejects(() => turn.runTurnHeadless(input), /owner/)
+    await assert.rejects(() => withRunIdentity({ runAs: 'app_sp' }, () => turn.runTurnHeadless(input)), /owner/)
   })
 
   test('AC3: persists the same message and tool-call shape as /api/chat', async () => {
@@ -342,7 +343,7 @@ describe('runTurnHeadless', { skip: SKIP }, () => {
         maxRunCostUsd: 10,
         timeoutMs: 5_000,
         deps: {
-          spToken: async () => SP,
+          mintOwner: async () => ({ ok: true as const, token: SP, expiresAt: Date.now() + 3_600_000 }),
           readAgent: async () => ({
             status: 'approved',
             approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -380,7 +381,7 @@ describe('personal credentials under app_sp', { skip: SKIP }, () => {
     primeMcpServerCache(ext.externalMcpUrl(PERSONAL), OWNER, LISTING)
     const refs = [{ kind: 'mcp-external', connectionName: PERSONAL }]
     const admission = () => ({ ok: true, credentialClass: 'per_user' })
-    const viaSp = () => asSp(() => tools.buildToolDefs(refs, SP, OWNER, { mcpAdmission: admission }))
+    const viaSp = () => asAppSp(() => tools.buildToolDefs(refs, SP, OWNER, { mcpAdmission: admission }))
     await assert.rejects(viaSp, (e: Loose) => e.code === 'sp_no_user_credentials')
     const asUser = await withRunIdentity({ runAs: 'user' }, () => tools.buildToolDefs(refs, 'user-token', OWNER, { mcpAdmission: admission }))
     const mcpNames = (b: Loose) => b.tools.map((t: Loose) => t.function.name).filter((n: string) => n.startsWith('mcp_'))
@@ -390,13 +391,13 @@ describe('personal credentials under app_sp', { skip: SKIP }, () => {
 
   test('AC5: a catalog MCP service of class databricks is allowed under app_sp (D21)', async () => {
     primeMcpServerCache(ext.externalMcpUrl(PERSONAL), OWNER, LISTING)
-    const built = await asSp(() => tools.buildToolDefs([{ kind: 'mcp-external', connectionName: PERSONAL }], SP, OWNER, { mcpAdmission: () => ({ ok: true, credentialClass: 'databricks' }) }))
+    const built = await asAppSp(() => tools.buildToolDefs([{ kind: 'mcp-external', connectionName: PERSONAL }], SP, OWNER, { mcpAdmission: () => ({ ok: true, credentialClass: 'databricks' }) }))
     assert.equal(built.tools.filter((t: Loose) => t.function.name.startsWith('mcp_')).length, 1)
   })
 
   test('AC5: the MCP warm-up refuses to run under app_sp', async () => {
     mcpWarm.resetMcpWarm()
-    await assert.rejects(() => asSp(() => mcpWarm.warmUserMcpConnections(SP, OWNER, { listUserMcpConnections: async () => [] })), (e: Loose) => e.code === 'sp_no_user_credentials')
+    await assert.rejects(() => asAppSp(() => mcpWarm.warmUserMcpConnections(SP, OWNER, { listUserMcpConnections: async () => [] })), (e: Loose) => e.code === 'sp_no_user_credentials')
     await mcpWarm.warmUserMcpConnections('user-token', OWNER, { listUserMcpConnections: async () => [] }) // a user run is unchanged
   })
 
@@ -417,7 +418,7 @@ describe('admission reads fail closed (default dependencies, real database)', { 
     const def = { instructions: 'x', prompt: `Pesquise (${RUN}-failclosed)`, model: MODEL, reasoningEffort: null, tools: ['web_search' as const], schedule: null, lang: 'en' as const }
     const hash = approvalHash(def)
     const run = { runId: '1', agentId: '1', agentName: 'A', ownerEmail: OWNER, trigger: 'manual' as const, slotAt: new Date().toISOString(), approvalHash: hash, definition: def, instanceId: 'i' }
-    const deps = { spToken: async () => SP, readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), definition: def }) }
+    const deps = { mintOwner: async () => ({ ok: true as const, token: SP, expiresAt: Date.now() + 3_600_000 }), readAgent: async () => ({ status: 'approved', approvalExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), definition: def }) }
     const go = () => executeAgentRun(run, { signal: new AbortController().signal, maxRunCostUsd: 1, timeoutMs: 20_000, deps })
     const sessionsBefore = (await query(`SELECT count(*)::int AS n FROM chat_sessions WHERE user_email = $1`, [OWNER]))[0]!.n
     const callsBefore = gw.requests.filter((r: Loose) => r.path === '/serving-endpoints/chat/completions').length

@@ -464,3 +464,105 @@ test('concurrent starts cannot exceed the per-user active-run cap', async () => 
     for (const r of admitted) if (r.status === 'fulfilled') await r.value.run.finish({ status: 'succeeded', errorCode: null, messageId: null })
   }
 })
+
+// ---- RS-5: the drain deadline must never abandon a run ---------------------------------------------------------------
+
+test('drain deadline: a run whose engine ignores the stop still ends cancelled and durable, with the partial saved and a structured warning', async () => {
+  const store = memStore()
+  const warns: Loose[] = []
+  const saved: Loose[] = []
+  const runner = createTurnRunner({
+    store,
+    instanceId: 'i1',
+    log: { info() {}, warn: (msg: string, f?: Loose) => warns.push({ msg, ...f }) },
+    salvage: async (run: Loose) => {
+      saved.push({ runId: run.runId, partial: run.events.filter((e: Loose) => e.type === 'token').map((e: Loose) => e.value).join('') })
+      return 99
+    },
+  } as Loose)
+  const x = await begin(runner, new FakeRes(), { sessionId: '1', lang: 'en' })
+  x.res.write(`data: ${JSON.stringify({ type: 'token', value: 'partial text' })}\n\n`)
+  await runner.drain(40) // nothing ever calls run.finish: the engine ignores the stop
+  assert.equal(runner.activeCount(OWNER), 0, 'the run left the registry')
+  const f = store.fin.find((r: Loose) => r.runId === x.run.runId)
+  assert.deepEqual({ status: f?.status, errorCode: f?.errorCode, messageId: f?.messageId }, { status: 'cancelled', errorCode: 'shutdown_deadline', messageId: 99 })
+  assert.deepEqual(saved.map((s) => s.partial), ['partial text'])
+  assert.ok(warns.some((w) => w.msg === 'turn: drain deadline reached' && w.remaining === 1), 'a structured warning carries the count')
+})
+
+test('drain deadline: a store that hangs cannot hold the drain past deadline + the final-commit grace', async () => {
+  const store = memStore()
+  store.finishTurnRun = () => new Promise(() => {}) as Loose
+  const runner = createTurnRunner({ store, instanceId: 'i1', log: quiet, finalCommitMs: 60 } as Loose)
+  await begin(runner, new FakeRes(), { sessionId: '1' })
+  const t0 = Date.now()
+  await runner.drain(40)
+  assert.ok(Date.now() - t0 < 1000, `drain returned in ${Date.now() - t0} ms`)
+})
+
+// ---- RS-5 r2: one drain, `done` before the final commit, a hung store cannot leave a run registered -------------------------------------
+
+const frames = (real: Loose): Loose[] =>
+  (real.chunks as string[] | undefined)?.join('').split('\n\n').filter((f) => f.includes('data: ')).map((f) => JSON.parse(f.slice(f.indexOf('data: ') + 6))) ?? []
+
+test('drain is idempotent: a second call awaits the first one, so each run is salvaged and finished once', async () => {
+  const store = memStore()
+  let salvaged = 0
+  const runner = createTurnRunner({ store, instanceId: 'i1', log: quiet, finalCommitMs: 500, salvage: async () => (++salvaged, 7) } as Loose)
+  await begin(runner, new FakeRes(), { sessionId: '1' })
+  const first = runner.drain(30)
+  const second = runner.drain(30)
+  assert.equal(first, second, 'the second call returns the first one\'s promise')
+  await Promise.all([first, second])
+  assert.equal(salvaged, 1)
+  assert.equal(store.fin.filter((f: Loose) => f.status === 'cancelled').length, 1)
+  await runner.drain(30) // a later call after the drain ended starts a new (empty) one
+})
+
+test('drain deadline: the client gets a `done` frame BEFORE the final commit returns, and the stream ends', async () => {
+  const store = memStore()
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const runner = createTurnRunner({ store, instanceId: 'i1', log: quiet, finalCommitMs: 2000, salvage: async () => (await gate, 5) } as Loose)
+  const real = new FakeRes()
+  const x = await begin(runner, real, { sessionId: '1' })
+  x.res.write(`data: ${JSON.stringify({ type: 'token', value: 'hi' })}\n\n`)
+  const drained = runner.drain(30)
+  await new Promise((r) => setTimeout(r, 120)) // past the deadline: the salvage is parked on `gate`
+  assert.ok(frames(real).some((f) => f.type === 'done'), 'done reached the client while the commit is still pending')
+  release()
+  await drained
+  assert.ok(real.writableEnded, 'the stream ended')
+  assert.equal(frames(real).filter((f) => f.type === 'done').length, 1, 'one done')
+})
+
+test('drain deadline: a client that already left is recorded as gone, not written to', async () => {
+  const store = memStore()
+  const infos: Loose[] = []
+  const runner = createTurnRunner({
+    store,
+    instanceId: 'i1',
+    log: { info: (msg: string, f?: Loose) => infos.push({ msg, ...f }), warn() {}, error() {} },
+    finalCommitMs: 500,
+    salvage: async () => 3,
+  } as Loose)
+  const real = new FakeRes()
+  const x = await begin(runner, real, { sessionId: '1' })
+  real.emit('close') // the browser went away; the turn goes on
+  await runner.drain(30)
+  const gone = infos.find((i) => i.msg === 'turn: ended at the shutdown deadline')
+  assert.ok(gone, 'an info line per forced run')
+  assert.deepEqual({ run_id: gone.run_id, client_gone: gone.client_gone }, { run_id: x.run.runId, client_gone: true })
+})
+
+test('drain deadline: a store that hangs leaves no run registered; the abandoned run is logged with its id', async () => {
+  const store = memStore()
+  store.finishTurnRun = () => new Promise(() => {}) as Loose
+  const warns: Loose[] = []
+  const runner = createTurnRunner({ store, instanceId: 'i1', log: { info() {}, warn: (msg: string, f?: Loose) => warns.push({ msg, ...f }) }, finalCommitMs: 60 } as Loose)
+  const x = await begin(runner, new FakeRes(), { sessionId: '1' })
+  await runner.drain(40)
+  assert.equal(runner.activeCount(OWNER), 0, 'a hung final store commit leaves no active run')
+  const ab = warns.find((w) => w.msg === 'turn: run abandoned at shutdown')
+  assert.equal(ab?.run_id, x.run.runId)
+})

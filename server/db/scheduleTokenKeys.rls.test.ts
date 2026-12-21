@@ -21,6 +21,8 @@ import { createFakeUcSecrets } from '../../tests/helpers/ucSecretsFake.mjs'
 import { createFakeSecretScopes } from '../../tests/helpers/secretScopesFake.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+// every migration number at or above `from`, newest first: what a `migrateDown({ to: from - 1 })` reverts (derived, so a new migration above never breaks this test)
+const REVERTS_FROM = (from: number): number[] => fs.readdirSync(path.join(HERE, '..', 'migrations')).filter((f) => f.endsWith('.up.sql')).map((f) => Number(f.slice(0, 4))).filter((v) => v >= from).sort((a, b) => b - a)
 const env = process.env
 env.PGHOST ||= '127.0.0.1'
 import { requirePgPort } from '../../tests/helpers/requirePgPort.mjs'
@@ -61,7 +63,7 @@ let A: typeof import('./agentScheduler.ts')
 let K: typeof import('./scheduleTokenKeys.ts')
 let G: typeof import('./scheduleGrants.ts')
 let P: typeof import('./pool.ts')
-let R: typeof import('../scheduler/keyRotation.ts')
+let R: typeof import('../domains/schedules/keyRotation.ts')
 let S: typeof import('../tokenKeyStore.ts')
 let KS: typeof import('../keyStores.ts')
 const quiet = { log() {}, warn() {} }
@@ -93,7 +95,7 @@ async function setup() {
   K = await import('./scheduleTokenKeys.ts')
   G = await import('./scheduleGrants.ts')
   P = await import('./pool.ts')
-  R = await import('../scheduler/keyRotation.ts')
+  R = await import('../domains/schedules/keyRotation.ts')
   S = await import('../tokenKeyStore.ts')
   KS = await import('../keyStores.ts')
 }

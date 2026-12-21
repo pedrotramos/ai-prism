@@ -118,7 +118,7 @@ if (!SKIP) {
   env.DATABRICKS_HOST = gw.url
 }
 // pure modules load without a database
-const { app } = await import('../../index.js')
+const { app } = await import('../../index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve as () => void)

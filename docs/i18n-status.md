@@ -12,28 +12,28 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 
 | English source | English blob | Português (Brasil) | Español | Note |
 |---|---|---|---|---|
-| `CONTRIBUTING.md` | `96b3715` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
-| `README.md` | `d2b42aa` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
-| `SECURITY.md` | `c6d5239` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
+| `CONTRIBUTING.md` | `2ba5a15` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
+| `README.md` | `e539c1f` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
+| `SECURITY.md` | `d33c23a` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `8f3732c` | [current](pt-BR/README.md) | [current](es/README.md) |  |
-| `docs/agents.md` | `679d3c5` | [current](pt-BR/agents.md) | [current](es/agents.md) |  |
+| `docs/agents.md` | `dc6e7e3` | [current](pt-BR/agents.md) | [current](es/agents.md) |  |
 | `docs/artifact-versions-backfill.md` | `784119d` | [current](pt-BR/artifact-versions-backfill.md) | [machine](es/artifact-versions-backfill.md) |  |
-| `docs/cost-reconciliation.md` | `a11f95f` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
-| `docs/costs-and-positioning.md` | `ace6ffc` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
-| `docs/fleet-governance.md` | `5131b41` | [current](pt-BR/fleet-governance.md) | [machine](es/fleet-governance.md) |  |
+| `docs/cost-reconciliation.md` | `8136981` | [current](pt-BR/cost-reconciliation.md) | [current](es/cost-reconciliation.md) |  |
+| `docs/costs-and-positioning.md` | `f014138` | [current](pt-BR/costs-and-positioning.md) | [current](es/costs-and-positioning.md) |  |
+| `docs/fleet-governance.md` | `5139582` | [current](pt-BR/fleet-governance.md) | [current](es/fleet-governance.md) |  |
 | `docs/mcp-apps.md` | `5187fdd` | [current](pt-BR/mcp-apps.md) | [machine](es/mcp-apps.md) |  |
 | `docs/mcp-connections.md` | `a2d96e0` | [current](pt-BR/mcp-connections.md) | [current](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `4127d6f` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `b2179a7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
-| `docs/onboarding-deployment.md` | `54b7b90` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `f002ebc` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/onboarding-deployment.md` | `2024274` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
+| `docs/operations.md` | `d9936a7` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
-| `docs/schedules.md` | `212ff59` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
-| `docs/security-faq.md` | `bf52389` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `b651bc9` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
-| `docs/setup.md` | `32dcdc9` | [current](pt-BR/setup.md) | [machine](es/setup.md) |  |
+| `docs/schedules.md` | `406cc25` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
+| `docs/security-faq.md` | `25faa37` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
+| `docs/security-threat-model.md` | `b021b76` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/setup.md` | `d83e6b3` | [current](pt-BR/setup.md) | [current](es/setup.md) |  |
 | `docs/tags.md` | `12e3b25` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |
 | `docs/user-guide.md` | `606b980` | [current](pt-BR/user-guide.md) | [machine](es/user-guide.md) |  |

@@ -7,7 +7,7 @@
 // descriptors and chooses the type, and the server never picks or swaps it. (A candidate stored by an older turn still has chartType + series;
 // candidateData reads both.)
 import * as XLSX from 'xlsx'
-import { histogramBins, toChartNumber } from '../../../shared/chartValue.js'
+import { histogramBins, toChartNumber } from '../../../shared/chartValue.ts'
 import { matchGeo, type GeoKeyIndex } from '../../../shared/geo/match.ts'
 import { loadGeoKeyIndex } from '../../geoKeys.ts'
 import { classifyLabels } from '../../../shared/chartProfile.ts'
