@@ -45,11 +45,14 @@ export function installMiddleware(app: Express): void {
   app.use(jsonBodyParser())
 }
 
+// The chat and project uploads go through guardUpload (uploadGuard.ts): a per-request byte cap, a per-user
+// parsing cap and a process-wide in-flight byte budget, on top of multer's per-file limits (C-04).
+export const CHAT_UPLOAD_LIMITS = Object.freeze({ fileSize: 80 * 1024 * 1024, files: 10 })
 export const upload = multer({
   storage: multer.memoryStorage(),
   // Brand .pptx decks are routinely large (embedded imagery/fonts); the real
   // "adjust this presentation" use case needs headroom well past 25MB.
-  limits: { fileSize: 80 * 1024 * 1024, files: 10 },
+  limits: { ...CHAT_UPLOAD_LIMITS },
 })
 
 // Skills accept a SKILL.md or a small .zip/.skill bundle around one: one file,
@@ -79,3 +82,5 @@ export function fixFilename(name: string): string {
     return name
   }
 }
+
+export { guardUpload, uploadBudget } from './uploadGuard.ts'

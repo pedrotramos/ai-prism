@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=8e983e10d03525601e4ac2d2f25e313c50297f92 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=e9c514577b49f37905c1a5e3cf9933204f050165 status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -271,6 +271,13 @@ o fallan.
 Usa siempre `npm test` (o `node tests/run.mjs`), no `node --test` sin argumentos. Sin
 lista de archivos, Node usa su glob por defecto, que también coincide con
 `scripts/load-test.mjs` (`*-test.mjs`).
+
+`node tests/run.mjs` mata su hijo `node --test` cuando vence un watchdog, para que un archivo colgado no
+consuma un job entero. El presupuesto es de 60 minutos para una ejecución local completa (la suite tarda unos
+15 minutos en una máquina libre y más de 30 en una ocupada) y `60 / n` minutos, nunca menos de 15, para
+`--shard i/n` (el CI usa 4 shards, es decir, 15). Define `TEST_RUN_TIMEOUT_MS` (un número positivo de
+milisegundos) para sobrescribirlo. Un timeout no prueba que haya un cuelgue: el runner indica en qué archivo
+estaba, y un archivo que corre solo hasta el final solo está lento.
 
 Las pruebas de rutas (`tests/routes.test.mjs`) levantan la `app` real en un puerto
 efímero (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`), con el gateway falso y dos usuarios

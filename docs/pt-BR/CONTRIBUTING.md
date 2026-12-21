@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=8e983e10d03525601e4ac2d2f25e313c50297f92 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=e9c514577b49f37905c1a5e3cf9933204f050165 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -266,6 +266,13 @@ pulados ou falham.
 Use sempre `npm test` (ou `node tests/run.mjs`) e não `node --test` sem argumentos.
 Sem lista de arquivos, o Node cai no glob padrão, que também casa com
 `scripts/load-test.mjs` (`*-test.mjs`).
+
+O `node tests/run.mjs` mata o filho `node --test` quando um watchdog expira, para que um arquivo travado não
+consuma um job inteiro. O orçamento é de 60 minutos para uma execução local completa (a suíte leva cerca de
+15 minutos numa máquina ociosa e mais de 30 numa ocupada) e `60 / n` minutos, nunca menos de 15, para
+`--shard i/n` (o CI usa 4 shards, ou seja, 15). Defina `TEST_RUN_TIMEOUT_MS` (um número positivo de
+milissegundos) para sobrescrevê-lo. Um timeout não prova que houve travamento: o runner informa em qual arquivo
+estava, e um arquivo que roda sozinho até o fim está apenas lento.
 
 Os testes de rota (`tests/routes.test.mjs`) sobem o `app` real numa porta efêmera
 (`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`), com o fake do gateway e dois usuários
