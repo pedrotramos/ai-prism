@@ -109,7 +109,7 @@ test('0061 down recreates schedule_bridges EMPTY with the original columns, FORC
   const { migrateDown, migrateUp } = await import('./migrate.ts')
   const { applyAppGrants } = await import('./grants.ts')
   const down = await migrateDown(raw, { log: quiet, to: 60 })
-  assert.deepEqual(down.reverted, [61])
+  assert.deepEqual(down.reverted, [62, 61]) // 0062 (sec-d approvals) sits above 0061 and goes first
   assert.equal(await exists(), 1)
   assert.equal((await q(`SELECT count(*)::int AS n FROM ai_prism.schedule_bridges`))[0].n, 0, 'recreated EMPTY')
   const cols = await q(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_bridges' ORDER BY ordinal_position`)
