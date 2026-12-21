@@ -14,7 +14,9 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
   try {
     r.isAdmin = false
     await ensureReady(r)
-    if (await isAdmin(r.email, r.token)) {
+    // C-10: a mutation (anything but GET/HEAD/OPTIONS) revalidates the admin list and SCIM groups; reads may use the 60 s cache
+    const fresh = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || 'GET').toUpperCase())
+    if (await isAdmin(r.email, r.token, { fresh })) {
       r.isAdmin = true
       return next()
     }

@@ -92,8 +92,8 @@ before(async () => {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
   const { default: express } = await import('express')
-  const { default: registerArtifactRoutes } = await import('../../server/routes/artifacts.ts')
-  const { default: registerArtifactVersionRoutes } = await import('../../server/routes/artifactVersions.ts')
+  const { default: registerArtifactRoutes } = await import('../../server/domains/artifacts/routes/artifacts.ts')
+  const { default: registerArtifactVersionRoutes } = await import('../../server/domains/artifacts/routes/artifactVersions.ts')
   const app = express()
   app.use(express.json({ limit: '5mb' }))
   registerArtifactRoutes(app)

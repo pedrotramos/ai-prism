@@ -23,8 +23,8 @@ before(async () => {
   process.env.DATABRICKS_HOST = gw.url
   deck = await import('./deckHtmlGenerate.ts')
   review = await import('./deckReview.ts')
-  tools = await import('./artifactTools.ts')
-  persist = await import('./artifactPersist.ts')
+  tools = await import('./domains/artifacts/artifactTools.ts')
+  persist = await import('./domains/artifacts/artifactPersist.ts')
   blocks = await import('./blocks.ts')
 })
 after(async () => {

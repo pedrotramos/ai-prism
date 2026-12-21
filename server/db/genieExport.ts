@@ -7,7 +7,7 @@
 import { withTx } from './pool.ts'
 import type { Ident } from './pool.ts'
 import { memberOfProjectSql } from '../ownerScopedWrites.ts'
-import type { ToolResultRefs } from '../genieExport.ts'
+import type { ToolResultRefs } from '../domains/genie/genieExport.ts'
 
 /** The chat is the caller's own personal chat, or a project chat of a project she belongs to (no live-share branch). */
 export function exportSessionSql(alias: string, emailParam: string): string {

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=c89e657205cb4b40f7979c5a2f6552bf74eb34a6 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=6fda07cc2dd361e0cbd59c82aede7993dd8472fc status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -576,7 +576,7 @@ threat model; la mitad de aislamiento (row-level security) es la W2-1. Sin `prep
 
 **Por línea de comandos.** `scripts/migrate.mjs` usa las variables estándar de Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) y los mismos
-`PG_SSL_CA`/`PG_SSL_VERIFY` del app (`PG_SSL_REJECT_UNAUTHORIZED` es el nombre antiguo). En
+`PG_SSL_CA` y `PGSSL_ALLOW_UNVERIFIED` del app (la cadena se verifica por defecto; `PG_SSL_VERIFY=0` y `PG_SSL_REJECT_UNAUTHORIZED=0` son nombres antiguos de la excepción). En
 el Lakebase, use como `PGPASSWORD` una credencial de base del dueño de las tablas
 (`databricks postgres generate-database-credential <endpoint>`).
 El token de la CLI no se acepta. Cada comando imprime primero el destino
@@ -909,7 +909,7 @@ usuarios (`migrate.mjs backfill-usage`) se ejecutan solo como dueño, a mano.
 ### 6.12 Contexto del proyecto en el turno
 
 Cada turno de una conversación en un proyecto lleva las instrucciones del proyecto (siempre completas) y sus
-archivos, hasta un presupuesto de tokens (`server/projectContext.ts`, ADR 0013).
+archivos, hasta un presupuesto de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (por defecto `32000`, de `0` a `120000`): el presupuesto de archivos por
   turno. `0` apaga los archivos y mantiene las instrucciones. Es el interruptor de los archivos y la perilla
@@ -1324,4 +1324,5 @@ puede cancelar un recurso compartido allí.
 - **Rate limits:** por usuario y por proceso, 120 solicitudes `/api`/min y 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` los desactiva). Con varias instancias
   de la app el techo se multiplica, y no es un tope de gasto (G4).
+- **Presupuestos de subida:** las subidas del chat y de los proyectos tienen tope por solicitud (los límites de multer de cada ruta, archivos x tamaño más el encuadre; `UPLOAD_MAX_REQUEST_MB` solo puede reducirlo), por usuario durante el análisis (`UPLOAD_MAX_PARSING_PER_USER`, 3) y por proceso en memoria (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` por encima del tope de la solicitud, 503 + `Retry-After` por encima de los demás; una subida siempre se admite cuando no hay otra en curso. Por instancia de la app.
 - **Barrido de retención:** como máximo 100.000 conversaciones por ejecución, en sentencias de 500 ([§6.8](#68-retención-instrucciones-de-la-organización-y-registro-de-auditoría-de-admin)).

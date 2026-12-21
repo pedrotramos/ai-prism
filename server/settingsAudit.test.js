@@ -27,7 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
-import { SHARING_DEFAULTS } from './sharingPolicy.ts'
+import { SHARING_DEFAULTS } from './domains/artifacts/sharingPolicy.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(HERE, '..')

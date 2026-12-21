@@ -4,7 +4,7 @@
 //
 // A scratch database on the local test server; no Postgres with pgvector → skipped.
 //
-//   node --test server/shareNeverExpire.migration.test.ts
+//   node --test server/domains/artifacts/shareNeverExpire.migration.test.ts
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

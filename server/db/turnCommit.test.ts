@@ -441,7 +441,7 @@ async function refusedCase(reasonSetup: () => Promise<{ sessionId: string; id: s
 }
 
 test('round 2 (QA B1): a turn commit under a FOREIGN live lease refuses the edit as busy {phase, retryAfterMs}: no new row, the head untouched, the notice persisted (inverts the copy fallback)', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const out = await refusedCase(async () => {
     const { sessionId, deckId } = await seedDeck('busy')
     const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
@@ -499,7 +499,7 @@ test('round 2: refusals the turn already knows (a refused update_* tool call, a 
 })
 
 test('round 2: a draft the user left unsaved is NOT sealed by a refused edit (the draft_seal rolls back with it): head_dirty stays, no version appears', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('draft-refused')
   assert.ok(await db.updateDeckSlides(A, TOKEN, deckId, 'deck draft-refused', ['<section>autosaved</section>'], { format: 'html' })) // autosave: a draft
   const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'reviewing' })
@@ -514,7 +514,7 @@ test('round 2: a draft the user left unsaved is NOT sealed by a refused edit (th
 })
 
 test('round 2: with the HOLDER\'s lease the same edit lands as vN+1 on the same id, and the commit CLEARS the lease (R7): a studio save works the moment the commit returns', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('holder')
   const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
   assert.ok(got && 'lease' in got)
@@ -534,7 +534,7 @@ test('round 2: with the HOLDER\'s lease the same edit lands as vN+1 on the same 
 })
 
 test('slides T7: the visual-review outcome the lease carries is recorded on the version the commit writes (passed, fixed, incomplete); a lease with none leaves `none`', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   for (const outcome of ['incomplete', 'passed', 'fixed', undefined] as const) {
     const { sessionId, deckId } = await seedDeck(`review-${outcome ?? 'none'}`)
     const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
@@ -546,7 +546,7 @@ test('slides T7: the visual-review outcome the lease carries is recorded on the 
 })
 
 test('slides T7: a review outcome does not leak to another artifact in the same answer transaction', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const { sessionId, deckId: reviewedId } = await seedDeck('review-isolation')
   const unreviewedId = String(await db.createDeck(A, TOKEN, sessionId, 'deck unreviewed', ['<section>v1</section>'], { format: 'html' }))
   const reviewed = await lease.claimArtifact(A, TOKEN, 'deck', reviewedId, { phase: 'generating' })
@@ -565,7 +565,7 @@ test('slides T7: a review outcome does not leak to another artifact in the same 
 })
 
 test('slides T7: the review outcome belongs to ONE write — a reviewed deck then a spreadsheet, and an unreviewed deck then a reviewed one, in one answer', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('review-order')
   const made = await commitTurnAnswer(A, TOKEN, { sessionId, blocks: [{ type: 'spreadsheet', title: 't', sheets: [] }], message: { content: 'a', model: 'm1' } })
   const sheetId = String(made.blocks[0]!.spreadsheetId)
@@ -592,7 +592,7 @@ test('slides T7: the review outcome belongs to ONE write — a reviewed deck the
 })
 
 test('slides T7: every write declares itself with a clean review slate (withLeaseWrite clears app.version_review); the tweak write sets its own outcome and nothing else does', { skip: SKIP }, async () => {
-  const { withLeaseWrite } = await import('../artifactLease.ts')
+  const { withLeaseWrite } = await import('../domains/artifacts/artifactLease.ts')
   const read = async () => (await raw.query(`SELECT current_setting('app.version_review', true) AS v`)).rows[0].v ?? ''
   await raw.query('BEGIN')
   try {
@@ -607,7 +607,7 @@ test('slides T7: every write declares itself with a clean review slate (withLeas
   // the /tweak write: its outcome is recorded on its version, and the next AI write of the same deck (another transaction) starts clean
   const { sessionId, deckId } = await seedDeck('tweak-review')
   for (const [outcome, want] of [['incomplete', 'incomplete'], [undefined, 'none']] as const) {
-    const got = await (await import('../artifactLease.ts')).claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'reviewing' })
+    const got = await (await import('../domains/artifacts/artifactLease.ts')).claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'reviewing' })
     assert.ok(got && 'lease' in got)
     const saved = await db.updateDeckSlides(A, TOKEN, deckId, 'deck tweak-review', [`<section>${outcome}</section>`], { format: 'html' }, null as never, got.lease.claim as never, outcome ? { review: outcome } : {})
     assert.ok(saved)
@@ -618,7 +618,7 @@ test('slides T7: every write declares itself with a clean review slate (withLeas
 })
 
 test('round 2: two blocks revising the same artifact in one answer are two versions with the holder\'s lease (only the LAST write clears it)', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('twice')
   const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
   assert.ok(got && 'lease' in got)
@@ -630,7 +630,7 @@ test('round 2: two blocks revising the same artifact in one answer are two versi
 })
 
 test('round 2: a turn that holds a lease that was LOST (cleared or taken over) is refused busy, never a copy', { skip: SKIP }, async () => {
-  const lease = await import('../artifactLease.ts')
+  const lease = await import('../domains/artifacts/artifactLease.ts')
   const { sessionId, deckId } = await seedDeck('lost')
   const got = await lease.claimArtifact(A, TOKEN, 'deck', deckId, { phase: 'generating' })
   assert.ok(got && 'lease' in got)

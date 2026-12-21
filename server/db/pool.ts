@@ -130,26 +130,53 @@ export async function appServiceToken(): Promise<string | null> {
   }
 }
 
-// TLS to Postgres (SECURITY.md, "TLS para o Postgres"). Default: encrypted but
-// NOT verified (rejectUnauthorized false), the historical behavior. Turning
-// verification on for everyone needs the Lakebase chain confirmed against the
-// runtime's Node trust store (G-live), so it stays opt-in:
-//   PG_SSL_VERIFY=1              verifies the chain (Node's trust store, or PG_SSL_CA)
-//   PG_SSL_CA                    PEM of the CA (inline, or a path to the file);
-//                                pinning a CA turns verification on by default
-//   PG_SSL_REJECT_UNAUTHORIZED   legacy alias of PG_SSL_VERIFY
-// An explicit off ('0') in either switch wins over everything (diagnostics).
+// TLS to Postgres (SECURITY.md, "TLS for Postgres"). Default: encrypted AND the
+// server chain verified against Node's trust store (C-08). Lakebase presents a
+// publicly trusted certificate (Let's Encrypt, checked live on a Lakebase
+// Autoscaling endpoint and its pooler host), so no CA has to be bundled.
+//   PG_SSL_CA                    PEM of a CA to pin (inline, or a path to the file)
+//   PGSSL_ALLOW_UNVERIFIED=1     the explicit opt-out: encrypted, NOT verified.
+//                                Logs one warning at boot (warnIfUnverifiedTls)
+//   PG_SSL_VERIFY=0 /            the older diagnostic switches; an explicit off in
+//   PG_SSL_REJECT_UNAUTHORIZED=0 either one is the same opt-out
+// PG_SSL_VERIFY=1 / PG_SSL_REJECT_UNAUTHORIZED=1 are still accepted (they are the default now).
 const ON = ['1', 'true', 'yes', 'on']
 const OFF = ['0', 'false', 'no', 'off']
+function allowsUnverified(env: Env): boolean {
+  if (ON.includes(String(env.PGSSL_ALLOW_UNVERIFIED ?? '').trim().toLowerCase())) return true
+  const knobs = [env.PG_SSL_VERIFY, env.PG_SSL_REJECT_UNAUTHORIZED].map((k) => String(k ?? '').trim().toLowerCase()).filter(Boolean)
+  return knobs.some((k) => OFF.includes(k))
+}
 export function pgSslOptions(env: Env = process.env): false | { ca?: string; rejectUnauthorized: boolean } {
   const sslMode = String(env.PGSSLMODE || 'require').toLowerCase()
   if (['disable', 'disabled', 'false', '0'].includes(sslMode)) return false
   const value = String(env.PG_SSL_CA || '')
   const trimmed = value.trim()
   const ca = !trimmed ? null : trimmed.startsWith('-----BEGIN') ? value : fs.readFileSync(trimmed, 'utf8')
-  const knobs = [env.PG_SSL_VERIFY, env.PG_SSL_REJECT_UNAUTHORIZED].map((k) => String(k ?? '').trim().toLowerCase()).filter(Boolean)
-  const rejectUnauthorized = knobs.some((k) => OFF.includes(k)) ? false : knobs.some((k) => ON.includes(k)) || Boolean(ca)
+  const rejectUnauthorized = !allowsUnverified(env)
   return ca ? { ca, rejectUnauthorized } : { rejectUnauthorized }
+}
+
+let unverifiedTlsWarned = false
+/** Logs, once per process, that the Postgres server certificate is not verified. Returns true when it logged. */
+export function warnIfUnverifiedTls(env: Env = process.env, log: { warn(msg: string): unknown } = logger): boolean {
+  if (unverifiedTlsWarned) return false
+  const opts = pgSslOptions(env)
+  if (!opts || opts.rejectUnauthorized) return false
+  unverifiedTlsWarned = true
+  log.warn(
+    'Postgres TLS is encrypted but the server certificate is NOT verified (PGSSL_ALLOW_UNVERIFIED / PG_SSL_VERIFY=0). ' +
+      'An attacker on the network path could impersonate the database. Remove the opt-out unless you are diagnosing a certificate problem.'
+  )
+  return true
+}
+
+// At boot (module load, before any connection), like the audit-key warning. A bad
+// PG_SSL_CA path is not this warning's business: it fails on the first connection as before.
+try {
+  warnIfUnverifiedTls()
+} catch {
+  /* surfaced by pgSslOptions() when connecting */
 }
 
 // ---- schema ------------------------------------------------------------------

@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=c89e657205cb4b40f7979c5a2f6552bf74eb34a6 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=6fda07cc2dd361e0cbd59c82aede7993dd8472fc status=current -->
 # Operação do AI Prism
 
 [English](../operations.md) · **Português (Brasil)** · [Español](../es/operations.md)
@@ -569,7 +569,7 @@ no `public` e tenta de novo um minuto depois. Os roles e os comandos manuais est
 
 **Pela linha de comando.** `scripts/migrate.mjs` usa as variáveis padrão do Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) e os mesmos
-`PG_SSL_CA`/`PG_SSL_VERIFY` do app (`PG_SSL_REJECT_UNAUTHORIZED` é o nome antigo). No
+`PG_SSL_CA` e `PGSSL_ALLOW_UNVERIFIED` do app (a cadeia é verificada por padrão; `PG_SSL_VERIFY=0` e `PG_SSL_REJECT_UNAUTHORIZED=0` são nomes antigos da exceção). No
 Lakebase, use como `PGPASSWORD` uma credencial de banco do dono das tabelas
 (`databricks postgres generate-database-credential <endpoint>`).
 O token da CLI não é aceito. Todo comando imprime primeiro o alvo
@@ -898,7 +898,7 @@ backfill-usage`) rodam só como dono, à mão.
 ### 6.12 Contexto do projeto no turno
 
 Todo turno de uma conversa em um projeto leva as instruções do projeto (sempre por inteiro) e os arquivos
-dele, até um orçamento de tokens (`server/projectContext.ts`, ADR 0013).
+dele, até um orçamento de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (padrão `32000`, de `0` a `120000`): o orçamento de arquivos por turno.
   `0` desliga os arquivos e mantém as instruções. É a chave de desligamento dos arquivos e o botão do custo:
@@ -1310,4 +1310,5 @@ compartilhamento ali.
 - **Rate limits:** por usuário e por processo, 120 requisições `/api`/min e 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` desliga). Com várias instâncias
   do app o teto se multiplica, e ele não é um teto de gasto (G4).
+- **Orçamentos de upload:** os uploads do chat e dos projetos têm teto por requisição (os limites do multer de cada rota, arquivos x tamanho mais o enquadramento; `UPLOAD_MAX_REQUEST_MB` só pode reduzi-lo), por usuário durante o parse (`UPLOAD_MAX_PARSING_PER_USER`, 3) e por processo em memória (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` acima do teto da requisição, 503 + `Retry-After` acima dos demais; um upload é sempre admitido quando nenhum outro está em andamento. Por instância do app.
 - **Varredura de retenção:** no máximo 100.000 conversas por execução, em instruções de 500 ([§6.8](#68-retenção-instruções-da-organização-e-trilha-de-auditoria-de-admin)).

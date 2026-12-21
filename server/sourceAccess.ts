@@ -1,7 +1,7 @@
 // sourceRank: the caller's rank on a chat or an artifact that is (or may be) shared LIVE (ui-polish-r3 SH7, the SH5 architect review:
 // "Do not reuse shareRank for source routes").
 //
-//   shareRank(email, token, { token })      the rank on a SHARE: its owner is the share's creator (server/shareAccess.ts)
+//   shareRank(email, token, { token })      the rank on a SHARE: its owner is the share's creator (server/domains/artifacts/shareAccess.ts)
 //   sourceRank(email, token, target)        the rank on the SOURCE the share points at:
 //        0 none, 1 view, 2 edit, 3 manage (the highest valid live rank over the source, capped by sharing.maxRole), 4 the chat's creator
 //
@@ -13,8 +13,8 @@
 // A target that is not well formed ranks 0 without a query. Read through withTx, so row-level security applies.
 import { withTx } from './db/pool.ts'
 import type { DbClient, Ident } from './db/pool.ts'
-import { ARTIFACT_TABLE } from './artifactAccess.ts'
-import type { ArtifactKind } from './artifactAccess.ts'
+import { ARTIFACT_TABLE } from './domains/artifacts/artifactAccess.ts'
+import type { ArtifactKind } from './domains/artifacts/artifactAccess.ts'
 
 export type SourceTarget = { sessionId: string } | { artifact: { kind: ArtifactKind; id: string } }
 const ID_RE = /^[0-9]{1,18}$/

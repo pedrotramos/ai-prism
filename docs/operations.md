@@ -565,7 +565,7 @@ for the roles and the manual commands.
 
 **From the command line.** `scripts/migrate.mjs` uses the standard Postgres variables
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) and the app's
-`PG_SSL_CA`/`PG_SSL_VERIFY` (`PG_SSL_REJECT_UNAUTHORIZED` is its old name). On Lakebase,
+`PG_SSL_CA` and `PGSSL_ALLOW_UNVERIFIED` (the chain is verified by default; `PG_SSL_VERIFY=0` and `PG_SSL_REJECT_UNAUTHORIZED=0` are older names of the opt-out). On Lakebase,
 use a database credential of the table owner as `PGPASSWORD`
 (`databricks postgres generate-database-credential <endpoint>`). The CLI
 token is not accepted. Every command first prints its target
@@ -887,7 +887,7 @@ backfill-usage`) run only as the owner, by hand.
 ### 6.12 Project context in the turn
 
 Every turn of a chat in a project carries the project's instructions (always in full) and its
-files, up to a token budget (`server/projectContext.ts`, ADR 0013).
+files, up to a token budget (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (default `32000`, `0` to `120000`): the file budget per
   turn. `0` switches files off and keeps the instructions. It is the kill switch for files and
@@ -1291,4 +1291,5 @@ Of what the request asked for, shares are the part the center both lists and act
 - **Rate limits:** per user and per process, 120 `/api` requests/min and 12 turns/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` disables). With several app
   instances the ceiling multiplies, and it is not a spending cap (G4).
+- **Upload budgets:** chat and project uploads are capped per request (each route's multer limits, files x size plus framing; `UPLOAD_MAX_REQUEST_MB` can only lower it), per user while parsing (`UPLOAD_MAX_PARSING_PER_USER`, 3) and per process in memory (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` over the request cap, 503 + `Retry-After` over the others; an upload is always admitted when none other is in flight. Per app instance.
 - **Retention sweep:** at most 100,000 chats per run, in statements of 500 ([§6.8](#68-retention-org-instructions-and-the-admin-audit-trail)).
