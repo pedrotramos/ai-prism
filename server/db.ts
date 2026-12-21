@@ -1,5 +1,6 @@
 import { GENIE_CLAIM_LEASE_SECONDS } from './genie.ts'
 import { createFifoLimiter } from './fifoLimiter.ts'
+import { clearUcResolveCache } from './ucResolveCache.ts'
 import { sanitizeDsHtml } from './sanitizeDsHtml.ts'
 import { attachDsStylesheet } from './dsStylesheet.ts'
 import {
@@ -2569,6 +2570,8 @@ export async function setToolPolicy(userEmail: Ident, userToken: Ident, toolKey:
     )
     await recordAdminAction(c, userEmail, { action: 'tool_policy.set', target: toolKey, details: { enabled: !!enabled } })
   }, { admin })
+  // a policy change drops the UC resolutions of this instance (other replicas: the cache TTL)
+  clearUcResolveCache()
 }
 
 // ---- admin-managed MCP catalog (see app_mcp_catalog) ------------------------

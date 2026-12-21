@@ -37,11 +37,16 @@ interface NodeData extends Record<string, unknown> {
 }
 type StudioFlowNode = Node<NodeData, 'studio'>
 
+// each branch output sits at its share of the node's height: written as a custom property (--branch-top) that studio.css reads
+const placeBranches = (root: HTMLElement | null) => {
+  root?.querySelectorAll<HTMLElement>('[data-branch]').forEach((el) => el.style.setProperty('--branch-top', `${28 + Number(el.dataset.branch) * 34}%`))
+}
+
 function StudioNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
   const Ico = TYPE_ICON[data.nodeType] ?? CATEGORY_ICON[data.category] ?? Icon.Sparkle
   const branching = data.outputs.length > 1
   return (
-    <div className={`studio-node ${selected ? 'is-selected' : ''} ${data.errors.length ? 'has-error' : ''} ${data.step ? `step-${data.step.status}` : ''}`} data-node-id={id} data-node-type={data.nodeType} data-has-error={data.errors.length ? 'true' : undefined}>
+    <div ref={(el) => placeBranches(el)} className={`studio-node ${selected ? 'is-selected' : ''} ${data.errors.length ? 'has-error' : ''} ${data.step ? `step-${data.step.status}` : ''}`} data-node-id={id} data-node-type={data.nodeType} data-has-error={data.errors.length ? 'true' : undefined}>
       {data.inputs > 0 && <Handle type="target" position={Position.Left} />}
       <div className="studio-node-head">
         <span className="studio-node-icon" aria-hidden>
@@ -65,12 +70,10 @@ function StudioNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
       {data.outputs.map((h, i) =>
         branching ? (
           <span key={h}>
-            {/* data: the handle sits at its branch's share of the node's height */}
-            <span className="studio-handle-label" style={{ top: `${28 + i * 34}%`, transform: 'translateY(-50%)' }}>
+            <span className="studio-handle-label" data-branch={i}>
               {data.handleLabels[h] ?? h}
             </span>
-            {/* data */}
-            <Handle type="source" id={h} position={Position.Right} style={{ top: `${28 + i * 34}%` }} />
+            <Handle type="source" id={h} position={Position.Right} className="studio-branch-handle" data-branch={i} />
           </span>
         ) : (
           <Handle key={h} type="source" id={h} position={Position.Right} />

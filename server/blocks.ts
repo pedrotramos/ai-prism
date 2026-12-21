@@ -1205,7 +1205,58 @@ const LIVE_DATA_RE = new RegExp(
   `${L}(?:pre[çc]os?|cota[çc][ãa]o|cota[çc][õo]es|precios?|cotizaci[oó]n|prices?|quotes?|stocks?|a[çc][ãa]o\\s+d[ao]|a[çc][õo]es|bolsa|ticker|bitcoin|btc|ethereum|cripto\\w*|crypto\\w*|d[oó]lar|c[aâ]mbio|exchange\\s+rate|selic|not[ií]cias?|noticias?|news|headlines|manchetes|clima|previs[ãa]o\\s+do\\s+tempo|weather|el\\s+tiempo|pron[oó]sticos?)${R}`,
   'iu'
 )
-export const wantsLiveData = (text: string) => LIVE_DATA_RE.test(String(text || ''))
+// An explicit ask to look something up on the web ("busque na web", "search the web", "busca en internet", "google X"): the user named the tool, whatever the subject.
+const WEB_ASK_RE = new RegExp(
+  `${L}(?:(?:busc\\w*|busqu\\w*|pesquis\\w*|procur\\w*|consult\\w*|investig\\w*)\\s+(?:\\S+\\s+){0,3}?(?:na|en\\s+la|en|pela|pel[ao]|on\\s+the)?\\s*(?:web|internet|google|online|on-?line|l[ií]nea)|(?:search|look\\s*(?:up|for)?|find|check|browse)\\s+(?:\\S+\\s+){0,3}?(?:the\\s+)?(?:web|internet|online|google)|google\\s+(?:it|this|that|the|for)|pesquisa\\s+(?:na|em)\\s+(?:web|internet)|b[uú]squeda\\s+(?:en|web)\\s*(?:la\\s+)?(?:web|internet)?)${R}`,
+  'iu'
+)
+// An explicit opt-out of looking things up ("não busque na web", "don't search", "sem pesquisar", "no busques", "sin buscar"). The Spanish `no` negates only ADJACENT to the verb (optionally
+// "hace falta / necesitas / te"), so the Portuguese contraction in "pesquise no Google" is never a negator.
+const NEGATED_SRC =
+  `${L}(?:(?:n[ãa]o|nunca|sem|evite|dispensa|n[ãa]o\\s+precisa(?:\\s+de)?)\\s+(?:\\S+\\s+){0,2}?(?:busc|busqu|pesquis|procur|consult)\\w*|(?:don'?t|do\\s+not|never|without|avoid|no\\s+need\\s+to|not\\s+to)\\s+(?:\\S+\\s+){0,2}?(?:search|look(?:ing)?\\s*(?:up|for)?|brows|googl)\\w*|no\\s+(?:web\\s+)?search(?:es|ing)?|no\\s+(?:(?:hace\\s+falta|necesitas|te)\\s+)?(?:busqu|busc|investig|consult)\\w*|(?:nunca|sin|evita)\\s+(?:\\S+\\s+){0,2}?(?:busqu|busc|investig|consult)\\w*)${R}`
+// A double negation is an ask ("não deixe de pesquisar", "don't forget to search", "no olvides buscar").
+const PSEUDO_NEG_RE = new RegExp(`${L}(?:n[ãa]o\\s+(?:se\\s+)?(?:deixe|esque[çc]a)\\s+de|don'?t\\s+forget\\s+to|be\\s+sure\\s+to|no\\s+(?:te\\s+)?(?:olvides|dejes)(?:\\s+de)?)${R}`, 'giu')
+const CLAUSE_SPLIT_RE = new RegExp(`[.;!?\\n]+|${L}(?:mas|porém|contudo|entretanto|todavia|só\\s+que|exceto|but|however|though|although|except|pero|sin\\s+embargo|aunque|excepto|salvo)${R}`, 'giu')
+const WEB_OBJECT_RE = new RegExp(`^[\\s,:-]*(?:\\S+\\s+){0,3}?(?:web|internet|online|on-?line|google|l[ií]nea)${R}`, 'iu')
+const MAX_LIVE_CHARS = 6000
+
+// ADR-1 (design-intent-negation): negation is scoped to its clause, NegEx-style. An un-negated explicit ask wins over an opt-out aimed elsewhere ("busque X, mas não pesquise Y"); an opt-out with no
+// ask vetoes the implied live-data words; a LATER opt-out that names the web wins over an earlier ask (a self-correction). Regex only, no classifier.
+export const wantsLiveData = (text: string) => {
+  const t = String(text || '').slice(0, MAX_LIVE_CHARS)
+  const clauses = t.replace(PSEUDO_NEG_RE, ' ').split(CLAUSE_SPLIT_RE)
+  let lastAsk = -1
+  let anyOptOut = false
+  let lastWebOptOut = -1
+  clauses.forEach((clause, i) => {
+    if (!clause) return
+    const negs = [...clause.matchAll(new RegExp(NEGATED_SRC, 'giu'))]
+    if (negs.length) {
+      anyOptOut = true
+      for (const m of negs) {
+        const rest = clause.slice((m.index ?? 0) + m[0].length)
+        if (!rest.trim() || WEB_OBJECT_RE.test(rest)) lastWebOptOut = i
+      }
+    }
+    // the ask is looked for in what is left once the negated phrases are cut out
+    if (WEB_ASK_RE.test(negs.length ? clause.replace(new RegExp(NEGATED_SRC, 'giu'), ' ') : clause)) lastAsk = i
+  })
+  if (lastAsk >= 0) return !(anyOptOut && lastWebOptOut > lastAsk)
+  if (anyOptOut) return false
+  return LIVE_DATA_RE.test(t)
+}
+
+// The one-line fallback rule of a live-data turn that HAS web search: Python in this app has no reliable internet, so a failed fetch there is not the end of the turn. Said only when
+// the tool is offered and the user asked for live data, so a plain chat turn does not grow.
+const WEB_FALLBACK: Record<string, string> = {
+  pt: 'Busca na web: você TEM `web_search` (e `web_fetch`) neste turno. Para dados atuais (preços, cotações, notícias, clima), use `web_search` PRIMEIRO; o Python não tem acesso confiável à internet. Se uma ferramenta falhar ou der timeout, tente as outras ferramentas disponíveis (web_search, web_fetch, MCP) antes de desistir. NUNCA diga que não tem acesso à web enquanto `web_search` estiver disponível; se todas falharem, diga quais ferramentas tentou e o motivo, sem estimar o valor.',
+  en: 'Web search: you HAVE `web_search` (and `web_fetch`) this turn. For current data (prices, quotes, news, weather), use `web_search` FIRST; Python has no reliable internet access. If a tool fails or times out, try the other available tools (web_search, web_fetch, MCP) before giving up. NEVER say you have no web access while `web_search` is available; if everything fails, say which tools you tried and why, without estimating the value.',
+  es: 'Búsqueda web: TIENES `web_search` (y `web_fetch`) en este turno. Para datos actuales (precios, cotizaciones, noticias, clima), usa `web_search` PRIMERO; Python no tiene acceso confiable a internet. Si una herramienta falla o agota el tiempo, prueba las demás herramientas disponibles (web_search, web_fetch, MCP) antes de rendirte. NUNCA digas que no tienes acceso a la web mientras `web_search` esté disponible; si todo falla, di qué herramientas probaste y por qué, sin estimar el valor.',
+}
+export function webFallbackDirective({ hasWebSearch, liveData, lang = 'pt' }: { hasWebSearch: boolean; liveData: boolean; lang?: string }): string | null {
+  if (!hasWebSearch || !liveData) return null
+  return WEB_FALLBACK[lang] ?? WEB_FALLBACK.pt!
+}
 const CHART_INTENT_RE =
   /(?<![\p{L}])(?:gr[áa]fic[oa]s?|charts?|graphs?|plot(?:ar|s)?|visuali[sz]a[çc](?:[ãa]o|[õo]es)|visuali[sz]ations?|visuali[sz]aci[óo]n(?:es)?|diagramas?|histogramas?|histograms?|scatter|dispers[ãa]o|dispersi[óo]n|heatmaps?|mapas?\s+de\s+calor|treemaps?|sankey|waterfall|cascata|cascada|funil|funnel|embudo|gr[áa]ficos?\s+de\s+(?:barras|linhas|pizza)|pizza|donut|rosca|barras|kpis?)(?![\p{L}])/iu
 export function detectCapabilities(userText: Json, history: Json, opts: Json = {}) {

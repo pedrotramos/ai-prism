@@ -55,7 +55,7 @@ describe('classifyPath', () => {
 
 describe('allow-list', () => {
   test('is exactly the designed set', () => {
-    const want = 'pdf docx pptx xlsx xls txt md csv tsv json log xml html yaml yml py ipynb sql js mjs cjs ts tsx jsx java scala kt go rs c h cpp hpp cs rb php sh r swift toml ini cfg'.split(' ')
+    const want = 'pdf docx pptx xlsx xls txt md csv tsv json log xml html svg yaml yml py ipynb sql js mjs cjs ts tsx jsx java scala kt go rs c h cpp hpp cs rb php sh r swift toml ini cfg'.split(' ')
     assert.deepEqual([...MEMBER_EXTENSIONS].sort(), want.sort())
   })
   test('extOf', () => {

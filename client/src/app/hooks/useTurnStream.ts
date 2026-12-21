@@ -6,6 +6,7 @@ import { backgroundTurn, cancelTurn, getActiveTurn, getJSON, lookupActiveTurn, p
 import { createRunTracker, followRun } from '../../lib/turnFollow.ts'
 import type { OnFrame } from '../../lib/turnFollow.ts'
 import { createPacer } from '../../lib/streamPacer.ts'
+import { streamMotionOn } from '../../lib/streamPrefs.ts'
 import { prepareMediaFiles } from '../../lib/mediaChunk.ts'
 import { replaceHash } from '../../lib/hashRouter.ts'
 import { insertCompactionDivider, parseCompactCommand } from '../../lib/compaction.ts'
@@ -154,14 +155,20 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // smooth-stream: the text is not painted as it arrives but through a pacer (lib/streamPacer.ts) that reveals a growing prefix of it every frame,
   // so a burst from the network shows as a steady flow (the lag behind the network is bounded). Anything that rewrites the text apart from a
   // token (a tool marker, the blocks, a notice, an error, the end of the turn) is a sequence point: it reveals everything first.
-  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const motion = streamMotionOn() // the preference (Settings → Preferences) and prefers-reduced-motion: off = each chunk shown at the next frame, no fade
   const pacer = createPacer({
     getText: () => accRef.value,
     paint: (n) => setTarget({ content: n >= accRef.value.length ? accRef.value : accRef.value.slice(0, n) }),
     now: () => performance.now(),
     raf: (cb) => requestAnimationFrame(cb),
     caf: (h) => cancelAnimationFrame(h),
-    paced: !reduced,
+    paced: motion,
+    hidden: () => typeof document !== 'undefined' && document.hidden,
+    onVisibility: (cb) => {
+      if (typeof document === 'undefined') return () => {}
+      document.addEventListener('visibilitychange', cb)
+      return () => document.removeEventListener('visibilitychange', cb)
+    },
   })
   // a re-attach replays the frames it missed (or the whole run): until the server's `replay_end` frame (the live point) tokens are history, shown at the
   // next frame, not re-typed
@@ -1059,7 +1066,7 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
           return // 202: the run ends by itself, the stream carries its end
         } catch (e) {
           if ((e as { status?: number }).status === 404) return hardStop() // not ours or swept: nothing left to cancel
-          if (attempt >= STOP_RETRY_MS.length) return notifyError(e)
+          if (attempt >= STOP_RETRY_MS.length) return markStopRequested(false), notifyError(e)
           await new Promise<void>((r) => setTimeout(r, STOP_RETRY_MS[attempt]))
           if (runIdRef.current !== runId) return // the turn ended meanwhile
         }
@@ -1068,8 +1075,17 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
       stopBusyRef.current = false
     }
   }
+  // Stop is on screen at once: the live turn's last tool-steps card reads "stopped" from the client's own cancel, not from the reloaded thread
+  const markStopRequested = (on: boolean) =>
+    setMessages((prev) => {
+      const i = prev.length - 1
+      const m = prev[i]
+      if (!m || m.role !== 'assistant' || !m.streaming || Boolean(m.stopRequested) === on) return prev
+      return prev.map((x, j) => (j === i ? { ...x, stopRequested: on } : x))
+    })
   const stop = () => {
     handlerRef.current?.freeze() // what is on screen stays; the backlog is not typed out while the cancel goes
+    markStopRequested(true)
     const runId = runIdRef.current
     if (runId) return void cancelRun(runId)
     if (sawFrameRef.current) return hardStop() // frames and no run id: the legacy runner

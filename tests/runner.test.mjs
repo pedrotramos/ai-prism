@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { discoverTestFiles, summarizeEvents, evaluateRun, hangCandidates, hangReport, TEST_DIRS } from './run.mjs'
+import { discoverTestFiles, summarizeEvents, evaluateRun, hangCandidates, hangReport, runTimeoutMs, TEST_DIRS } from './run.mjs'
 
 test('the suite covers server, shared, scripts, tests and client/src', () => {
   assert.deepEqual(TEST_DIRS, ['server', 'shared', 'scripts', 'tests', 'client/src'])
@@ -213,4 +213,15 @@ test('hangCandidates: a file whose tests all passed but whose process stays aliv
   // the last file of the shard has no successor
   assert.deepEqual(hangCandidates(events, '/repo', ['server/finished.test.mjs']).candidates, ['server/finished.test.mjs'])
   assert.deepEqual(hangReport({ open: [], candidates: [] }), [])
+})
+
+test('the watchdog budget scales with the share of the suite a run owns: 60 min whole, 15 min floor for a CI shard, TEST_RUN_TIMEOUT_MS wins', () => {
+  const min = 60 * 1000
+  assert.equal(runTimeoutMs({}, null), 60 * min)
+  assert.equal(runTimeoutMs({}, { index: 1, count: 2 }), 30 * min)
+  assert.equal(runTimeoutMs({}, { index: 3, count: 4 }), 15 * min)
+  assert.equal(runTimeoutMs({}, { index: 1, count: 8 }), 15 * min, 'never below the 15 min CI shard budget')
+  assert.equal(runTimeoutMs({ TEST_RUN_TIMEOUT_MS: '120000' }, null), 120000)
+  assert.equal(runTimeoutMs({ TEST_RUN_TIMEOUT_MS: 'abc' }, null), 60 * min, 'a non-numeric override is ignored, not NaN')
+  assert.equal(runTimeoutMs({ TEST_RUN_TIMEOUT_MS: '0' }, null), 60 * min, 'zero would mean no watchdog: ignored')
 })

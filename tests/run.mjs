@@ -29,7 +29,21 @@ import { fileURLToPath } from 'node:url'
 export const TEST_DIRS = ['server', 'shared', 'scripts', 'tests', 'client/src']
 // .test.ts / .test.mts run natively: Node >= 22.18 strips the (erasable-only) types.
 const TEST_FILE_RE = /\.test\.m?[jt]s$/
-const RUN_TIMEOUT_MS = Number(process.env.TEST_RUN_TIMEOUT_MS || 15 * 60 * 1000)
+const FULL_RUN_TIMEOUT_MS = 60 * 60 * 1000
+const SHARD_FLOOR_TIMEOUT_MS = 15 * 60 * 1000
+
+/**
+ * The watchdog budget of one `node --test` run. The whole suite takes ~15 min on an idle machine and well over 30 on a busy
+ * one (the shell-driven schedulesOauth alone is ~3 min), so a flat 15 min killed healthy local runs. A run owning 1/n of the
+ * suite gets 1/n of the full budget, never less than the 15 min a CI shard has always had. `TEST_RUN_TIMEOUT_MS` (a positive
+ * number of ms) overrides it; anything else is ignored rather than turned into NaN or "no watchdog".
+ */
+export function runTimeoutMs(env, shard) {
+  const override = Number(env.TEST_RUN_TIMEOUT_MS)
+  if (Number.isFinite(override) && override > 0) return override
+  const share = shard ? FULL_RUN_TIMEOUT_MS / shard.count : FULL_RUN_TIMEOUT_MS
+  return Math.max(SHARD_FLOOR_TIMEOUT_MS, share)
+}
 
 /** Repo-relative, sorted test files under TEST_DIRS (node_modules excluded). */
 export function discoverTestFiles(root, dirs = TEST_DIRS) {
@@ -255,6 +269,7 @@ function main() {
   }
   if (args.shard) process.stdout.write(`Shard ${args.shard.index}/${args.shard.count}: ${files.length} of ${allFiles.length} files\n`)
   process.stdout.write(`Running ${files.length} test file(s):\n${files.map((f) => `  ${f}`).join('\n')}\n\n`)
+  const timeoutMs = runTimeoutMs(process.env, args.shard)
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-tests-'))
   const eventsFile = path.join(dir, 'events.jsonl')
   try {
@@ -275,14 +290,14 @@ function main() {
       {
         cwd: root,
         stdio: 'inherit',
-        timeout: RUN_TIMEOUT_MS,
+        timeout: timeoutMs,
         killSignal: 'SIGKILL',
         env: testChildEnv(process.env),
       }
     )
     const eventsText = readFileSync(eventsFile, 'utf8')
     if (run.error?.code === 'ETIMEDOUT') {
-      process.stderr.write(`::error::node --test killed after ${RUN_TIMEOUT_MS / 60000} min\n`)
+      process.stderr.write(`::error::node --test killed after ${timeoutMs / 60000} min (a slow machine can exceed it: raise TEST_RUN_TIMEOUT_MS before suspecting a hang)\n`)
       for (const l of hangReport(hangCandidates(eventsText, root, files))) process.stderr.write(`${l}\n`)
     }
     const summary = summarizeEvents(eventsText, root)

@@ -192,6 +192,7 @@
     "message.sources.more": "+{count} consultadas",
     "message.sources.next": "Próximas fontes",
     "message.sources.prev": "Fontes anteriores",
+    "message.stopListening": "Parar leitura",
     "message.tableRegion": "Tabela (rolável)",
     "message.thinking": "Pensando…",
     "message.tokensInOut": "Tokens entrada / saída",
@@ -216,6 +217,8 @@
     "reasoning.analyzed": "Analisou por {time} em {steps}",
     "reasoning.analyzedNoTime": "Analisou em {steps}",
     "reasoning.done": "Raciocínio",
+    "reasoning.failedMany": "{count} falharam",
+    "reasoning.failedOne": "1 falhou",
     "reasoning.hide": "Ocultar",
     "reasoning.payloadHidden": "Executado por outro participante desta conversa. Os detalhes só aparecem para ele.",
     "reasoning.seed.aux": "resumo curto",
@@ -227,6 +230,7 @@
     "reasoning.step.thought": "Pensou no assunto",
     "reasoning.stepsMany": "{count} etapas",
     "reasoning.stepsOne": "1 etapa",
+    "reasoning.stopped": "Interrompido",
     "reasoning.thinking": "Raciocinando…",
     "reasoning.viewCode": "Ver código",
     "reasoning.viewDetails": "Ver detalhes",
@@ -254,7 +258,10 @@
     "turn.interrupted": "Esta resposta foi interrompida: o servidor parou antes de terminar. O que já foi escrito foi mantido.",
     "turn.stopNoAccess": "Você não tem mais acesso a este chat, então o Parar não consegue confirmar a execução. Ela ainda pode estar rodando no servidor.",
     "turn.stopUnconfirmed": "O Parar não consegue confirmar que o servidor recebeu este pedido. A resposta ainda pode aparecer ao recarregar ou reabrir este chat.",
-    "turn.unreachable": "A conexão com esta resposta foi perdida. Ela continua rodando no servidor: recarregue a página para vê-la."
+    "turn.unreachable": "A conexão com esta resposta foi perdida. Ela continua rodando no servidor: recarregue a página para vê-la.",
+    "turnRail.goTo": "Ir para a mensagem {n} de {total}: {prompt}",
+    "turnRail.label": "Turnos da conversa",
+    "turnRail.noAnswer": "Ainda sem resposta"
   },
   "en": {
     "chart.category": "Category",
@@ -449,6 +456,7 @@
     "message.sources.more": "+{count} consulted",
     "message.sources.next": "Next sources",
     "message.sources.prev": "Previous sources",
+    "message.stopListening": "Stop reading",
     "message.tableRegion": "Table (scrollable)",
     "message.thinking": "Thinking…",
     "message.tokensInOut": "Input / output tokens",
@@ -473,6 +481,8 @@
     "reasoning.analyzed": "Worked for {time} in {steps}",
     "reasoning.analyzedNoTime": "Worked in {steps}",
     "reasoning.done": "Reasoning",
+    "reasoning.failedMany": "{count} failed",
+    "reasoning.failedOne": "1 failed",
     "reasoning.hide": "Hide",
     "reasoning.payloadHidden": "Run by another participant of this chat. Its details are visible only to them.",
     "reasoning.seed.aux": "short summary",
@@ -484,6 +494,7 @@
     "reasoning.step.thought": "Thought it through",
     "reasoning.stepsMany": "{count} steps",
     "reasoning.stepsOne": "1 step",
+    "reasoning.stopped": "Stopped",
     "reasoning.thinking": "Reasoning…",
     "reasoning.viewCode": "View code",
     "reasoning.viewDetails": "View details",
@@ -511,7 +522,10 @@
     "turn.interrupted": "This answer was interrupted: the server stopped before it finished. What was written is kept.",
     "turn.stopNoAccess": "You no longer have access to this chat, so Stop can't confirm the run. It may still be running on the server.",
     "turn.stopUnconfirmed": "Stop can't confirm that the server received this request. The answer may still appear when you reload or reopen this chat.",
-    "turn.unreachable": "Lost the connection to this answer. It keeps running on the server: reload the page to see it."
+    "turn.unreachable": "Lost the connection to this answer. It keeps running on the server: reload the page to see it.",
+    "turnRail.goTo": "Go to message {n} of {total}: {prompt}",
+    "turnRail.label": "Conversation turns",
+    "turnRail.noAnswer": "No answer yet"
   },
   "es": {
     "chart.category": "Categoría",
@@ -706,6 +720,7 @@
     "message.sources.more": "+{count} consultadas",
     "message.sources.next": "Siguientes fuentes",
     "message.sources.prev": "Fuentes anteriores",
+    "message.stopListening": "Detener lectura",
     "message.tableRegion": "Tabla (desplazable)",
     "message.thinking": "Pensando…",
     "message.tokensInOut": "Tokens de entrada / salida",
@@ -730,6 +745,8 @@
     "reasoning.analyzed": "Analizó durante {time} en {steps}",
     "reasoning.analyzedNoTime": "Analizó en {steps}",
     "reasoning.done": "Razonamiento",
+    "reasoning.failedMany": "{count} fallaron",
+    "reasoning.failedOne": "1 falló",
     "reasoning.hide": "Ocultar",
     "reasoning.payloadHidden": "Ejecutado por otro participante de este chat. Los detalles solo los ve esa persona.",
     "reasoning.seed.aux": "resumen corto",
@@ -741,6 +758,7 @@
     "reasoning.step.thought": "Lo pensó",
     "reasoning.stepsMany": "{count} pasos",
     "reasoning.stepsOne": "1 paso",
+    "reasoning.stopped": "Interrumpido",
     "reasoning.thinking": "Razonando…",
     "reasoning.viewCode": "Ver código",
     "reasoning.viewDetails": "Ver detalles",
@@ -768,6 +786,9 @@
     "turn.interrupted": "Esta respuesta se interrumpió: el servidor se detuvo antes de terminar. Lo que ya se escribió se conserva.",
     "turn.stopNoAccess": "Ya no tienes acceso a este chat, así que Detener no puede confirmar la ejecución. Puede que siga ejecutándose en el servidor.",
     "turn.stopUnconfirmed": "Detener no puede confirmar que el servidor recibió esta solicitud. La respuesta aún puede aparecer al recargar o reabrir este chat.",
-    "turn.unreachable": "Se perdió la conexión con esta respuesta. Sigue ejecutándose en el servidor: recarga la página para verla."
+    "turn.unreachable": "Se perdió la conexión con esta respuesta. Sigue ejecutándose en el servidor: recarga la página para verla.",
+    "turnRail.goTo": "Ir al mensaje {n} de {total}: {prompt}",
+    "turnRail.label": "Turnos de la conversación",
+    "turnRail.noAnswer": "Aún sin respuesta"
   }
 }
