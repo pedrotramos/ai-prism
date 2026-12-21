@@ -10,6 +10,8 @@ import TableExport from '../blocks/TableExport.tsx'
 import { tableFromElement } from '../../lib/tableExport.ts'
 import { safeMessageMarkdown } from './safeMessageMarkdown.ts'
 import { splitStableMarkdown } from './streamChunks.ts'
+import { commitFade, fadePlugin, newFadeState } from './streamFade.ts'
+import { streamMotionOn } from '../../lib/streamPrefs.ts'
 import { holdBackPartialMark, remarkCitationMarks } from './citationMarks.ts'
 import { CiteMark, UncMark } from './SourcePopover.tsx'
 import { imageVerdict, isInlineDataImage, useEgressPolicy } from '../../lib/egressPolicy.ts'
@@ -187,9 +189,18 @@ const COMPONENTS = { ...MARKDOWN_COMPONENTS, 'cite-mark': CiteMark, 'unc-mark': 
  * on every frame. While streaming, an unclosed citation marker at the end is held
  * back so raw `[[S1` syntax never shows.
  */
-const MarkdownPiece = memo(function MarkdownPiece({ text, streaming }: { text: string; streaming: boolean }) {
+const MarkdownPiece = memo(function MarkdownPiece({ text, streaming, fade = false }: { text: string; streaming: boolean; fade?: boolean }) {
+  // test hook (e2e work counts): a page that installs `__prismRenders` counts the renders of a piece; nothing else sets it
+  const counter = (globalThis as { __prismRenders?: { n: number } }).__prismRenders
+  if (counter) counter.n++
+  // the live tail's new text fades in (streamFade.ts): one span per frame, committed after the DOM is updated so the next frame cuts after it
+  const state = useRef(fade ? newFadeState() : null)
+  const rehype = fade && state.current ? [fadePlugin(state.current)] : streaming ? REHYPE_NONE : REHYPE_FINAL
+  useEffect(() => {
+    if (state.current) commitFade(state.current, performance.now())
+  })
   return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={streaming ? REHYPE_NONE : REHYPE_FINAL} components={COMPONENTS} urlTransform={markdownUrlTransform}>
+    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={rehype} components={COMPONENTS} urlTransform={markdownUrlTransform}>
       {safeMessageMarkdown(streaming ? holdBackPartialMark(text) : text)}
     </ReactMarkdown>
   )
@@ -203,6 +214,7 @@ const MarkdownPiece = memo(function MarkdownPiece({ text, streaming }: { text: s
 const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   if (!streaming) return <MarkdownPiece text={text} streaming={false} />
   const { frozen, tail } = splitStableMarkdown(text)
+  const fade = streamMotionOn()
   return (
     <>
       {frozen.map((p, i) => (
@@ -211,7 +223,7 @@ const Markdown = memo(function Markdown({ text, streaming = false }: { text: str
           {'\n'}
         </Fragment>
       ))}
-      {tail ? <MarkdownPiece key={frozen.length} text={tail} streaming /> : null}
+      {tail ? <MarkdownPiece key={frozen.length} text={tail} streaming fade={fade} /> : null}
     </>
   )
 })

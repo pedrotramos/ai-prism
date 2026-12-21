@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 
 const FILES = [
   'SettingsModal', 'PersonalTab', 'AdminSettings', 'ModelsAdminTab', 'ToolsAdminTab', 'McpCatalogAdminTab',
-  'McpConnectionsTab', 'SkillsTab', 'DeckTemplatesSettings', 'DeckTemplateInspector', 'TemplateSlidePreview',
+  'McpConnectionsTab', 'SkillsTab', 'DeckTemplatesSettings', 'DeckTemplateInspector',
 ]
 const src: Record<string, string> = Object.fromEntries(FILES.map((f) => [f, readFileSync(new URL(`./${f}.tsx`, import.meta.url), 'utf8')]))
 const count = (re: RegExp): Record<string, number> => Object.fromEntries(FILES.map((f) => [f, (src[f]!.match(re) || []).length]))

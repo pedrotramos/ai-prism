@@ -291,6 +291,8 @@ const catalog: Record<keyof typeof en, string> = {
   'personal.defaults.tools.title': 'Herramientas',
   'personal.defaults.tools.summary': 'Los chats nuevos empiezan con: {list}. Cámbialas por chat en el cuadro de mensaje.',
   'personal.defaults.tools.none': 'Los chats nuevos empiezan sin herramientas activadas. Tu organización puede haber desactivado algunas.',
+  'personal.stream.title': 'Respuesta fluida',
+  'personal.stream.hint': 'Muestra la respuesta llegando con un fundido suave, en lugar de a ráfagas. Desactivado cuando el sistema pide menos movimiento.',
   'personal.voice.title': 'Lectura en voz alta',
   'personal.voice.hint': 'Velocidad de la voz que lee las respuestas en voz alta.',
   'personal.voice.rate': 'Velocidad {rate}×',
