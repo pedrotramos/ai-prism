@@ -383,7 +383,7 @@ test('org instructions are installed through registerTurnContextProvider, once',
   orgInstructions.installOrgInstructions({ register })
   assert.equal(seen.length, 1)
   assert.equal(typeof seen[0], 'function')
-  const src = fs.readFileSync(path.join(HERE, 'orgInstructions.ts'), 'utf8')
+  const src = fs.readFileSync(path.join(HERE, 'domains/chat/orgInstructions.ts'), 'utf8')
   assert.match(src, /registerTurnContextProvider/)
 })
 

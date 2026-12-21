@@ -26,7 +26,7 @@ const { resolvePrice } = await import('../../serving.ts')
 const exporter = new InMemorySpanExporter()
 trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] }))
 
-const fx = (name: string) => new URL(`./__fixtures__/intentRouter/${name}`, import.meta.url)
+const fx = (name: string) => new URL(`../../__fixtures__/intentRouter/${name}`, import.meta.url)
 const lines = (name: string) => readFileSync(fx(name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
 const items: Loose[] = lines('eval-set.jsonl')
 const rx = new Map<number, Loose>(JSON.parse(readFileSync(fx('regex-baseline.json'), 'utf8')).map((r: Loose) => [r.id, r]))

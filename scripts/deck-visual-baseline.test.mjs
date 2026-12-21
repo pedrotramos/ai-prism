@@ -968,7 +968,7 @@ test('MODEL_LIMITS mirror the app: max_tokens of the benchmark model (server/llm
   const llm = readFileSync(join(root, 'server/llm.ts'), 'utf8')
   const row = llm.split('\n').find((l) => l.includes("id: 'databricks-claude-sonnet-5-5'"))
   assert.equal(Number(/maxOut:\s*(\d+)/.exec(row)[1]), MODEL_LIMITS.maxOutTokens)
-  assert.equal(Number(/const MAX_ROUNDS = (\d+)/.exec(readFileSync(join(root, 'server/modelToolLoop.ts'), 'utf8'))[1]), MODEL_LIMITS.maxRounds)
+  assert.equal(Number(/const MAX_ROUNDS = (\d+)/.exec(readFileSync(join(root, 'server/domains/chat/modelToolLoop.ts'), 'utf8'))[1]), MODEL_LIMITS.maxRounds)
 })
 
 test('CapGate: cumulative spend across ALL in-flight decks plus the settled spend aborts every request at the cap', () => {

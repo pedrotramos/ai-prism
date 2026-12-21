@@ -48,7 +48,7 @@ test('AC5 the fire path never names the SP identity or the headless turn', () =>
 
 test('AC5 the fire route reaches neither the headless turn nor the agent runner (import closure of routes/schedules.ts)', () => {
   const files = closure(path.join(SERVER, 'routes/schedules.ts'))
-  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) assert.ok(!files.includes(banned), `${banned} is reachable from the schedule route`)
+  for (const banned of ['domains/chat/turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) assert.ok(!files.includes(banned), `${banned} is reachable from the schedule route`)
   for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse/, f)
 })
 
@@ -63,7 +63,7 @@ test('AC5 the scheduled turn itself (turn.ts, between its markers) runs under th
 })
 
 test('AC5 TurnRunner.start refuses the app SP on the schedule route', () => {
-  const src = read('turnRunner.ts')
+  const src = read('domains/chat/turnRunner.ts')
   assert.match(src, /schedule[\s\S]{0,200}app_sp|app_sp[\s\S]{0,200}schedule/, 'turnRunner.ts must guard route schedule against runAs app_sp')
 })
 
@@ -81,7 +81,7 @@ test('G-T4 the grant dispatch path never names the SP identity or the headless t
   assert.doesNotMatch(read('scheduler/grantDispatch.ts'), FORBIDDEN)
   assert.doesNotMatch(read('scheduler/grantDispatch.ts'), /appServiceToken/)
   const files = closure(path.join(SERVER, 'scheduler/grantDispatch.ts'))
-  for (const banned of ['turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) {
+  for (const banned of ['domains/chat/turn.ts', 'scheduler/run.ts', 'scheduler/headlessResponse.ts', 'scheduler/identity.ts']) {
     assert.ok(!files.includes(banned), `${banned} is reachable from the grant dispatch path`)
   }
   for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse|app_sp/, f)

@@ -32,7 +32,7 @@ test('every prepareTurn call states `interactive`; only the three chat routes sa
 
 test('the tool loop has no caller outside turn.ts (per-turn flag) and the agent graph node (delegated gate)', () => {
   const callers = sources.filter((f) => /\brunModelToolLoop\(/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(SERVER, f).split(path.sep).join('/')).sort()
-  assert.deepEqual(callers, ['agentFlow/agentNode.ts', 'modelToolLoop.ts', 'turn.ts'])
+  assert.deepEqual(callers, ['agentFlow/agentNode.ts', 'domains/chat/modelToolLoop.ts', 'domains/chat/turn.ts'])
   assert.match(fs.readFileSync(path.join(SERVER, 'agentFlow/agentNode.ts'), 'utf8'), /mcpWriteGate:\s*'delegated'/)
 })
 
