@@ -280,3 +280,18 @@ test('two hubs on one Postgres (pollMs 50): an event produced through hub A reac
   off()
   await hubA.close('shutdown'); await hubB.close('shutdown')
 })
+
+test('B1: aip_user_event_heads is not executable by PUBLIC; a role with only schema USAGE cannot read heads; the app role (hub path) still can', { skip: SKIP }, async () => {
+  const d = await deployment()
+  await pub(d, ANA)
+  const nobody = await role('nobody')
+  await as(d.db, SUPERUSER, (c) => c.query(`GRANT USAGE ON SCHEMA ai_prism TO ${nobody}`))
+  const sig = `ai_prism.aip_user_event_heads(text[])`
+  await as(d.db, SUPERUSER, async (c) => {
+    assert.equal((await c.query(`SELECT has_function_privilege($1, '${sig}', 'EXECUTE') AS ok`, [nobody])).rows[0].ok, false, 'a USAGE-only role has no EXECUTE')
+    assert.equal((await c.query(`SELECT has_function_privilege($1, '${sig}', 'EXECUTE') AS ok`, [d.sp])).rows[0].ok, true, 'the app role has it')
+  })
+  await assert.rejects(as(d.db, nobody, (c) => c.query(`SELECT * FROM ${sig.replace('(text[])', '')}(ARRAY['ana@test.invalid']::text[])`)), /permission denied/i)
+  const heads = await asApp(d, 'hub@test.invalid', (c) => eventHeadsTx(c, [ANA]))
+  assert.deepEqual([...heads.entries()], [[ANA, 1]], 'the hub path works')
+})
