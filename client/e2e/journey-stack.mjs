@@ -246,7 +246,8 @@ http.Server.prototype.emit = function (ev, ...a) {
   return emit.call(this, ev, ...a)
 }
 const { buildApp } = await import('../../server/app.ts')
-void buildApp()
+// app.ts never listens (the one boot path, server/appkit.ts, does): this stack serves the app itself
+buildApp().listen(APP_PORT, '127.0.0.1')
 const { wireScheduleFire, onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation } = await import('../../server/domains/schedules/fireWiring.ts')
 const { startScheduleEngine } = await import('../../server/domains/schedules/index.ts')
 const { claimScheduleDispatches } = await import('../../server/db/agentScheduler.ts')

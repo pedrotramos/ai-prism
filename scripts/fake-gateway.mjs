@@ -60,7 +60,7 @@
 // app cancelled its gateway call.
 //
 //   node scripts/fake-gateway.mjs [--port 8787]     # prints the base URL
-//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/index.ts
+//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/appkit.ts
 //
 // Never use it as DATABRICKS_HOST for a deployed app: it answers every caller.
 import http from 'node:http'
