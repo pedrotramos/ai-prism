@@ -240,6 +240,10 @@ export async function applyAppGrants(
       await c.query(`REVOKE UPDATE, DELETE, TRUNCATE ON ai_prism.admin_audit FROM ${r}`)
     }
     await c.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ai_prism TO ${r}`)
+    // F5 (0062): the heads function is a SECURITY DEFINER read of every user's event head; PUBLIC cannot execute it, only the app role (the hub's poller) can
+    if ((await one(c, `SELECT to_regprocedure('ai_prism.aip_user_event_heads(text[])') IS NOT NULL AS ok`)).ok) {
+      await c.query(`GRANT EXECUTE ON FUNCTION ai_prism.aip_user_event_heads(text[]) TO ${r}`)
+    }
     // nothing explicit left on public: the old per-request grants (ensureSpGrants)
     // and bundle/auto_config.py gave USAGE + CREATE there. The vector type still
     // resolves through PUBLIC's USAGE, which is never touched.

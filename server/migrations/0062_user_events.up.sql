@@ -65,3 +65,7 @@ CREATE OR REPLACE FUNCTION ai_prism.aip_user_event_heads(emails text[]) RETURNS 
   AS $fn$
   SELECT h.user_email, h.last_seq FROM ai_prism.user_event_heads h WHERE h.user_email = ANY (emails)
 $fn$;
+
+-- A definer function reads every user's head, so PUBLIC must not execute it. The app role is not known here: its EXECUTE comes from the grants step that follows every
+-- migration run (server/db/grants.ts applyAppGrants), like the DML on the tables. The migration-running owner keeps it (it owns the function).
+REVOKE ALL ON FUNCTION ai_prism.aip_user_event_heads(text[]) FROM PUBLIC;
