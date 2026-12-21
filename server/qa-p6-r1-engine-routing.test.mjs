@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWebSearchEngine } from './webSearchEngine.ts'
-import { markCandidate } from './webSearch/availability.ts'
-import { resetWebSearchForTests, resolveWebSearchBackend, searchWeb, webSearchDeps, webSearchForTurn } from './webSearch/index.ts'
+import { createWebSearchEngine } from './domains/web/webSearchEngine.ts'
+import { markCandidate } from './domains/web/webSearch/availability.ts'
+import { resetWebSearchForTests, resolveWebSearchBackend, searchWeb, webSearchDeps, webSearchForTurn } from './domains/web/webSearch/index.ts'
 
 test('a selected engine routes turn search listing and tool call to its MCP service only', async () => {
   resetWebSearchForTests()

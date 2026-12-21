@@ -10,15 +10,15 @@ import { isLeaseBusy } from '../lib/artifactBusy.ts'
 import { readStudioWrite } from '../lib/studioWrite.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
-import { cleanStoredSlides } from '../sanitizeDsHtml.ts'
+import { cleanStoredSlides } from '../domains/branding/sanitizeDsHtml.ts'
 import { canonicalizeAssetIds } from '../../shared/deckPlaceholders.ts'
-import { sanitizeHtmlDeck, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../blocks.ts'
+import { sanitizeHtmlDeck, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../domains/chat/blocks.ts'
 import { buildDsStyleContract } from '../deckHtmlPolicy.ts'
 import { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'
 import { getUserModels, resolveModelId } from '../models.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'
-import { attachImagesToLastUserTurn } from '../turn.ts'
+import { attachImagesToLastUserTurn } from '../domains/chat/turn.ts'
 import { setArtifactHeaders } from '../domains/artifacts/artifactHeaders.ts'
 import { logger } from '../log.ts'
 import { refuseReadOnly } from '../lib/artifactReadOnly.ts'
@@ -151,7 +151,7 @@ const keepDocVersion = (d: Parameters<typeof deckDocVersion>[0]): { docVersion?:
 
 export default function registerDeckRoutes(app: Express, deps: DeckRouteDeps = {}) {
   const { auth = realAuth, ensureReady = realEnsureReady, getDeck = realGetDeck, getSelectedDeckTemplate = realGetSelectedDeckTemplate, renderPptxFromOps = realRenderPptxFromOps } = deps
-  // decks the model designs as a `deck` prism-block (server/blocks.js) — edited
+  // decks the model designs as a `deck` prism-block (server/domains/chat/blocks.ts) — edited
   // and exported from the Deck Studio independent of the chat message itself
   app.get('/api/decks/:id', auth, async (req, res) => {
     try {

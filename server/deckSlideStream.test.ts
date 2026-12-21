@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSlideStreamer } from './deckSlideStream.ts'
-import { sanitizeDeckSlideHtml } from './sanitizeDsHtml.ts'
+import { sanitizeDeckSlideHtml } from './domains/branding/sanitizeDsHtml.ts'
 
 type Delta = { chunk: string; reset?: boolean }
 

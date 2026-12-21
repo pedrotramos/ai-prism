@@ -10,7 +10,7 @@
 // kind of data whose read UC audits under the first person, and which another member of a project then reads through the chat
 // without UC ever seeing it. A web page or an attachment is not OBO data. The move into a project needs an acknowledgment when any
 // source is OBO.
-import type { SourceKind } from './citations.ts'
+import type { SourceKind } from './domains/chat/citations.ts'
 
 export type DataSourceKind = SourceKind | 'genie-one' | 'vector-search'
 
@@ -33,7 +33,7 @@ const OBO_KINDS: ReadonlySet<string> = new Set(['uc-table', 'genie', 'genie-one'
 const SOURCE_KINDS: ReadonlySet<string> = new Set(['uc-table', 'genie', 'document', 'index', 'web', 'file', 'uc-function', 'mcp'])
 const LABEL_MAX = 200
 
-/** The data kind of a tool call by its name (server/tools.ts: genie__<space>, ask_genie_one, vs__<index>, mcp_<slug>__<tool>, uc__<catalog>__<schema>__<name>); null for a tool that fetches no governed data. */
+/** The data kind of a tool call by its name (server/domains/chat/tools.ts: genie__<space>, ask_genie_one, vs__<index>, mcp_<slug>__<tool>, uc__<catalog>__<schema>__<name>); null for a tool that fetches no governed data. */
 export function kindOfToolName(name: unknown): DataSourceKind | null {
   const n = typeof name === 'string' ? name : ''
   if (n === 'ask_genie_one') return 'genie-one'

@@ -4,7 +4,7 @@
 //   node scripts/deck-html-qa.mjs
 //
 // Covers the two server-side guarantees the HTML deck path relies on:
-//   1. sanitizeHtmlDeck (server/blocks.js) — the shape gate + <script> strip that
+//   1. sanitizeHtmlDeck (server/domains/chat/blocks.ts) — the shape gate + <script> strip that
 //      every generated/edited deck round-trips through before it's persisted.
 //   2. renderPptxFromOps (server/decks.js) — the native .pptx assembler that
 //      turns the paint-ops the client extracts off the rendered DOM into a real
@@ -15,7 +15,7 @@
 // pure, dependency-light server functions that a broken refactor would silently
 // break.
 import JSZip from 'jszip'
-import { sanitizeHtmlDeck, sanitizeDeckOutline, extractDeckOutline, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../server/blocks.ts'
+import { sanitizeHtmlDeck, sanitizeDeckOutline, extractDeckOutline, clientWorkingSlides, parseInlineImages, spliceAttachedImages } from '../server/domains/chat/blocks.ts'
 import { renderPptxFromOps } from '../server/decks.ts'
 import { resolveDeckAssets } from '../client/src/lib/deckAssets.ts'
 import { resolveDeckCharts, findChartFigures, stripResolvedDeckCharts, encodeChartAttr } from '../shared/deckChartPlaceholders.ts'

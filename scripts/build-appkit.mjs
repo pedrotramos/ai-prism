@@ -5,7 +5,7 @@
 //                           chunks server-dist/appkit-*.mjs (our Express app is one of them)
 //   server-dist/legacy.cjs  legacy Express listener (server/index.ts), CJS — the rollback path,
 //                           plus server-dist/legacy-vendor-*.cjs (heavy deps it require()s, see LEGACY_VENDOR)
-//   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/archive/worker.ts)
+//   server-dist/archive-worker.mjs  archive extraction worker_thread entry (server/domains/chat/archive/worker.ts)
 //
 //   node scripts/build-appkit.mjs [outdir]       (default: server-dist)
 //
@@ -57,8 +57,8 @@ const RENDER_HOST_EXTERNALS = ['playwright-core', '@sparticuz/chromium']
 // vendor file is a self-contained bundle of one package: same code, split across files.
 // Add a package here when legacy.cjs grows back toward the gate (see tests/appkit-boot.test.mjs).
 const LEGACY_VENDOR = [
-  { name: 'pdf-parse', request: 'pdf-parse/lib/pdf-parse.js' }, // ~4.1 MB: server/files.ts
-  { name: 'xlsx', request: 'xlsx' }, // ~1.3 MB: server/files.ts, server/analysis.ts
+  { name: 'pdf-parse', request: 'pdf-parse/lib/pdf-parse.js' }, // ~4.1 MB: server/domains/chat/files.ts
+  { name: 'xlsx', request: 'xlsx' }, // ~1.3 MB: server/domains/chat/files.ts, server/domains/chat/analysis.ts
 ]
 
 const legacyVendorFile = (v) => `legacy-vendor-${v.name}.cjs`
@@ -142,17 +142,19 @@ function buildAppkit(outdir) {
       fsevents: path.join(stub, 'native-dev.mjs'),
     },
     // Optional native accelerators: pg/ws probe for them inside try/catch at runtime.
-    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', ...RENDER_HOST_EXTERNALS],
+    // @mlflow/core: optional peer that AppKit >= 0.77 imports dynamically from its agents
+    // plugin (not used here); left unresolved instead of failing the bundle.
+    external: ['pg-native', 'bufferutil', 'utf-8-validate', '@opentelemetry/winston-transport', '@mlflow/core', '@mlflow/core/*', ...RENDER_HOST_EXTERNALS],
   })
 }
 
-// server-dist/archive-worker.mjs: the archive extraction worker (server/archive/worker.ts). A
+// server-dist/archive-worker.mjs: the archive extraction worker (server/domains/chat/archive/worker.ts). A
 // worker_thread loads a FILE, so it cannot live inside a chunk; it is one self-contained ESM
-// file (no splitting) beside the chunks. The pool (server/archive/pool.ts) finds it next to
+// file (no splitting) beside the chunks. The pool (server/domains/chat/archive/pool.ts) finds it next to
 // itself. Same aliases/externals as the AppKit bundle: it pulls pdf-parse, mammoth, xlsx, jszip.
 function buildArchiveWorker(outdir) {
   return build({
-    entryPoints: { 'archive-worker': path.join(root, 'server/archive/worker.ts') },
+    entryPoints: { 'archive-worker': path.join(root, 'server/domains/chat/archive/worker.ts') },
     outdir,
     outExtension: { '.js': '.mjs' },
     bundle: true,

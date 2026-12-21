@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import { EMPTY_EGRESS_POLICY, classifyImageSrc, parseAllowedOrigins } from '../../../shared/urlEgressPolicy.js'
-import type { EgressPolicy } from '../../../shared/urlEgressPolicy.js'
+import { EMPTY_EGRESS_POLICY, classifyImageSrc, parseAllowedOrigins } from '../../../shared/urlEgressPolicy.ts'
+import type { EgressPolicy } from '../../../shared/urlEgressPolicy.ts'
 
 // The client side of the image-egress policy (md-exfil T4). The browser's CSP is
 // the enforcement; this store only decides what the markdown renderers draw. It

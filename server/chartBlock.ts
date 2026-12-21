@@ -9,10 +9,10 @@
 import { CHART_TYPES, type ChartData, type ChartSpec, type GeoRows } from '../shared/chartSpec.ts'
 import { chartDataSignature, droppedRows, validateChartSpec, type ChartIssue } from '../shared/chartSpecValidate.ts'
 import { downgradeChartBlock, upgradeChartBlock } from '../shared/chartSpecUpgrade.ts'
-import { isChartKind } from '../shared/chartValue.js'
+import { isChartKind } from '../shared/chartValue.ts'
 import { matchGeoRows } from '../shared/geo/match.ts'
 import { loadGeoKeyIndex } from './geoKeys.ts'
-import { candidateData } from './analysis.ts'
+import { candidateData } from './domains/chat/analysis.ts'
 import { fatalTableSeries } from '../shared/chartTable.ts'
 
 type Rec = Record<string, unknown>

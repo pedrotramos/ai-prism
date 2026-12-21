@@ -1,4 +1,4 @@
-// A small SQL identifier tokenizer shared by the Genie provenance code (server/citations.ts, server/genieProvenance.ts).
+// A small SQL identifier tokenizer shared by the Genie provenance code (server/domains/chat/citations.ts, server/domains/genie/genieProvenance.ts).
 // It keeps PART BOUNDARIES: a backtick-quoted part is ONE identifier even when it holds dots or spaces, and `` inside
 // backticks is an escaped backtick. A name is a list of parts, never a string split on dots, so the rules (exactly three
 // parts, no trailing dot, no fourth part) follow from the tokens, not from special cases.

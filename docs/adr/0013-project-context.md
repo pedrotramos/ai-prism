@@ -2,8 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-20
-- **Scope:** `server/projectContext.ts`, `server/db/projects.ts` (`getProjectTurnContext`,
-  `listFiles`), `server/routes/projects.ts`, migration `0009_project_context`
+- **Scope:** `server/domains/projects/projectContext.ts`, `server/db/projects.ts` (`getProjectTurnContext`,
+  `listFiles`), `server/domains/projects/routes/projects.ts`, migration `0009_project_context`
 
 ## Context
 
@@ -12,12 +12,12 @@ A project stores instructions (up to 20,000 characters) and files (extracted tex
 if the project did not exist. The worst case is 2.5 M characters per project, so "send
 everything" fits no model. The turn already has a seam for extra system messages
 (`registerTurnContextProvider`, used by the organization instructions and by memory), run on
-chat, continue and regenerate alike, and `server/turn.ts` and `server/llm.ts` are owned by
+chat, continue and regenerate alike, and `server/domains/chat/turn.ts` and `server/llm.ts` are owned by
 other work in the same wave.
 
 ## Decision
 
-One provider, `server/projectContext.ts`, installed from `registerProjectRoutes`, so the prompt
+One provider, `server/domains/projects/projectContext.ts`, installed from `registerProjectRoutes`, so the prompt
 order is organization instructions, project, memory. Per turn it reads the session's project as
 the caller (`withTx(req.email, req.token)`, row-level security applies) and returns two framed
 system messages:

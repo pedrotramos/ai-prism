@@ -1,4 +1,4 @@
-// Client side of conversation compaction (server/compaction.js).
+// Client side of conversation compaction (server/domains/chat/compaction.ts).
 // A compaction arrives as a message row with role 'compaction' (GET messages) or
 // as the `compaction` object of POST /api/sessions/:id/compact. It is shown as a
 // divider right after the message it is anchored at.

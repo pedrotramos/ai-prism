@@ -45,6 +45,7 @@ export const ROUTE_CLASSES: Readonly<Record<string, RouteClass>> = Object.freeze
   'POST /api/turns/:runId/background': { rank: 0, how: 'own', note: 'marks the caller’s OWN run as left behind (404 for anyone else’s)' },
   'GET /api/turns/unread': { rank: 0, how: 'own', note: 'the caller’s own unread turns: ids and a status, never content' },
   'POST /api/sessions/:id/turn/opened': { rank: 0, how: 'own', note: 'clears the caller’s OWN unread mark of a chat; another user’s call changes nothing' },
+  'POST /api/tool-approvals/:id/decision': { rank: 0, how: 'own', note: 'answers the caller’s OWN pending approval of a write MCP call (RLS + owner_email + one-time nonce; 404 for anyone else’s)' },
   'POST /api/turns/:runId/cancel': { rank: 0, how: 'own', note: 'stops the caller’s OWN run (404 for anyone else’s)' },
   'PATCH /api/sessions/:id': { rank: 3, how: 'settings', below: 'share_read_only' },
   'DELETE /api/sessions/:id': { rank: 4, how: 'owner', below: 'not_owner', note: 'only the creator deletes the chat (D83)' },
@@ -130,6 +131,7 @@ export const NOT_REACHING: readonly RegExp[] = Object.freeze([
   /^(GET|POST|DELETE|PATCH) \/api\/schedules(\/[:\w]+(\/(runs|pause|resume|run))?)?$/, // "Meus agendamentos": the caller's own schedules and runs (user_email / owner_email = me on every query; a run's chat is only read to mark it opened, by the owner's own run row)
   /^POST \/api\/schedules\/proposals\/accept$/, // the click on a proposal card saves a schedule of the caller's OWN (owner-scoped insert; no chat, no artifact)
   /^(GET|POST) \/api\/notifications(\/|$)/, // the caller's own notifications
+  /^GET \/api\/events$/, // F5: the caller's own event stream (ids and statuses of her own runs)
   /^(GET|POST|PUT|PATCH|DELETE) \/api\/deck-templates(\/|$)/, // design systems, not chats
   /^(GET|POST|DELETE) \/api\/mcp\/connections(\/|$)/,
   /^GET \/api\/mcp-apps\/status$/,

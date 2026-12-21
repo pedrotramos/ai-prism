@@ -669,6 +669,12 @@ const catalog: Record<keyof typeof en, string> = {
   'schedAdmin.errors.grant_required': 'O dono precisa autorizar o AI Prism de novo. Um admin não pode autorizar por ele; peça ao dono para abrir Agendamentos e autorizar.',
   'schedAdmin.errors.network': 'Sem conexão. Tente de novo.',
   'schedAdmin.errors.internal_error': 'Algo deu errado. Tente de novo.',
+  // C-06: a classe de uma tool MCP (uma tool de escrita pergunta ao usuário antes de executar)
+  'mcpAdmin.toolClass.label': 'Classe da tool {tool}',
+  'mcpAdmin.toolClass.auto': 'Do servidor: {class}',
+  'mcpAdmin.toolClass.read': 'Somente leitura (sem aprovação)',
+  'mcpAdmin.toolClass.write': 'Escrita (pergunta ao usuário)',
+  'mcpAdmin.toolClass.hint': 'Uma tool só conta como somente leitura se o servidor disser. Qualquer outra pergunta ao usuário antes de executar. A sua escolha aqui vale mais que a do servidor e fica registrada na auditoria.',
 }
 
 export default catalog

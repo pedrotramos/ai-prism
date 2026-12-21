@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=51eb7f72fef8f42acb5f043f083072d529dfe781 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=d9936a7d062e461d8c7a6ce39203eb5038d4873c status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -576,7 +576,7 @@ threat model; la mitad de aislamiento (row-level security) es la W2-1. Sin `prep
 
 **Por línea de comandos.** `scripts/migrate.mjs` usa las variables estándar de Postgres
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) y los mismos
-`PG_SSL_CA`/`PG_SSL_VERIFY` del app (`PG_SSL_REJECT_UNAUTHORIZED` es el nombre antiguo). En
+`PG_SSL_CA` y `PGSSL_ALLOW_UNVERIFIED` del app (la cadena se verifica por defecto; `PG_SSL_VERIFY=0` y `PG_SSL_REJECT_UNAUTHORIZED=0` son nombres antiguos de la excepción). En
 el Lakebase, use como `PGPASSWORD` una credencial de base del dueño de las tablas
 (`databricks postgres generate-database-credential <endpoint>`).
 El token de la CLI no se acepta. Cada comando imprime primero el destino
@@ -632,7 +632,7 @@ mientras se construye**: segundos al volumen actual. Si el registro es grande, d
 tranquila. El rollback es `node scripts/migrate.mjs down --to 0009`: elimina la política y el índice y no
 toca los datos. Solo `server/db/adminUsage.ts` lee el registro con la flag de admin, y devuelve agregados.
 
-**`0030_live_sharing` (compartir en vivo, lado del servidor).** Convierte las políticas en vivo dormidas de la 0027 en una función que anda. Agrega `aip_sharing_max_rank()` (el `sharing.maxRole` del admin, leído en cada comando; un valor ausente o inválido vale `manage`) y reemplaza tres funciones de la 0027 (`aip_share_rank`, `aip_my_live_session_ids`, `aip_my_live_artifact_ids`) para que todo rank que calculan quede limitado por él; agrega dos políticas de UPDATE llamadas `aips_live_post_update` (en `chat_sessions` para rank en vivo 2, y en `chat_messages` para rank en vivo 2 sobre las filas que envió quien llama: cada turno escribe `variant_group`, `updated_at` y `chart_candidates` por ellas); y reemplaza `aipj_session_guard` por la lista de columnas por rank (edit: `updated_at`, `chart_candidates`; manage suma `title`, `system_prompt`, `model`, `enabled_tools`; solo el creador cambia `user_email`, `project_id`, `ephemeral`, `embedding`) y por un freno: una conversación con un compartido en vivo válido no puede moverse a un proyecto. El modo en vivo sigue **apagado** hasta que un admin ponga `sharing.live` en `on`. Su `down` quita las dos políticas por nombre exacto, restaura los cuerpos de las funciones y del guard de la 0027, quita `aip_sharing_max_rank()` y no borra datos; después de él el turno de un editor en vivo deja de guardarse, así que apague el modo en vivo antes (`sharing.live: off`). **Residuo:** el candado de turno por conversación (`server/turnLock.ts`) vive solo en el proceso: con más de una instancia de la app, dos personas pueden iniciar un turno en la misma conversación a la vez; ambos se guardan, en orden, y no se pierde nada.
+**`0030_live_sharing` (compartir en vivo, lado del servidor).** Convierte las políticas en vivo dormidas de la 0027 en una función que anda. Agrega `aip_sharing_max_rank()` (el `sharing.maxRole` del admin, leído en cada comando; un valor ausente o inválido vale `manage`) y reemplaza tres funciones de la 0027 (`aip_share_rank`, `aip_my_live_session_ids`, `aip_my_live_artifact_ids`) para que todo rank que calculan quede limitado por él; agrega dos políticas de UPDATE llamadas `aips_live_post_update` (en `chat_sessions` para rank en vivo 2, y en `chat_messages` para rank en vivo 2 sobre las filas que envió quien llama: cada turno escribe `variant_group`, `updated_at` y `chart_candidates` por ellas); y reemplaza `aipj_session_guard` por la lista de columnas por rank (edit: `updated_at`, `chart_candidates`; manage suma `title`, `system_prompt`, `model`, `enabled_tools`; solo el creador cambia `user_email`, `project_id`, `ephemeral`, `embedding`) y por un freno: una conversación con un compartido en vivo válido no puede moverse a un proyecto. El modo en vivo sigue **apagado** hasta que un admin ponga `sharing.live` en `on`. Su `down` quita las dos políticas por nombre exacto, restaura los cuerpos de las funciones y del guard de la 0027, quita `aip_sharing_max_rank()` y no borra datos; después de él el turno de un editor en vivo deja de guardarse, así que apague el modo en vivo antes (`sharing.live: off`). **Residuo:** el candado de turno por conversación (`server/domains/chat/turnLock.ts`) vive solo en el proceso: con más de una instancia de la app, dos personas pueden iniciar un turno en la misma conversación a la vez; ambos se guardan, en orden, y no se pierde nada.
 
 **`0029_share_owner_admin` (experiencia de compartir snapshots).** Quien creó una conversación ahora ve y revoca un snapshot suyo hecho por un gerente del proyecto (`aips_source_owner_read`, `aips_source_owner_revoke`; esa persona no cambia nada más, y el `aips_share_guard` ahora deja que solo quien creó el propio enlace cambie su vigencia). La tarjeta de compartir del administrador lee y revoca enlaces mediante dos funciones SECURITY DEFINER, `aip_admin_list_shares` (solo metadatos: sin título, sin token, sin snapshot) y `aip_admin_revoke_share` (escribe solo `revoked_at`), ambas condicionadas a la flag de admin de la transacción (`app.is_admin`, definida solo después de la comprobación de admin de la app); a propósito **no hay política de admin sobre `shares`**, porque una política no puede ocultar la columna del snapshot. La `aipa_share_audit_insert` se reemplaza con una única rama añadida: quien creó la conversación puede registrar su propia acción `share.revoke` sobre la copia de un gerente, y ninguna otra acción `share.*` sobre ella (las demás acciones conservan el predicado de la 0027, así que no puede falsificar un `share.create` ni un `share.view` de un compartido ajeno). Solo DDL, sin datos. Su `down` elimina las dos políticas y las dos funciones por los nombres exactos y devuelve el guard y la política de auditoría a los cuerpos de la 0027: después, quien creó la conversación ya no ve el snapshot de un gerente y la tarjeta de admin no tiene a qué llamar. Rollback: `node scripts/migrate.mjs down --to 28`.
 
@@ -909,7 +909,7 @@ usuarios (`migrate.mjs backfill-usage`) se ejecutan solo como dueño, a mano.
 ### 6.12 Contexto del proyecto en el turno
 
 Cada turno de una conversación en un proyecto lleva las instrucciones del proyecto (siempre completas) y sus
-archivos, hasta un presupuesto de tokens (`server/projectContext.ts`, ADR 0013).
+archivos, hasta un presupuesto de tokens (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (por defecto `32000`, de `0` a `120000`): el presupuesto de archivos por
   turno. `0` apaga los archivos y mantiene las instrucciones. Es el interruptor de los archivos y la perilla
@@ -957,7 +957,7 @@ vectores de quien consulta, bajo RLS, y crece con lo que la persona ha escrito (
 
 Un agente programado ejecuta un turno de chat sin nadie frente al teclado. Esta subsección dice de quién es la
 identidad de cada parte de esa ejecución. El programador (`server/domains/schedules/index.ts`) inicia el núcleo de la ejecución (`server/domains/schedules/run.ts`,
-`runTurnHeadless` en `server/turn.ts`) solo con `AGENTS_ENABLED=1`; sin la variable nada lo inicia, las rutas de
+`runTurnHeadless` en `server/domains/chat/turn.ts`) solo con `AGENTS_ENABLED=1`; sin la variable nada lo inicia, las rutas de
 agentes responden 404 `agents_disabled` y la interfaz queda oculta. Las tres rutas interactivas de turno se comportan
 exactamente como antes. Activar, monitorear y revertir: [6.15](#615-agentes-programados-activar-permisos-monitorear-desactivar-revertir).
 
@@ -996,7 +996,7 @@ se limita a 200.000 tokens en lugar de dólares y se marca `unpriced`.
 
 **Códigos de resultado.** Una ejecución guarda un código, nunca el texto de un mensaje. Permanentes (la
 programación se desactiva de inmediato): `approval_expired`, `approval_changed`, `tool_not_admitted`,
-`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `sp_permission_denied`. Transitorios (tres
+`model_not_allowed`, `sp_model_denied`, `sp_no_user_credentials`, `owner_permission_denied`. Transitorios (tres
 seguidos la desactivan): `sp_unavailable`, `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`.
 Ninguno de los dos: `cost_cap` y `shutdown`.
 
@@ -1300,6 +1300,37 @@ Hoy las programaciones se gestionan en otros lugares:
 De lo que pedía la solicitud, los recursos compartidos son la parte que el centro lista y en la que además se puede actuar hoy: el admin
 puede cancelar un recurso compartido allí.
 
+### 6.23 Eventos en tiempo real (2.1.0): `EVENTS_PUSH`, `EVENTS_POLL_MS`
+
+Cada pestaña abierta y visible se entera, sin recargar, de que terminó una ejecución de tarea programada, de agente programado o un turno de chat en segundo
+plano de su usuario: el punto de no leído, la lista de chats y un toast. El flujo es `GET /api/events` (server-sent events, detrás de la misma identidad del
+proxy que el resto de `/api`).
+
+- **Cómo funciona.** El resultado de la ejecución y una fila de evento pequeña (ids y un estado; nunca texto ni títulos de chat) se confirman en la misma
+  transacción (`user_events`, migración 0062). La instancia que lo produjo avisa a sus propias pestañas en menos de un segundo. Cada instancia con al menos
+  una pestaña conectada también pregunta a la base, cada `EVENTS_POLL_MS` (por defecto 3000 ms), cuáles de sus usuarios tienen un evento más nuevo; así una
+  pestaña conectada a la instancia 1 se entera de lo que produjo la instancia 2 (ADR-0032). Sin nadie conectado no corre nada y la base nunca se toca, así que
+  Lakebase todavía escala a cero.
+- **Reconectar no pierde nada.** Cada evento tiene un número de secuencia por usuario, enviado como el `id:` de SSE. El navegador reconecta con `Last-Event-ID`,
+  a cualquier instancia, y los eventos perdidos se reenvían desde la tabla. Las filas se guardan 7 días y como máximo las 500 más nuevas por usuario (barrido
+  perezoso). Quien quedó atrás de eso recibe `resync` y recarga sus listas.
+- **Ajustes.**
+
+  | Variable | Por defecto | Significado |
+  | --- | --- | --- |
+  | `EVENTS_PUSH` | activo | `0` quita la ruta (responde 404), deja de escribir eventos y el cliente conserva las recargas al enfocar. Es el comportamiento de hoy. |
+  | `EVENTS_POLL_MS` | `3000` | La consulta entre instancias. `0` es el modo de instancia única: sin consulta, solo la instancia que produjo el evento avisa a sus pestañas. Con escalado horizontal, deja el valor por defecto. |
+  | `EVENTS_MAX_CONN` | `2000` | Flujos por instancia. Superado, la ruta responde `503 events_busy`. |
+  | `RATE_LIMIT_EVENTS_PER_MIN` | `30` | Conexiones por usuario por minuto, por instancia (`429` con `Retry-After`). |
+
+- **Costos a conocer.** Una consulta pequeña por instancia en cada ciclo mientras alguien está conectado. Un flujo se rota cada 10 minutos (±20%) para
+  reequilibrar las conexiones entre instancias; un usuario tiene como máximo 4 flujos (al más antiguo se le avisa `superseded`). La pestaña cierra su flujo
+  cuando está oculta o inactiva 10 minutos (la misma regla del keep-alive).
+- **Logs.** Cada 5 minutos, mientras hay flujos abiertos, el hub registra `events hub stats` (suscriptores, usuarios, consultas, entregados, resyncs). Los logs
+  llevan el hash del usuario, nunca un e-mail.
+- **Reversión.** `EVENTS_PUSH=0` y nuevo deploy, o `EVENTS_POLL_MS=0`. La migración es aditiva; su archivo down (`0062_user_events.down.sql`) borra las dos tablas
+  y la función de heads.
+
 ---
 
 ## 7. Escala y límites conocidos
@@ -1323,6 +1354,5 @@ puede cancelar un recurso compartido allí.
   [security-threat-model.md C11](security-threat-model.md#5-controles-presentes)).
 - **Rate limits:** por usuario y por proceso, 120 solicitudes `/api`/min y 12 turnos/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` los desactiva). Con varias instancias
-  de la app el techo se multiplica, y no es un tope de gasto (G4).
-- **Presupuestos de subida:** las subidas del chat y de los proyectos tienen tope por solicitud (los límites de multer de cada ruta, archivos x tamaño más el encuadre; `UPLOAD_MAX_REQUEST_MB` solo puede reducirlo), por usuario durante el análisis (`UPLOAD_MAX_PARSING_PER_USER`, 3) y por proceso en memoria (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` por encima del tope de la solicitud, 503 + `Retry-After` por encima de los demás; una subida siempre se admite cuando no hay otra en curso. Por instancia de la app.
+  de la app el techo se multiplica, y no es un tope de gasto (G4). El flujo de eventos tiene su propio balde (`RATE_LIMIT_EVENTS_PER_MIN`, [§6.23](#623-eventos-en-tiempo-real-210-events_push-events_poll_ms)).
 - **Barrido de retención:** como máximo 100.000 conversaciones por ejecución, en sentencias de 500 ([§6.8](#68-retención-instrucciones-de-la-organización-y-registro-de-auditoría-de-admin)).

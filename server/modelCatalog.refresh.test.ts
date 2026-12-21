@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 const { MODELS, modelById } = (await import('./llm.ts')) as Record<string, any>
 const { recommendedModelIds } = await import('./serving.ts')
-const { DEFAULT_MEDIA_MODEL } = await import('./transcribe.ts')
+const { DEFAULT_MEDIA_MODEL } = await import('./domains/chat/transcribe.ts')
 
 // older id -> the newer one of the same family/tier that replaced it
 const SUPERSEDED: Record<string, string> = {

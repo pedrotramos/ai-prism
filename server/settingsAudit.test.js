@@ -136,8 +136,8 @@ if (!SKIP) {
 audit = await import('./audit.ts')
 adminDb = await import('./db/admin.ts')
 retention = await import('./retention.ts')
-orgInstructions = await import('./orgInstructions.ts')
-turnLockMod = await import('./turnLock.ts')
+orgInstructions = await import('./domains/chat/orgInstructions.ts')
+turnLockMod = await import('./domains/chat/turnLock.ts')
 db = await import('./db.ts')
 
 if (!SKIP) {
@@ -273,7 +273,7 @@ test('AC-S1 lint: app.maintenance is set only by server/retention.ts (and named 
     }
   }
   for (const d of ['server', 'shared', 'scripts']) walk(path.join(REPO, d))
-  assert.deepEqual(offenders.sort(), ['server/migrations/0007_settings_audit.down.sql', 'server/migrations/0007_settings_audit.up.sql', 'server/migrations/0040_turn_runs_maintenance.up.sql', 'server/retention.ts'])
+  assert.deepEqual(offenders.sort(), ['server/migrations/0007_settings_audit.down.sql', 'server/migrations/0007_settings_audit.up.sql', 'server/migrations/0040_turn_runs_maintenance.up.sql', 'server/migrations/0062_user_events.up.sql', 'server/retention.ts'])
   const src = fs.readFileSync(path.join(HERE, 'retention.ts'), 'utf8')
   // transaction-local only: set_config(..., true), never a session-level SET
   assert.match(src, /set_config\('app\.maintenance', 'on', true\)/)
@@ -383,7 +383,7 @@ test('org instructions are installed through registerTurnContextProvider, once',
   orgInstructions.installOrgInstructions({ register })
   assert.equal(seen.length, 1)
   assert.equal(typeof seen[0], 'function')
-  const src = fs.readFileSync(path.join(HERE, 'orgInstructions.ts'), 'utf8')
+  const src = fs.readFileSync(path.join(HERE, 'domains/chat/orgInstructions.ts'), 'utf8')
   assert.match(src, /registerTurnContextProvider/)
 })
 
@@ -510,6 +510,7 @@ test('every admin mutation writes admin_audit in its own transaction, with a has
     ['admins.add', () => db.addAppAdmin(OWNER, T, B, 'user', ADM)],
     ['admins.remove', () => db.removeAppAdmin(OWNER, T, B, ADM)],
     ['mcp_catalog.upsert', () => db.upsertMcpCatalogEntry(OWNER, T, `svc-${stamp}`, { displayName: 'S', hidden: false }, ADM)],
+    ['mcp_catalog.tool_class', () => db.setMcpToolClass(OWNER, T, `svc-${stamp}`, 'create_issue', 'write', ADM)],
     ['mcp_catalog.delete', () => db.deleteMcpCatalogEntry(OWNER, T, `svc-${stamp}`, ADM)],
     ['tool_policy.set', () => db.setToolPolicy(OWNER, T, 'web', false, ADM)],
     ['template.scope', () => db.setDeckTemplateScope(OWNER, T, userTpl.id, 'global', ADM)],

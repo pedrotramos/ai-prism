@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/setup.md source-hash=32dcdc9e28fa7c16ccb7c25b6077bfecb5214450 status=machine -->
+<!-- i18n: source=docs/setup.md source-hash=d83e6b302fa043d43b4b4105168644290b8d3d17 status=current -->
 # Setup: de un clon limpio a una app funcionando
 
 [English](../setup.md) · [Português (Brasil)](../pt-BR/setup.md) · **Español**
@@ -125,6 +125,9 @@ Es seguro ejecutarlo de nuevo. La primera ejecución tarda de 10 a 20 minutos (d
 build, Lakebase, arranque de la app, smoke). Las opciones (etiquetas, usage policy, cluster
 clásico, `--skip-smoke`) están en `./deploy.sh --help` y en los [detalles de onboarding y
 despliegue](onboarding-deployment.md).
+
+Con escalado horizontal (más de una instancia de la app), deja `EVENTS_POLL_MS` en su valor por defecto: es lo que permite a una pestaña en una instancia
+enterarse de que una ejecución programada terminó en otra ([operations §6.23](operations.md#623-eventos-en-tiempo-real-210-events_push-events_poll_ms)).
 
 Si prefieres los comandos manuales, mira la Opción B de esa página; el paso de build allí
 son los mismos dos comandos.

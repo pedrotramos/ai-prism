@@ -62,7 +62,7 @@ export const skillUpload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
 })
 
-// Project sources (W2-3, server/routes/projects.ts): documents whose text is
+// Project sources (W2-3, server/domains/projects/routes/projects.ts): documents whose text is
 // extracted and kept (no bytes are stored). 25 MB per file, 10 per request;
 // past either limit the request is 413 and nothing is stored. A project holds
 // at most MAX_FILES_PER_PROJECT files (server/db/projects.js).

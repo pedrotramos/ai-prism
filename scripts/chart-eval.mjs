@@ -141,8 +141,8 @@ function userText(c) {
 /** The candidates of a case with `rows` (what an attached sheet gives the model: descriptors only, never the values). */
 async function candidatesOf(c) {
   if (!c.rows) return []
-  const { chartCandidatesFromRows } = await import('../server/analysis.ts')
-  // the turn's own allocation (server/chartCandidateIds.ts, used by server/turn.ts): one session counter, arrival order
+  const { chartCandidatesFromRows } = await import('../server/domains/chat/analysis.ts')
+  // the turn's own allocation (server/chartCandidateIds.ts, used by server/domains/chat/turn.ts): one session counter, arrival order
   const { allocateCandidateIds } = await import('../server/chartCandidateIds.ts')
   const state = { nextId: 1, items: [] }
   allocateCandidateIds(state, chartCandidatesFromRows(`${c.id}.csv`, c.rows))
@@ -150,7 +150,7 @@ async function candidatesOf(c) {
 }
 
 async function buildTurn(c) {
-  const { buildBlocksInstruction } = await import('../server/blocks.ts')
+  const { buildBlocksInstruction } = await import('../server/domains/chat/blocks.ts')
   const candidates = await candidatesOf(c)
   const system = `${BASE_SYSTEM[c.lang] || BASE_SYSTEM.en}${buildBlocksInstruction(candidates, null, { chart: true, deck: false, spreadsheet: false })}`
   if (!c.edit) return { candidates, messages: [{ role: 'system', content: system }, { role: 'user', content: userText(c) }], tools: undefined }
@@ -188,7 +188,7 @@ async function scoreRun(c, turn, out) {
     const { applyChartEdit } = await import('../server/chartTools.ts')
     return { isEdit: true, ...scoreEdit(c, out.toolCalls, out.text, applyChartEdit) }
   }
-  const { extractPrismBlocks } = await import('../server/blocks.ts')
+  const { extractPrismBlocks } = await import('../server/domains/chat/blocks.ts')
   const blocks = extractPrismBlocks(out.text, turn.candidates).blocks.filter((b) => b?.type === 'chart')
   const s = scoreChart(c, blocks[0] || null)
   const spec = blocks[0]?.spec

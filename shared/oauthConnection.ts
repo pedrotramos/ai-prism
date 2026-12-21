@@ -2,7 +2,7 @@
 //
 // One capability, `oauth_connection`, means "a confidential custom OAuth app integration created by the account admin, whose refresh
 // tokens AI Prism stores per user". It serves two features: offline schedules and the budget reading. Everything here is data: the
-// predicate that decides is server/oauthConnection.ts, and nothing in it touches the network.
+// predicate that decides is server/domains/mcp/oauthConnection.ts, and nothing in it touches the network.
 
 export type Feature = 'offline_schedules' | 'budget_usage'
 export type OrgState = 'disabled' | 'not_configured' | 'unreachable' | 'ready'

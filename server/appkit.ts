@@ -7,11 +7,13 @@
 //
 // Production: server-dist/index.cjs (server/boot.cjs) imports the bundled copy of
 // this file unless APPKIT_BOOT=0. Dev: `node server/appkit.ts`.
-import { createApp, server } from '@databricks/appkit'
+import { createApp, server, Plugin, toPlugin } from '@databricks/appkit'
 import { listenHost } from './requestIdentity.ts'
 import { requestIdHeader } from './middleware/requestId.ts'
 import { logger } from './log.ts'
 import { APPKIT_BODY_LIMIT } from './middleware/security.ts'
+import { drainTurns } from './domains/chat/turnRunner.ts'
+import { eventHub } from './domains/events/hub.ts'
 
 // index.ts listens on its own unless APPKIT_BOOT=1. Set it before index.ts is
 // evaluated (hence the dynamic import: static imports are hoisted), or the legacy
@@ -42,6 +44,28 @@ export function prependMiddleware(expressApp: LooseExpressApp, fn: unknown) {
   stack.splice(at < 0 ? stack.length : at, 0, layer as Layer)
 }
 
+// AppKit >= 0.115 owns SIGTERM and exits as soon as the plugins' shutdown() hooks return (plugin budget 10 s,
+// 15 s in total); it does NOT wait for the process.once('SIGTERM') drain in index.ts, so a turn still streaming
+// was lost (run left `running`, no assistant row; tests/appkit-shutdown.test.mjs). This plugin runs the same
+// drain inside AppKit's budget: each live run is stopped with keep-the-partial and committed. RS-7 folds
+// setup/shutdown of the other background workers into one plugin.
+class TurnDrainPlugin extends Plugin {
+  static manifest = {
+    name: 'turnDrain',
+    displayName: 'Turn drain',
+    description: 'Commits the partial answer of every live turn on SIGTERM, inside the AppKit shutdown budget',
+    resources: { required: [], optional: [] },
+  } as never
+
+  async shutdown() {
+    // F5: every open /api/events stream is told `bye shutdown` (index.ts registers no SIGTERM handler under AppKit, so the hub is closed here)
+    void eventHub.close('shutdown').catch(() => {})
+    // 8 s of stop-and-commit, then the runner force-ends what is left (cancelled, partial saved) in at most 1.5 s: inside AppKit's 10 s plugin budget
+    await drainTurns(8000).catch((e: unknown) => logger.warn('appkit: turn drain failed at shutdown', { err: e }))
+  }
+}
+const turnDrain = toPlugin(TurnDrainPlugin as never) as unknown as () => never
+
 await createApp({
   // Internal AppKit telemetry (usage pings to Databricks) is opt-out; keep it off:
   // it is metadata egress out of the customer's workspace (ADR 0001, decision 7).
@@ -63,6 +87,7 @@ await createApp({
       // the raw-parse memory bound per request under this boot.
       bodyLimit: APPKIT_BODY_LIMIT,
     }),
+    turnDrain(),
   ],
   onPluginsReady(appkit) {
     appkit.server.extend((expressApp) => {

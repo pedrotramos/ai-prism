@@ -143,7 +143,7 @@ function flushHeld(s: UsageScope): void {
   s.held = null
   for (const row of rows || []) writeRow(s, { ...row, sessionId: s.sessionId })
 }
-// A chat turn's own rows (server/turn.js): buffered from the moment the turn
+// A chat turn's own rows (server/domains/chat/turn.ts): buffered from the moment the turn
 // works on an existing session, written when the turn commits its answer — or
 // ends without a cancel (a failed turn still spent) — and dropped when the
 // client cancelled it, so a cancelled turn leaves no row at any stage. Rows

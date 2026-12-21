@@ -1,17 +1,17 @@
 {
   "oxlint": {
-    "errors": 1992,
-    "warnings": 143
+    "errors": 2014,
+    "warnings": 144
   },
   "knip": {
     "files": 1,
     "dependencies": 0,
     "devDependencies": 0,
     "unlisted": 4,
-    "binaries": 0,
+    "binaries": 1,
     "unresolved": 0,
-    "exports": 311,
-    "types": 143,
+    "exports": 318,
+    "types": 151,
     "enumMembers": 0,
     "namespaceMembers": 0,
     "duplicates": 2

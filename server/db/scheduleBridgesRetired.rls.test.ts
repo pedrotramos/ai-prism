@@ -2,6 +2,7 @@
 // FORCE RLS and the two policies 0054 made (owner ALL, scheduler read), so a rollback to 0060 leaves the old code a working table.
 //
 //   PGPORT=<port> node --test server/db/scheduleBridgesRetired.rls.test.ts       (skipped without a local Postgres with pgvector)
+import { revertedAbove } from '../../tests/helpers/migrationVersions.mjs'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -109,7 +110,7 @@ test('0061 down recreates schedule_bridges EMPTY with the original columns, FORC
   const { migrateDown, migrateUp } = await import('./migrate.ts')
   const { applyAppGrants } = await import('./grants.ts')
   const down = await migrateDown(raw, { log: quiet, to: 60 })
-  assert.deepEqual(down.reverted.filter((v) => v <= 61), [61]) // later migrations (0063 and on) come off first
+  assert.deepEqual(down.reverted, revertedAbove(60)) // every migration above 0060, derived from the files
   assert.equal(await exists(), 1)
   assert.equal((await q(`SELECT count(*)::int AS n FROM ai_prism.schedule_bridges`))[0].n, 0, 'recreated EMPTY')
   const cols = await q(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'ai_prism' AND table_name = 'schedule_bridges' ORDER BY ordinal_position`)

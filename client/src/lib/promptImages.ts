@@ -3,7 +3,7 @@
 //
 // A raster attachment's vision copy IS its original, so it travels once: the
 // server uses the original as the vision channel when `visionUrl` is absent
-// (parseInlineImages in server/blocks.js). Only an SVG sends a second, raster
+// (parseInlineImages in server/domains/chat/blocks.ts). Only an SVG sends a second, raster
 // copy. Sending both put three 5 MiB photos over the old 40 MiB body limit.
 //
 // The attachments of one request share a budget so the whole JSON body (plus

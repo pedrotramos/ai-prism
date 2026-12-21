@@ -23,7 +23,7 @@ import {
   updateAppSettings,
   validateSettingsPatch,
 } from '../db/admin.ts'
-import { installOrgInstructions, invalidateOrgInstructions } from '../orgInstructions.ts'
+import { installOrgInstructions, invalidateOrgInstructions } from '../domains/chat/orgInstructions.ts'
 import { logger } from '../log.ts'
 import { actorHash } from '../audit.ts'
 import { listAppAdmins } from '../db.ts'

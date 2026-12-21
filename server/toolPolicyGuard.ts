@@ -10,7 +10,7 @@ import { logger } from './log.ts'
 export const POLICY_READ_TIMEOUT_MS = 4000
 export const POLICY_LKG_TTL_MS = 5 * 60 * 1000
 
-// every key the app reads from the policy: the tool groups (server/tools.ts TOOL_GROUP_KEYS, kept equal by a test), the agent sources and schedules
+// every key the app reads from the policy: the tool groups (server/domains/chat/tools.ts TOOL_GROUP_KEYS, kept equal by a test), the agent sources and schedules
 export const FAIL_CLOSED_KEYS = [
   'python', 'genie-one', 'image-gen', 'web-search', 'genie', 'vector-search', 'uc', 'mcp-external', 'memory', 'agents',
   'agents.studio', 'agents.a2a', 'agents.unity', 'schedules',

@@ -49,6 +49,7 @@ const SAMPLES: Record<string, object> = {
   model_route: { type: 'model_route', model: 'm', tier: 'fast', reasoning: 'low' },
   blocks: { type: 'blocks', blocks: [], content: 'c' },
   awaiting_approval: { type: 'awaiting_approval', stepId: 's', sends: [], waitLeftMs: 1 },
+  tool_approval: { type: 'tool_approval', approvalId: 'a1', nonce: 'n'.repeat(32), toolCallId: 'c1', server: 'x', tool: 'create_issue', args: '{}', argsTruncated: false, expiresAt: '2026-12-20T00:00:00.000Z' },
   artifact_version: { type: 'artifact_version', artifactKind: 'deck', artifactId: 1, versionNo: 2, source: 'chat' },
   artifact_phase: { type: 'artifact_phase', artifactKind: 'deck', artifactId: null, phase: 'reviewing' },
   run: { type: 'run', runId: 'u', seq: 1 },
@@ -134,4 +135,16 @@ test('client checkTurnEvent: strict throws without echoing values, lenient passe
     console.warn = warn
   }
   assert.deepEqual(checkTurnEvent({ type: 'done' }, true), { type: 'done' })
+})
+
+test('C-06: the approval decision body is strict (nonce + approve|deny, nothing else) and the tool-class body takes read, write or null', async () => {
+  const { toolApprovalDecisionBody, mcpToolClassBody } = await import('./toolApprovals.ts')
+  assert.ok(toolApprovalDecisionBody.safeParse({ nonce: 'n'.repeat(32), decision: 'approve' }).success)
+  assert.ok(toolApprovalDecisionBody.safeParse({ nonce: 'n'.repeat(32), decision: 'deny' }).success)
+  for (const bad of [{}, { decision: 'approve' }, { nonce: 'short', decision: 'approve' }, { nonce: 'n'.repeat(32), decision: 'always' }, { nonce: 'n'.repeat(32), decision: 'approve', extra: 1 }, { nonce: 'n'.repeat(300), decision: 'deny' }, { nonce: 5, decision: 'deny' }]) {
+    assert.equal(toolApprovalDecisionBody.safeParse(bad).success, false, JSON.stringify(bad))
+  }
+  assert.ok(mcpToolClassBody.safeParse({ class: 'read' }).success && mcpToolClassBody.safeParse({ class: null }).success)
+  assert.equal(mcpToolClassBody.safeParse({ class: 'maybe' }).success, false)
+  assert.equal(mcpToolClassBody.safeParse({}).success, false)
 })

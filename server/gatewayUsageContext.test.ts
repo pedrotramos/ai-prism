@@ -160,7 +160,7 @@ const OK = () => new Response(JSON.stringify({ answers: { a: { noul: 0.1 } }, us
 process.env.DATABRICKS_HOST ||= 'https://dbc-test.cloud.databricks.com'
 
 test('sched-obs: the model router / system one request carries usage_context.application = ai-prism', async () => {
-  const { systemOneRequest, resetSystemOneForTests } = await import('./systemOne.ts')
+  const { systemOneRequest, resetSystemOneForTests } = await import('./domains/genie/systemOne.ts')
   resetSystemOneForTests()
   const f = stubFetch(OK)
   try {
@@ -173,7 +173,7 @@ test('sched-obs: the model router / system one request carries usage_context.app
 })
 
 test('sched-obs: the intent router (OpenJev) request carries usage_context.application = ai-prism', async () => {
-  const { classifyIntentOpenJev, resetIntentRouterForTests } = await import('./intentRouter.ts')
+  const { classifyIntentOpenJev, resetIntentRouterForTests } = await import('./domains/chat/intentRouter.ts')
   resetIntentRouterForTests()
   const f = stubFetch(OK)
   try {

@@ -20,7 +20,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { securityHeaders } from '../../server/securityHeaders.ts'
 import { security, summarizeCspReports } from '../../server/middleware/security.ts'
-import { viewResponseHeaders } from '../../server/mcpApps.ts'
+import { viewResponseHeaders } from '../../server/domains/mcp/mcpApps.ts'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.resolve(HERE, '..', 'dist')
@@ -31,7 +31,7 @@ export function fixtureKey(method, url) {
   return `${method.toUpperCase()} ${u.pathname}${u.search}`
 }
 
-// MCP Apps (W4-5): the View route with the headers of the REAL builder (server/mcpApps.ts), a context answer, a recording tool-call
+// MCP Apps (W4-5): the View route with the headers of the REAL builder (server/domains/mcp/mcpApps.ts), a context answer, a recording tool-call
 // endpoint and the feature status. The View is client/e2e/fixtures/mcp-app-view.html; every id serves it.
 const MCP_APP_VIEW = path.join(HERE, 'fixtures', 'mcp-app-view.html')
 const MCP_APP_CSP = { connectDomains: ['https://api.example.com'], resourceDomains: [], frameDomains: [], baseUriDomains: [] }
@@ -39,7 +39,7 @@ const MCP_APP_HOSTS = { appHost: '127.0.0.1', workspaceHost: 'adb-1.1.azuredatab
 
 // A detached run (v2-scope runner-t3): the server side of "re-attach to a running turn". One scripted run per fixture server, configured by
 // POST /__fixtures/turn/reset {sessionId, status: 'running' | 'interrupted'}; frames carry `id:` (the seq) and `data:` in one block, like the real
-// route (server/routes/turns.ts). GET /api/turns/:id/events replays `seq > after` (query or Last-Event-ID) and is HELD OPEN until
+// route (server/domains/chat/routes/turns.ts). GET /api/turns/:id/events replays `seq > after` (query or Last-Event-ID) and is HELD OPEN until
 // /__fixtures/turn/release (answer completes), /drop (the connection is cut, no run_end: a network blip) or a POST .../cancel (the run ends stopped).
 // /__fixtures/turn/state lists every attach's `after` and the number of cancels. Any other chat probes to a plain 204.
 const TURN_RUN_ID = '00000000-0000-4000-8000-000000000027'
@@ -153,6 +153,12 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
       if (turn.sessionId !== turnProbe[1] || (turn.status !== 'running' && turn.status !== 'interrupted')) return res.writeHead(204).end()
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ runId: TURN_RUN_ID, status: turn.status, lastSeq: turn.frames.length, route: 'send', startedAt: new Date().toISOString() }))
+    }
+    // F5: the tab's per-user push stream (GET /api/events). The fixtures have no events to push: an idle stream, held open, is not a fixture miss or a 404 in the console
+    if (u.pathname === '/api/events' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+      res.write('retry: 60000\n\n')
+      return
     }
     if (u.pathname === `/api/turns/${TURN_RUN_ID}/events` && req.method === 'GET') {
       const raw = req.headers['last-event-id'] || u.searchParams.get('after') || '0'

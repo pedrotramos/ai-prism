@@ -117,7 +117,7 @@ before(async () => {
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
   pool = await import('../../server/db/pool.ts')
-  turnLock = (await import('../../server/turnLock.ts')).turnLock
+  turnLock = (await import('../../server/domains/chat/turnLock.ts')).turnLock
   const { app } = await import('../../server/index.ts')
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
@@ -264,7 +264,7 @@ test('a personal chat carries no project context, and nothing leaks to a non-pro
 })
 
 test('every member role gets the project context (a viewer through a SCIM group included); non-members and app admins get none', { skip: SKIP }, async () => {
-  const { createProjectContextProvider } = await import('../../server/projectContext.ts')
+  const { createProjectContextProvider } = await import('../../server/domains/projects/projectContext.ts')
   const tag = `roles-${stamp}`
   const pid = await newProject(tag, `INSTR-${tag}`, [['user', MANAGER, 'manage'], ['user', VIEWER, 'view'], ['group', GROUP, 'view']])
   await upload(OWNER, pid, [[`f-${tag}.txt`, `F-${tag}`]])
@@ -346,7 +346,7 @@ test('files uploaded before 0009 (context_tokens NULL) are counted on read and s
 })
 
 test('PROJECT_CONTEXT_FILES_MAX_TOKENS=0 turns files off but keeps the instructions', { skip: SKIP }, async () => {
-  const { selectProjectContextFiles } = await import('../../server/projectContext.ts')
+  const { selectProjectContextFiles } = await import('../../server/domains/projects/projectContext.ts')
   assert.equal(selectProjectContextFiles([{ id: '1', name: 'a', contextTokens: 1 }], 0).files[0].mode, 'excluded')
 })
 
@@ -355,7 +355,7 @@ test('GET /api/projects returns { projects, limits } read from the real constant
   assert.equal(r.status, 200)
   assert.ok(Array.isArray(r.body.projects))
   const { PROJECT_FILE_LIMITS } = await import('../../server/middleware/index.ts')
-  const { SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } = await import('../../server/files.ts')
+  const { SUPPORTED_EXTENSIONS, MAX_CHARS_PER_FILE } = await import('../../server/domains/chat/files.ts')
   const { MAX_FILES_PER_PROJECT } = await import('../../server/db/projects.ts')
   assert.deepEqual(r.body.limits, {
     nameMaxChars: 200,
@@ -389,7 +389,7 @@ test('each message carries sent_by: the member who sent the prompt, and who trig
 // ---- temporary (ephemeral) chats, W3-6 ---------------------------------------------------
 
 test('a temporary chat can never be in a project, so it never gets project context (and nothing leaks into it)', { skip: SKIP }, async () => {
-  const { createProjectContextProvider } = await import('../../server/projectContext.ts')
+  const { createProjectContextProvider } = await import('../../server/domains/projects/projectContext.ts')
   const tag = `temp-${stamp}`
   const pid = await newProject(tag, `INSTR-${tag}`)
   await upload(OWNER, pid, [[`f-${tag}.txt`, `F-${tag}`]])

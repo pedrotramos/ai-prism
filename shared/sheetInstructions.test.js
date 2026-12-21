@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from './sheetInstructions.js'
+import { INSTRUCTIONS_SHEET_NAME, instructionsSheetName } from './sheetInstructions.ts'
 
 // the export names the generated sheet with this rule; the studio footer calls it with the preview's sheet names
 

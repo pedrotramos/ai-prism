@@ -47,6 +47,7 @@ const ALICE = who('alice') // owns the personal chats and the project chat
 const BOB = who('bob') // member (view) of the project; authors an artifact in Alice's project chat
 const CARL = who('carl') // outsider
 const LEAVER = who('leaver') // was a member, left
+const DAVE = who('dave') // owns a second project nobody else belongs to
 
 const opts = (database, user = SUPERUSER) => ({ host: env.PGHOST, port: Number(env.PGPORT), user, password: env.PGPASSWORD, database, ssl: false, connectionTimeoutMillis: 2000 })
 
@@ -149,6 +150,10 @@ async function seed() {
   fx.c = { deck: await deck(CARL, fx.cPersonal, 'C deck', t(19)), sheet: await sheet(CARL, fx.cPersonal, 'C sheet', t(20)), doc: await doc(CARL, fx.cPersonal, 'C doc', t(21)), image: await image(CARL, fx.cPersonal, 'c bird', t(22)) }
   fx.lDeck = await deck(LEAVER, fx.lProject, 'L deck', t(23))
   await q(`DELETE FROM project_members WHERE project_id = $1 AND principal = $2`, [fx.p, LEAVER])
+  // F6: a second project that only DAVE belongs to (the target of a forged projectId)
+  fx.p2 = String((await q(`INSERT INTO projects (name, created_by) VALUES ('P2', $1) RETURNING id`, [DAVE]))[0].id)
+  fx.dProject = await session(DAVE, 'dave project chat', { project: fx.p2 })
+  fx.dDeck = await deck(DAVE, fx.dProject, 'D secret deck', t(24))
 }
 
 /** fn(app) inside a transaction carrying this identity (rolled back). */
@@ -209,6 +214,34 @@ test('projects: every artifact of the project chats the caller is a member of; a
   const alice = await list(ALICE, { scope: 'projects' })
   assert.deepEqual(titles(alice), ['L deck', 'B deck in the project chat', 'A project deck'])
   assert.deepEqual(alice.items.map((i) => i.readOnly), [true, false, false], 'L deck is the leaver\'s chat; the other two are Alice\'s chat')
+})
+
+test('F6 projectId: a member sees exactly that project\'s artifacts (the membership scope still applies, ANDed)', { skip: SKIP }, async () => {
+  assert.deepEqual(titles(await list(BOB, { scope: 'projects', projectId: fx.p })), ['L deck', 'B deck in the project chat', 'A project deck'])
+  assert.deepEqual(titles(await list(ALICE, { scope: 'projects', projectId: fx.p, kind: 'deck', limit: '2' })), ['L deck', 'B deck in the project chat'])
+  assert.deepEqual(titles(await list(DAVE, { scope: 'projects', projectId: fx.p2 })), ['D secret deck'])
+  // two members of different projects: the unfiltered scope keeps each to their own
+  assert.deepEqual(titles(await list(DAVE, { scope: 'projects' })), ['D secret deck'])
+})
+
+test('F6 projectId: a non-member, a member who LEFT and a forged id of another project get an empty page, never an error', { skip: SKIP }, async () => {
+  assert.deepEqual((await list(CARL, { scope: 'projects', projectId: fx.p })).items, [], 'outsider')
+  assert.deepEqual((await list(LEAVER, { scope: 'projects', projectId: fx.p })).items, [], 'left the project')
+  assert.deepEqual((await list(BOB, { scope: 'projects', projectId: fx.p2 })).items, [], 'forged: a real project Bob is not in')
+  assert.deepEqual((await list(BOB, { scope: 'projects', projectId: '999999999999' })).items, [], 'forged: a project that does not exist, the same empty answer')
+  const real = await list(CARL, { scope: 'projects', projectId: fx.p2 })
+  const none = await list(CARL, { scope: 'projects', projectId: '999999999999' })
+  assert.deepEqual(real, none, 'existing and missing projects are indistinguishable')
+  assert.deepEqual((await asIdentity('', (c) => listArtifactsTx(c, '', parse({ scope: 'projects', projectId: fx.p })))).items, [], 'no identity')
+})
+
+test('F6 projectId: pages with the keyset cursor inside one project', { skip: SKIP }, async () => {
+  const first = await list(ALICE, { scope: 'projects', projectId: fx.p, limit: '2' })
+  assert.deepEqual(titles(first), ['L deck', 'B deck in the project chat'])
+  assert.ok(first.nextCursor)
+  const second = await list(ALICE, { scope: 'projects', projectId: fx.p, limit: '2', cursor: first.nextCursor })
+  assert.deepEqual(titles(second), ['A project deck'])
+  assert.equal(second.nextCursor, null)
 })
 
 test('contract: project artifact owner and readOnly follow the source chat creator, not the author', { skip: SKIP }, async () => {

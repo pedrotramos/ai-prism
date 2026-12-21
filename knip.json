@@ -4,7 +4,7 @@
     "server/index.ts",
     "server/appkit.ts",
     "server/boot.cjs",
-    "server/archive/worker.ts",
+    "server/domains/chat/archive/worker.ts",
     "client/src/main.tsx",
     "tests/run.mjs",
     "**/*.test.{js,mjs,cjs,ts,mts}",

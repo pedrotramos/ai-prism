@@ -16,7 +16,7 @@ import { Switch } from './SettingsControls.tsx'
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 
 // Settings tab: the user's authored skills (capabilities the model can be
-// routed to — see server/skills.js). Mirrors the claude.ai Skills UI: a list
+// routed to — see server/domains/skills/skills.ts). Mirrors the claude.ai Skills UI: a list
 // with search + an "Add" menu offering three ways to author — Create with
 // Claude (drops into a guided chat), Write instructions (a form), Upload a
 // SKILL.md/.zip. Admins additionally manage global (org-wide) skills.

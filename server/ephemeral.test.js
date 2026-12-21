@@ -40,7 +40,7 @@ env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
 env.APPKIT_BOOT = '1'
-env.HISTORY_RETRIEVAL = 'on' // read at import by server/turn.js: the retrieval embed path is live in this file
+env.HISTORY_RETRIEVAL = 'on' // read at import by server/domains/chat/turn.ts: the retrieval embed path is live in this file
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID
@@ -134,7 +134,7 @@ if (!SKIP) {
 }
 const { app } = await import('./index.ts')
 eph = await import('./db/ephemeral.ts')
-memory = await import('./memory.ts')
+memory = await import('./domains/memory/memory.ts')
 embeddings = await import('./lib/embeddings.ts')
 const { fakeEmbedding } = await import('../scripts/fake-gateway.mjs')
 if (!SKIP) {
@@ -351,7 +351,7 @@ test('AC2: semantic skill routing is off for a temporary chat (lexical hits and 
 })
 
 test('AC2: routeSkills with semantic:false (the async form turn.js passes) embeds nothing', { skip: SKIP }, async () => {
-  const { routeSkills } = await import('./skills.ts')
+  const { routeSkills } = await import('./domains/skills/skills.ts')
   await reset()
   const before = embedCalls()
   const out = await routeSkills({ email: A, token: 'tok' }, 'um texto longo sem gatilho nenhum', { semantic: async () => false })

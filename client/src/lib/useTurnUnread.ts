@@ -5,6 +5,7 @@
 // The same read is how this tab learns that a left turn ended: the stream was dropped when the user left, so nothing else says so. That moment is
 // reported once per left turn through `onEnded` (the opt-in desktop alert), and never for a chat the user opened again (they are watching it).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { onCatchUp, onUserEvent } from './userEvents.ts'
 import { getUnreadTurns, markTurnOpened } from '../api.ts'
 import type { UnreadTurns } from '../api.ts'
 import type { Session } from '../app/hooks/useSessions.ts'
@@ -65,6 +66,12 @@ export function useTurnUnread(openChatId: string | number | null, view: string, 
       // the dots are a courtesy: no dot is the safe answer
     }
   }, [])
+  // F5: another tab's backgrounded turn ended (or the stream was away and is back): read the dots now
+  useEffect(() => {
+    const go = () => void reload()
+    const offs = [onUserEvent('turn_finished', go), onUserEvent('resync', go), onCatchUp(go)]
+    return () => offs.forEach((off) => off())
+  }, [reload])
   const open = openChatId == null ? null : String(openChatId)
   useEffect(() => {
     void reload()

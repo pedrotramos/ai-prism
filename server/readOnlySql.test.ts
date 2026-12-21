@@ -1,7 +1,7 @@
 // The SHAPE check of the stored Genie SQL (item 34, D30): is this text exactly ONE SELECT / WITH ... SELECT statement?
 //
 // This is NOT the security boundary. Read-only is enforced by Databricks: the export statement runs with a token downscoped to
-// `sql:restricted-query` (server/genieReadOnlyToken.ts, tests in genieExport.test.ts). What is checked here is only that the text the export will
+// `sql:restricted-query` (server/domains/genie/genieReadOnlyToken.ts, tests in genieExport.test.ts). What is checked here is only that the text the export will
 // send is one query, so a second statement can never ride along and the answer's own SQL is what runs. A statement that has a side effect but
 // IS a single SELECT (`SELECT create_file(...)`, `SELECT * INTO ...`) passes on purpose: it is Databricks' restricted session that refuses it,
 // and the tests that prove it are the route tests with a mocked restricted-scope failure, not these.

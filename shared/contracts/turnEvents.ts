@@ -1,5 +1,5 @@
 // The turn event stream (RS-2): every `data: {json}` frame that /api/chat, /api/sessions/:id/continue, /regenerate and GET /api/turns/:id/events write.
-// Inventory verified against the server emitters (server/turn.ts, modelToolLoop.ts, artifactTools.ts, turnLeases.ts, artifactRefusal.ts, turnRunner.ts,
+// Inventory verified against the server emitters (server/domains/chat/turn.ts, modelToolLoop.ts, artifactTools.ts, turnLeases.ts, artifactRefusal.ts, turnRunner.ts,
 // routes/turns.ts, routes/studioAgents.ts, deckReview.ts) and the client's own handler (useTurnStream.ts): the 25 types of the architecture note plus
 // `deck_slide_review` (deckReview.ts), `replay_end` (routes/turns.ts) and `artifact_edit_refused` (artifactRefusal.ts), which the note missed. Each schema names the fields every emitter sets and is `.passthrough()`, so a field added later never breaks a parser.
 import { z } from 'zod'
@@ -33,6 +33,9 @@ export const turnEventSchema = z.discriminatedUnion('type', [
   obj({ type: z.literal('model_route'), model: z.string(), tier: z.string().optional(), reasoning: z.unknown().optional() }).passthrough(),
   obj({ type: z.literal('blocks'), blocks: z.array(z.unknown()), sources: z.array(z.unknown()).optional(), content: z.string().optional() }).passthrough(),
   obj({ type: z.literal('awaiting_approval'), stepId: z.string(), sends: z.array(z.unknown()), waitLeftMs: z.number().optional() }).passthrough(),
+  // C-06: a write MCP call waits for the owner. `nonce` is the one-time proof the decision request must carry; `args` is the arguments as pretty,
+  // truncated TEXT (never HTML); the answer is POST /api/tool-approvals/:approvalId/decision (shared/contracts/toolApprovals.ts).
+  obj({ type: z.literal('tool_approval'), approvalId: z.string(), nonce: z.string(), toolCallId: z.string(), server: z.string(), tool: z.string(), args: z.string().optional(), argsTruncated: z.boolean().optional(), expiresAt: z.string().optional() }).passthrough(),
   obj({ type: z.literal('artifact_version'), artifactKind: z.string(), artifactId: id, versionNo: z.number(), source: z.string().optional() }).passthrough(),
   obj({ type: z.literal('artifact_phase'), artifactKind: z.string().optional(), artifactId: id.nullable().optional(), phase: z.string().optional() }).passthrough(),
   obj({ type: z.literal('run'), runId: z.string(), seq: z.number() }).passthrough(),

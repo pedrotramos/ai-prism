@@ -5,8 +5,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { generateImageStaged } from './tools.ts'
-import { resolveTurnImageModel, resolveTurnImageChoice, applyImageFallbackNotice } from './turn.ts'
+import { generateImageStaged } from './domains/chat/tools.ts'
+import { resolveTurnImageModel, resolveTurnImageChoice, applyImageFallbackNotice } from './domains/chat/turn.ts'
 import { DEFAULT_IMAGE_MODEL } from './llm.ts'
 
 const req = { email: 'guard@test.invalid', token: 'tok' }
@@ -101,9 +101,9 @@ test('generate_image without a resolved model is a tool error and never reaches 
   assert.equal(called, 0)
 })
 
-// Structural backstop only: the behavioural parity (tool offered/omitted + notice on each route) is server/turnImageModel.test.ts.
+// Structural backstop only: the behavioural parity (tool offered/omitted + notice on each route) is server/domains/chat/turnImageModel.test.ts.
 test('chat, continue and regenerate all resolve the image model through prepareTurn', () => {
-  const src = fs.readFileSync(new URL('./turn.ts', import.meta.url), 'utf8')
+  const src = fs.readFileSync(new URL('./domains/chat/turn.ts', import.meta.url), 'utf8')
   // the three routes + the headless run build their turn with prepareTurn, which is the only place that resolves
   assert.ok((src.match(/await prepareTurn\(\{/g) || []).length >= 4)
   const body = src.slice(src.indexOf('async function prepareTurn('))

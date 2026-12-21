@@ -1,11 +1,12 @@
 // The Artifacts tab (ui-polish-r3 SH3, design P3).
 //
-//   GET    /api/artifacts?kind=&scope=mine|projects&q=&cursor=&limit≤50
+//   GET    /api/artifacts?kind=&scope=mine|projects&projectId=&q=&cursor=&limit≤50
 //            200 { items: { kind, id, title, updatedAt, updatedBy, sessionId|null, projectId|null, share: null, readOnly, owner }[],
 //                  nextCursor|null }
-//            400 invalid_kind | invalid_scope | invalid_limit | invalid_query | invalid_cursor
+//            400 invalid_kind | invalid_scope | invalid_limit | invalid_query | invalid_cursor | invalid_project_id
 //          `mine` = what the caller created in his personal chats; `projects` = every artifact of the project chats he is a member of
-//          (another member's is readOnly). `shared_with_me` / `shared_by_me` (SH6) = the artifact SHARES she received / made: `share` is
+//          (another member's is readOnly). `projectId` (F6, scope=projects only; 400 invalid_project_id elsewhere) narrows that to ONE project: it is ANDed onto the membership scope, never
+//          a replacement, so a project the caller is not in (or left, or that does not exist) is the same empty page, never an error. `shared_with_me` / `shared_by_me` (SH6) = the artifact SHARES she received / made: `share` is
 //          { token, mode, myRole } (myRole 'owner' for shared_by_me); a received item has no chat (sessionId null), "open" is its share.
 //          `all` (V6, "Todos os acessíveis"): ONE item per artifact the caller reaches by any of those routes, the highest access winning; superseded copies the caller can
 //          replace by their head, and temporary chats, are left out. Its items also carry { access, versionNo, versionCount, phase, sharedVersionNos? } (design-versioning.md

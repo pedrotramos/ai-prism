@@ -1,6 +1,6 @@
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildToolDefs, quoteIdent } from './tools.ts'
+import { buildToolDefs, quoteIdent } from './domains/chat/tools.ts'
 import { readToolPolicy, resetToolPolicyCache } from './toolPolicyGuard.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -57,7 +57,7 @@ export const MAX_WALK = 2000
 export const MAX_WALK_DEPTH = 16
 
 /**
- * Characters a name may never carry. The same expression as `UNSAFE_NAME_CHARS` in server/archive/memberPolicy.ts (the test
+ * Characters a name may never carry. The same expression as `UNSAFE_NAME_CHARS` in server/domains/chat/archive/memberPolicy.ts (the test
  * compares the two sources): the server refuses a whole archive over one, so the browser drops that file instead.
  */
 // biome-ignore lint: control characters are the point

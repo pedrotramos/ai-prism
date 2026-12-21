@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { admitAgentTools, admittedToolIdentifiers, parseTurnToolRefs, FIXED_TOOL_REFS } from './admission.ts'
 import { AGENT_LIMITS } from '../agents/agents/definition.ts'
 import type { AgentToolRef } from '../agents/agents/definition.ts'
-import { TOOL_GROUP_KEYS } from '../../tools.ts'
+import { TOOL_GROUP_KEYS } from '../chat/tools.ts'
 
 const catalog = new Map([
   ['acme.tools.ok', { credentialClass: 'databricks' }],

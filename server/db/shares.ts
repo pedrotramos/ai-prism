@@ -5,6 +5,7 @@
 // Mutations write their share.* audit row in their own transaction (counts and kinds only).
 import { randomUUID } from 'node:crypto'
 import { withTx } from './pool.ts'
+import { projectGroups } from '../access.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { recordAdminAction } from '../audit.ts'
 import { MODELS } from '../llm.ts'
@@ -157,7 +158,7 @@ export async function previewShare(email: Ident, token: Ident, input: SourceInpu
     } catch {
       snapshotBytes = null
     }
-    // an unstamped message (sent_by NULL) is the chat creator's, the rule server/toolPayloads.ts authorOfMessage applies
+    // an unstamped message (sent_by NULL) is the chat creator's, the rule server/domains/chat/toolPayloads.ts authorOfMessage applies
     const chatOwner = String((await c.query(`SELECT user_email FROM chat_sessions WHERE id = $1`, [source.sessionId])).rows[0]?.user_email ?? '').trim().toLowerCase()
     const authorCount = Math.max(1, new Set(messages.map((m) => String(m.sent_by ?? chatOwner).trim().toLowerCase()).filter(Boolean)).size)
     const toolPayloadsPresent = messages.some((m) => Array.isArray(m.tool_calls) && m.tool_calls.length > 0)
@@ -195,6 +196,7 @@ export interface CreateInput {
 
 /** The checks that need the database and decide a refusal before any recipient is looked up in SCIM. */
 export async function authorizeCreate(email: Ident, token: Ident, input: Pick<CreateInput, 'mode' | 'source' | 'includeToolPayloads'> & { recipients?: { role: ShareRole }[] }): Promise<{ policy: SharingPolicy } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, token, async (c) => {
     const source = await resolveSource(c, email, input.source)
     if (isRefusal(source)) return source
@@ -231,6 +233,7 @@ export interface CreatedShare {
 }
 
 export async function createShare(email: Ident, userToken: Ident, input: CreateInput): Promise<CreatedShare | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   try {
     return await createShareTx(email, userToken, input)
   } catch (e) {
@@ -574,6 +577,7 @@ export async function listMyShares(email: Ident, token: Ident, o: ListOpts) {
 
 /** Owner only (403 not_owner for a recipient, 404 for a stranger). The window restarts from now; a revoked share stays revoked. */
 export async function setExpiry(email: Ident, userToken: Ident, shareToken: string, request: { expiresIn?: unknown; expiresInDays?: unknown }): Promise<{ expiresAt: string | null } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken)
     if (!s) return refuse(404, 'share_not_found')
@@ -595,6 +599,7 @@ export async function setExpiry(email: Ident, userToken: Ident, shareToken: stri
 
 /** Owner only, idempotent: a share already revoked answers the same. The row stays for the retention sweep (7 days). */
 export async function revokeShare(email: Ident, userToken: Ident, shareToken: string): Promise<{ revoked: true } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken)
     if (!s) return refuse(404, 'share_not_found')
@@ -633,6 +638,7 @@ async function writableRoster(c: DbClient, email: Ident, shareToken: string, rol
 }
 
 export async function addRecipient(email: Ident, userToken: Ident, shareToken: string, r: RecipientInput): Promise<{ added: boolean } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, userToken, async (c) => {
     const s = await writableRoster(c, email, shareToken, r.role, 'add')
     if (isRefusal(s)) return s
@@ -652,6 +658,7 @@ export async function addRecipient(email: Ident, userToken: Ident, shareToken: s
 }
 
 export async function setRecipientRole(email: Ident, userToken: Ident, shareToken: string, kind: string, principal: string, role: ShareRole): Promise<{ kind: string; principal: string; role: ShareRole } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, userToken, async (c) => {
     const s = await writableRoster(c, email, shareToken, role, 'patch')
     if (isRefusal(s)) return s
@@ -664,6 +671,7 @@ export async function setRecipientRole(email: Ident, userToken: Ident, shareToke
 
 /** The owner removes anyone, a live manager anyone below the owner, a recipient only herself (leaving). */
 export async function removeRecipient(email: Ident, userToken: Ident, shareToken: string, kind: string, principal: string): Promise<{ removed: true } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, userToken, async (c) => {
     const s = await loadShare(c, email, shareToken)
     if (!s) return refuse(404, 'share_not_found')
@@ -688,6 +696,7 @@ export async function readShareId(email: Ident, userToken: Ident, shareToken: st
 
 /** The role-and-rank check of an add, before anybody is looked up in SCIM: ok, or the refusal the add itself would give. */
 export async function checkRecipientWrite(email: Ident, userToken: Ident, shareToken: string, role: unknown): Promise<{ ok: true } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   return withTx(email, userToken, async (c) => {
     const s = await writableRoster(c, email, shareToken, role, 'add')
     return isRefusal(s) ? s : { ok: true as const }
@@ -709,6 +718,7 @@ const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? M
  * and the block ids are remapped to her artifacts. The share is untouched; the copy survives its revoke.
  */
 export async function forkShare(email: Ident, userToken: Ident, shareToken: string, deps: ForkDeps, opts: { versionNo?: unknown } = {}): Promise<{ sessionId: string } | { artifact: { kind: ArtifactKind; id: string } } | Refusal> {
+  projectGroups.invalidate(email) // C-10: a sharing mutation revalidates SCIM groups
   // a `versions` share forks ONE of the versions it lists (never the head, which the recipient cannot read): a new artifact in her own chat
   const asVersions = await withTx(email, userToken, async (c) => {
     const s = await openVersionsShare(c, email, shareToken)

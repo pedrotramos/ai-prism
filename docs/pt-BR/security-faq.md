@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/security-faq.md source-hash=c179d40c56812b62be5c3a5e2e0bbe47dce3c8d7 status=current -->
+<!-- i18n: source=docs/security-faq.md source-hash=25faa372c3057096bed3626fd8b9ae38ef687f55 status=current -->
 # FAQ de segurança do AI Prism
 
 [English](../security-faq.md) · **Português (Brasil)** · [Español](../es/security-faq.md)
@@ -113,7 +113,7 @@ bundle, não no `app.yaml`: o `bundle deploy` não aplica os escopos do `app.yam
   essa variável.
 - **Admins:** tabela `app_admins`, por e-mail ou por grupo do workspace (a lista de
   grupos vem do SCIM com o token do próprio usuário; se o SCIM falhar, grupos não
-  dão acesso).
+  dão acesso). A associação a grupos fica em cache por 60 s: depois de revogar um grupo, um membro ainda pode ler ou postar num chat de projeto por até 60 s, enquanto as mudanças privilegiadas (anexar/desanexar, membros, arquivos, compartilhamentos, mudanças de admin) revalidam na hora.
 - **Bootstrap:** o job de auto-config (`bundle/auto_config.py`) grava quem fez o deploy
   como primeiro admin.
 
@@ -174,26 +174,25 @@ Há três camadas, e nenhuma é suficiente sozinha:
 página da web pode trazer instruções no conteúdo, e hoje:
 
 - Descrições, instruções e schemas de tools MCP, títulos de salas Genie e comentários de
-  funções UC são neutralizados antes de chegar ao prompt (`server/toolMetadata.ts`, G7
+  funções UC são neutralizados antes de chegar ao prompt (`server/domains/chat/toolMetadata.ts`, G7
   mitigada). Isso reduz o risco; não o elimina.
 - Os resultados da busca na web vão dentro de um envelope fixo de "conteúdo externo, não
   confiável" (G12, mitigada para `web_search`). Anexos e o texto do `web_fetch` ainda
   entram no contexto sem essa marcação (G12, aberta para esses dois).
 
 O que limita o dano: as ferramentas que alcançam dados do workspace (Genie, SQL Warehouse e UC Functions, Vector Search, as conexões MCP do usuário, modelos) rodam com o token OBO do usuário, então uma injeção não alcança dados do workspace que o usuário já não alcance. O armazenamento do próprio app funciona de outro modo. O Lakebase e o Volume de imagens são alcançados com o service principal do app por padrão, e com a identidade do próprio chamador apenas como fallback ([pergunta 5](#5-quais-permissões-o-app-usa-e-em-nome-de-quem)). Em qualquer das identidades, o modelo não recebe conexão de banco e não escolhe caminho de armazenamento. Toda leitura ou escrita de dados do app é código do app que roda dentro de `withTx` com a identidade do chamador; no caminho do service principal ela roda sob row-level security, e o fallback por usuário recusa um papel que ignoraria as políticas (G15). Um arquivo de imagem só é alcançado pela sua linha em `chat_images`. Uma injeção, portanto, não amplia o que essas checagens permitem. O risco real é o modelo executar
-uma **escrita** que o usuário não pretendia. Por isso a recomendação é restringir
-ferramentas de escrita por política (`app_tool_policy`) e exigir confirmação humana.
+uma **escrita** que o usuário não pretendia. Dois controles respondem a isso. Primeiro, restringir as ferramentas de escrita por política (`app_tool_policy`). Segundo, **uma chamada emitida pelo modelo a uma ferramenta MCP externa capaz de escrever espera a aprovação do usuário, decidida no servidor** (C-06): o turno pausa, o chat mostra a ferramenta, o servidor e os argumentos, e nada é enviado até o usuário autenticado apertar Aprovar; Negar, a ausência de resposta dentro do prazo (`MCP_APPROVAL_TIMEOUT_MS`, 2 minutos por padrão) e um turno interrompido significam não, e o modelo é informado de que "o usuário recusou". Uma ferramenta é *somente leitura* apenas quando seu servidor MCP a anota com `readOnlyHint: true` sem `destructiveHint: true`; sem anotação, ou com qualquer outra combinação, é *escrita* (falha fechada), e um admin pode sobrescrever a classe por ferramenta no catálogo MCP (auditado como `mcp_catalog.tool_class`). A decisão é uma requisição autenticada separada que carrega um nonce de uso único, restrita ao dono do turno; nada que o modelo escreva ou que uma ferramenta devolva pode aprovar uma chamada. Execuções sem supervisão (agendamentos) não têm a quem perguntar, então recusam chamadas MCP de escrita com `mcp_write_headless`. Se um turno é interrompido com uma chamada de escrita em andamento, a interrupção é enviada ao transporte MCP e, como o remoto pode já ter confirmado, a chamada é registrada e exibida como **incerta**, nunca como sucesso ou falha silenciosos (C-07).
 
 ---
 
 ### 11. Há proteção contra SSRF?
 
-Sim, no fetch da web (`server/web.ts`): bloqueia `localhost`, IPs privados (IPv4 e
+Sim, no fetch da web (`server/domains/web/web.ts`): bloqueia `localhost`, IPs privados (IPv4 e
 IPv6, inclusive mapeados), resolve o DNS antes de conectar e limita redirects. Há teste
-em `server/web.test.ts`. Os usuários não informam URLs de servidores MCP: uma conexão MCP é um
+em `server/domains/web/web.test.ts`. Os usuários não informam URLs de servidores MCP: uma conexão MCP é um
 serviço do Unity Catalog, e o app monta o endereço como o host do workspace mais
 `/ai-gateway/mcp-services/<name>`, com o nome codificado como URL em um único segmento de
-caminho (`externalMcpUrl`, `server/externalMcp.ts`); `/api/mcp/connections/:name` responde
+caminho (`externalMcpUrl`, `server/domains/mcp/externalMcp.ts`); `/api/mcp/connections/:name` responde
 400 a nomes com caracteres de caminho ou de query. Quem chama o servidor externo é o
 gateway do workspace, não o app. A ferramenta `web_fetch` é o único ponto em que o próprio
 app busca uma URL pública arbitrária, e é esse o caminho com as checagens anti-SSRF.
@@ -249,21 +248,13 @@ instâncias multiplicam o teto, e um limite de requisições não é um teto de 
 
 ### 14. A conexão com o banco é verificada?
 
-**Parcialmente, e desligado por padrão (G3, aberta).** O TLS vem ligado por padrão (`PGSSLMODE=require`, definido no `app.yaml`); `PGSSLMODE=disable` o desliga e serve só para um banco local. O certificado do servidor só é verificado se você optar: defina
-`PG_SSL_CA` (um PEM ou um caminho de arquivo; ancora a CA e liga a verificação) ou
-`PG_SSL_VERIFY=1` (verifica contra o repositório de confiança do Node); um `0` explícito a
-desliga (`pgSslOptions` em `server/db/pool.ts`, `SECURITY.md`, testes em
-`server/pgSsl.test.ts`). Sem nenhuma das duas, a conexão é criptografada, mas a identidade
-do servidor não é validada, o que a deixa exposta a um intermediário que consiga
-interceptar a rede dentro do workspace. Não é o padrão porque a cadeia do Lakebase ainda
-não foi confirmada contra o repositório de confiança do runtime em um deploy real
-(G-live-6). Até lá, defina a variável no seu deploy ou aceite o risco formalmente.
+**Sim, verificado por padrão desde a 2.1.0 (G3, C-08).** O TLS vem ligado por padrão (`PGSSLMODE=require`, definido no `app.yaml`; `PGSSLMODE=disable` o desliga e serve só para um banco local) e o certificado do servidor é verificado contra o trust store do Node: o Lakebase apresenta um certificado publicamente confiável (Let's Encrypt, verificado num endpoint Autoscaling real e no host do pooler). `PG_SSL_CA` fixa uma CA no lugar. A verificação só é desligada por uma exceção explícita: `PGSSL_ALLOW_UNVERIFIED=1`, ou os antigos `PG_SSL_VERIFY=0` / `PG_SSL_REJECT_UNAUTHORIZED=0`. Cada uma registra um aviso na subida (`pgSslOptions` em `server/db/pool.ts`, `SECURITY.md`, testes em `server/pgSsl.test.ts`, inclusive um endpoint TLS falso local com certificado não confiável).
 
 ---
 
 ### 15. A aplicação tem cabeçalhos de segurança (CSP, HSTS)?
 
-**Sim para os cabeçalhos (G6); HSTS e TLS ficam com o proxy do Apps.** Em toda resposta o app define `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` e `Permissions-Policy: microphone=(self), camera=()` (o microfone só para o ditado do próprio app), remove `X-Powered-By` e envia duas CSPs:
+**Sim para os cabeçalhos (G6); o TLS fica com o proxy do Apps e o HSTS é enviado pelo app (S-02).** Em toda resposta o app define `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` e `Permissions-Policy: microphone=(self), camera=()` (o microfone só para o ditado do próprio app), `Strict-Transport-Security: max-age=31536000` (sem `includeSubDomains` nem `preload`; o proxy do Apps não envia nenhum, verificado ao vivo), remove `X-Powered-By` e envia duas CSPs:
 
 - **Aplicada** (`server/securityHeaders.ts`): `frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; default-src 'self'; script-src 'self' 'unsafe-inline'` mais as diretivas de saída `img-src`, `font-src`, `style-src`, `media-src`, `connect-src` e `frame-src` (o próprio app, `data:`, `blob:` e as origens que um admin permitiu para imagens, fontes e estilos). Vale desde a 2.0.0. `CSP_EGRESS=report` remove as diretivas de saída e de script (veja a [pergunta 21](#21-o-modelo-pode-vazar-dados-por-uma-imagem-ou-um-link-em-uma-resposta)).
 - **Report-only**, a política alvo mais estrita: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'` (`server/middleware/security.ts`). O navegador não bloqueia nada com ela; só reporta para `/api/csp-report`, que grava `csp_violation` com a diretiva e a origem bloqueada, nunca caminho nem query.

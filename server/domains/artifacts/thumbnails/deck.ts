@@ -1,7 +1,7 @@
 // A deck's first slide as a 640x360 SVG thumbnail (design-charts §5.6). The slide is sanitized again (defense in depth), its DS assets and charts are resolved
 // on the server, the DS tokens go in WITHOUT the webfonts (a card at 320 px reads fine in the system face, and the fonts would add hundreds of KB to every card),
 // and the slide is wrapped in a foreignObject at its design size, 1280x720, scaled by the viewBox.
-import { sanitizeHtmlDeck } from '../../../blocks.ts'
+import { sanitizeHtmlDeck } from '../../chat/blocks.ts'
 import { buildDeckAssetMap, resolveDeckAssets } from '../../../../shared/deckPlaceholders.ts'
 import { buildDeckTokenStyle } from '../../../../shared/deckTokenStyle.ts'
 import type { FrameTemplate } from '../../../../shared/deckTokenStyle.ts'

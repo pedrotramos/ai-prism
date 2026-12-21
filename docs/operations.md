@@ -565,7 +565,7 @@ for the roles and the manual commands.
 
 **From the command line.** `scripts/migrate.mjs` uses the standard Postgres variables
 (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`) and the app's
-`PG_SSL_CA`/`PG_SSL_VERIFY` (`PG_SSL_REJECT_UNAUTHORIZED` is its old name). On Lakebase,
+`PG_SSL_CA` and `PGSSL_ALLOW_UNVERIFIED` (the chain is verified by default; `PG_SSL_VERIFY=0` and `PG_SSL_REJECT_UNAUTHORIZED=0` are older names of the opt-out). On Lakebase,
 use a database credential of the table owner as `PGPASSWORD`
 (`databricks postgres generate-database-credential <endpoint>`). The CLI
 token is not accepted. Every command first prints its target
@@ -621,7 +621,7 @@ seconds at current volume. If the ledger is large, deploy in a quiet window. Rol
 `node scripts/migrate.mjs down --to 0009`: it drops the policy and the index and touches no data.
 Only `server/db/adminUsage.ts` reads the ledger with the admin flag, and it returns aggregates.
 
-**`0030_live_sharing` (live sharing, server side).** It turns the dormant live policies of 0027 into a working feature. It adds `aip_sharing_max_rank()` (the admin's `sharing.maxRole`, read at every statement; a missing or invalid value reads as `manage`) and replaces three of 0027's functions (`aip_share_rank`, `aip_my_live_session_ids`, `aip_my_live_artifact_ids`) so every rank they compute is capped by it; adds two UPDATE policies named `aips_live_post_update` (on `chat_sessions` for a live rank of 2, and on `chat_messages` for a live rank of 2 on the rows the caller sent: every turn writes `variant_group`, `updated_at` and `chart_candidates` through them); and replaces `aipj_session_guard` with the column allowlist per rank (edit: `updated_at`, `chart_candidates`; manage adds `title`, `system_prompt`, `model`, `enabled_tools`; only the creator changes `user_email`, `project_id`, `ephemeral`, `embedding`) and a backstop that a chat with a valid live share cannot be moved into a project. Live stays **off** until an admin sets `sharing.live` to `on`. Its `down` drops the two policies by exact name, restores 0027's function bodies and guard, drops `aip_sharing_max_rank()`, and deletes no data; after it a live editor's turn no longer commits, so turn live off first (`sharing.live: off`). **Residual:** the per-chat turn lock (`server/turnLock.ts`) is in-process: with more than one app instance two people can start a turn on the same chat at once; both commit, in order, and nothing is lost.
+**`0030_live_sharing` (live sharing, server side).** It turns the dormant live policies of 0027 into a working feature. It adds `aip_sharing_max_rank()` (the admin's `sharing.maxRole`, read at every statement; a missing or invalid value reads as `manage`) and replaces three of 0027's functions (`aip_share_rank`, `aip_my_live_session_ids`, `aip_my_live_artifact_ids`) so every rank they compute is capped by it; adds two UPDATE policies named `aips_live_post_update` (on `chat_sessions` for a live rank of 2, and on `chat_messages` for a live rank of 2 on the rows the caller sent: every turn writes `variant_group`, `updated_at` and `chart_candidates` through them); and replaces `aipj_session_guard` with the column allowlist per rank (edit: `updated_at`, `chart_candidates`; manage adds `title`, `system_prompt`, `model`, `enabled_tools`; only the creator changes `user_email`, `project_id`, `ephemeral`, `embedding`) and a backstop that a chat with a valid live share cannot be moved into a project. Live stays **off** until an admin sets `sharing.live` to `on`. Its `down` drops the two policies by exact name, restores 0027's function bodies and guard, drops `aip_sharing_max_rank()`, and deletes no data; after it a live editor's turn no longer commits, so turn live off first (`sharing.live: off`). **Residual:** the per-chat turn lock (`server/domains/chat/turnLock.ts`) is in-process: with more than one app instance two people can start a turn on the same chat at once; both commit, in order, and nothing is lost.
 
 **`0029_share_owner_admin` (snapshot sharing UX).** The creator of a chat can now see and revoke a snapshot of it that a project manager made (`aips_source_owner_read`, `aips_source_owner_revoke`; she changes nothing else, and `aips_share_guard` now lets only the share's own creator change its expiry). The admin sharing card reads and revokes shares through two SECURITY DEFINER functions, `aip_admin_list_shares` (metadata only: no title, no token, no snapshot) and `aip_admin_revoke_share` (writes `revoked_at` only), both gated on the admin flag of the transaction (`app.is_admin`, set only behind the app's admin check); there is deliberately **no admin policy on `shares`**, because a policy cannot hide the snapshot column. `aipa_share_audit_insert` is replaced with one added branch: the chat's creator may audit her own `share.revoke` of a manager's snapshot, and no other `share.*` action for it (every other action keeps the 0027 predicate, so she cannot forge a `share.create` or `share.view` for someone else's share). DDL only, no data. Its `down` drops the two policies and the two functions by exact name and restores the guard and the audit policy to their 0027 bodies: after it the chat's creator no longer sees a manager's snapshot and the admin card has nothing to call. Rollback: `node scripts/migrate.mjs down --to 28`.
 
@@ -887,7 +887,7 @@ backfill-usage`) run only as the owner, by hand.
 ### 6.12 Project context in the turn
 
 Every turn of a chat in a project carries the project's instructions (always in full) and its
-files, up to a token budget (`server/projectContext.ts`, ADR 0013).
+files, up to a token budget (`server/domains/projects/projectContext.ts`, ADR 0013).
 
 - `PROJECT_CONTEXT_FILES_MAX_TOKENS` (default `32000`, `0` to `120000`): the file budget per
   turn. `0` switches files off and keeps the instructions. It is the kill switch for files and
@@ -936,7 +936,7 @@ grows with how much the caller has written (about 0.5 s at 70,000 vectors).
 
 A scheduled agent runs one chat turn with nobody at the keyboard. This subsection says whose identity each part of
 that run uses. The scheduler (`server/domains/schedules/index.ts`) starts the run core (`server/domains/schedules/run.ts`,
-`runTurnHeadless` in `server/turn.ts`) only when `AGENTS_ENABLED=1`; with the variable absent nothing starts it, the
+`runTurnHeadless` in `server/domains/chat/turn.ts`) only when `AGENTS_ENABLED=1`; with the variable absent nothing starts it, the
 agent routes answer 404 `agents_disabled` and the UI is hidden. The three interactive turn routes behave exactly as
 before. Enabling, monitoring and rolling back: [6.15](#615-scheduled-agents-enable-grants-monitor-disable-roll-back).
 
@@ -973,7 +973,7 @@ tokens instead of dollars and flagged `unpriced`.
 
 **Outcome codes.** A run stores a code, never a message text. Permanent (the schedule is disabled at once):
 `approval_expired`, `approval_changed`, `tool_not_admitted`, `model_not_allowed`, `sp_model_denied`,
-`sp_no_user_credentials`, `sp_permission_denied`. Transient (three in a row disable it): `sp_unavailable`,
+`sp_no_user_credentials`, `owner_permission_denied`. Transient (three in a row disable it): `sp_unavailable`,
 `gateway_error`, `timeout`, `lease_lost`, `lease_expired`, `db_error`. Neither: `cost_cap` and `shutdown`.
 
 ### 6.15 Scheduled agents: enable, grants, monitor, disable, roll back
@@ -1268,6 +1268,36 @@ last access date and an admin **pause** is **not shipped**: it comes in 2.x. Tod
 
 Of what the request asked for, shares are the part the center both lists and acts on today: an admin can cancel a share there.
 
+### 6.23 Realtime events (2.1.0): `EVENTS_PUSH`, `EVENTS_POLL_MS`
+
+Every open, visible tab learns without a reload that a scheduled task run, a scheduled agent run or a backgrounded chat turn of its user
+finished: the unread dot, the chat list and a toast. The stream is `GET /api/events` (server-sent events, behind the same proxy identity as the rest of
+`/api`).
+
+- **How it works.** The run's outcome and a small event row (ids and a status; never chat text or titles) commit in the same transaction
+  (`user_events`, migration 0062). The instance that produced it tells its own tabs within a second. Every instance with at least one connected tab also asks
+  the database, once every `EVENTS_POLL_MS` (default 3000 ms), which of its users have a newer event, so a tab connected to instance 1 learns what instance 2
+  produced (ADR-0032). With nobody connected, nothing runs and the database is never touched, so Lakebase can still scale to zero.
+- **Reconnects lose nothing.** Each event has a per-user sequence number, sent as the SSE `id:`. The browser reconnects with `Last-Event-ID`, to any
+  instance, and the missed events are replayed from the table. Rows are kept 7 days and at most the newest 500 per user (lazy sweep). A reader that
+  fell behind that gets `resync` and reloads its lists.
+- **Settings.**
+
+  | Variable | Default | Meaning |
+  | --- | --- | --- |
+  | `EVENTS_PUSH` | on | `0` removes the route (it answers 404), stops writing events and the client keeps its focus reloads. Today's behaviour. |
+  | `EVENTS_POLL_MS` | `3000` | The cross-instance poll. `0` is single-instance mode: no poll, only the instance that produced the event tells its own tabs. With horizontal scaling, leave it at its default. |
+  | `EVENTS_MAX_CONN` | `2000` | Streams per instance. Past it the route answers `503 events_busy`. |
+  | `RATE_LIMIT_EVENTS_PER_MIN` | `30` | Connects per user per minute, per instance (`429` with `Retry-After`). |
+
+- **Costs to know.** One small query per instance per poll while someone is connected. A stream is rotated every 10 minutes (±20%) so connections
+  rebalance across instances; a user has at most 4 streams (the oldest is told `superseded`). The tab closes its stream when hidden or idle for 10 minutes
+  (the same rule as the keep-alive).
+- **Logs.** Every 5 minutes while streams are open the hub logs `events hub stats` (subscribers, users, polls, delivered, resyncs). Logs carry the
+  user hash, never an e-mail.
+- **Rollback.** `EVENTS_PUSH=0` and redeploy, or `EVENTS_POLL_MS=0`. The migration is additive; its down file (`0062_user_events.down.sql`) drops the two tables
+  and the heads function.
+
 ---
 
 ## 7. Scale and known limits
@@ -1290,6 +1320,6 @@ Of what the request asked for, shares are the part the center both lists and act
   [security-threat-model.md C11](security-threat-model.md#5-controls-in-place)).
 - **Rate limits:** per user and per process, 120 `/api` requests/min and 12 turns/min
   (`RATE_LIMIT_API_PER_MIN`, `RATE_LIMIT_TURNS_PER_MIN`; `0` disables). With several app
-  instances the ceiling multiplies, and it is not a spending cap (G4).
+  instances the ceiling multiplies, and it is not a spending cap (G4). The event stream has its own bucket (`RATE_LIMIT_EVENTS_PER_MIN`, [§6.23](#623-realtime-events-210-events_push-events_poll_ms)).
 - **Upload budgets:** chat and project uploads are capped per request (each route's multer limits, files x size plus framing; `UPLOAD_MAX_REQUEST_MB` can only lower it), per user while parsing (`UPLOAD_MAX_PARSING_PER_USER`, 3) and per process in memory (`UPLOAD_MAX_INFLIGHT_MB`, 640); 413 `request_too_large` over the request cap, 503 + `Retry-After` over the others; an upload is always admitted when none other is in flight. Per app instance.
 - **Retention sweep:** at most 100,000 chats per run, in statements of 500 ([§6.8](#68-retention-org-instructions-and-the-admin-audit-trail)).

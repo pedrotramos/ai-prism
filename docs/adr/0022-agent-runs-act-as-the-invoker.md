@@ -18,11 +18,10 @@ invoker (an approval node, or a per-send prompt that shows what would be sent). 
 tool is offered, so an agent cannot call another and launder an identity through it. The runner refuses a graph that
 lists one.
 
-**Two exceptions, both explicit.**
+**One exception, explicit.** (A second one, scheduled agents on the app's service principal, was removed by ADR-0031: they act as their owner.)
 - **A2A `app-credential`** runs as the app (`runsAs: 'app'`): the call carries a secret the app's service principal read
   from Unity Catalog, never the invoker's token. An admin opts in per agent and the catalog shows the chip **Runs as the
   app**, because the remote agent loses per-user authorization (ADR-0023).
-- **Scheduled agents** run unattended as the app's service principal, because nobody is signed in (ADR-0018).
 
 ## Consequences
 

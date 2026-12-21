@@ -4,7 +4,7 @@
 //   node --test server/ucToolRefs.security.test.ts
 import test, { beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildToolDefs, invokeTool, quoteIdent, canonicalRefKind } from './tools.ts'
+import { buildToolDefs, invokeTool, quoteIdent, canonicalRefKind } from './domains/chat/tools.ts'
 import { clearUcResolveCache, ucResolveCacheSize, ucResolveCacheGet, ucResolveCachePut, UC_RESOLVE_MAX_ENTRIES, UC_RESOLVE_TTL_MS } from './ucResolveCache.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -317,3 +317,10 @@ test('coerceAttachmentItems survives malformed bundle fields', () => {
   assert.equal(items[0]!.bundle!.skipped, 0)
   assert.deepEqual(items[0]!.bundle!.skippedList, [])
 })
+
+test('C-07: a call recorded as `uncertain` is drawn as failed with its reason, never as done', async () => {
+  const { toolCallView } = await import('./logic.ts')
+  const v = toolCallView({ status: 'uncertain', durationMs: 1200, result: 'ERROR: [mcp_call_uncertain] The call to create_issue was sent, but the turn was stopped before a reply' })
+  assert.equal(v.state, 'failed')
+  assert.match(String(v.reason), /mcp_call_uncertain/)
+})
