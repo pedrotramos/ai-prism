@@ -20,6 +20,7 @@ import {
   finishTurnRunTx,
   readTurnEventsTx,
   recoverExpiredTx,
+  salvageTurnRunTx,
   requestCancelTx,
   TurnSeqError,
 } from './turnRuns.ts'
@@ -565,8 +566,7 @@ test('runner-t2 QA r1: concurrent starts on different chats cannot exceed maxAct
 // RS-5 r2: the shutdown salvage (the drain deadline's last resort) writes ONE assistant row per run, guarded in SQL by the run id, however many
 // callers race to it, and never after the run ended or when the engine already saved the turn's answer.
 const salvage = async (d: Dep, email: string, runId: string, content: string, instanceId = 'inst-1') => {
-  const mod = (await import('./turnRuns.ts')) as Record<string, any>
-  return asApp(d, email, (c) => mod.salvageTurnRunTx(c, email, runId, instanceId, { content })) as Promise<{ messageId: string | null; saved: boolean }>
+  return asApp(d, email, (c) => salvageTurnRunTx(c, email, runId, instanceId, { content }))
 }
 const assistantRows = (d: Dep, email: string, sessionId: string) =>
   asApp(d, email, async (c) => (await c.query(`SELECT id, content FROM chat_messages WHERE session_id = $1 AND role = 'assistant' ORDER BY id`, [sessionId])).rows)
@@ -599,7 +599,7 @@ test('salvageTurnRun: a run that already ended, another instance\'s run and anot
 test('salvageTurnRun: when the engine already saved this turn\'s answer, the salvage adopts it instead of writing a second one', { skip: SKIP }, async () => {
   const d = await deployment()
   const s = await session(d, ANA)
-  const run = (await start(d, ANA, s)) as { runId: string }
+  const run = (await start(d, ANA, s, { now: new Date(Date.now() - 60_000) })) as { runId: string } // started_at on the real clock: the chat's rows are compared to it
   const saved = await asApp(d, ANA, async (c) => (await c.query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'assistant', 'the engine got there first') RETURNING id`, [s])).rows[0].id as string)
   const out = await salvage(d, ANA, run.runId, 'partial')
   assert.deepEqual(out, { messageId: saved, saved: false })

@@ -100,6 +100,7 @@ import { isEphemeralSession } from './db/ephemeral.ts'
 import { openSse, makeSend } from './sse.ts'
 import { turnLock } from './turnLock.ts'
 import { runnerEnabled, turnRunner, TurnRunError } from './turnRunner.ts'
+import { salvageTurnRun } from './db/turnRuns.ts'
 import type { RunnerResponse } from './turnRunner.ts'
 import { admit, sendRefusal } from './lib/liveAdmission.ts'
 import { logger } from './log.ts'
@@ -1194,8 +1195,9 @@ turnRunner.setSalvage(async (run: Loose) => {
     .map((e: Loose) => String(e.value ?? ''))
     .join('')
   const content = applyStoppedByRunnerNotice({ keep: true, reason: 'shutdown' }, partial, run.lang)
-  const saved: Loose = await addMessage(run.ownerEmail, run.userToken, { sessionId: run.sessionId, role: 'assistant', content })
-  return saved?.id ?? null
+  // one assistant row per run, guarded in SQL by the run id (server/db/turnRuns.ts salvageTurnRunTx)
+  const out = await salvageTurnRun(run.ownerEmail, run.userToken, run.runId, turnRunner.instanceId, { content })
+  return out.messageId
 })
 
 // makeSend plus a heartbeat on the session's turn lock: every event a turn

@@ -248,6 +248,25 @@ export class TurnRun {
     }
   }
 
+  /**
+   * The shutdown drain's give-up: the final commit did not return inside its cap (the store is unresponsive), so the run leaves the registry and
+   * its subscribers are released; its database row is left to the lease sweep (it is marked `interrupted` by the next recovery). Idempotent.
+   */
+  abandon(): void {
+    if (this.ceiling) clearTimeout(this.ceiling)
+    if (this.beat) clearInterval(this.beat)
+    this.status = 'interrupted'
+    this.runner.forget(this)
+    for (const s of [...this.subscribers]) {
+      try {
+        s.end('interrupted')
+      } catch {
+        // a subscriber that throws costs only itself
+      }
+    }
+    this.subscribers.clear()
+  }
+
   /** Flushes what is left, ends the run in the database, tells every subscriber, and leaves the registry. Idempotent. */
   finish(f: { status: TurnFinalStatus; errorCode: string | null; messageId: string | number | null }): Promise<void> {
     this.finishing ??= (async () => {
@@ -308,6 +327,11 @@ export class RunnerResponse {
       this.stopPing = null
       if (this.run && this.realSub) this.run.subscribers.delete(this.realSub)
     })
+  }
+
+  /** the browser already left (the run goes on without a subscriber) */
+  get gone(): boolean {
+    return this.clientGone
   }
 
   // ---- the Express surface the engine and the routes use ----
@@ -660,20 +684,38 @@ export class TurnRunner {
     this.salvage = fn
   }
 
+  private draining: Promise<void> | null = null
+
   /**
    * SIGTERM: every run this process holds is stopped with keep-the-partial and given `deadlineMs` to finish. A run whose engine did not finish
-   * by then is not abandoned: it is ended `cancelled` (`shutdown_deadline`) with whatever partial answer its events hold, inside `finalCommitMs`,
-   * so the total stays within the AppKit plugin budget (10 s) when the deadline is 8 s.
+   * by then is not abandoned: the client gets its `done` at once, then the run is ended `cancelled` (`shutdown_deadline`) with whatever partial
+   * answer its events hold, inside `finalCommitMs`, so the total stays within the AppKit plugin budget (10 s) when the deadline is 8 s.
+   * One drain at a time: a second call (another SIGTERM path) gets the first call's promise, so a run is salvaged and finished once.
    */
-  async drain(deadlineMs: number): Promise<void> {
+  drain(deadlineMs: number): Promise<void> {
+    if (this.draining) return this.draining
+    const p = this.runDrain(deadlineMs).finally(() => {
+      this.draining = null
+    })
+    this.draining = p
+    return p
+  }
+
+  private async runDrain(deadlineMs: number): Promise<void> {
     for (const { res } of [...this.runs.values()]) res.stop({ reason: 'shutdown', keep: true })
     const end = Date.now() + Math.max(0, deadlineMs)
     while (this.runs.size && Date.now() < end) await new Promise((r) => setTimeout(r, 25))
-    const left = [...this.runs.values()].map((x) => x.run)
+    const left = [...this.runs.values()]
     if (!left.length) return
     this.log.warn('turn: drain deadline reached', { remaining: left.length, deadline_ms: deadlineMs })
+    // 1. the stream's end first: the client must not wait for the database to learn the turn is over
+    for (const { run, res } of left) {
+      this.log.info('turn: ended at the shutdown deadline', { run_id: run.runId, client_gone: res.gone })
+      if (!run.events.some((e) => e?.type === 'done')) run.emit({ type: 'done' })
+    }
+    // 2. then the durable end: the partial answer saved once, the run `cancelled`
     const settle = Promise.all(
-      left.map(async (run) => {
+      left.map(async ({ run }) => {
         let messageId: string | number | null = null
         try {
           messageId = (await this.salvage?.(run)) ?? null
@@ -686,7 +728,13 @@ export class TurnRunner {
     let timer: ReturnType<typeof setTimeout> | undefined
     const timedOut = await Promise.race([settle.then(() => false), new Promise<boolean>((r) => (timer = setTimeout(() => r(true), this.finalCommitMs)))])
     clearTimeout(timer)
-    if (timedOut) this.log.warn('turn: final commit did not finish in time', { remaining: this.runs.size })
+    if (!timedOut) return
+    const abandoned = [...this.runs.values()].map((x) => x.run)
+    this.log.warn('turn: final commit did not finish in time', { remaining: abandoned.length })
+    for (const run of abandoned) {
+      this.log.warn('turn: run abandoned at shutdown', { run_id: run.runId })
+      run.abandon()
+    }
   }
 }
 

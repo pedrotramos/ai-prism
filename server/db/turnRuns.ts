@@ -12,6 +12,7 @@
 import { withTx } from './pool.ts'
 import type { DbClient, Ident } from './pool.ts'
 import { turnAdmissionLockName } from '../lockKeys.ts'
+import { insertOwnedMessage } from '../ownerScopedWrites.ts'
 
 export type TurnRoute = 'chat' | 'continue' | 'regenerate' | 'schedule'
 export type TurnRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
@@ -252,6 +253,50 @@ export async function finishTurnRunTx(c: DbClient, ownerEmail: string, runId: st
 }
 export function finishTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, f: FinishTurnRunInput): Promise<boolean> {
   return withTx(ownerEmail, token, (c) => finishTurnRunTx(c, String(ownerEmail), runId, instanceId, f)) as Promise<boolean>
+}
+
+// ---- salvageTurnRun ---------------------------------------------------------------------------------------------------
+
+/**
+ * The shutdown drain's last resort (server/turnRunner.ts drain): saves the partial answer of a run whose engine never finished it, ONCE per run.
+ * The run row is locked (`FOR UPDATE`, still `running`, held by this instance) and the saved message is recorded on it in the same transaction, so
+ * two callers racing for the same run (or a repeated call) get the same message and only the first writes it; a run that already ended gets none.
+ * If the engine already saved this turn's answer (an assistant row in the chat since the run began; one run per chat is live at a time) it is adopted,
+ * never doubled. `saved` is true only for the caller that wrote the row.
+ */
+export async function salvageTurnRunTx(
+  c: DbClient,
+  ownerEmail: string,
+  runId: string,
+  instanceId: string,
+  o: { content: string }
+): Promise<{ messageId: string | null; saved: boolean }> {
+  if (!isUuid(runId)) return { messageId: null, saved: false }
+  const r = await c.query(
+    `SELECT session_id, started_at, message_id FROM turn_runs
+      WHERE id = $1::uuid AND owner_email = $2 AND instance_id = $3 AND status = 'running' FOR UPDATE`,
+    [runId, ownerEmail, instanceId]
+  )
+  const run = r.rows[0]
+  if (!run) return { messageId: null, saved: false }
+  if (run.message_id != null) return { messageId: String(run.message_id), saved: false }
+  const had = await c.query(
+    `SELECT id FROM chat_messages WHERE session_id = $1 AND role = 'assistant' AND created_at >= $2 ORDER BY id DESC LIMIT 1`,
+    [run.session_id, run.started_at]
+  )
+  let messageId: string
+  let saved = false
+  if (had.rows.length) messageId = String(had.rows[0].id)
+  else {
+    const m = await insertOwnedMessage(c, ownerEmail, { sessionId: run.session_id, role: 'assistant', content: o.content })
+    messageId = String(m.id)
+    saved = true
+  }
+  await c.query(`UPDATE turn_runs SET message_id = $2::bigint WHERE id = $1::uuid`, [runId, messageId])
+  return { messageId, saved }
+}
+export function salvageTurnRun(ownerEmail: Ident, token: Ident, runId: string, instanceId: string, o: { content: string }) {
+  return withTx(ownerEmail, token, (c) => salvageTurnRunTx(c, String(ownerEmail), runId, instanceId, o)) as Promise<{ messageId: string | null; saved: boolean }>
 }
 
 // ---- requestCancel ---------------------------------------------------------------------------------------------------
