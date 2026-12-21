@@ -2,7 +2,7 @@
 // anything else is a registered external MCP service the toggle then uses. The managed Databricks web-search MCP is the native
 // engine's own backend, so it never appears as an MCP of its own.
 //
-//   node --test server/webSearchEngine.test.ts
+//   node --test server/domains/web/webSearchEngine.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'

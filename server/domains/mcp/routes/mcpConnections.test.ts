@@ -4,7 +4,7 @@
 // refused with a readable reason and never adopted. Identity, DB and the
 // gateway probe are injected; no database, no workspace.
 //
-//   node --test server/routes/mcpConnections.test.js
+//   node --test server/domains/mcp/routes/mcpConnections.test.js
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";

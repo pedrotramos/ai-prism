@@ -2,7 +2,7 @@
 // Identity and the data layer are fakes that follow the contract of server/db/oauthConnection.ts; RLS, the audit row and the
 // health function are proven in server/db/oauthConnection.rls.test.ts.
 //
-//   node --test server/routes/oauthConnection.test.ts
+//   node --test server/domains/mcp/routes/oauthConnection.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'

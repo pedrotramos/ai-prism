@@ -1,7 +1,7 @@
 // The optional OAuth connection capability (D60, runner-t7): the single predicate capability(email), its status model and reason
 // precedence, the health window under an injected clock, and Verify's single token call.
 //
-//   node --test server/oauthConnection.test.ts
+//   node --test server/domains/mcp/oauthConnection.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

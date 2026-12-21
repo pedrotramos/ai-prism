@@ -9,7 +9,7 @@
 //   AC7  a resource over 1 MiB, a wrong MIME or a timeout -> the plain tool result, a logged code, no record
 //   AC9  under app_sp nothing is captured
 //
-//   node --test server/mcpApps.test.ts
+//   node --test server/domains/mcp/mcpApps.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'

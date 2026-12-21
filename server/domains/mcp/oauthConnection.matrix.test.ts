@@ -3,7 +3,7 @@
 // depends on the capability module (so none of its failures can reach them). The schedule and budget rows of the matrix are proven by
 // T5/T9/B2 against the same predicate; the browser rows are in client/e2e/capability-off.spec.mjs.
 //
-//   node --test server/oauthConnection.matrix.test.ts
+//   node --test server/domains/mcp/oauthConnection.matrix.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

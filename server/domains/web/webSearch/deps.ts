@@ -24,7 +24,7 @@ export function defaultDeps(): WebSearchDeps {
     listServer: (url: string, token: string, key: string) => listMcpServerCached(url, token, key, { timeoutMs: LIST_TIMEOUT_MS }),
     /** (url, token, toolName, args, { timeoutMs, throwOnError, signal }) → { text, structuredContent } */
     callTool: (url: string, token: string, name: string, args?: Record<string, unknown> | null, opts?: Parameters<CallTool>[4]) => callMcpTool(url, token, name, args, opts),
-    /** keyed adapters' HTTP layer; null = safeGet/safePost (server/web.js) */
+    /** keyed adapters' HTTP layer; null = safeGet/safePost (server/domains/web/web.js) */
     fetchImpl: null,
     /** clock (ms) of the availability cache and of the chain walk's deadline */
     now: () => Date.now(),

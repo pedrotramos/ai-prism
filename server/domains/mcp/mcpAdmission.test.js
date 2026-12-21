@@ -4,7 +4,7 @@
 // confirmed (shared, unverified, or a classifier error) is REFUSED — fail
 // closed. The classifier is injected; no workspace, no database.
 //
-//   node --test server/mcpAdmission.test.js
+//   node --test server/domains/mcp/mcpAdmission.test.js
 import test from "node:test";
 import assert from "node:assert/strict";
 

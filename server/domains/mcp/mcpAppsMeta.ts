@@ -1,5 +1,5 @@
-// The validated shape of `_meta.ui` on a listed MCP tool (SEP-1865). A leaf module: server/mcpClient.ts needs it while listing,
-// and server/mcpApps.ts needs mcpClient to read resources, so the shared piece lives on its own.
+// The validated shape of `_meta.ui` on a listed MCP tool (SEP-1865). A leaf module: server/domains/mcp/mcpClient.ts needs it while listing,
+// and server/domains/mcp/mcpApps.ts needs mcpClient to read resources, so the shared piece lives on its own.
 
 export type McpUiVisibility = 'model' | 'app'
 export interface McpUiMeta {

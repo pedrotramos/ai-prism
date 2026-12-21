@@ -1,6 +1,6 @@
 // The per-conversation web search switch of the tools menu: a recorded { kind: 'web-search', off: true } ref
 // opts the conversation out; anything else (no ref, an on ref, other tools, junk) leaves the tool on.
-// Run: node --test server/webSearch/optOut.test.ts
+// Run: node --test server/domains/web/webSearch/optOut.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { webSearchOptedOut } from './index.ts'
