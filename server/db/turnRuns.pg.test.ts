@@ -561,3 +561,47 @@ test('runner-t2 QA r1: concurrent starts on different chats cannot exceed maxAct
   assert.equal(await start(d, ANA, s5, { maxActive: 2 }), 'limit')
   assert.ok(typeof (await start(d, ANA, s5, { maxActive: 2, now: at(120_000) })) === 'object', 'both earlier leases (60 s) have lapsed by then')
 })
+
+// RS-5 r2: the shutdown salvage (the drain deadline's last resort) writes ONE assistant row per run, guarded in SQL by the run id, however many
+// callers race to it, and never after the run ended or when the engine already saved the turn's answer.
+const salvage = async (d: Dep, email: string, runId: string, content: string, instanceId = 'inst-1') => {
+  const mod = (await import('./turnRuns.ts')) as Record<string, any>
+  return asApp(d, email, (c) => mod.salvageTurnRunTx(c, email, runId, instanceId, { content })) as Promise<{ messageId: string | null; saved: boolean }>
+}
+const assistantRows = (d: Dep, email: string, sessionId: string) =>
+  asApp(d, email, async (c) => (await c.query(`SELECT id, content FROM chat_messages WHERE session_id = $1 AND role = 'assistant' ORDER BY id`, [sessionId])).rows)
+
+test('salvageTurnRun: two racing callers write exactly one assistant row, both get its id, and the run keeps it as message_id', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s)) as { runId: string }
+  const [a, b] = await Promise.all([salvage(d, ANA, run.runId, 'partial one'), salvage(d, ANA, run.runId, 'partial two')])
+  const rows = await assistantRows(d, ANA, s)
+  assert.equal(rows.length, 1, 'one assistant row for the run')
+  assert.equal(a.messageId, rows[0].id)
+  assert.equal(b.messageId, rows[0].id)
+  assert.deepEqual([a.saved, b.saved].sort(), [false, true], 'exactly one of the two callers wrote it')
+  const meta = await asApp(d, ANA, async (c) => (await c.query(`SELECT message_id FROM turn_runs WHERE id = $1`, [run.runId])).rows[0])
+  assert.equal(String(meta.message_id), String(rows[0].id))
+})
+
+test('salvageTurnRun: a run that already ended, another instance\'s run and another owner\'s run get no row', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s)) as { runId: string }
+  assert.equal((await salvage(d, ANA, run.runId, 'x', 'inst-other')).saved, false, 'another instance does not hold the run')
+  assert.equal((await salvage(d, BIA, run.runId, 'x')).saved, false, 'another owner cannot reach the run')
+  await asApp(d, ANA, (c) => finishTurnRunTx(c, ANA, run.runId, 'inst-1', { status: 'cancelled', errorCode: null, messageId: null, now: at(1000) }))
+  assert.equal((await salvage(d, ANA, run.runId, 'late')).saved, false, 'an ended run is not salvaged')
+  assert.equal((await assistantRows(d, ANA, s)).length, 0)
+})
+
+test('salvageTurnRun: when the engine already saved this turn\'s answer, the salvage adopts it instead of writing a second one', { skip: SKIP }, async () => {
+  const d = await deployment()
+  const s = await session(d, ANA)
+  const run = (await start(d, ANA, s)) as { runId: string }
+  const saved = await asApp(d, ANA, async (c) => (await c.query(`INSERT INTO chat_messages (session_id, role, content) VALUES ($1, 'assistant', 'the engine got there first') RETURNING id`, [s])).rows[0].id as string)
+  const out = await salvage(d, ANA, run.runId, 'partial')
+  assert.deepEqual(out, { messageId: saved, saved: false })
+  assert.equal((await assistantRows(d, ANA, s)).length, 1)
+})
