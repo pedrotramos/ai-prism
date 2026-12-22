@@ -208,3 +208,37 @@ test('J7: clicking the row body opens the chat while the hover actions are shown
   }
   await ctx.close()
 })
+
+// J8 (follow-up of #441, QA f1-r3): on a 390px touch screen, keyboard focus inside an inactive pinned chat's row reveals the 44px actions; the title
+// must give up room for all of them (no action over the title text) and a tap on the title still opens the chat. Actions stay 44x44.
+test('J8: 390px touch, keyboard focus on an inactive pinned chat: actions do not cover the title; the title tap opens the chat', async ({ browser, baseURL }) => {
+  const { ctx, page } = await open(browser, baseURL, { variant: { theme: 'light', mobile: true }, pins: [{ kind: 'chat', ref: ids.s2, pinnedAt: at(0) }] })
+  await page.getByRole('button', { name: /open sidebar|menu/i }).first().click().catch(() => {})
+  const row = pinned(page).locator('li').first()
+  await row.waitFor()
+  const title = row.locator('button[title]').first()
+  await shot(page, 'pin-390-unfocused')
+  await title.focus()
+  const geo = await row.evaluate((li) => {
+    const t = li.querySelector('button[title]')
+    const span = t.querySelector('span') ?? t
+    const range = document.createRange()
+    range.selectNodeContents(span)
+    const text = range.getBoundingClientRect()
+    const acts = [...li.querySelectorAll('button')].filter((b) => b !== t && b.getBoundingClientRect().width > 0)
+    return { textRight: Math.min(text.right, span.getBoundingClientRect().right), textLeft: text.left, y: t.getBoundingClientRect().top + t.getBoundingClientRect().height / 2, acts: acts.map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, w: r.width, h: r.height } }) }
+  })
+  expect(geo.acts.length, 'actions are shown on focus').toBeGreaterThanOrEqual(3)
+  for (const a of geo.acts) {
+    expect(Math.round(a.w), 'touch target width').toBe(44)
+    expect(Math.round(a.h), 'touch target height').toBe(44)
+  }
+  const firstActionLeft = Math.min(...geo.acts.map((a) => a.l))
+  expect(geo.textRight, 'title text must end before the first action').toBeLessThanOrEqual(firstActionLeft + 0.5)
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('title') ?? null, [geo.textLeft + 8, geo.y])
+  expect(hit, 'a point on the title text hits the title button').not.toBeNull()
+  await shot(page, 'pin-390-focused')
+  await page.touchscreen.tap(geo.textLeft + 8, geo.y)
+  await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s2}$`))
+  await ctx.close()
+})
