@@ -98,10 +98,12 @@ function appConfig(text, app = 'ai-prism') {
 
 for (const flavor of ['sh', 'ps1']) {
   const skip = flavor === 'ps1' && !PWSH && 'pwsh not installed'
-  const t = (name, fn) => test(`[${flavor}] ${name}`, { skip }, () => {
-    const b = box()
-    try { fn(b, (args, env) => run(b, flavor, args, env)) } finally { rmSync(b.dir, { recursive: true, force: true }) }
-  })
+  const t = (name, fn) => {
+    void test(`[${flavor}] ${name}`, { skip }, () => {
+      const b = box()
+      try { fn(b, (args, env) => run(b, flavor, args, env)) } finally { rmSync(b.dir, { recursive: true, force: true }) }
+    })
+  }
   const ARGS = ['--account-profile', 'ACCT', 'WS']
   const appYaml = (b) => readFileSync(path.join(b.work, 'app.yaml'), 'utf8')
   const grantsOf = (res, type, name) => res.calls.filter((c) => c.argv[0] === 'grants' && c.argv[2] === type && c.argv[3] === name)

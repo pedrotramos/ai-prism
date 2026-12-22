@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=2c49900622bfba69c89b2d1d9d6b7eab93b05532 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=7c5c01eca9b028b335d9fc8ec6db0c91b17d1e38 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -62,8 +62,8 @@ Dos personas, una vez. Nada de esto se repite.
    la propia solicitud de la consola de la cuenta, así que el script crea la integración con `databricks api post` y la lee de
    vuelta. Si la API rechaza el campo, el script se detiene, imprime los valores, y creas la conexión a mano en
    **Settings > App connections** como *AI agent* con esos valores y vuelves a ejecutar (el script la encuentra por nombre).
-   El tipo no se puede cambiar después, así que una **integración Standard existente nunca se borra ni se recrea**: el script
-   avisa y sigue con ella. Para migrar, vuelve a ejecutar con `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1`; crea una nueva
+   El tipo no se puede cambiar después, así que una **integración Standard existente nunca se borra ni se recrea por la ruta de migración**: el script
+   avisa y sigue con ella (solo la bandera de incidente `--recreate-integration` borra una integración, y entonces crea la nueva como AI agent). Para migrar, vuelve a ejecutar con `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1`; crea una nueva
    integración *AI agent* llamada `AI Prism - <app> - agendamentos - agent` junto a la anterior (no se borra nada) y cambia el
    client id en `app.yaml`. Todos los usuarios autorizan sus programaciones de nuevo. Borra la integración anterior en la
    consola de la cuenta cuando nadie la necesite.

@@ -64,7 +64,7 @@ Two people, once. Nothing here repeats.
    integration through `databricks api post` and reads it back. If the API rejects the field, the script stops, prints the
    values, and you create the connection by hand in **Settings > App connections** as *AI agent* with those values, then
    rerun (the script finds it by name). The type cannot be changed afterwards, so an **existing Standard integration is
-   never deleted or recreated**: the script warns and keeps using it. To migrate, rerun with
+   never deleted or recreated by the migration path**: the script warns and keeps using it (only the separate incident flag `--recreate-integration` deletes an integration, and it then creates the new one as AI agent). To migrate, rerun with
    `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1`; it creates a new *AI agent* integration named
    `AI Prism - <app> - agendamentos - agent` next to the old one (nothing is deleted) and switches the client id in
    `app.yaml`. Every user then authorizes their schedules again. Delete the old integration in the account console when
