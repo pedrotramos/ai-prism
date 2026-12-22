@@ -87,10 +87,10 @@ export function scimMeResolver({ fetchImpl = fetch, host = workspaceHost, timeou
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-/** The 503 sent while the identity could not be verified. Carries no token or request text. */
+/** The 503 sent while the identity could not be verified. Same {error, code} shape as admin_required; the client maps the key to its own copy. Carries no token or request text. */
 export function sendIdentityUnverified(res: { status(code: number): { json(body: unknown): unknown }; setHeader?(name: string, value: string): unknown }): unknown {
   res.setHeader?.('Retry-After', String(UNVERIFIED_RETRY_AFTER_S))
-  return res.status(503).json({ error: 'Não foi possível verificar sua identidade agora. Tente novamente em instantes.', code: 'identity_unverified' })
+  return res.status(503).json({ error: 'identity_unverified', code: 'identity_unverified' })
 }
 
 function tokenHash(token: unknown): string {
