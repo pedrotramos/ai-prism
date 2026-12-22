@@ -26,28 +26,28 @@ function fixture({ entryBytes, chartBytes }) {
 }
 const run = (dist) => spawnSync(process.execPath, [script, dist], { encoding: 'utf8' })
 
-test('evaluate: the entry over the baseline fails, at it passes', () => {
+void test('evaluate: the entry over the baseline fails, at it passes', () => {
   assert.equal(evaluate({ entry: { file: 'e.js', gz: INITIAL_BASELINE_GZ }, chart: [] }), 0)
   assert.equal(evaluate({ entry: { file: 'e.js', gz: INITIAL_BASELINE_GZ + 1 }, chart: [] }), 1)
   assert.equal(evaluate({ entry: null, chart: [] }), 1)
 })
 
-test('evaluate: a chart chunk over 250 KB fails', () => {
+void test('evaluate: a chart chunk over 250 KB fails', () => {
   assert.equal(evaluate({ entry: { file: 'e.js', gz: 1 }, chart: [{ file: 'c.js', src: 'c', why: 'x', gz: CHUNK_LIMIT_GZ + 1 }] }), 1)
 })
 
-test('script exits 0 on a dist inside the budget', () => {
+void test('script exits 0 on a dist inside the budget', () => {
   const r = run(fixture({ entryBytes: 50_000, chartBytes: 50_000 }))
   assert.equal(r.status, 0, r.stdout)
 })
 
-test('script exits 1 when the entry grew past the baseline', () => {
+void test('script exits 1 when the entry grew past the baseline', () => {
   const r = run(fixture({ entryBytes: INITIAL_BASELINE_GZ + 20_000, chartBytes: 1000 }))
   assert.equal(r.status, 1)
   assert.match(r.stdout, /initial bundle grew/)
 })
 
-test('script exits 1 when a chart chunk is over 250 KB', () => {
+void test('script exits 1 when a chart chunk is over 250 KB', () => {
   const r = run(fixture({ entryBytes: 1000, chartBytes: CHUNK_LIMIT_GZ + 20_000 }))
   assert.equal(r.status, 1)
 })
