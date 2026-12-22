@@ -1,5 +1,11 @@
 {
-  "pt": {},
-  "en": {},
-  "es": {}
+  "pt": {
+    "errors.staleChunk": "A aplicação foi atualizada; recarregue a página."
+  },
+  "en": {
+    "errors.staleChunk": "The app was updated; reload the page."
+  },
+  "es": {
+    "errors.staleChunk": "La aplicación se actualizó; recarga la página."
+  }
 }

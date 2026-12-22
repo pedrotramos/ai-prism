@@ -51,5 +51,7 @@ test('an unhashed root file is not marked immutable', async () => {
 
 test('a missing asset is a 404, never the HTML fallback cached as an asset', async () => {
   const res = await fetch(`${base}/assets/missing-zzz.js`)
+  assert.equal(res.status, 404)
+  assert.doesNotMatch(res.headers.get('content-type') || '', /html/)
   assert.notEqual(res.headers.get('cache-control'), 'public, max-age=31536000, immutable')
 })

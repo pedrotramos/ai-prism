@@ -1,0 +1,3 @@
+### Fixed
+
+- **A tab left open across a redeploy no longer breaks on lazy chunks**: "Download the starter kit (.zip)" failed with "Failed to fetch dynamically imported module" because the open page still pointed at a hashed chunk the new deploy had removed (a refresh fixed it). The app now reloads once (guarded by a `sessionStorage` flag, so it can never loop) when a lazy chunk fails to load, the download shows a translated "The app was updated; reload the page." (en, pt-BR, es) if the failure persists, and the server answers a missing `/assets/*` file or any missing file with an extension with a real 404 instead of `index.html` with status 200. `index.html` was already served `no-cache`.
