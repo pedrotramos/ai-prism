@@ -213,12 +213,13 @@ test('J7: clicking the row body opens the chat while the hover actions are shown
 // must give up room for all of them (no action over the title text) and a tap on the title still opens the chat. Actions stay 44x44.
 test('J8: 390px touch, keyboard focus on an inactive pinned chat: actions do not cover the title; the title tap opens the chat', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser, baseURL, { variant: { theme: 'light', mobile: true }, pins: [{ kind: 'chat', ref: ids.s2, pinnedAt: at(0) }] })
-  await page.getByRole('button', { name: /open sidebar|menu/i }).first().click().catch(() => {})
+  await page.getByRole('button', { name: 'Open menu' }).first().click()
   const row = pinned(page).locator('li').first()
   await row.waitFor()
   const title = row.locator('button[title]').first()
   await shot(page, 'pin-390-unfocused')
   await title.focus()
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
   const geo = await row.evaluate((li) => {
     const t = li.querySelector('button[title]')
     const span = t.querySelector('span') ?? t
