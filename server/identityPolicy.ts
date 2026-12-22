@@ -27,10 +27,21 @@ const STATEFUL_GET_PATHS: RegExp[] = [
   /^\/api\/schedules\/grant\/(start|callback)$/,
 ]
 
-/** The path of a request URL without query string or trailing slash. */
+/**
+ * The request path normalized the way Express would still route it, so the registries below cannot be sidestepped:
+ * query and fragment dropped, an absolute-form target reduced to its path, case folded (Express routing is case-insensitive),
+ * duplicate and trailing slashes collapsed, and percent-encoded characters decoded EXCEPT an encoded slash or backslash
+ * (`%2F` stays inside its segment, as a route parameter would see it). Over-matching only refuses more, never less.
+ */
 export function pathOf(url: unknown): string {
-  const p = String(url ?? '').split('?')[0] || '/'
-  return p.length > 1 ? p.replace(/\/+$/, '') : p
+  let p = String(url ?? '').split('#')[0]!.split('?')[0]!
+  p = p.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '')
+  p = p.replace(/%([0-9a-f]{2})/gi, (m, h: string) => {
+    const c = String.fromCharCode(parseInt(h, 16))
+    return c === '/' || c === '\\' || c === '%' ? m : c
+  })
+  p = p.toLowerCase().replace(/\/{2,}/g, '/').replace(/\/+$/, '')
+  return p || '/'
 }
 
 function isReadMethod(method: unknown): boolean {

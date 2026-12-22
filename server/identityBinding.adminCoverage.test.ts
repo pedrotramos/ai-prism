@@ -11,9 +11,11 @@ import { readFileSync } from 'node:fs'
 import { requireAdmin } from './middleware/requireAdmin.ts'
 import { failsClosedWhileUnverified, isAdminPath } from './identityPolicy.ts'
 
+// every method the route table can hold: the dump joins a route's methods with `|` and prints app.all() as `_ALL`
 function parseRouteLine(line: string) {
-  const m = line.match(/ROUTE (GET|POST|PUT|PATCH|DELETE) (\/\S+) \[([^\]]*)\]/)
-  return m ? [{ method: m[1]!, path: m[2]!, chain: m[3]!.split(',') }] : []
+  const m = line.match(/ROUTE ([A-Z_]+(?:\|[A-Z_]+)*) (\/\S+) \[([^\]]*)\]/)
+  if (!m) return []
+  return m[1]!.split('|').map((method) => ({ method, path: m[2]!, chain: m[3]!.split(',') }))
 }
 
 const table = readFileSync(new URL('../tests/fixtures/routeTable.snapshot.txt', import.meta.url), 'utf8')
@@ -38,7 +40,7 @@ test('the scanner includes an explicit OPTIONS admin registration', () => {
 test('every requireAdmin route of the route table fails closed while unverified (its method, HEAD and OPTIONS for a GET)', () => {
   const escaped: string[] = []
   for (const { method, path } of adminRoutes) {
-    const methods = method === 'GET' ? ['GET', 'HEAD', 'OPTIONS'] : [method, 'OPTIONS']
+    const methods = method === 'GET' ? ['GET', 'HEAD', 'OPTIONS'] : method === '_ALL' ? ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'] : [method, 'OPTIONS']
     for (const m of methods) if (!failsClosedWhileUnverified(m, concrete(path))) escaped.push(`${m} ${path}`)
   }
   assert.deepEqual(escaped, [], 'admin routes that would be served while the identity is unverified: add their path to ADMIN_PATHS in server/identityPolicy.ts')
@@ -74,4 +76,32 @@ test('requireAdmin refuses a request marked identityUnverified with 503 identity
   assert.equal(sent.status, 503)
   assert.equal((sent.body as { code: string }).code, 'identity_unverified')
   assert.ok(Number(sent.headers['retry-after']) > 0)
+})
+
+test('the scanner reads every method a route line can carry (multi-method, _ALL, HEAD)', () => {
+  assert.deepEqual(parseRouteLine('1 ROUTE GET|HEAD /api/admin/x [auth,requireAdmin]').map((r) => r.method), ['GET', 'HEAD'])
+  assert.deepEqual(parseRouteLine('2 ROUTE _ALL /api/admin/y [auth,requireAdmin]').map((r) => r.method), ['_ALL'])
+  assert.deepEqual(parseRouteLine('3 USE jsonBodyParserMiddleware ^\\/?(?=\\/|$)'), [])
+})
+
+test('case, slash and percent-encoding variants of a guarded path are refused too (Express routes them to the same handler)', () => {
+  const guardedGets = ['/api/a2a/oauth/github/start', '/api/a2a/oauth/github/callback', '/api/schedules/grant/start', '/api/schedules/grant/callback', '/api/admin/settings', '/api/admins', '/api/costs/meta']
+  for (const base of guardedGets) {
+    const variants = [
+      base.toUpperCase(),
+      base.replace(/\/(\w)/g, (_m, c: string) => '/' + c.toUpperCase()),
+      base + '/',
+      base + '//',
+      base.replace('/api/', '//api//'),
+      base + '?x=1#frag',
+      base.replace(/a/g, '%61'),
+      base.replace('/api', '/%41pi'),
+      'http://example.test' + base,
+    ]
+    for (const v of variants) assert.equal(failsClosedWhileUnverified('GET', v), true, v)
+  }
+  // an encoded slash stays inside its segment: the provider param is still one segment, so this is still the OAuth start
+  assert.equal(failsClosedWhileUnverified('GET', '/api/a2a/oauth/x%2Fy/start'), true)
+  // and a plain read is still a read in every spelling
+  for (const v of ['/API/ME', '/api/me/', '/api//models', '/api/Keepalive', '/API/A2A/OAUTH', '/api/schedules/GRANT']) assert.equal(failsClosedWhileUnverified('GET', v), false, v)
 })
