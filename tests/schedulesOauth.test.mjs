@@ -55,7 +55,9 @@ function run(b, flavor, args, env = {}) {
   return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`, calls, integrations: jf('integrations.json', []), secrets: jf('secrets.json', {}) }
 }
 const cmd = (c) => c.argv.join(' ')
-const accountCalls = (res, verb) => res.calls.filter((c) => c.argv[0] === 'account' && c.argv[2] === verb)
+// the create goes through the REST `api post` (is_agent is not a typed CLI field); the other verbs through `account custom-app-integration`
+const accountCalls = (res, verb) => res.calls.filter((c) => (c.argv[0] === 'account' && c.argv[2] === verb) || (verb === 'create' && c.argv[0] === 'api' && c.argv[1] === 'post'))
+const AGENT_NAME = `${NAME} - agent`
 const putSecrets = (res) => res.calls.filter((c) => c.argv[0] === 'secrets' && c.argv[1] === 'put-secret')
 
 const SP = '00000000-1111-2222-3333-444444444444' // what the fake `apps get` answers as the app's service principal
@@ -116,6 +118,97 @@ for (const flavor of ['sh', 'ps1']) {
     assert.equal('user_authorized_scopes' in i, false)
     // absolute 365 d (D-6′): single-use refresh requires it, and the API rejects it unset
     assert.deepEqual(i.token_access_policy, POLICY)
+  })
+
+  t('AI agent: the create sends is_agent:true (REST) and the integration is created as an agent; the policy and everything else are unchanged', (b, go) => {
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    const post = res.calls.filter((c) => c.argv[0] === 'api' && c.argv[1] === 'post')
+    assert.equal(post.length, 1)
+    assert.match(post[0].argv[2], /^\/api\/2\.0\/accounts\/acct-0001\/oauth2\/custom-app-integrations$/)
+    assert.equal(post[0].json.is_agent, true)
+    assert.equal(post[0].json.confidential, false)
+    assert.deepEqual(post[0].json.redirect_urls, [REDIRECT])
+    assert.deepEqual(post[0].json.token_access_policy, POLICY)
+    assert.equal(res.integrations[0].is_agent, true)
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'account' && c.argv[2] === 'create').length, 0, 'not the typed CLI create: it would drop is_agent')
+    assert.ok(res.calls.some((c) => c.argv[0] === 'api' && c.argv[1] === 'get'), 'the answer is verified with a GET')
+  })
+
+  t('AI agent: an API that rejects is_agent fails the run with the manual steps and creates nothing', (b, go) => {
+    const res = go(ARGS, { FAKE_REJECT_IS_AGENT: '1' })
+    assert.notEqual(res.code, 0)
+    assert.match(res.out, /rejected the is_agent field/)
+    assert.match(res.out, /Settings > App connections/)
+    assert.match(res.out, /"AI agent"/)
+    assert.ok(res.out.includes(REDIRECT) && res.out.includes(NAME), res.out)
+    assert.equal(res.integrations.length, 0)
+    assert.doesNotMatch(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID/m)
+  })
+
+  t('AI agent: an API that silently drops is_agent (the GET says false) fails the run and deletes nothing', (b, go) => {
+    const res = go(ARGS, { FAKE_IGNORE_IS_AGENT: '1' })
+    assert.notEqual(res.code, 0)
+    assert.match(res.out, /is_agent=false/)
+    assert.equal(accountCalls(res, 'delete').length, 0)
+  })
+
+  t('AI agent: a GET that does not report the type only warns', (b, go) => {
+    const res = go(ARGS, { FAKE_NO_AGENT_FIELD: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.match(res.out, /could not be verified/)
+  })
+
+  const STANDARD = (over = {}) => JSON.stringify([{ integration_id: 'int-9', client_id: 'cid-9', name: NAME, confidential: false, is_agent: false, redirect_urls: [REDIRECT], scopes: WANT_SCOPES, token_access_policy: POLICY, ...over }])
+
+  t('AI agent: an existing STANDARD integration is kept: a warning with the migration steps, no create, no delete, its client id stays', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), STANDARD())
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.match(res.out, /STANDARD application/)
+    assert.match(res.out, /SCHEDULES_OAUTH_RECREATE_AS_AGENT=1/)
+    assert.match(res.out, /authorizes? the schedules again|authorize/i)
+    assert.equal(accountCalls(res, 'create').length + accountCalls(res, 'delete').length, 0)
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-9'/m)
+  })
+
+  t('AI agent: an existing agent integration is quiet: no warning, no create', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), STANDARD({ is_agent: true }))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    assert.doesNotMatch(res.out, /STANDARD application/)
+    assert.equal(accountCalls(res, 'create').length, 0)
+  })
+
+  t('AI agent: an update never sends is_agent', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), STANDARD({ is_agent: true, scopes: ['openid'] }))
+    const res = go(ARGS)
+    assert.equal(res.code, 0, res.out)
+    const up = accountCalls(res, 'update')
+    assert.equal(up.length, 1)
+    assert.equal('is_agent' in up[0].json, false)
+  })
+
+  t('AI agent: SCHEDULES_OAUTH_RECREATE_AS_AGENT=1 creates a NEW agent integration under a new name, switches the client id, deletes nothing; a rerun is a no-op', (b, go) => {
+    writeFileSync(path.join(b.state, 'integrations.json'), STANDARD())
+    const res = go(ARGS, { SCHEDULES_OAUTH_RECREATE_AS_AGENT: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.equal(accountCalls(res, 'delete').length, 0)
+    const create = accountCalls(res, 'create')
+    assert.equal(create.length, 1)
+    assert.equal(create[0].json.name, AGENT_NAME)
+    assert.equal(create[0].json.is_agent, true)
+    assert.equal(res.integrations.length, 2)
+    assert.equal(res.integrations[0].client_id, 'cid-9', 'the old one is untouched')
+    assert.match(appYaml(b), /^\s*- name: OAUTH_CONNECTION_CLIENT_ID\n\s*value: 'cid-1'/m)
+    const again = go(ARGS, { SCHEDULES_OAUTH_RECREATE_AS_AGENT: '1' })
+    assert.equal(again.code, 0, again.out)
+    assert.equal(accountCalls(again, 'create').length, 1, 'the second run created nothing new (only the first call is counted)')
+    assert.equal(again.integrations.length, 2)
+    // without the flag the agent twin is still the one in use
+    const plain = go(ARGS)
+    assert.equal(plain.code, 0, plain.out)
+    assert.match(appYaml(b), /value: 'cid-1'/)
   })
 
   t('no secret exists: nothing on stdin, no secret scope, no client secret or token key anywhere', (b, go) => {

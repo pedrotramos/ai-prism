@@ -54,6 +54,21 @@ Two people, once. Nothing here repeats.
    (`confidential: false`, PKCE S256, single-use refresh tokens, a 90-day sliding refresh and a 365-day authorization lifetime), keeps its
    redirect URL (`<app url>/api/schedules/grant/callback`) and scopes in sync with the app, and writes the **client id**
    (it is not a secret) as a plain `OAUTH_CONNECTION_CLIENT_ID` value in `app.yaml`.
+
+   **The integration is created as an "AI agent" connection** (`is_agent: true`), not a "Standard application". Why: the
+   scheduled turn is software acting for the user while the user is away, so the audit log tags its actions as
+   agent-driven, and Unity Catalog policies that restrict agents apply **on top of** the user's own permissions.
+   **Operator note:** a UC policy that restricts agents now also applies to scheduled turns; a restrictive policy shows up
+   as *permission denied* in a schedule run (the same prompt typed in the chat is not affected). The `is_agent` field is
+   **not in the public API reference**: it was taken from the account console's own request, so the script creates the
+   integration through `databricks api post` and reads it back. If the API rejects the field, the script stops, prints the
+   values, and you create the connection by hand in **Settings > App connections** as *AI agent* with those values, then
+   rerun (the script finds it by name). The type cannot be changed afterwards, so an **existing Standard integration is
+   never deleted or recreated**: the script warns and keeps using it. To migrate, rerun with
+   `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1`; it creates a new *AI agent* integration named
+   `AI Prism - <app> - agendamentos - agent` next to the old one (nothing is deleted) and switches the client id in
+   `app.yaml`. Every user then authorizes their schedules again. Delete the old integration in the account console when
+   nobody needs it.
 2. **Where the app keeps its token keys: the key-store ladder.** The deploy decides, once, and writes the answer as plain
    values in the `schedules-oauth` block of `app.yaml` (`SCHEDULES_KEY_STORE`, and when needed `SCHEDULES_KEY_SCHEMA`,
    `SCHEDULES_KEY_SCOPE`, `SCHEDULES_KEY_STORE_REASON`; none is a secret). The app never switches by itself and never probes

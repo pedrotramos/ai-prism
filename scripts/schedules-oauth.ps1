@@ -17,6 +17,9 @@ Any OTHER grant failure leaves the schedules disabled (D-7), and the script neve
 operator override. The client id and the key-store values (all plain, none a secret) go into the schedules-oauth block of app.yaml, exactly what
 server/keyStores.ts keyStoreConfig() accepts. -RecreateIntegration is for incidents only: every user authorizes again.
 Without -AccountProfile it prints the one line for the account admin and exits 0.
+AI agent type (2.1.0): the integration is created as an "AI agent" connection (is_agent:true on the REST create, an undocumented field captured from the account console;
+read the header of scripts/schedules-oauth.sh). An existing STANDARD integration is never deleted or recreated: a warning with the migration steps, unless the
+environment variable SCHEDULES_OAUTH_RECREATE_AS_AGENT=1 creates a new "<name> - agent" integration next to it and switches the client id. An update never sends is_agent.
 
 The scope list below equals OFFLINE_SCOPES + BASE_SCOPES of shared/schedulesOauth.ts (shared/schedulesOauth.test.ts keeps it so).
 Works on Windows PowerShell 5.1 and PowerShell 7; needs no Python.
@@ -132,6 +135,8 @@ $name = "AI Prism - $App - agendamentos"
 # the name before sched-k5 (a middle dot): the consent page mangles it and refuses the authorization. Built from a char code: this file stays ASCII.
 $legacyName = "AI Prism $([char]0x00B7) $App $([char]0x00B7) agendamentos"
 $desired = [ordered]@{ name = $name; confidential = $false; redirect_urls = @($redirect); scopes = @($Scopes); token_access_policy = $Policy }
+$agentName = "$name - agent"
+$recreateAsAgent = ($env:SCHEDULES_OAUTH_RECREATE_AS_AGENT -eq '1')
 
 $all = Cli-Json @('account', 'custom-app-integration', 'list', '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration list'
 # a single integration comes back unwrapped (Windows PowerShell 5.1), and some CLI versions wrap the list in {apps: [...]}
@@ -141,6 +146,8 @@ elseif ($items.Count -eq 1 -and $items[0].PSObject.Properties['integrations']) {
 $existing = @($items | Where-Object { $_ -and $_.name -eq $name })
 if ($existing.Count -gt 1) { Fail "$($existing.Count) integrations are named `"$name`": delete the extra ones in the account console and rerun." }
 $legacy = @($items | Where-Object { $_ -and $_.name -eq $legacyName })
+$agentTwin = @($items | Where-Object { $_ -and $_.name -eq $agentName })
+if ($agentTwin.Count -gt 1) { Fail "$($agentTwin.Count) integrations are named `"$agentName`": delete the extra ones in the account console and rerun." }
 if ($legacy.Count -gt 1) { Fail "$($legacy.Count) integrations are named `"$legacyName`": delete the extra ones in the account console and rerun." }
 $legacyInUse = $false
 if ($existing.Count -eq 0 -and $legacy.Count -eq 1) {
@@ -149,20 +156,84 @@ if ($existing.Count -eq 0 -and $legacy.Count -eq 1) {
   $legacyInUse = $true
 }
 $recover = "scripts/schedules-oauth.ps1 -AccountProfile $AccountProfile -App $App $Perfil"
+if ($agentTwin.Count -eq 1 -and -not $RecreateIntegration) {
+  # an earlier SCHEDULES_OAUTH_RECREATE_AS_AGENT=1 run created the agent integration: it is the one in use, the standard one is left alone
+  $existing = $agentTwin
+  [Console]::Error.WriteLine("NOTE: using the AI agent integration `"$agentName`"; the older standard integration of this app (if any) is not used and was not touched.")
+}
 
 if ($existing.Count -eq 1 -and -not $RecreateIntegration -and $existing[0].confidential -eq $true) {
   Fail ("the integration `"$name`" is a CONFIDENTIAL client and an update cannot change that. Rerun with -RecreateIntegration: " +
     'it deletes and creates the integration again, and every user must authorize again.')
 }
 
-function New-Integration {
-  $f = Json-Arg $desired
-  try { $d = Cli-Json @('account', 'custom-app-integration', 'create', '--json', "@$f", '-p', $AccountProfile, '-o', 'json') 'databricks account custom-app-integration create' -Quiet }
+function Get-AccountId {
+  if ($env:SCHEDULES_OAUTH_ACCOUNT_ID) { return $env:SCHEDULES_OAUTH_ACCOUNT_ID.Trim() }
+  $r = Invoke-Cli @('auth', 'describe', '-p', $AccountProfile, '-o', 'json')
+  $v = ''
+  if ($r.Code -eq 0) {
+    try {
+      $d = $r.Out | ConvertFrom-Json
+      if ($d.details -and $d.details.account_id) { $v = [string]$d.details.account_id }
+      elseif ($d.details -and $d.details.configuration -and $d.details.configuration.account_id) { $v = [string]$d.details.configuration.account_id.value }
+      elseif ($d.account_id) { $v = [string]$d.account_id }
+    } catch { $v = '' }
+  }
+  if (-not $v) { Fail "could not read the account id of the profile $AccountProfile (databricks auth describe); set SCHEDULES_OAUTH_ACCOUNT_ID=<account id> and rerun." }
+  $v
+}
+function Get-ApiPath([string]$Extra = '') {
+  $p = "/api/2.0/accounts/$(Get-AccountId)/oauth2/custom-app-integrations"
+  if ($Extra) { "$p/$Extra" } else { $p }
+}
+function Get-ManualSteps([string]$IntName) {
+  'Create the connection by hand: Databricks account console > Settings > App connections > Add connection, connection type "AI agent", ' +
+    "name `"$IntName`", public client (no client secret), redirect URL $redirect, scopes $(@($Scopes) -join ', '), " +
+    'access token 60 min, refresh token 129600 min (90 days) with single-use refresh tokens and an absolute session lifetime of 525600 min (365 days). ' +
+    "Then rerun (the script finds it by name): $recover"
+}
+# GET through the REST API (the typed CLI answer drops fields it does not know, such as is_agent). $null when it cannot be read.
+function Get-Integration([string]$IntegrationId) {
+  $r = Invoke-Cli @('api', 'get', (Get-ApiPath $IntegrationId), '-p', $AccountProfile)
+  if ($r.Code -ne 0) { return $null }
+  try { $d = $r.Out | ConvertFrom-Json } catch { return $null }
+  if ($d -and $d.PSObject.Properties['integration'] -and $d.integration) { $d.integration } else { $d }
+}
+# $true / $false when the answer reports is_agent, $null when it does not
+function Get-AgentFlag($d) {
+  if ($d -and $d.PSObject.Properties['is_agent'] -and ($d.is_agent -is [bool])) { return [bool]$d.is_agent }
+  $null
+}
+function New-Integration([string]$IntName = '') {
+  $body = [ordered]@{}
+  foreach ($k in $desired.Keys) { $body[$k] = $desired[$k] }
+  $body['is_agent'] = $true
+  if ($IntName) { $body['name'] = $IntName }
+  $f = Json-Arg $body
+  try { $r = Invoke-Cli @('api', 'post', (Get-ApiPath), '--json', "@$f", '-p', $AccountProfile, '-o', 'json') }
   finally { Remove-Item -Force $f -ErrorAction SilentlyContinue }
+  if ($r.Code -ne 0) {
+    if ($r.Err -match 'is_agent' -or $r.Out -match 'is_agent') {
+      Fail ('the API rejected the is_agent field (the AI agent connection type is not in the public API reference). Nothing was created. ' + (Get-ManualSteps $body['name']))
+    }
+    Fail "databricks account custom-app-integration create (REST) failed (exit code $($r.Code))"
+  }
+  $d = $null
+  try { if (-not [string]::IsNullOrWhiteSpace($r.Out)) { $d = $r.Out | ConvertFrom-Json } } catch { $d = $null }
   if (-not $d -or -not $d.client_id) {
     # the create call succeeded: the integration exists, so the rerun finds it by name and reads its client id
     $script:RecoverHint = ''
     Fail "the integration was created but the CLI answer had no client id; rerun to look it up by name: $recover"
+  }
+  $flag = $null
+  if ($d.integration_id) { $flag = Get-AgentFlag (Get-Integration ([string]$d.integration_id)) }
+  if ($flag -eq $false) {
+    $script:RecoverHint = ''
+    Fail ("the integration `"$($body['name'])`" was created but the API reports is_agent=false: it ignored the field, so it is a STANDARD application. It was NOT deleted. Delete it in the account console and create it by hand as `"AI agent`". " + (Get-ManualSteps $body['name']))
+  }
+  if ($null -eq $flag) {
+    $script:RecoverHint = ''
+    [Console]::Error.WriteLine('WARNING: the integration was created with is_agent:true but the API answer does not report the type, so it could not be verified. Check in Settings > App connections that the connection type is "AI agent".')
   }
   [string]$d.client_id
 }
@@ -180,9 +251,24 @@ if ($existing.Count -eq 0) {
   if ($deleted) { $script:RecoverHint = "The old integration is already deleted and the new one was NOT created. Recover with: $recover" }
   $clientId = New-Integration
   $script:RecoverHint = ''  # created: a later failure must not claim the integration is missing
-  Write-Host "==> integration created (public client): $name"
+  Write-Host "==> integration created (public client, AI agent): $name"
 } else {
   $cur = $existing[0]
+  $isAgent = $null
+  if ($cur.integration_id) { $isAgent = Get-AgentFlag (Get-Integration ([string]$cur.integration_id)) }
+  if ($isAgent -eq $false) {
+    if ($recreateAsAgent) {
+      Write-Host "==> SCHEDULES_OAUTH_RECREATE_AS_AGENT=1: `"$($cur.name)`" is a standard application; creating `"$agentName`" as AI agent next to it (nothing is deleted); every user must authorize again"
+      $cur = [pscustomobject]@{ client_id = (New-Integration $agentName); integration_id = ''; redirect_urls = @($redirect); scopes = @($Scopes); token_access_policy = [pscustomobject]$Policy }
+      Write-Host "==> integration created (public client, AI agent): $agentName"
+    } else {
+      [Console]::Error.WriteLine("WARNING: the integration `"$($cur.name)`" is a STANDARD application, not an AI agent connection. The connection type cannot be changed, so the script keeps using this integration and deletes nothing. " +
+        "To migrate: create a NEW integration as `"AI agent`" (Settings > App connections, or rerun with SCHEDULES_OAUTH_RECREATE_AS_AGENT=1 and the script creates it as `"$agentName`"), put its client id in app.yaml as " +
+        'OAUTH_CONNECTION_CLIENT_ID (the script does it for you), and every user authorizes the schedules again (their stored grants belong to the old client).')
+    }
+  } elseif ($null -eq $isAgent) {
+    [Console]::Error.WriteLine('NOTE: the API does not report the connection type of the existing integration; if it was not created as "AI agent", the type cannot be changed (see SCHEDULES_OAUTH_RECREATE_AS_AGENT).')
+  }
   $clientId = [string]$cur.client_id
   $curScopes = @(@($cur.scopes) | Sort-Object)
   $drift = (@($cur.redirect_urls) -join '|') -ne $redirect -or (($curScopes -join '|') -ne ((@($Scopes) | Sort-Object) -join '|'))

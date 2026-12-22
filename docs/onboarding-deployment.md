@@ -73,7 +73,7 @@ and seeds the person who deployed as the **bootstrap admin**.
   `CREATE SCHEMA` on it.
 - **Scheduled tasks (only if you turn `SCHEDULES_ENABLED` on; [docs/schedules.md](schedules.md))**: users with `CAN_USE` on the
   app; and, **once**, an **account admin** to create the public OAuth app integration:
-  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. The same step decides where the app keeps its token keys (the
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. The integration is created as an **AI agent** connection (agent-tagged audit, and Unity Catalog policies that restrict agents now also apply to scheduled turns: a restrictive policy shows up as *permission denied* in a schedule run); the type cannot be changed later, so an existing Standard integration is kept with a warning unless you rerun with `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1` ([docs/schedules.md](schedules.md#the-one-time-deploy-step)). The same step decides where the app keeps its token keys (the
   key-store ladder): **Unity Catalog secrets** by default, which needs the deployer to own the app's schema (or a schema
   owner to grant the app's service principal `USE CATALOG`, `USE SCHEMA` and `CREATE SECRET` once); on a metastore on
   privilege model 1.0, where `CREATE SECRET` does not exist, a **workspace secret scope** that the app creates itself (the
