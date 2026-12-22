@@ -7,6 +7,7 @@
 //
 // Production: app.yaml runs `node server-dist/appkit.mjs`, the bundled copy of
 // this file. Dev: `node server/appkit.ts`.
+import path from 'node:path'
 import { createApp, server, Plugin, toPlugin } from '@databricks/appkit'
 import { listenHost } from './requestIdentity.ts'
 import { requestIdHeader } from './middleware/requestId.ts'
@@ -82,6 +83,10 @@ await createApp({
       // apply from Content-Length (chunked JSON gets 411). This value is also
       // the raw-parse memory bound per request under this boot.
       bodyLimit: APPKIT_BODY_LIMIT,
+      // `npm run dev` runs with NODE_ENV=development (scripts/dev-env.mjs: AppKit's local OBO identity only exists outside production), and
+      // in development AppKit's server plugin would start its own Vite for HMR and fail to find a client folder at the repo root. The UI of a
+      // dev run is the separate `vite` process (npm run dev:client), so AppKit gets the built client folder, as in production.
+      ...(process.env.NODE_ENV === 'development' ? { staticPath: path.resolve(process.cwd(), 'client/dist') } : {}),
     }),
     turnDrain(),
   ],

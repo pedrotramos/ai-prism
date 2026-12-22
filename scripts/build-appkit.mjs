@@ -102,8 +102,10 @@ const isChunk = (f) => /^appkit-.+\.mjs$/.test(f)
 /** Writes appkit.mjs, its chunks, archive-worker.mjs and the wasm into `outdir`; returns { file: bytes }. */
 export async function buildServer({ outdir = path.join(root, 'server-dist') } = {}) {
   mkdirSync(outdir, { recursive: true })
-  // chunk names are content-hashed: drop the previous build's, or they pile up
-  for (const f of readdirSync(outdir)) if (isChunk(f)) rmSync(path.join(outdir, f))
+  // Start from a clean output: chunk names are content-hashed (the previous build's would pile up), and an upgraded install
+  // may still hold files this build no longer produces (index.cjs, legacy.cjs, legacy-vendor-*.cjs of the removed legacy boot).
+  // deploy.sh syncs every server-dist/** file, so anything left over would ship. Only files are removed (the output is flat).
+  for (const e of readdirSync(outdir, { withFileTypes: true })) if (e.isFile()) rmSync(path.join(outdir, e.name))
   await Promise.all([buildAppkit(outdir), buildArchiveWorker(outdir)])
   copyFileSync(RASTER_ASSETS_BUILD.wasmSource, path.join(outdir, RASTER_ASSETS_BUILD.wasmName))
   const sizes = {}
