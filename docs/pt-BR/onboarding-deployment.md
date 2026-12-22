@@ -124,7 +124,6 @@ npm run bundle         # client/dist + server-dist/appkit.mjs
 > editou) continuam sendo implantados. Para publicar arquivos não rastreados de propósito,
 > rode com `AI_PRISM_ALLOW_UNTRACKED=1`. Uma cópia sem metadados do git (um zip baixado) não
 > é verificada. O `databricks.yml` também exclui do sync restos de desenvolvimento
-> é verificada. O `databricks.yml` também exclui do sync restos de desenvolvimento
 > (`.worktrees/`, `.kilobrain/`, `*.bak`, `*.log`, `.env*`, `agents-t*.md`).
 
 ### Opção A: um comando (recomendado)
