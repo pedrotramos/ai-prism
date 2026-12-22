@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=406cc25a2c1bf6aebe6e9a89e1fa6141f32fe0d7 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=7c5c01eca9b028b335d9fc8ec6db0c91b17d1e38 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -52,6 +52,21 @@ Dos personas, una vez. Nada de esto se repite.
    (`confidential: false`, PKCE S256, refresh tokens de un solo uso, refresh deslizante de 90 días y una autorización de 365 días),
    mantiene la URL de redirección (`<app url>/api/schedules/grant/callback`) y los scopes al día con la app, y escribe el
    **client id** (no es un secreto) como valor simple `OAUTH_CONNECTION_CLIENT_ID` en `app.yaml`.
+
+   **La integración se crea como conexión "AI agent"** (`is_agent: true`), no como "Standard application". Por qué: el
+   turno programado es software que actúa por el usuario mientras está ausente, por eso el log de auditoría etiqueta sus
+   acciones como hechas por un agente, y las políticas de Unity Catalog que restringen agentes se aplican **además** de los
+   permisos del propio usuario. **Nota para el operador:** una política de UC que restringe agentes ahora también se aplica
+   a los turnos programados; una política restrictiva aparece como *permission denied* en una ejecución programada (el mismo
+   prompt escrito en el chat no se ve afectado). El campo `is_agent` **no está en la referencia pública de la API**: salió de
+   la propia solicitud de la consola de la cuenta, así que el script crea la integración con `databricks api post` y la lee de
+   vuelta. Si la API rechaza el campo, el script se detiene, imprime los valores, y creas la conexión a mano en
+   **Settings > App connections** como *AI agent* con esos valores y vuelves a ejecutar (el script la encuentra por nombre).
+   El tipo no se puede cambiar después, así que una **integración Standard existente nunca se borra ni se recrea por la ruta de migración**: el script
+   avisa y sigue con ella (solo la bandera de incidente `--recreate-integration` borra una integración, y entonces crea la nueva como AI agent). Para migrar, vuelve a ejecutar con `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1`; crea una nueva
+   integración *AI agent* llamada `AI Prism - <app> - agendamentos - agent` junto a la anterior (no se borra nada) y cambia el
+   client id en `app.yaml`. Todos los usuarios autorizan sus programaciones de nuevo. Borra la integración anterior en la
+   consola de la cuenta cuando nadie la necesite.
 2. **Dónde guarda la app las claves de token: la escalera del key store.** El despliegue decide, una vez, y escribe la respuesta
    como valores simples en el bloque `schedules-oauth` de `app.yaml` (`SCHEDULES_KEY_STORE` y, cuando hace falta,
    `SCHEDULES_KEY_SCHEMA`, `SCHEDULES_KEY_SCOPE`, `SCHEDULES_KEY_STORE_REASON`; ninguno es un secreto). La app nunca cambia sola

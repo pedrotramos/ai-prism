@@ -31,7 +31,9 @@ const out = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
 // FAKE_ECHO_STDIN_ON_FAIL=<word>: a call whose argv has the word writes its STDIN to stderr and fails, like a CLI that echoes its input
 // (the value is also kept in state/echoed.txt so a test can look for it in the wrapper's output).
 if (process.env.FAKE_ECHO_STDIN_ON_FAIL && argv.includes(process.env.FAKE_ECHO_STDIN_ON_FAIL)) { writeFileSync(path.join(state, 'echoed.txt'), stdin); process.stderr.write('fake failure echoed stdin: ' + stdin + '\\n'); process.exit(1) }
-if (process.env.FAKE_FAIL && argv.includes(process.env.FAKE_FAIL)) { process.stderr.write('fake failure: ' + argv.join(' ') + '\\n'); process.exit(1) }
+// api post of the custom-app-integrations path is the REST create: FAKE_FAIL=create fails it too
+const isRestCreate = argv[0] === 'api' && argv[1] === 'post'
+if (process.env.FAKE_FAIL && (argv.includes(process.env.FAKE_FAIL) || (isRestCreate && process.env.FAKE_FAIL === 'create'))) { process.stderr.write('fake failure: ' + argv.join(' ') + '\\n'); process.exit(1) }
 // The live limits (T0 Q-l, design 15.10), for create AND update: access TTL >= 5 min; single-use refresh tokens need an absolute session lifetime that is
 // >= the refresh TTL and <= 525600; an update sends the FULL policy (all four fields).
 const fail = (msg) => { process.stderr.write(msg + '\\n'); process.exit(1) }
@@ -79,6 +81,29 @@ if (a === 'account' && b === 'custom-app-integration') {
     Object.assign(rec, body); wr('integrations.json', list); out({}); process.exit(0)
   }
   if (c === 'delete') { wr('integrations.json', list.filter((x) => x.integration_id !== argv[3])); out({}); process.exit(0) }
+}
+if (a === 'auth' && b === 'describe') { out({ details: { account_id: 'acct-0001' } }); process.exit(0) }
+// REST: the AI agent create (is_agent:true) and the GET that reports it.
+//   FAKE_REJECT_IS_AGENT=1  the API answers 400 naming is_agent       FAKE_IGNORE_IS_AGENT=1  the API drops the field (the GET says is_agent:false)
+//   FAKE_NO_AGENT_FIELD=1   the GET never reports is_agent            (a seeded integration may carry is_agent itself)
+if (a === 'api' && (b === 'post' || b === 'get') && /custom-app-integrations/.test(c)) {
+  const list = rd('integrations.json', [])
+  if (b === 'post') {
+    let n = rd('counter.json', 0) + 1; wr('counter.json', n)
+    const body = jsonArg()
+    policyCheck(body.token_access_policy, false)
+    if (process.env.FAKE_REJECT_IS_AGENT === '1' && 'is_agent' in body) { process.stderr.write('Error: Bad request: unknown field is_agent\\n'); process.exit(1) }
+    if (process.env.FAKE_FAIL_CREATE_NTH && String(n) === process.env.FAKE_FAIL_CREATE_NTH) { process.stderr.write('fake create failure SECRET-LEAK-PROBE\\n'); process.exit(1) }
+    const rec = { ...body, integration_id: 'int-' + n, client_id: 'cid-' + n }
+    if (process.env.FAKE_IGNORE_IS_AGENT === '1') rec.is_agent = false
+    list.push(rec); wr('integrations.json', list)
+    if (process.env.FAKE_CREATE_NO_CLIENT_ID === '1') { out({ integration_id: rec.integration_id }); process.exit(0) }
+    out({ integration_id: rec.integration_id, client_id: rec.client_id }); process.exit(0)
+  }
+  const rec = list.find((x) => x.integration_id === c.split('/').pop())
+  if (!rec) { process.stderr.write('not found\\n'); process.exit(1) }
+  const { is_agent, ...rest } = rec
+  out(process.env.FAKE_NO_AGENT_FIELD === '1' || is_agent === undefined ? rest : { ...rest, is_agent }); process.exit(0)
 }
 if (a === 'secrets') {
   const scopes = rd('scopes.json', {})
