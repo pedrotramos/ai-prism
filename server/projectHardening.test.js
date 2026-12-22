@@ -154,7 +154,7 @@ if (!SKIP) {
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
 }
-db = await import('./db.ts')
+db = { ...(await import('./db/genieSeed.ts')), ...(await import('./db/messages.ts')) }
 const { app } = await import('./index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {

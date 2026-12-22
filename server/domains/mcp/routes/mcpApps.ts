@@ -23,7 +23,7 @@ import { CspTooLongError, isAppVisible, mcpAppsEnabled, uiHostsFromEnv, viewResp
 import type { UiHosts } from '../mcpApps.ts'
 import { admitMcpConnection, externalMcpUrl, getMcpCatalog, getHiddenMcpNames } from '../externalMcp.ts'
 import { callMcpTool, listMcpServerCached, McpToolError } from '../mcpClient.ts'
-import { getToolPolicy } from '../../../db.ts'
+import { getToolPolicy } from '../../../db/toolPolicy.ts'
 import { logger } from '../../../log.ts'
 
 type Env = Record<string, string | undefined>

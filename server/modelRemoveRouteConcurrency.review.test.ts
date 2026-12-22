@@ -20,7 +20,8 @@ delete env.DATABRICKS_CLIENT_ID
 delete env.DATABRICKS_CLIENT_SECRET
 delete env.DATABRICKS_APP_NAME
 
-const { ensureSchema, listModelOverrides, removeModelOverride, upsertModelOverride } = await import('./db.ts')
+const { ensureSchema } = await import('./db/lifecycle.ts')
+const { listModelOverrides, removeModelOverride, upsertModelOverride } = await import('./db/modelOverrides.ts')
 const { MODELS } = await import('./llm.ts')
 const { buildUserModels } = await import('./serving.ts')
 const { authed } = await import('./routes/authed.ts')

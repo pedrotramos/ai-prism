@@ -97,6 +97,7 @@ serves the static frontend, and installs the final error handler.
 | `server/domains/schedules/` | The schedules domain: the engine and the agent scheduler (`index.ts`, also the domain's public surface), grants and key rotation, the schedule tool and directive, `routes/` (owner, proposals, grant, rotate-key, admin) and the identity lints. |
 | `server/domains/agents/` | The agents domain: agent definitions, sources and flow (`agents/`, `agentFlow/`), the A2A client, guard, secrets and OAuth, `routes/` (agents, studio, catalog, shares, admin, A2A OAuth). Another domain imports it only through `index.ts`. |
 | `server/domains/artifacts/` | The artifacts and shares domain: artifact access, headers, lease, persist, refusal, tools and list, share access, audit, expiry and snapshot, the sharing policy, `thumbnails/`, `routes/` (artifacts, versions, thumbnails, shares, share versions, admin shares) and `index.ts`, the domain's public surface. |
+| `server/db/<feature>.ts` | The Postgres queries, one file per feature (`sessions`, `messages`, `search`, `decks`, `skills`, `mcpCatalog`, and so on). `pool.ts` has the connection, identity and `withTx`; `lifecycle.ts` has `ensureSchema` and the keep-alive. There is no `server/db.ts` barrel: import the feature file you need. |
 | `server/sse.ts` | `openSse(res)` and `makeSend(res)`: headers and SSE event writing for the turn routes. |
 | `server/domains/chat/turn.ts` | The three routes that generate a response (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) and what they share: history window, tools, `runAssistantTurn`, notices, deck by outline, and artifact persistence. |
 | `server/models.ts` | Cache of the user's model catalog, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
@@ -129,6 +130,7 @@ Rules:
 - The CSRF guard goes **before** any body parser. Do not change the order in `installMiddleware`.
 - Turn post-processing (blocks, deck, cost, title) applies to **all three** routes in
   `server/domains/chat/turn.ts`; the SSE stream always comes from `server/sse.ts`.
+- **Module boundaries** (`tests/moduleBoundaries.test.mjs`): a domain reaches another domain only through its `domains/<d>/index.ts`, and nothing outside `server/domains/` imports a domain. The existing exceptions are listed in `tests/fixtures/moduleBoundaries.allowlist.json`; the list can only shrink, so the test fails on a new violation and also when an entry no longer applies.
 - `server/routes/routeTable.test.ts` pins the route table (method, path, and middleware chain).
   When you add or change a route, update the expected list in the same PR.
 

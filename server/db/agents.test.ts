@@ -104,7 +104,7 @@ if (!SKIP) {
 after(async () => {
   if (SKIP) return
   await raw.end().catch(() => {})
-  const db = await import('../db.ts')
+  const db = await import('../db/pool.ts')
   await (db as any).closePool?.().catch?.(() => {})
   for (const name of createdDbs) {
     await superuser(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${name}' AND pid <> pg_backend_pid()`).catch(() => {})

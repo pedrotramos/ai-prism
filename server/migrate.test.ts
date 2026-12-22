@@ -623,8 +623,9 @@ test('db.js: ensureSchema runs the migrations; withTx and withSchemaClient are e
   env.LOCAL_PGVECTOR = '1'
   const email = `mig-${stamp}@test.invalid`
   try {
-    const db = await import('./db.ts')
     const pool = await import('./db/pool.ts')
+    // the old server/db.ts barrel re-exported only withTx and withSchemaClient from pool.ts (never withClient)
+    const db = { ...(await import('./db/lifecycle.ts')), withTx: pool.withTx, withSchemaClient: pool.withSchemaClient }
     assert.equal('ensureSpGrants' in db, false, 'the per-request SP grants are gone (W1-5)')
     assert.equal('withClient' in db, false, 'queries go through withTx (identity per transaction)')
     assert.equal(db.withTx, pool.withTx)

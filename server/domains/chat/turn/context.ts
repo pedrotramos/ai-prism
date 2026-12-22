@@ -4,7 +4,7 @@ import { stripBlockPlaceholders } from '../blocks.ts'
 import { stripAttach } from '../../../lib/embeddings.ts'
 import { appendHiddenPayloadNotice, appendToolRecap } from '../toolRecap.ts'
 import { embed } from '../../../llm.ts'
-import { retrieveRelevantMessages } from '../../../db.ts'
+import { retrieveRelevantMessages } from '../../../db/search.ts'
 import { logger } from '../../../log.ts'
 import type { Loose } from './types.ts'
 

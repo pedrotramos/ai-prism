@@ -73,7 +73,7 @@ before(async () => {
   if (SKIP) return
   env.PGDATABASE = SCRATCH_DB
   ;({ app } = await import('./index.ts'))
-  db = await import('./db.ts')
+  db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/messages.ts')), ...(await import('./db/sessions.ts')) }
   await db.ensureSchema(ALICE, 'tok-a')
   // an outer app sees the same req object the inner app's routes see, so it can
   // read which session the cost ledger was bound to once the response is done

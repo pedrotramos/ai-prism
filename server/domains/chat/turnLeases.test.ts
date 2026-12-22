@@ -79,7 +79,7 @@ if (!SKIP) {
   env.PGUSER = APP_ROLE
 }
 const lease = await import('../artifacts/artifactLease.ts')
-const dbmod = await import('../../db.ts')
+const dbmod = await import('../../db/pool.ts')
 const { withTx } = await import('../../db/pool.ts')
 
 after(async () => {

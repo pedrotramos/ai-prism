@@ -41,7 +41,7 @@ async function skipReason() {
 }
 const SKIP = (await skipReason()) || false
 
-const db = await import('./db.ts')
+const db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/modelOverrides.ts')) }
 const { MODELS } = await import('./llm.ts')
 const { buildUserModels } = await import('./serving.ts')
 

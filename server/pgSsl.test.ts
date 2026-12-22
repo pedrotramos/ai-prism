@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pgSslOptions } from './db.ts'
+import { pgSslOptions } from './db/pool.ts'
 import { warnIfUnverifiedTls } from './db/pool.ts'
 
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIBAAAA\n-----END CERTIFICATE-----\n'

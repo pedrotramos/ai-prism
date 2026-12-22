@@ -138,7 +138,7 @@ adminDb = await import('./db/admin.ts')
 retention = await import('./retention.ts')
 orgInstructions = await import('./domains/chat/orgInstructions.ts')
 turnLockMod = await import('./domains/chat/turnLock.ts')
-db = await import('./db.ts')
+db = { ...(await import('./db/admins.ts')), ...(await import('./db/deckTemplates.ts')), ...(await import('./db/decks.ts')), ...(await import('./db/documents.ts')), ...(await import('./db/lifecycle.ts')), ...(await import('./db/mcpCatalog.ts')), ...(await import('./db/messages.ts')), ...(await import('./db/modelOverrides.ts')), ...(await import('./db/sessions.ts')), ...(await import('./db/skills.ts')), ...(await import('./db/spreadsheets.ts')), ...(await import('./db/toolPolicy.ts')) }
 
 if (!SKIP) {
   const { startFakeGateway } = await import('../scripts/fake-gateway.mjs')
