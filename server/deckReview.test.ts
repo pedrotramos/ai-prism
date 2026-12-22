@@ -1,12 +1,13 @@
 // The review orchestrator (design-slides §4.4, T7): monotonic acceptance, the content guards, the budgets (per slide, per deck, tail, tokens), the vision step,
 // and the degraded paths. The render host, the fix call and the vision call are injected: no Chromium, no gateway.
 //   node --test server/deckReview.test.ts
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN, reviewEventOf } from './deckReview.ts'
+import { createBudget, budgetFromEnv, DEFAULT_LIMITS, reviewSlide, checkContent, acceptCandidate, parseVisionIssues, summarizeReviews, reviewModeOf, leaseOutcomeOf, createReviewLedger, attachReviews, acceptVisionCandidate, defaultFixEstimate, INPUT_ESTIMATE_MARGIN, reviewEventOf, createDeckReviewer, reviewDeps } from './deckReview.ts'
 import { RenderError } from './slideRender/host.ts'
 import type { LintRule } from '../shared/slideLint/types.ts'
-
+import { trace } from '@opentelemetry/api'
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 type Loose = any // the stubs replay arbitrary reports, the assertions read arbitrary fields
 
 const slide = (body: string, attrs = '') => `<section class="slide"${attrs}>${body}</section>`
@@ -676,4 +677,225 @@ test('reviewEventOf: the one SSE shape of a per-slide review state; a skip carri
   assert.deepEqual(reviewEventOf(0, 'fixed', { attempt: 1, counts: { text_overflow: 0 } }), { type: 'deck_slide_review', index: 0, state: 'fixed', attempt: 1, counts: { text_overflow: 0 } })
   assert.deepEqual(reviewEventOf(1, 'skipped', { reason: 'chart_unrendered', html: '<p>secret</p>' }), { type: 'deck_slide_review', index: 1, state: 'skipped', attempt: 0, reason: 'chart_unrendered' })
   assert.equal('reason' in reviewEventOf(1, 'skipped', { reason: 42 }), false, 'a non-string reason is dropped')
+})
+
+// --- merged from deckReview.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa', () => {
+const section = (body: string) => `<section>${body}</section>`
+
+const lint = (overflow: boolean) => ({
+  v: 1,
+  stage: { w: 1280, h: 720 },
+  findings: overflow ? [{ rule: 'text_overflow', severity: 'error', path: 'section>p', text: 'overflow', box: { x: 0, y: 0, w: 10, h: 10 }, detail: {} }] : [],
+  metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 },
+  contrastIncomplete: 0,
+  ms: 1,
+  work: 1,
+})
+
+const waitFor = async (condition: () => boolean, timeoutMs: number) => {
+  const deadline = Date.now() + timeoutMs
+  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+  return condition()
+}
+
+test('numeric guard preserves duplicate occurrences, not only distinct values', () => {
+  const before = section('<p>Revenue 7</p><p>Margin 7</p><p>Growth 8</p>')
+  const after = section('<p>Revenue 7</p><p>Margin 8</p><p>Growth 8</p>')
+  assert.notDeepEqual(checkContent({ before, after, briefText: '' }), { ok: true })
+})
+
+test('numeric guard preserves the sign of negative values', () => {
+  const before = section('<p>Profit -12</p>')
+  const after = section('<p>Profit 12</p>')
+  assert.notDeepEqual(checkContent({ before, after, briefText: '' }), { ok: true })
+})
+
+test('DS image src is immutable even when the asset id and srcset stay unchanged', () => {
+  const before = section('<p>Revenue 7</p><img data-ds-asset-id="mark" src="data:image/png;base64,AAAA" alt=""><p>Margin 9</p>')
+  const after = before.replace('base64,AAAA', 'base64,BBBB')
+  assert.notDeepEqual(checkContent({ before, after, briefText: '' }), { ok: true })
+})
+
+test('replacing an existing remote image URL is still a new remote image', () => {
+  const before = section('<p>Revenue 7 and margin 9 remain stable</p><img src="https://example.invalid/a.png">')
+  const after = before.replace('/a.png', '/b.png')
+  assert.notDeepEqual(checkContent({ before, after, briefText: '' }), { ok: true })
+})
+
+test('a fix cannot add a script or handler when the original already contains unsafe markup', () => {
+  const before = section('<p>Revenue 7 and margin 9 remain stable</p><iframe></iframe>')
+  const after = before.replace('</section>', '<img src="data:image/png;base64,AAAA" onerror="alert(1)"></section>')
+  assert.notDeepEqual(checkContent({ before, after, briefText: '' }), { ok: true })
+})
+
+test('concurrent slide fixes reserve tokens before starting gateway calls', async () => {
+  const before = section('<p>Revenue 7 and margin 9 remain stable</p>')
+  const candidate = before.replace('<section>', '<section data-fixed>')
+  const budget = createBudget({ ...DEFAULT_LIMITS, maxLintFixes: 1, maxVisionFixes: 0, deckFixCalls: 2, tailMs: 1000, deckTokens: 100 })
+  const host = { render: async (html: string) => ({ lint: lint(!html.includes('data-fixed')), metrics: { renderMs: 1 } }) } as never
+  let fixCalls = 0
+  let releaseBoth!: () => void
+  const bothFixes = new Promise<void>((resolve) => { releaseBoth = resolve })
+  const deps = {
+    host,
+    budget,
+    signal: new AbortController().signal,
+    mode: 'lint' as const,
+    vision: null,
+    emit: () => {},
+    fix: async () => {
+      fixCalls++
+      if (fixCalls === 2) releaseBoth()
+      await bothFixes
+      return { html: candidate, usage: { prompt_tokens: 60, completion_tokens: 0 } }
+    },
+  }
+  await Promise.all([0, 1].map((index) => reviewSlide({ html: before, brief: {}, index }, deps)))
+  assert.ok(budget.tokens <= budget.limits.deckTokens, `spent ${budget.tokens} tokens against a ${budget.limits.deckTokens} cap`)
+})
+
+test('missing gateway usage fails closed instead of leaving token budget untouched', () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 1 })
+  budget.spend(null)
+  assert.equal(budget.canCall(), false, 'an unmetered model call must not authorize more calls')
+})
+
+test('tail deadline settles an in-flight fix instead of waiting without a bound', async () => {
+  const before = section('<p>Revenue 7 and margin 9 remain stable</p>')
+  const candidate = before.replace('<section>', '<section data-fixed>')
+  const budget = createBudget({ ...DEFAULT_LIMITS, maxLintFixes: 1, deckFixCalls: 1, tailMs: 25 })
+  budget.startTail()
+  const host = { render: async (html: string) => ({ lint: lint(!html.includes('data-fixed')), metrics: { renderMs: 1 } }) } as never
+  let releaseFix!: () => void
+  let markFixStarted!: () => void
+  const started = new Promise<void>((resolve) => { markFixStarted = resolve })
+  const fixResponse = new Promise<{ html: string; usage: null }>((resolve) => { releaseFix = () => resolve({ html: candidate, usage: null }) })
+  let settled = false
+  const pending = reviewSlide({ html: before, brief: {}, index: 0 }, {
+    host,
+    budget,
+    signal: new AbortController().signal,
+    mode: 'lint',
+    vision: null,
+    emit: () => {},
+    fix: async () => { markFixStarted(); return fixResponse },
+  }).finally(() => { settled = true })
+  await started
+  const settledByDeadline = await waitFor(() => settled, 150)
+  releaseFix()
+  await pending
+  assert.equal(settledByDeadline, true, 'in-flight review must settle when the configured wall-time tail expires')
+})
+})
+
+// --- merged from deckReview.r2.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('r2.qa', () => {
+const cleanReport = {
+  v: 1,
+  stage: { w: 1280, h: 720 },
+  findings: [],
+  metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 },
+  contrastIncomplete: 0,
+  ms: 1,
+  work: 1,
+}
+
+test('vision can keep a visually improved candidate when its lint score stays equal', async () => {
+  const original = '<section><h2>Revenue 7</h2><p>Margin 9 remains stable</p></section>'
+  const candidate = '<section><h2 style="color:#fff;background:#111">Revenue 7</h2><p>Margin 9 remains stable</p></section>'
+  const output = await reviewSlide(
+    { html: original, brief: {}, index: 0 },
+    {
+      host: { render: async () => ({ lint: cleanReport, png: Buffer.from('PNG'), metrics: { renderMs: 1 } }) } as never,
+      budget: createBudget(DEFAULT_LIMITS),
+      signal: new AbortController().signal,
+      mode: 'full',
+      vision: async () => ({ issues: [{ rule: 'contrast', severity: 'high', where: 'heading' }] }),
+      fix: async () => ({ html: candidate, usage: null }),
+      emit: () => {},
+    },
+  )
+  assert.equal(output.html, candidate)
+  assert.equal(output.review.vision, 'ok')
+})
+
+// D131: a truly absolute ceiling is impossible (the provider counts the input). The contract: the real usage is always recorded (never under-reported); once
+// spent plus reserved reaches the cap no call is admitted; the only overshoot is the input-estimate error of the call itself.
+test('actual usage above the estimate is recorded in full; the overshoot is the call\'s own input-estimate error, and nothing more is admitted', () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+  const reservation = budget.reserve({ kind: 'fix', inputTokens: 80, minOutput: 10, maxOutput: 20 })
+  assert.ok(reservation)
+  assert.equal(reservation.reserved, 100)
+  assert.equal(budget.reserve({ kind: 'fix', inputTokens: 1, minOutput: 1, maxOutput: 1 }), null, 'the reservation holds the whole cap: nothing else is admitted meanwhile')
+  budget.settle(reservation, { prompt_tokens: 101, completion_tokens: 0 })
+  assert.equal(budget.tokens, 101, 'the real usage is recorded, never clamped to the cap')
+  assert.ok(budget.tokens - budget.limits.deckTokens <= 101 - 80, 'the overshoot is at most the input-estimate error (actual input 101 vs the 80 estimated)')
+  assert.equal(budget.reserved, 0)
+  assert.equal(budget.canCall(), false, 'spent is past the cap: no further call')
+  assert.equal(budget.reserve({ kind: 'fix', inputTokens: 1, minOutput: 1, maxOutput: 1 }), null)
+  assert.equal(budget.reserve({ kind: 'vision', inputTokens: 1, minOutput: 1, maxOutput: 1 }), null)
+})
+
+test('usage with either side absent is partial: the whole reservation is charged, both ways round', () => {
+  for (const usage of [{ prompt_tokens: 10 }, { completion_tokens: 10 }, { input_tokens: 10 }, { output_tokens: 10 }, {}, null, undefined]) {
+    const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+    const reservation = budget.reserve({ kind: 'fix', inputTokens: 10, minOutput: 5, maxOutput: 20 })!
+    budget.settle(reservation, usage as never)
+    assert.equal(budget.tokens, reservation.reserved, JSON.stringify(usage))
+  }
+  const ok = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+  const r = ok.reserve({ kind: 'fix', inputTokens: 10, minOutput: 5, maxOutput: 20 })!
+  ok.settle(r, { prompt_tokens: 12, completion_tokens: 7 })
+  assert.equal(ok.tokens, 19, 'whole usage (both sides): the real total')
+  const alt = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+  const r2 = alt.reserve({ kind: 'fix', inputTokens: 10, minOutput: 5, maxOutput: 20 })!
+  alt.settle(r2, { input_tokens: 12, output_tokens: 7 })
+  assert.equal(alt.tokens, 19, 'the anthropic-style keys are whole usage too')
+})
+
+test('partial token usage fails closed and charges the whole reservation', () => {
+  const budget = createBudget({ ...DEFAULT_LIMITS, deckTokens: 100 })
+  const reservation = budget.reserve({ kind: 'fix', inputTokens: 10, minOutput: 5, maxOutput: 20 })
+  assert.ok(reservation)
+  budget.settle(reservation, { prompt_tokens: 10 })
+  assert.equal(budget.tokens, reservation.reserved)
+})
+})
+
+// --- merged from deckReview.r2.telemetry.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('r2.telemetry.qa', () => {
+test('a clean budget stop is not reported as a skipped slide', async () => {
+  const exporter = new InMemorySpanExporter()
+  const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+  trace.disable()
+  trace.setGlobalTracerProvider(provider)
+  const previousGetHost = reviewDeps.getHost
+  reviewDeps.getHost = async () => ({
+    available: async () => true,
+    close: async () => {},
+    render: async () => ({ lint: { findings: [] }, png: Buffer.from('png'), metrics: { renderMs: 1 } }),
+  }) as never
+
+  try {
+    const reviewer = await createDeckReviewer({
+      token: 'unused',
+      model: 'databricks-claude-haiku-5-5',
+      env: { DECK_VISUAL_REVIEW: 'full', DECK_REVIEW_MAX_TOKENS: '1' },
+    })
+    assert.ok(reviewer)
+    const result = await reviewer.reviewSlide('<section class="slide"><p>clean</p></section>', { kind: 'content' }, 0, () => {})
+    reviewer.summary()
+
+    assert.equal(result.review.outcome, 'passed')
+    await provider.forceFlush()
+    const span = exporter.getFinishedSpans().find((item) => item.name === 'deck_review')
+    assert.ok(span)
+    assert.equal(span.attributes.skipped, 0)
+    assert.equal(span.attributes.skipped_reason, undefined)
+  } finally {
+    reviewDeps.getHost = previousGetHost
+    trace.disable()
+  }
+})
 })
