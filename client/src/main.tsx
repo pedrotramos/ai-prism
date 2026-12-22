@@ -32,10 +32,16 @@ function Root() {
   return (
     <I18nProvider uiLang={uiLang}>
       <BrandingProvider>
-        <ErrorBoundary variant="app">
-          <App uiLang={uiLang} setUiLang={setUiLang} />
+        {/* the notice lives OUTSIDE the error boundary (a failed lazy route chunk crashes the boundary's subtree, which
+            would unmount it) and in flow above the app, so it never covers the composer or any other control */}
+        <div className="flex h-full flex-col">
           <StaleChunkNotice />
-        </ErrorBoundary>
+          <div className="min-h-0 flex-1">
+            <ErrorBoundary variant="app">
+              <App uiLang={uiLang} setUiLang={setUiLang} />
+            </ErrorBoundary>
+          </div>
+        </div>
       </BrandingProvider>
     </I18nProvider>
   )
