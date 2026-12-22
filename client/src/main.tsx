@@ -6,11 +6,12 @@ import ErrorBoundary from './app/ErrorBoundary.tsx'
 import { I18nProvider } from './lib/i18n.tsx'
 import { BrandingProvider } from './lib/branding.tsx'
 import { startDbKeepAlive } from './lib/keepAlive.ts'
-import { installStaleChunkRecovery } from './lib/staleChunk.ts'
+import StaleChunkNotice from './app/StaleChunkNotice.tsx'
+import { installStaleChunkNotice } from './lib/staleChunk.ts'
 import './index.css'
 
-// a lazy chunk that vanished after a redeploy: reload once to pick up the new index.html
-installStaleChunkRecovery()
+// a lazy chunk that vanished after a redeploy: tell the user to reload (never reload by ourselves)
+installStaleChunkNotice()
 
 // The UI-language preference lives here (above App) so the whole tree — App
 // included — renders under the I18nProvider and can call useT(). App receives
@@ -33,6 +34,7 @@ function Root() {
       <BrandingProvider>
         <ErrorBoundary variant="app">
           <App uiLang={uiLang} setUiLang={setUiLang} />
+          <StaleChunkNotice />
         </ErrorBoundary>
       </BrandingProvider>
     </I18nProvider>

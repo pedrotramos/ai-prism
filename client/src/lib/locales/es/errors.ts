@@ -5,7 +5,8 @@ import type en from '../en/errors.ts'
 
 // Typed against the EN catalog: a key missing here (or not in EN) is a type error.
 const catalog: Record<keyof typeof en, string> = {
-  'errors.staleChunk': 'La aplicación se actualizó; recarga la página.',
+  'errors.staleChunk': 'La aplicación se actualizó. Recarga para continuar.',
+  'errors.staleChunkReload': 'Recargar',
 }
 
 export default catalog

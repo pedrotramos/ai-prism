@@ -1,11 +1,14 @@
 {
   "pt": {
-    "errors.staleChunk": "A aplicação foi atualizada; recarregue a página."
+    "errors.staleChunk": "A aplicação foi atualizada. Recarregue para continuar.",
+    "errors.staleChunkReload": "Recarregar"
   },
   "en": {
-    "errors.staleChunk": "The app was updated; reload the page."
+    "errors.staleChunk": "The app was updated. Reload to continue.",
+    "errors.staleChunkReload": "Reload"
   },
   "es": {
-    "errors.staleChunk": "La aplicación se actualizó; recarga la página."
+    "errors.staleChunk": "La aplicación se actualizó. Recarga para continuar.",
+    "errors.staleChunkReload": "Recargar"
   }
 }

@@ -2,5 +2,6 @@
 // Namespaces owned by this file: errors.*.
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
-  'errors.staleChunk': 'The app was updated; reload the page.',
+  'errors.staleChunk': 'The app was updated. Reload to continue.',
+  'errors.staleChunkReload': 'Reload',
 }
