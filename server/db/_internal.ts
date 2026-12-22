@@ -40,7 +40,8 @@ export const VERSION_BUMP_SQL = 'version_no = CASE WHEN version_no = 0 THEN 2 EL
 /** A manual write only matches an artifact no live lease holds: it never overwrites an AI edit in flight and never clears its lease. */
 export const NO_LIVE_LEASE_SQL = '(tweak_claim_until IS NULL OR tweak_claim_until <= now())'
 /** What a client may name as the source of a committing save (the server never takes any other from a request). */
-type StudioSource = 'studio_save' | 'studio_ai'
+/** @public Re-exported by the old server/db.ts barrel (RS-15 keeps the type surface). */
+export type StudioSource = 'studio_save' | 'studio_ai'
 export interface StudioWriteOpts {
   /** a save that makes a version (Save, Accept); absent = an autosave: the head changes, no version is written */
   commit?: boolean

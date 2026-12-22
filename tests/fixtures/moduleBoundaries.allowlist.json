@@ -249,5 +249,11 @@
     "domain-deep-import | server/domains/web/web.ts -> server/domains/agents/a2aGuard.ts",
     "domain-deep-import | server/domains/web/webSearch/deps.ts -> server/domains/mcp/mcpClient.ts",
     "domain-deep-import | server/domains/web/webSearch/mcpAdapter.ts -> server/domains/mcp/externalMcp.ts"
+  ],
+  "computedDynamicImports": [
+    {
+      "file": "server/middleware/security.ts",
+      "reason": "false positive: the text `import (fonts, ...)` sits inside a string literal (a CSP note), it is not an import call"
+    }
   ]
 }

@@ -29,3 +29,12 @@ test('the union of the server/db/<feature>.ts exports equals the pre-split barre
 test('server/db.ts (the barrel) is gone', () => {
   assert.throws(() => readFileSync(new URL('./db.ts', import.meta.url)), { code: 'ENOENT' })
 })
+
+// Type exports are erased at runtime, so Object.keys above cannot see them. The old barrel also exported
+// these two types; `npm run typecheck` fails here if either stops being exported.
+import type { StudioSource, StudioWriteOpts } from './db/_internal.ts'
+test('the studio write types the barrel exported are still exported (checked by tsc)', () => {
+  const source: StudioSource = 'studio_ai'
+  const opts: StudioWriteOpts = { source }
+  assert.equal(opts.source, 'studio_ai')
+})

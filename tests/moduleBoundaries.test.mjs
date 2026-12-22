@@ -38,6 +38,15 @@ function specifiers(src) {
   return out
 }
 
+// A dynamic import whose argument is not a plain string literal (template with `${}`, a variable, a concatenation)
+// cannot be resolved here, so it could hide a cross-domain deep import. Each file that has one must be listed in
+// the allowlist's `computedDynamicImports` with a reason.
+const COMPUTED = /\bimport\s*\(\s*(?!(['"])[^'"\n]*\1\s*[,)])/g
+function computedImports(src) {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+  return [...code.matchAll(COMPUTED)].length
+}
+
 function resolve(from, spec) {
   if (!spec.startsWith('.')) return null
   const base = path.resolve(path.dirname(from), spec)
@@ -49,6 +58,10 @@ const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/')
 const domainOf = (p) => {
   const m = rel(p).match(/^server\/domains\/([^/]+)\//)
   return m ? m[1] : null
+}
+
+function findComputed() {
+  return walk(SERVER).filter((f) => computedImports(readFileSync(f, 'utf8')) > 0).map(rel).sort()
 }
 
 function findViolations() {
@@ -71,7 +84,7 @@ void test('the module rules hold, except for the allowlisted violations (which c
   const allowed = JSON.parse(readFileSync(ALLOWLIST, 'utf8')).violations
   const found = findViolations()
   if (process.env.UPDATE_MODULE_BOUNDARIES === '1') {
-    writeFileSync(ALLOWLIST, JSON.stringify({ violations: found.filter((v) => allowed.includes(v)) }, null, 2) + '\n')
+    writeFileSync(ALLOWLIST, JSON.stringify({ ...JSON.parse(readFileSync(ALLOWLIST, 'utf8')), violations: found.filter((v) => allowed.includes(v)) }, null, 2) + '\n')
     return
   }
   const fresh = found.filter((v) => !allowed.includes(v))
@@ -81,9 +94,22 @@ void test('the module rules hold, except for the allowlisted violations (which c
   assert.deepEqual(allowed, [...allowed].sort(), 'the allowlist is kept sorted')
 })
 
+void test('computed dynamic imports are listed with a reason (the checker cannot resolve them)', () => {
+  const listed = JSON.parse(readFileSync(ALLOWLIST, 'utf8')).computedDynamicImports
+  const found = findComputed()
+  const files = listed.map((e) => e.file)
+  assert.deepEqual(found.filter((f) => !files.includes(f)), [], 'a computed import(...) in server/ must be a literal, or be listed in computedDynamicImports with a reason')
+  assert.deepEqual(files.filter((f) => !found.includes(f)), [], 'stale computedDynamicImports entries: delete them')
+  for (const e of listed) assert.ok(typeof e.reason === 'string' && e.reason.trim().length > 10, `${e.file}: a reason is required`)
+  assert.deepEqual(files, [...files].sort(), 'computedDynamicImports is kept sorted')
+})
+
 void test('the checker sees the graph (guards against a vacuous pass)', () => {
   const files = walk(SERVER)
   assert.ok(files.length > 300, `only ${files.length} source files scanned`)
   assert.ok(files.some((f) => domainOf(f) === 'chat'))
+  assert.equal(computedImports('const a = await import(`../${d}/x.ts`)'), 1)
+  assert.equal(computedImports("const a = await import(p)"), 1)
+  assert.equal(computedImports("const a = await import('./x.ts')\nawait import('./y.ts', { with: {} })"), 0)
   assert.deepEqual(specifiers("import a from './x.ts'\nconst b = await import('../y.ts')\nexport { c } from \"./z.ts\"\n// import q from './no.ts'"), ['./x.ts', '../y.ts', './z.ts'])
 })
