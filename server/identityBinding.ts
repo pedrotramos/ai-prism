@@ -37,7 +37,7 @@ export const RESOLVED_TTL_MS = 5 * 60 * 1000
 // per 30 s instead of one per request, and recovers on its own
 export const UNVERIFIED_TTL_MS = 30 * 1000
 /** Seconds a client should wait before retrying after identity_unverified: the unverified cache TTL. */
-export const UNVERIFIED_RETRY_AFTER_S = Math.ceil(UNVERIFIED_TTL_MS / 1000)
+const UNVERIFIED_RETRY_AFTER_S = Math.ceil(UNVERIFIED_TTL_MS / 1000)
 export const MAX_ENTRIES = 5000
 export const WARN_EVERY_MS = 60 * 1000
 const RESOLVE_TIMEOUT_MS = 3000
