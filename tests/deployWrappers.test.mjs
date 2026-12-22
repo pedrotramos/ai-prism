@@ -184,12 +184,33 @@ function makeGitCheckout(dir, git) {
     const r = spawnSync(which('git'), a, { cwd: dir, env, encoding: 'utf8' })
     assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`)
   }
-  writeFileSync(path.join(dir, '.gitignore'), 'bin/\ncalls.log*\nignored-local.txt\n')
+  writeFileSync(path.join(dir, '.gitignore'), 'bin/\ncalls.log*\nignored-local.txt\n.submodule-source/\n')
   g('init', '-q')
   g('add', '-A')
   g('commit', '-q', '-m', 'checkout')
   if (git.modifyAppYaml) writeFileSync(path.join(dir, 'app.yaml'), `${readFileSync(path.join(dir, 'app.yaml'), 'utf8')}\n# edited locally by the customer\n`)
   writeFileSync(path.join(dir, 'ignored-local.txt'), 'ignored: stays out of git and out of the guard\n')
+  if (git.ignoredDirectory) {
+    writeFileSync(path.join(dir, '.gitignore'), `${readFileSync(path.join(dir, '.gitignore'), 'utf8')}ignored-dir/\n`)
+    mkdirSync(path.join(dir, 'ignored-dir'))
+    writeFileSync(path.join(dir, 'ignored-dir', 'local.txt'), 'ignored directory content\n')
+  }
+  if (git.symlink) symlinkSync(path.join(dir, 'ignored-local.txt'), path.join(dir, 'untracked-link'))
+  if (git.submodule) {
+    const source = path.join(dir, '.submodule-source')
+    mkdirSync(source)
+    const subgit = (...args) => {
+      const r = spawnSync(which('git'), args, { cwd: source, env, encoding: 'utf8' })
+      assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    }
+    subgit('init', '-q')
+    writeFileSync(path.join(source, 'tracked.txt'), 'tracked submodule content\n')
+    subgit('add', '-A')
+    subgit('commit', '-q', '-m', 'submodule')
+    g('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'nested-module')
+    g('commit', '-q', '-m', 'add submodule')
+    writeFileSync(path.join(dir, 'nested-module', 'local-note.txt'), 'untracked submodule content\n')
+  }
   for (const f of git.untracked || []) {
     mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
     writeFileSync(path.join(dir, f), 'local only\n')
@@ -281,6 +302,48 @@ for (const sh of SHELLS) {
     assert.ok(res.out.includes('AI_PRISM_ALLOW_UNTRACKED=1'), res.out)
     assert.ok(!res.out.includes('ignored-local.txt'), 'ignored files are not listed')
     assert.equal(res.calls.filter((c) => c.startsWith('npm') || c.startsWith('databricks bundle') || c.startsWith('databricks apps deploy')).length, 0, `nothing may run:\n${res.calls.join('\n')}`)
+  })
+
+  t('refuses before invoking any Databricks CLI command for an untracked source file', () => {
+    const res = sh.run(['DEV'], { git: { untracked: ['notes-local.md'] } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.equal(res.calls.filter((call) => call.startsWith('databricks ')).length, 0, `no CLI preflight may run:\n${res.calls.join('\n')}`)
+  })
+
+  t('refuses when a tracked submodule contains an untracked file', () => {
+    const res = sh.run(['DEV'], { git: { submodule: true } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /nested-module\/local-note\.txt/, res.out)
+  })
+
+  t('refuses unusual untracked names including spaces, newlines, Unicode and a leading dash', () => {
+    const names = ['space name.txt', 'line\nbreak.txt', 'unicøde.txt', '-leading.txt']
+    const res = sh.run(['DEV'], { git: { untracked: names } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.ok(res.out.includes('-leading.txt') && res.out.includes('space name.txt'), res.out)
+    assert.ok(res.out.includes('line\\nbreak.txt') && res.out.includes('unic\\303\\270de.txt'), res.out)
+  })
+
+  t('ignores an ignored directory while refusing a non-ignored directory', () => {
+    const res = sh.run(['DEV'], { git: { ignoredDirectory: true, untracked: ['visible/local.txt'] } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.ok(res.out.includes('visible/local.txt'), res.out)
+    assert.ok(!res.out.includes('ignored-dir/local.txt'), res.out)
+  })
+
+  t('refuses an untracked symlink even when its target is ignored', () => {
+    const res = sh.run(['DEV'], { git: { symlink: true } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.match(res.out, /untracked-link/, res.out)
+  })
+
+  t('lists at most 20 untracked paths, then reports that more exist', () => {
+    const files = Array.from({ length: 24 }, (_, i) => `scratch-${String(i + 1).padStart(2, '0')}.txt`)
+    const res = sh.run(['DEV'], { git: { untracked: files } })
+    assert.notEqual(res.code, 0, res.out)
+    for (const file of files.slice(0, 20)) assert.ok(res.out.includes(file), `missing ${file}:\n${res.out}`)
+    for (const file of files.slice(20)) assert.ok(!res.out.includes(file), `unexpected ${file}:\n${res.out}`)
+    assert.ok(res.out.includes('... and more'), res.out)
   })
 
   t('AI_PRISM_ALLOW_UNTRACKED=1 is the explicit override: the deploy goes ahead with the untracked file', () => {
