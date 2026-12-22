@@ -33,7 +33,7 @@ export function pathOf(url: unknown): string {
   return p.length > 1 ? p.replace(/\/+$/, '') : p
 }
 
-export function isReadMethod(method: unknown): boolean {
+function isReadMethod(method: unknown): boolean {
   return READ_METHODS.has(String(method || 'GET').toUpperCase())
 }
 
