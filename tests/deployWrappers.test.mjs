@@ -139,11 +139,11 @@ exit $rc
 
 const SYSTEM_TOOLS = ['bash', 'sh', 'sed', 'awk', 'mktemp', 'rm', 'dirname', 'cat', 'env', 'python3', 'mkdir', 'grep', 'tr', 'head', 'sleep']
 
-function sandbox(script, { npm = true, node = true, fakeSleep = false, appYaml = null } = {}) {
+function sandbox(script, { npm = true, node = true, fakeSleep = false, appYaml = null, git = null } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'ai-prism-deploy-'))
   const bin = path.join(dir, 'bin')
   mkdirSync(bin)
-  for (const tool of SYSTEM_TOOLS) {
+  for (const tool of git ? [...SYSTEM_TOOLS, 'git'] : SYSTEM_TOOLS) {
     if (tool === 'sleep' && fakeSleep) {
       writeFileSync(path.join(bin, tool), '#!/bin/bash\necho "sleep $*" >> "$FAKE_LOG"\n')
       chmodSync(path.join(bin, tool), 0o755)
@@ -168,7 +168,29 @@ function sandbox(script, { npm = true, node = true, fakeSleep = false, appYaml =
   symlinkSync(path.join(ROOT, 'scripts'), path.join(dir, 'scripts'))
   const log = path.join(dir, 'calls.log')
   writeFileSync(log, '')
+  if (git) makeGitCheckout(dir, git)
   return { dir, bin, log }
+}
+
+// A customer checkout: a git repo whose tracked files are the sandbox's source (bin/ and the call log are
+// ignored, like node_modules or build output). `git.untracked` are files created afterwards and NOT ignored
+// (a local notes file); `git.modifyAppYaml` is the customer editing app.yaml locally (tracked, modified).
+function makeGitCheckout(dir, git) {
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
+  const g = (...a) => {
+    const r = spawnSync(which('git'), a, { cwd: dir, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`)
+  }
+  writeFileSync(path.join(dir, '.gitignore'), 'bin/\ncalls.log*\nignored-local.txt\n')
+  g('init', '-q')
+  g('add', '-A')
+  g('commit', '-q', '-m', 'checkout')
+  if (git.modifyAppYaml) writeFileSync(path.join(dir, 'app.yaml'), `${readFileSync(path.join(dir, 'app.yaml'), 'utf8')}\n# edited locally by the customer\n`)
+  writeFileSync(path.join(dir, 'ignored-local.txt'), 'ignored: stays out of git and out of the guard\n')
+  for (const f of git.untracked || []) {
+    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+    writeFileSync(path.join(dir, f), 'local only\n')
+  }
 }
 
 function cleanEnv(extra) {
@@ -177,8 +199,8 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false, appYaml = null } = {}) {
-  const box = sandbox('deploy.sh', { npm, node, fakeSleep, appYaml })
+function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_000, fakeSleep = false, appYaml = null, git = null } = {}) {
+  const box = sandbox('deploy.sh', { npm, node, fakeSleep, appYaml, git })
   const r = spawnSync(path.join(box.bin, 'bash'), [path.join(box.dir, 'deploy.sh'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
@@ -188,8 +210,8 @@ function runSh(args = [], { env = {}, npm = true, node = true, timeoutMs = 60_00
   return finish(box, r)
 }
 
-function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null, fakeSleep = false } = {}) {
-  const box = sandbox('deploy.ps1', { npm, node, appYaml })
+function runPs1(args = [], { env = {}, npm = true, node = true, timeoutMs = 120_000, appYaml = null, fakeSleep = false, git = null } = {}) {
+  const box = sandbox('deploy.ps1', { npm, node, appYaml, git })
   const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', path.join(box.dir, 'deploy.ps1'), ...args], {
     cwd: box.dir,
     encoding: 'utf8',
@@ -244,6 +266,31 @@ for (const sh of SHELLS) {
   const t = (name, fn) => test(`${sh.name}: ${name}`, { skip: sh.skip }, fn)
 
   t('builds before bundle deploy and runs the smoke against the app URL after the auto-config', () => {
+    assertBuildDeploySmokeOrder(sh.run(['DEV']))
+  })
+
+  // FU-5: the bundle source is `./`, so `bundle deploy` publishes the working tree. An untracked, not-ignored file (a local
+  // notes file) would land in the workspace and the app. The wrapper refuses first, before the build and any CLI call.
+  t('refuses to deploy while untracked, not-ignored files sit in the source tree, naming them and the override', () => {
+    const res = sh.run(['DEV'], { git: { untracked: ['notes-local.md', 'scratch/todo.txt'] } })
+    assert.notEqual(res.code, 0, res.out)
+    assert.ok(res.out.includes('notes-local.md') && res.out.includes('scratch/todo.txt'), res.out)
+    assert.ok(res.out.includes('AI_PRISM_ALLOW_UNTRACKED=1'), res.out)
+    assert.ok(!res.out.includes('ignored-local.txt'), 'ignored files are not listed')
+    assert.equal(res.calls.filter((c) => c.startsWith('npm') || c.startsWith('databricks bundle') || c.startsWith('databricks apps deploy')).length, 0, `nothing may run:\n${res.calls.join('\n')}`)
+  })
+
+  t('AI_PRISM_ALLOW_UNTRACKED=1 is the explicit override: the deploy goes ahead with the untracked file', () => {
+    const res = sh.run(['DEV'], { git: { untracked: ['notes-local.md'] }, env: { AI_PRISM_ALLOW_UNTRACKED: '1' } })
+    assertBuildDeploySmokeOrder(res)
+    assert.ok(res.out.includes('notes-local.md'), 'the override still names what will be published')
+  })
+
+  t('a clean checkout, with app.yaml edited locally and an ignored file, still deploys', () => {
+    assertBuildDeploySmokeOrder(sh.run(['DEV'], { git: { modifyAppYaml: true } }))
+  })
+
+  t('without git metadata (a downloaded zip) the guard stays out of the way', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
   })
 
@@ -829,4 +876,16 @@ for (const sh of SHELLS) {
 test('CI has pwsh, so the deploy.ps1 tests never skip there', () => {
   if (!process.env.CI) return
   assert.ok(PWSH && existsSync(PWSH), 'CI must run the deploy.ps1 tests: install PowerShell 7 or set PWSH')
+})
+
+// FU-5: dev-only artifacts never ship in the app, tracked or not (the bundle syncs the working tree).
+test('databricks.yml sync excludes dev-only artifacts and still includes the build output', () => {
+  const yml = readFileSync(path.join(ROOT, 'databricks.yml'), 'utf8')
+  const sync = yml.match(/^sync:\n((?:[ ]+.*\n|\n)+)/m)?.[1] || ''
+  const list = (key) => (sync.match(new RegExp(`^  ${key}:\\n((?:    - .*\\n)+)`, 'm'))?.[1] || '').split('\n').map((l) => l.replace(/^\s*-\s*/, '').trim()).filter(Boolean)
+  assert.deepEqual(list('include'), ['client/dist/**', 'server-dist/**'])
+  const exclude = list('exclude')
+  for (const p of ['.worktrees/**', '.kilobrain/**', '**/*.bak', '**/*.log', '.env*', 'agents-t*.md', 'tests/**']) {
+    assert.ok(exclude.includes(p), `sync.exclude must list ${p}; has ${exclude.join(', ')}`)
+  }
 })
