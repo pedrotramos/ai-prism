@@ -3,7 +3,7 @@
 - **Status:** Superseded by [ADR-0031](./0031-scheduled-agents-act-as-their-owner.md) (the identity only; the claim and the leases are in force)
 - **Date:** 2026-11-22
 - **Scope:** `server/scheduler/index.ts`, `server/scheduler/run.ts`, `server/db/agentScheduler.ts`,
-  `server/agents/events.ts`, `server/index.ts` (boot), `app.yaml`
+  `server/agents/events.ts`, `server/app.ts` (boot), `app.yaml`
 
 ## Context
 

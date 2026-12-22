@@ -119,8 +119,8 @@ test('a round that is still running is not started twice, and a failing round is
   release()
 })
 
-test('no timer anywhere starts the sweeps: server/index.js does not call startRetentionScheduler and retention.ts exports no scheduler or setInterval', () => {
-  const index = fs.readFileSync(path.join(HERE, 'index.ts'), 'utf8')
+test('no timer anywhere starts the sweeps: server/app.ts does not call startRetentionScheduler and retention.ts exports no scheduler or setInterval', () => {
+  const index = fs.readFileSync(path.join(HERE, 'app.ts'), 'utf8')
   const retention = fs.readFileSync(path.join(HERE, 'retention.ts'), 'utf8')
   assert.doesNotMatch(index, /startRetentionScheduler/)
   assert.doesNotMatch(retention, /startRetentionScheduler|setInterval|SCHEDULER_INTERVAL_MS/)

@@ -60,7 +60,7 @@
 // app cancelled its gateway call.
 //
 //   node scripts/fake-gateway.mjs [--port 8787]     # prints the base URL
-//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/index.ts
+//   DATABRICKS_HOST=http://127.0.0.1:8787 node server/appkit.ts
 //
 // Never use it as DATABRICKS_HOST for a deployed app: it answers every caller.
 import http from 'node:http'
@@ -461,6 +461,8 @@ export async function startFakeGateway({ port = 0, host = '127.0.0.1', log = fal
       return sendJson(res, 200, { endpoints: FAKE_ENDPOINTS.map((name) => ({ name, task: 'llm/v1/chat', state: { ready: 'READY' } })) })
     }
     if (req.method === 'GET' && url.pathname === '/api/2.0/preview/scim/v2/Me') {
+      // AppKit's boot reads the workspace id from this header of SCIM /Me (a real workspace always sends it)
+      res.setHeader('x-databricks-org-id', '1234567890123456')
       return sendJson(res, 200, { id: 'fake-user', userName: 'local-dev@example.com', groups: [] })
     }
     sendJson(res, 404, { error_code: 'ENDPOINT_NOT_FOUND', message: `fake gateway: no handler for ${req.method} ${url.pathname}` })

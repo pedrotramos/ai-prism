@@ -16,7 +16,6 @@ type Loose = any
 
 
 process.env.LOCAL_DEV_MODE = '1'
-process.env.APPKIT_BOOT = '1'
 
 let gw: Loose
 let llm: Loose

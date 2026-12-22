@@ -97,7 +97,7 @@ and seeds the person who deployed as the **bootstrap admin**.
 
 ## 2. Build the artifacts (2 min)
 
-The App runs built artifacts (`client/dist` + `server-dist/index.cjs`), not the
+The App runs built artifacts (`client/dist` + `server-dist/appkit.mjs`), not the
 source code. The repository does not commit them (they are in `.gitignore`), and
 `databricks.yml` ships both folders to the workspace through `sync.include`.
 `deploy.sh` / `deploy.ps1` (Option A below) run `npm ci --include=dev` and
@@ -106,7 +106,7 @@ the manual commands (Option B), **always** build before you deploy:
 
 ```bash
 npm ci --include=dev   # first time only (see the devDeps note below)
-npm run bundle         # client/dist + server-dist/index.cjs
+npm run bundle         # client/dist + server-dist/appkit.mjs
 ```
 
 > **Note (devDeps):** in this project, a bare `npm install <pkg>` can prune the

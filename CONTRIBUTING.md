@@ -34,7 +34,7 @@ you agree to keep interactions respectful and welcoming.
   `.ts` files directly by stripping their types; on an older 22 the tests, QA and the dev
   server fail when they import `shared/*.ts` (`ERR_UNKNOWN_FILE_EXTENSION`).
   [`.nvmrc`](.nvmrc) pins the line CI uses (22.23; `nvm use` picks it). The deployed app runs
-  the compiled bundle (`server-dist/index.cjs`), which contains no `.ts`, so it does not depend
+  the compiled bundle (`server-dist/appkit.mjs`), which contains no `.ts`, so it does not depend
   on this; and npm only warns (`EBADENGINE`) if the Databricks Apps runtime is older, without
   blocking the install. `shared/typescript.test.js` fails if `.nvmrc` or `engines` drop below
   22.18.
@@ -68,7 +68,7 @@ workspace resources.
 4. Make small, cohesive commits following the [commit conventions](#commit-conventions).
 5. Open a [pull request](#opening-a-pull-request) against `main`.
 
-The app runs **built** artifacts (`client/dist` + `server-dist/index.cjs`).
+The app runs **built** artifacts (`client/dist` + `server-dist/appkit.mjs`).
 
 **Never commit `client/dist` or `server-dist`.** They are build output, listed in
 `.gitignore`, and the repository carries none. CI runs `npm run bundle` on every PR (the
@@ -82,13 +82,13 @@ to a running app: [docs/setup.md](docs/setup.md).
 
 ## Server module map
 
-The Express server (`server/`) is split by responsibility. `server/index.ts` only assembles the
+The Express server (`server/`) is split by responsibility. `server/app.ts` only assembles the
 app: it installs the middleware, registers the route modules in the order of the `routes` list,
 serves the static frontend, and installs the final error handler.
 
 | Module | What it contains |
 | --- | --- |
-| `server/index.ts` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler, and the `listen` (skipped with `APPKIT_BOOT=1`). |
+| `server/app.ts` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler. It exports `buildApp()` and never listens (`server/appkit.ts` mounts it). |
 | `server/middleware/index.ts` | `installMiddleware(app)` in this order: request id, security headers, `security`, CSRF guard on `/api`, numeric validation of `:id`/`:messageId`, `express.json`. It also exports `upload` (multer) and `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: proxy identity, email-to-token binding, and the cost meter scope. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 for anyone who is not an admin. |
@@ -123,7 +123,7 @@ serves the static frontend, and installs the final error handler.
 Rules:
 
 - **New endpoint** = a new file `server/routes/<name>.js` that exports `register(app)` + **one
-  line** at the end of the `routes` list in `server/index.ts`.
+  line** at the end of the `routes` list in `server/app.ts`.
 - Routes are registered **directly on the `app`**, not on an `express.Router`: the
   `app.param(['id', 'messageId'])` does not apply inside a router, and the routes would lose the
   numeric validation of the ids.
@@ -210,7 +210,7 @@ The code moves to TypeScript **by ownership**: a file you own and materially cha
   Test files are type-checked like any other `.ts`. Existing `.test.js`/`.test.mjs` files stay
   as they are until their module is converted.
 - **How it runs:** in dev and in tests, Node ≥ 22.18 strips the types; in the build, esbuild
-  (`server-dist/index.cjs`) and Vite (`client/dist`) compile the `.ts`. No `.js` is generated
+  (`server-dist/appkit.mjs`) and Vite (`client/dist`) compile the `.ts`. No `.js` is generated
   in the repository.
 - **Before the PR:** `npm run typecheck` (`tsc --noEmit`) must exit with 0 errors, as well as
   `npm test`, `npm run qa` and `npm run bundle`.
@@ -280,7 +280,7 @@ Set `TEST_RUN_TIMEOUT_MS` (a positive number of milliseconds) to override it. A 
 hang: the runner names the file it was in, and a file that runs alone to its end is only slow.
 
 The route tests (`tests/routes.test.mjs`) start the real `app` on an ephemeral port
-(`APPKIT_BOOT=1`, `LOCAL_DEV_MODE=1`) with the fake gateway and two `*.test.invalid`
+(`LOCAL_DEV_MODE=1`) with the fake gateway and two `*.test.invalid`
 users. The rows they create are deleted at the end.
 
 ### Fake AI Gateway
@@ -317,7 +317,7 @@ The same script as post-deploy, against the local server and the fake:
 ```bash
 npm run fake-gateway -- --port 8787 &
 LOCAL_DEV_MODE=1 DATABRICKS_HOST=http://127.0.0.1:8787 PGHOST=127.0.0.1 PGPORT=55432 \
-  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/index.ts &
+  PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGSSLMODE=disable node server/appkit.ts &
 APP_URL=http://127.0.0.1:8000 SMOKE_SKIP_ARTIFACT=0 npm run smoke
 ```
 

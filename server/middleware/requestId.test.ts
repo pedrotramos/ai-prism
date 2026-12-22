@@ -2,7 +2,7 @@
 // value is honoured (when it is a sane id), and each /api request writes one
 // access log line carrying that id.
 //
-// Runs against the real app (APPKIT_BOOT=1: no listener of its own, no database
+// Runs against the real app (buildApp(): no listener of its own, no database
 // touched by these routes).
 //
 //   node --test server/middleware/requestId.test.ts
@@ -10,11 +10,9 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-
-process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { app } = await import('../index.ts')
+const app = (await import('../app.ts')).buildApp()
 const { setLogWriter } = await import('../log.ts')
 
 let server: Server

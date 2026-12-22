@@ -8,7 +8,7 @@
 ## Context
 
 AI Prism is JavaScript (ESM) end to end. The server is bundled by esbuild into a single CJS
-file (`server-dist/index.cjs`), the client by Vite (`client/dist`), and scripts and tests run
+file (`server-dist/appkit.mjs`), the client by Vite (`client/dist`), and scripts and tests run
 on plain Node. A `typecheck` CI job existed, but with `strict: false`, `checkJs: false` and no
 `.ts` file it checked nothing: it passed vacuously.
 
@@ -65,7 +65,7 @@ would touch every hot file at once.
   `.nvmrc` says `22.23`, not `22.18`: every CI job installs Node from it, and the E2E job's
   Lighthouse needs `>=22.19`; 22.23 is the line CI already ran (22.23.4). A test in
   `shared/typescript.test.js` fails if `.nvmrc`, `engines` or the lockfile drift below the floor.
-- **The deployed app does not need type stripping.** `app.yaml` runs `node server-dist/index.cjs`,
+- **The deployed app does not need type stripping.** `app.yaml` runs `node server-dist/appkit.mjs`,
   which esbuild compiled; it contains no `.ts` import. The Databricks Apps environment documents
   only "Node.js version 22", so its minor version may be below 22.18: that is fine for the
   bundle, and `npm install` there only warns (`EBADENGINE`, verified under 22.17.0 with this

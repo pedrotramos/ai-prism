@@ -70,7 +70,6 @@ env.LOCAL_DEV_MODE = '1'
 env.ARCHIVE_IN_PROCESS = '1'
 env.LOCAL_PGVECTOR = '1'
 // importing the server must not bind :8000 — the route tests listen on port 0
-env.APPKIT_BOOT = '1'
 // these suites drive many turns and API calls as one user; the per-user rate
 // limit (server/middleware/rateLimit.js, read when the app is imported) is off
 // here. Its defaults are asserted by rateLimit.test.js and httpHardening.test.js.
@@ -331,7 +330,7 @@ describe('turn routes', { skip: SKIP }, () => {
     delete env.TURN_RUNNER
   })
   before(async () => {
-    const { app } = await import('../../index.ts')
+    const app = (await import('../../app.ts')).buildApp()
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })
