@@ -3,6 +3,7 @@
 import { archivePolicy, archiveUploadsEnabled } from '../domains/chat/archive/uploads.ts'
 import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
+import { getSelectedImageModel, setSelectedImageModel } from '../db/images.ts'
 import {
   listModelOverrides,
   upsertModelOverride,
@@ -10,11 +11,8 @@ import {
   removeModelOverride as db_removeModelOverride,
   restoreModelOverride as db_restoreModelOverride,
   seedModelOverridesIfEmpty,
-  getSelectedImageModel,
-  setSelectedImageModel,
-  getToolPolicy as db_getToolPolicy,
-  setToolPolicy,
-} from '../db.ts'
+} from '../db/modelOverrides.ts'
+import { getToolPolicy as db_getToolPolicy, setToolPolicy } from '../db/toolPolicy.ts'
 import { MODELS, DEFAULT_IMAGE_MODEL } from '../llm.ts'
 import { getUsageSummary, usageTimeZone } from '../usage.ts'
 import { SUPPORTED_EXTENSIONS } from '../domains/chat/files.ts'

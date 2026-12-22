@@ -24,7 +24,7 @@ export interface AgentCatalogRouteDeps {
 const MAX_Q = 100
 
 async function defaultToolPolicy(who: { email: string; token: string }): Promise<ToolPolicy> {
-  const { getToolPolicy } = await import('../../../db.ts')
+  const { getToolPolicy } = await import('../../../db/toolPolicy.ts')
   return getToolPolicy(who.email, who.token)
 }
 

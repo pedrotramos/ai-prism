@@ -94,7 +94,7 @@ if (!SKIP) {
 
 after(async () => {
   if (SKIP) return
-  const db = await import('../../../db.ts')
+  const db = await import('../../../db/pool.ts')
   await (db as any).closePool?.().catch?.(() => {})
   await superuser(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB}' AND pid <> pg_backend_pid()`).catch(() => {})
   await superuser(`DROP DATABASE IF EXISTS ${DB}`).catch(() => {})
@@ -269,7 +269,7 @@ test('resolveUcSkills: auto joins the router, manual only when picked, off never
 test('the session override wins over the user default (and only the chat\'s owner can set it)', { skip: SKIP }, async () => {
   await superuser(`DELETE FROM ai_prism.uc_skill_releases`, [], DB)
   const { setUserSkillMode } = await import('../../../db/ucSkills.ts')
-  const { createSession, updateSession, getSession } = await import('../../../db.ts')
+  const { createSession, updateSession, getSession } = await import('../../../db/sessions.ts')
   const { resolveUcSkills, ucSkillId } = await import('./turn.ts')
   const id = await seed('sess')
   await setUserSkillMode(A, TOK_A, id, 'auto')

@@ -306,7 +306,7 @@ test('the app pool sets search_path = ai_prism, public on every connection (not 
   env.PGUSER = app
   env.PGDATABASE = db
   try {
-    const { withTx } = await import('./db.ts')
+    const { withTx } = await import('./db/pool.ts')
     const sp = await withTx('pool-check@test.invalid', 'tok', async (c) => (await c.query('SHOW search_path')).rows[0].search_path)
     assert.equal(sp, 'ai_prism, public')
     const n = await withTx('pool-check@test.invalid', 'tok', async (c) => (await c.query('SELECT count(*)::int AS n FROM chat_sessions')).rows[0].n)

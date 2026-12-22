@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=f5d2e2290e4d89205475a20433e51fb3bc46bb43 status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=cc06c2afb02f2e7edfa164906e609622f30f274e status=current -->
 # Cómo contribuir a AI Prism
 
 [English](../../CONTRIBUTING.md) · [Português (Brasil)](../pt-BR/CONTRIBUTING.md) · **Español**
@@ -100,6 +100,7 @@ sirve el frontend estático e instala el manejador de errores final.
 | `server/domains/schedules/` | El dominio de programaciones: el motor y el programador de agentes (`index.ts`, también la superficie pública del dominio), grants y rotación de claves, la tool y la directiva de programación, `routes/` (dueño, propuestas, grant, rotate-key, admin) y los lints de identidad. |
 | `server/domains/agents/` | El dominio de agentes: definiciones, fuentes y flujo de agentes (`agents/`, `agentFlow/`), el cliente, el guard, los secrets y el OAuth de A2A, `routes/` (agentes, studio, catálogo, comparticiones, admin, OAuth A2A). Otro dominio solo lo importa por `index.ts`. |
 | `server/domains/artifacts/` | El dominio de artefactos y comparticiones: acceso, cabeceras, lease, persistencia, rechazo, tools y lista de artefactos, acceso, auditoría, expiración y snapshot de comparticiones, la política de compartición, `thumbnails/`, `routes/` (artefactos, versiones, miniaturas, comparticiones, versiones de compartición, admin) e `index.ts`, la superficie pública del dominio. |
+| `server/db/<feature>.ts` | Las consultas de Postgres, un archivo por funcionalidad (`sessions`, `messages`, `search`, `decks`, `skills`, `mcpCatalog`, etc.). `pool.ts` tiene la conexión, la identidad y `withTx`; `lifecycle.ts` tiene `ensureSchema` y el keep-alive. No existe el barrel `server/db.ts`: importa el archivo de la funcionalidad que necesites. |
 | `server/sse.ts` | `openSse(res)` y `makeSend(res)`: encabezados y escritura de eventos SSE de las rutas de turno. |
 | `server/domains/chat/turn.ts` | Las tres rutas que generan una respuesta (`POST /api/chat`, `/api/sessions/:id/continue`, `/api/sessions/:id/messages/:messageId/regenerate`) y lo que comparten: ventana de historial, herramientas, `runAssistantTurn`, avisos, deck por outline y persistencia de artefactos. |
 | `server/models.ts` | Caché del catálogo de modelos del usuario, `getUserModels`, `resolveModelId`, `invalidateUserModels`. |
@@ -131,6 +132,7 @@ Reglas:
 - El guarda CSRF va **antes** de cualquier parser de cuerpo; no cambies el orden de `installMiddleware`.
 - El posprocesamiento del turno (bloques, deck, costo, título) aplica a **las tres** rutas de
   `server/domains/chat/turn.ts`; el stream SSE sale siempre de `server/sse.ts`.
+- **Límites entre módulos** (`tests/moduleBoundaries.test.mjs`): un dominio llega a otro dominio solo por su `domains/<d>/index.ts`, y nada fuera de `server/domains/` importa un dominio. Las excepciones actuales están en `tests/fixtures/moduleBoundaries.allowlist.json`; la lista solo puede encogerse, así que el test falla ante una violación nueva y también cuando una entrada ya no aplica.
 - `server/routes/routeTable.test.ts` fija la tabla de rutas (método, ruta y cadena de middleware).
   Al agregar o cambiar una ruta, actualiza la lista esperada en el mismo PR.
 

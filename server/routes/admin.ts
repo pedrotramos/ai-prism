@@ -26,7 +26,7 @@ import {
 import { installOrgInstructions, invalidateOrgInstructions } from '../domains/chat/orgInstructions.ts'
 import { logger } from '../log.ts'
 import { actorHash } from '../audit.ts'
-import { listAppAdmins } from '../db.ts'
+import { listAppAdmins } from '../db/admins.ts'
 import { ownerEmail } from '../authz.ts'
 
 const ACTION_PREFIX_RE = /^[a-z_.]{1,48}$/

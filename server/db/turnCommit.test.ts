@@ -64,7 +64,7 @@ const B = `tc-b-${stamp}@test.invalid`
 const TOKEN = 'token-a'
 
 let raw: pg.Client
-let db: typeof import('../db.ts')
+let db: typeof import('../db/decks.ts') & typeof import('../db/documents.ts') & typeof import('../db/lifecycle.ts') & typeof import('../db/messages.ts') & typeof import('../db/sessions.ts') & typeof import('../db/spreadsheets.ts')
 let commitTurnAnswer: typeof import('./turnCommit.ts').commitTurnAnswer
 let spErrorAction: typeof import('./pool.ts').spErrorAction
 
@@ -86,7 +86,7 @@ if (!SKIP) {
   await raw.query('SET search_path TO ai_prism, public')
   await applyAppGrants(raw, { role: APP_ROLE, log: { log() {}, warn() {} } })
   env.PGUSER = APP_ROLE
-  db = await import('../db.ts')
+  db = { ...(await import('../db/decks.ts')), ...(await import('../db/documents.ts')), ...(await import('../db/lifecycle.ts')), ...(await import('../db/messages.ts')), ...(await import('../db/sessions.ts')), ...(await import('../db/spreadsheets.ts')) }
   await db.ensureSchema(A, TOKEN)
   ;({ commitTurnAnswer } = await import('./turnCommit.ts'))
   ;({ spErrorAction } = await import('./pool.ts'))

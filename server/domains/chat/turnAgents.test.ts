@@ -51,7 +51,7 @@ const gw: Loose = SKIP ? null : await startFakeGateway({ port: 0 })
 if (gw) env.DATABRICKS_HOST = gw.url
 
 const turn = await import('./turn.ts')
-const db = await import('../../db.ts')
+const db = { ...(await import('../../db/lifecycle.ts')), ...(await import('../../db/messages.ts')), ...(await import('../../db/sessions.ts')) }
 const usage = await import('../../usage.ts')
 const { withRunIdentity } = await import('../../runIdentity.ts')
 const { createStudioStore } = await import('../../db/studioAgentsApi.ts')

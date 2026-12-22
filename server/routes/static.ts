@@ -20,6 +20,12 @@ export default function registerStaticRoutes(app: Express, dist: string) {
   )
   app.get('*', (req, res) => {
     if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'not found' })
+    // a hashed chunk (or any file with an extension) that no longer exists after a redeploy: a real 404, not index.html
+    // with a 200, which a stale tab's import() would otherwise reject as a wrong MIME type
+    if (req.path.startsWith('/assets/') || /\.[a-z0-9]{1,8}$/i.test(req.path)) {
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(404).type('text/plain').send('not found')
+    }
     res.setHeader('Cache-Control', 'no-cache')
     res.sendFile(path.join(dist, 'index.html'))
   })

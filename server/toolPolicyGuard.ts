@@ -4,7 +4,7 @@
 //   2. a policy with every admin-disableable group OFF (python, image, web, Genie, vector search, UC, MCP, memory, agents, schedules),
 // and says so: one warning per read, and `degraded: true` so the turn tells the user that some tools are temporarily unavailable.
 
-import { getToolPolicy } from './db.ts'
+import { getToolPolicy } from './db/toolPolicy.ts'
 import { logger } from './log.ts'
 
 export const POLICY_READ_TIMEOUT_MS = 4000

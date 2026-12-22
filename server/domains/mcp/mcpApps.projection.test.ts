@@ -53,7 +53,7 @@ const UI = {
 }
 
 let raw: pg.Client
-let db: typeof import('../../db.ts')
+let db: typeof import('../../db/lifecycle.ts') & typeof import('../../db/messages.ts') & typeof import('../../db/sessions.ts')
 let mcpDb: typeof import('../../db/mcpApps.ts')
 let sessionId: string
 let messageId: string
@@ -70,7 +70,7 @@ if (!SKIP) {
   await migrateUp(raw, { log: quiet })
   await applyAppGrants(raw, { role: APP_ROLE, log: quiet })
   env.PGUSER = APP_ROLE
-  db = await import('../../db.ts')
+  db = { ...(await import('../../db/lifecycle.ts')), ...(await import('../../db/messages.ts')), ...(await import('../../db/sessions.ts')) }
   mcpDb = await import('../../db/mcpApps.ts')
   await db.ensureSchema(A, 'token-a')
   sessionId = await db.createSession(A, 'token-a', 'Sessão', 'm1', null, [])

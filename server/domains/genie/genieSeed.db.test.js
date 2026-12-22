@@ -78,7 +78,7 @@ if (!SKIP) {
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
 }
-db = await import('../../db.ts')
+db = { ...(await import('../../db/genieSeed.ts')), ...(await import('../../db/messages.ts')) }
 
 after(async () => {
   await raw?.end().catch(() => {})

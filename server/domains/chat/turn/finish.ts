@@ -1,7 +1,7 @@
 import { ROUTER_QUESTIONS_VERSION, decideRoute, emitModelRouterEvent, modelRouterEvent } from '../modelRouter.ts'
 import type { ModelRouteRecord, RouterAnswer, RouterStatus } from '../modelRouter.ts'
 import { getUserModels, resolveModelId } from '../../../models.ts'
-import { setMessageModelRoute } from '../../../db.ts'
+import { setMessageModelRoute } from '../../../db/messages.ts'
 import { logger } from '../../../log.ts'
 import { deleteImageFiles } from '../../../imageStore.ts'
 import { applyStagedArtifacts } from '../../artifacts/artifactPersist.ts'

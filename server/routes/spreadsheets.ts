@@ -1,6 +1,9 @@
 import { authed } from './authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import * as db from '../db.ts'
+import * as dbDeckTemplates from '../db/deckTemplates.ts'
+import * as dbDecks from '../db/decks.ts'
+import * as dbSpreadsheets from '../db/spreadsheets.ts'
+import * as dbUsageLedger from '../db/usageLedger.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
 import { sanitizeSpreadsheet, parseInlineImages, MAX_TWEAK_IMAGES } from '../domains/chat/blocks.ts'
@@ -28,13 +31,13 @@ interface SanitizedSpreadsheet {
 interface SpreadsheetRouteDeps {
   auth?: RequestHandler
   ensureReady?: typeof realEnsureReady
-  getSelectedDeckTemplate?: typeof db.getSelectedDeckTemplate
-  artifactSessionId?: typeof db.artifactSessionId
-  getSpreadsheet?: typeof db.getSpreadsheet
-  updateSpreadsheet?: typeof db.updateSpreadsheet
-  claimSpreadsheetTweak?: typeof db.claimSpreadsheetTweak
-  releaseSpreadsheetTweak?: typeof db.releaseSpreadsheetTweak
-  artifactBusy?: typeof db.artifactBusy
+  getSelectedDeckTemplate?: typeof dbDeckTemplates.getSelectedDeckTemplate
+  artifactSessionId?: typeof dbUsageLedger.artifactSessionId
+  getSpreadsheet?: typeof dbSpreadsheets.getSpreadsheet
+  updateSpreadsheet?: typeof dbSpreadsheets.updateSpreadsheet
+  claimSpreadsheetTweak?: typeof dbSpreadsheets.claimSpreadsheetTweak
+  releaseSpreadsheetTweak?: typeof dbSpreadsheets.releaseSpreadsheetTweak
+  artifactBusy?: typeof dbDecks.artifactBusy
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
@@ -42,13 +45,13 @@ export default function registerSpreadsheetRoutes(app: Express, deps: Spreadshee
   const {
     auth = realAuth,
     ensureReady = realEnsureReady,
-    getSelectedDeckTemplate = db.getSelectedDeckTemplate,
-    artifactSessionId = db.artifactSessionId,
-    getSpreadsheet = db.getSpreadsheet,
-    updateSpreadsheet = db.updateSpreadsheet,
-    claimSpreadsheetTweak = db.claimSpreadsheetTweak,
-    releaseSpreadsheetTweak = db.releaseSpreadsheetTweak,
-    artifactBusy = db.artifactBusy,
+    getSelectedDeckTemplate = dbDeckTemplates.getSelectedDeckTemplate,
+    artifactSessionId = dbUsageLedger.artifactSessionId,
+    getSpreadsheet = dbSpreadsheets.getSpreadsheet,
+    updateSpreadsheet = dbSpreadsheets.updateSpreadsheet,
+    claimSpreadsheetTweak = dbSpreadsheets.claimSpreadsheetTweak,
+    releaseSpreadsheetTweak = dbSpreadsheets.releaseSpreadsheetTweak,
+    artifactBusy = dbDecks.artifactBusy,
   } = deps
   // ---- spreadsheets (tabular sibling of decks) ----
   app.get('/api/spreadsheets/:id', auth, async (req, res) => {

@@ -29,7 +29,7 @@ import { deleteImageFiles as realDeleteImageFiles } from '../../../imageStore.ts
 import { ARTIFACT_KINDS, parseArtifactsQuery } from '../artifactsList.ts'
 import type { ArtifactKind } from '../artifactsList.ts'
 import { logger } from '../../../log.ts'
-import { getSelectedDeckTemplate as realGetTemplate } from '../../../db.ts'
+import { getSelectedDeckTemplate as realGetTemplate } from '../../../db/deckTemplates.ts'
 import { deckTemplateKey } from '../../../../shared/deckTokenStyle.ts'
 
 const ID_RE = /^[0-9]{1,18}$/

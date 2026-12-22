@@ -8,7 +8,7 @@ import type { DroppedTool } from '../../../../shared/schedulesOffline.ts'
 import { getHiddenMcpNames, getMcpCatalog } from '../../mcp/externalMcp.ts'
 import { offlineGatewayStatus } from '../../schedules/offlineGateway.ts'
 import { currentRunAs } from '../../../runIdentity.ts'
-import { listUserMcpConnections } from '../../../db.ts'
+import { listUserMcpConnections } from '../../../db/mcpConnections.ts'
 import type { Loose } from './types.ts'
 
 // Built-in Python tool provisioning failing (no SQL_WAREHOUSE_ID, no CREATE

@@ -38,7 +38,7 @@ async function skipReason() {
 const SKIP = (await skipReason()) || false
 
 const usage = await import('./usage.ts')
-const db = await import('./db.ts')
+const db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/sessions.ts')) }
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `scope-owner-${RUN}@test.invalid`

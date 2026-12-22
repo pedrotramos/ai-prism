@@ -6,7 +6,7 @@ import {
   setMessageEmbedding,
   listMessagesMissingEmbedding,
   listUserMessagesMissingEmbedding,
-} from '../db.ts'
+} from '../db/search.ts'
 import { embed } from '../llm.ts'
 import { isEphemeralSession } from '../db/ephemeral.ts'
 import { logger } from '../log.ts'

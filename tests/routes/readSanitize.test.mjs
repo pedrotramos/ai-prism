@@ -60,7 +60,7 @@ before(async () => {
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
   const app = (await import('../../server/app.ts')).buildApp()
-  db = await import('../../server/db.ts')
+  db = { ...(await import('../../server/db/decks.ts')), ...(await import('../../server/db/messages.ts')), ...(await import('../../server/db/sessions.ts')) }
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

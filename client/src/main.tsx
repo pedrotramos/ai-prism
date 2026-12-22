@@ -6,7 +6,12 @@ import ErrorBoundary from './app/ErrorBoundary.tsx'
 import { I18nProvider } from './lib/i18n.tsx'
 import { BrandingProvider } from './lib/branding.tsx'
 import { startDbKeepAlive } from './lib/keepAlive.ts'
+import StaleChunkNotice from './app/StaleChunkNotice.tsx'
+import { installStaleChunkNotice } from './lib/staleChunk.ts'
 import './index.css'
+
+// a lazy chunk that vanished after a redeploy: tell the user to reload (never reload by ourselves)
+installStaleChunkNotice()
 
 // The UI-language preference lives here (above App) so the whole tree — App
 // included — renders under the I18nProvider and can call useT(). App receives
@@ -27,9 +32,16 @@ function Root() {
   return (
     <I18nProvider uiLang={uiLang}>
       <BrandingProvider>
-        <ErrorBoundary variant="app">
-          <App uiLang={uiLang} setUiLang={setUiLang} />
-        </ErrorBoundary>
+        {/* the notice lives OUTSIDE the error boundary (a failed lazy route chunk crashes the boundary's subtree, which
+            would unmount it) and in flow above the app, so it never covers the composer or any other control */}
+        <div className="flex h-full flex-col">
+          <StaleChunkNotice />
+          <div className="min-h-0 flex-1">
+            <ErrorBoundary variant="app">
+              <App uiLang={uiLang} setUiLang={setUiLang} />
+            </ErrorBoundary>
+          </div>
+        </div>
       </BrandingProvider>
     </I18nProvider>
   )

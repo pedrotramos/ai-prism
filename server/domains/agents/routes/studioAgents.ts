@@ -159,7 +159,7 @@ export async function defaultPrice(model: string, usage: { prompt_tokens: number
   return priceUsage(model, usage)?.costUsd ?? null
 }
 async function defaultToolPolicy(who: Who): Promise<Record<string, boolean>> {
-  const { getToolPolicy } = await import('../../../db.ts')
+  const { getToolPolicy } = await import('../../../db/toolPolicy.ts')
   return getToolPolicy(who.email, who.token)
 }
 

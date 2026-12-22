@@ -1,6 +1,8 @@
 import { authed } from './authed.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import * as db from '../db.ts'
+import * as dbDecks from '../db/decks.ts'
+import * as dbDocuments from '../db/documents.ts'
+import * as dbUsageLedger from '../db/usageLedger.ts'
 import { completeWithUsage } from '../llm.ts'
 import { setUsageSession, setUsageKind } from '../usage.ts'
 import { sanitizeDocument } from '../domains/chat/blocks.ts'
@@ -20,12 +22,12 @@ import { readStudioWrite } from '../lib/studioWrite.ts'
 interface DocumentRouteDeps {
   auth?: RequestHandler
   ensureReady?: typeof realEnsureReady
-  artifactSessionId?: typeof db.artifactSessionId
-  getDocument?: typeof db.getDocument
-  updateDocument?: typeof db.updateDocument
-  claimDocumentTweak?: typeof db.claimDocumentTweak
-  releaseDocumentTweak?: typeof db.releaseDocumentTweak
-  artifactBusy?: typeof db.artifactBusy
+  artifactSessionId?: typeof dbUsageLedger.artifactSessionId
+  getDocument?: typeof dbDocuments.getDocument
+  updateDocument?: typeof dbDocuments.updateDocument
+  claimDocumentTweak?: typeof dbDocuments.claimDocumentTweak
+  releaseDocumentTweak?: typeof dbDocuments.releaseDocumentTweak
+  artifactBusy?: typeof dbDecks.artifactBusy
 }
 
 // `deps` overrides the collaborators in tests; production passes nothing.
@@ -33,12 +35,12 @@ export default function registerDocumentRoutes(app: Express, deps: DocumentRoute
   const {
     auth = realAuth,
     ensureReady = realEnsureReady,
-    artifactSessionId = db.artifactSessionId,
-    getDocument = db.getDocument,
-    updateDocument = db.updateDocument,
-    claimDocumentTweak = db.claimDocumentTweak,
-    releaseDocumentTweak = db.releaseDocumentTweak,
-    artifactBusy = db.artifactBusy,
+    artifactSessionId = dbUsageLedger.artifactSessionId,
+    getDocument = dbDocuments.getDocument,
+    updateDocument = dbDocuments.updateDocument,
+    claimDocumentTweak = dbDocuments.claimDocumentTweak,
+    releaseDocumentTweak = dbDocuments.releaseDocumentTweak,
+    artifactBusy = dbDecks.artifactBusy,
   } = deps
   // ---- documents (prose sibling of decks/spreadsheets) ----
   app.get('/api/documents/:id', auth, async (req, res) => {

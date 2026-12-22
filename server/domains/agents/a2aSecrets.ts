@@ -151,7 +151,7 @@ export function sharedSecretReader(): SecretReader {
       const h = String(process.env.DATABRICKS_HOST ?? '').trim()
       return h ? (/^https?:\/\//i.test(h) ? h : `https://${h}`) : null
     },
-    token: async () => (await import('../../db.ts')).appServiceToken(),
+    token: async () => (await import('../../db/pool.ts')).appServiceToken(),
   })
   return shared
 }

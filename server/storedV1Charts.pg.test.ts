@@ -36,7 +36,7 @@ async function skipReason() {
   }
 }
 const SKIP = (await skipReason()) || false
-const db = await import('./db.ts')
+const db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/messages.ts')), ...(await import('./db/sessions.ts')) }
 
 const OWNER = `v1chart-${randomUUID().slice(0, 8)}@test.invalid`
 const stored: Loose[] = JSON.parse(readFileSync(new URL('../tests/fixtures/storedV1ChartMessages.json', import.meta.url), 'utf8'))

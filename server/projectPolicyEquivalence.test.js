@@ -578,7 +578,9 @@ test('down restores the 0007 policy set byte for byte (and up again restores 000
 // ---- 4. the app's SQL ----------------------------------------------------------
 
 test('the app SQL tests membership with the set, not with a per-row rank call', () => {
-  const files = ['db.ts', 'db/projects.ts', 'ownerScopedWrites.ts']
+  // server/db.ts was split into server/db/<feature>.ts (RS-9, RS-15): scan every db file, not just projects.ts
+  const dbFiles = fs.readdirSync(path.join(HERE, 'db')).filter((n) => n.endsWith('.ts') && !/\.test\.ts$/.test(n)).map((n) => `db/${n}`)
+  const files = [...dbFiles, 'ownerScopedWrites.ts']
   for (const f of files) {
     const src = fs.readFileSync(path.join(HERE, f), 'utf8')
     assert.doesNotMatch(src, /aip_project_rank\([^)]*\)\s+IS\s+NOT\s+NULL/i, `${f} still tests membership per row`)

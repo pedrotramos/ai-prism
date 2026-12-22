@@ -24,7 +24,7 @@ export interface PinRouteDeps {
 }
 
 async function defaultCanSeeAgent(email: string, token: string, key: string): Promise<boolean> {
-  const { getToolPolicy } = await import('../../../db.ts')
+  const { getToolPolicy } = await import('../../../db/toolPolicy.ts')
   const policy = await getToolPolicy(email, token).catch(() => ({}))
   const registry = await defaultAgentRegistry()
   const ctx = { email, groups: [], token, isAdmin: false, lang: 'en' as const }
