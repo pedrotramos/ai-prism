@@ -1,5 +1,5 @@
-// G-boot: the deployed entrypoint `node server-dist/index.cjs` boots AppKit by
-// default and the legacy Express listener with APPKIT_BOOT=0 (ADR 0001).
+// G-boot: the deployed entrypoint `node server-dist/appkit.mjs` (app.yaml's
+// command, the one boot path) boots AppKit (ADR 0001).
 //
 // The artifacts run the way the Apps runtime runs them: copied into a folder
 // with no node_modules anywhere above it, next to a client/dist, with
@@ -9,8 +9,8 @@
 // opens a connection (pg.Pool is lazy) and the lakebase() plugin is not used.
 //
 //   node --test tests/appkit-boot.test.mjs
-//       builds the three entrypoints into a temp folder (scripts/build-appkit.mjs)
-//   APPKIT_BOOT_DIST=server-dist node --test tests/appkit-boot.test.mjs
+//       builds the server artifacts into a temp folder (scripts/build-appkit.mjs)
+//   BOOT_GATE_DIST=server-dist node --test tests/appkit-boot.test.mjs
 //       checks an existing build instead (the CI G-boot step, after npm run bundle)
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -39,16 +39,13 @@ const work = mkdtempSync(path.join(tmpdir(), 'ai-prism-boot-'))
 let distDir
 
 async function buildDist() {
-  if (process.env.APPKIT_BOOT_DIST) return path.resolve(ROOT, process.env.APPKIT_BOOT_DIST)
+  if (process.env.BOOT_GATE_DIST) return path.resolve(ROOT, process.env.BOOT_GATE_DIST)
   const mod = await import('../scripts/build-appkit.mjs')
   assert.equal(typeof mod.buildServer, 'function', 'scripts/build-appkit.mjs must export buildServer({ outdir })')
   const outdir = path.join(work, 'build')
   await mod.buildServer({ outdir })
   return outdir
 }
-
-/** legacy.cjs and the vendor files it require()s (legacy-vendor-*.cjs): the rollback path's files. */
-const isLegacyFile = (f) => /^legacy(-vendor-.+)?\.cjs$/.test(f)
 
 /** Every file the build wrote (server-dist is flat). */
 function distFiles() {
@@ -100,7 +97,7 @@ async function startMockWorkspace() {
   return { url: `http://127.0.0.1:${srv.address().port}`, requests, close: () => new Promise((r) => srv.close(r)) }
 }
 
-/** Boots `node server-dist/index.cjs` from `cwd` with a clean env and waits until it answers. */
+/** Boots `node server-dist/appkit.mjs` from `cwd` with a clean env and waits until it answers. */
 async function boot(cwd, workspaceUrl, extraEnv = {}) {
   const port = await freePort()
   const home = path.join(work, `home-${port}`)
@@ -121,7 +118,7 @@ async function boot(cwd, workspaceUrl, extraEnv = {}) {
     DATABRICKS_CONFIG_FILE: path.join(home, 'empty-databrickscfg'),
     ...extraEnv,
   }
-  const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, ['server-dist/appkit.mjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', (d) => (output += d))
   child.stderr.on('data', (d) => (output += d))
@@ -204,13 +201,12 @@ before(async () => {
 
 after(() => rmSync(work, { recursive: true, force: true }))
 
-describe('default boot (APPKIT_BOOT unset): AppKit', () => {
+describe('boot: AppKit', () => {
   let ws
   let srv
   before(async () => {
     ws = await startMockWorkspace()
-    // legacy.cjs is deliberately absent: the AppKit path must never load it
-    srv = await boot(deployDir('appkit', distFiles().filter((f) => !isLegacyFile(f))), ws.url)
+    srv = await boot(deployDir('appkit', distFiles()), ws.url)
   })
   after(async () => {
     await srv?.stop()
@@ -299,10 +295,6 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
     assert.equal((await fetch(`${srv.base}/api/geo/..%2f..%2fpackage.json`)).status, 404)
   })
 
-  test('the launcher logs the boot path it chose', () => {
-    assert.match(srv.output(), /\[boot\] APPKIT_BOOT=\(unset\): AppKit/)
-  })
-
   // AppKit answers /health itself, before our app runs (QA W1-3 round 1)
   test("AppKit's own /health carries the incoming x-request-id", async () => {
     const r = await fetch(`${srv.base}/health`, { headers: { 'x-request-id': 'appkit-probe-1' } })
@@ -339,92 +331,20 @@ describe('default boot (APPKIT_BOOT unset): AppKit', () => {
   })
 })
 
-describe('APPKIT_BOOT=0: legacy Express listener', () => {
-  let ws
-  let srv
-  before(async () => {
-    ws = await startMockWorkspace()
-    // appkit.mjs is deliberately absent: the rollback path must not need it
-    srv = await boot(deployDir('legacy', ['index.cjs', ...distFiles().filter(isLegacyFile)]), ws.url, { APPKIT_BOOT: '0' })
-  })
-  after(async () => {
-    await srv?.stop()
-    await ws?.close()
-  })
-
-  test('GET /api/geo serves the committed geometry from the legacy bundle too', async () => {
-    const m = await fetch(`${srv.base}/api/geo/manifest.json`)
-    assert.equal(m.status, 200)
-    assert.ok((await m.json()).files.length >= 30)
-  })
-
-  test('GET / serves the SPA and GET /api/me without proxy headers is 401', async () => {
-    const page = await fetch(`${srv.base}/`)
-    assert.equal(page.status, 200)
-    assert.match(await page.text(), new RegExp(SPA_MARKER))
-    assert.equal((await fetch(`${srv.base}/api/me`)).status, 401)
-  })
-
-  test('a 2 MB JSON POST to a JSON route is not rejected with 413', async () => {
-    const r = await postBig(srv.base)
-    assert.notEqual(r.status, 413)
-    assert.equal(r.status, 401)
-  })
-
-  test('the launcher logs the boot path it chose', () => {
-    assert.match(srv.output(), /\[boot\] APPKIT_BOOT=0: legacy Express listener/)
-  })
-
-  test('the bundle knows its version without package.json (fixture has none)', () => {
-    assert.match(srv.output(), new RegExp(`"msg":"AI Prism version ${PKG_VERSION.replace(/\./g, '\\.')}"`))
-  })
-
-  test('AppKit did not boot: no /health JSON, no workspace lookup', async () => {
-    const r = await fetch(`${srv.base}/health`)
-    assert.doesNotMatch(r.headers.get('content-type') || '', /application\/json/)
-    assert.deepEqual(ws.requests, [])
-  })
-})
-
 describe('artifacts', () => {
   test(`every file under server-dist is at most ${FILE_GATE_BYTES} bytes (Apps limit ${FILE_LIMIT_BYTES})`, () => {
     const files = distFiles()
-    assert.ok(files.includes('appkit.mjs') && files.includes('legacy.cjs') && files.includes('index.cjs'), `entrypoints missing: ${files}`)
+    assert.ok(files.includes('appkit.mjs'), `entrypoint missing: ${files}`)
+    assert.deepEqual(files.filter((f) => /^(legacy|index)/.test(f)), [], 'the legacy launcher and bundle are gone')
     const over = files.map((f) => [f, statSync(path.join(distDir, f)).size]).filter(([, n]) => n > FILE_GATE_BYTES)
     assert.deepEqual(over, [], `files over ${FILE_GATE_BYTES} bytes: ${over.map(([f, n]) => `${f} ${(n / 1e6).toFixed(2)} MB`).join(', ')}`)
   })
 
-  // The rollback listener is the largest artifact. Heavy vendor deps live in their own
-  // legacy-vendor-*.cjs files (scripts/build-appkit.mjs) so new server code has room.
-  test('legacy.cjs keeps at least 2 MB of headroom under the file gate; every legacy file is <= 7.5 MB', () => {
-    const size = (f) => statSync(path.join(distDir, f)).size
-    const headroom = FILE_GATE_BYTES - size('legacy.cjs')
-    assert.ok(headroom >= 2_000_000, `legacy.cjs headroom is ${headroom} bytes (need >= 2000000)`)
-    const legacy = distFiles().filter(isLegacyFile)
-    assert.ok(legacy.length > 1, `expected legacy.cjs plus legacy-vendor-*.cjs, got ${legacy}`)
-    const over = legacy.filter((f) => size(f) > 7_500_000)
-    assert.deepEqual(over, [], `legacy files over 7.5 MB: ${over}`)
-  })
-
-  test("app.yaml never sets APPKIT_BOOT to '1'", () => {
-    // '1' is the internal "embedded, do not listen" signal of server/index.ts. The
-    // committed server-dist/index.cjs can be the pre-launcher legacy bundle until a
-    // release PR rebuilds it, and with '1' that bundle never listens. Unset boots
-    // AppKit in the launcher and listens in the old bundle, so every commit deploys.
-    const lines = readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')
-      .split('\n')
-      .map((l) => l.replace(/#.*$/, '').trim())
-      .filter(Boolean)
-    const i = lines.findIndex((l) => /^-?\s*name:\s*['"]?APPKIT_BOOT['"]?$/.test(l))
-    if (i === -1) return
-    const value = (lines[i + 1] || '').match(/^value:\s*['"]?([^'"]*)['"]?$/)?.[1]
-    assert.equal(value, '0', `app.yaml sets APPKIT_BOOT to ${JSON.stringify(value)}; only '0' (rollback) may be set`)
-  })
-
-  test('the launcher is small and loads each path lazily', () => {
-    const src = readFileSync(path.join(distDir, 'index.cjs'), 'utf8')
-    assert.ok(src.length < 4096, `index.cjs is ${src.length} bytes; it must be a thin launcher, not a bundle`)
-    assert.ok(existsSync(path.join(distDir, 'legacy.cjs')))
+  test('app.yaml and the bundle spec run server-dist/appkit.mjs, with no boot switch left', () => {
+    const appYaml = readFileSync(path.join(ROOT, 'app.yaml'), 'utf8')
+    assert.match(appYaml, /^command:\s*\n\s*- "node"\s*\n\s*- "server-dist\/appkit\.mjs"/m)
+    assert.match(readFileSync(path.join(ROOT, 'databricks.yml'), 'utf8'), /command: \["node", "server-dist\/appkit\.mjs"\]/)
+    assert.ok(!/BOOT/.test(appYaml.replace(/#.*$/gm, '')), 'app.yaml sets no boot env')
   })
 
   // AppKit's JSON parser runs before our per-route limits, so it takes the shared

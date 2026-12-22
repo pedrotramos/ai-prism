@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=199560afdbf8b7ded7ef2588c5a268952b90d554 status=current -->
+<!-- i18n: source=README.md source-hash=8922e91e58623d353c0509f41ab8da2cae66c8c6 status=current -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
@@ -57,7 +57,7 @@ flowchart TB
 
     subgraph runtime["Databricks App runtime"]
         APP["Injects the signed-in user's<br/>OAuth headers<br/>(x-forwarded-email / -access-token)"]
-        SRV["server/index.ts · Express<br/>• on-behalf-of auth<br/>• /api/* routes<br/>• SSE streaming"]
+        SRV["server/app.ts · Express<br/>• on-behalf-of auth<br/>• /api/* routes<br/>• SSE streaming"]
         APP --> SRV
     end
 
@@ -133,7 +133,7 @@ ai-prism/
 │   │   │   └── blocks/             # Chart/Table/Insight/Deck/Spreadsheet + BlockRenderer
 │   │   └── lib/speech.ts         # wrappers de la Web Speech API (STT/TTS)
 │   └── dist/                 # build de producción (servido por Express)
-└── server-dist/index.cjs   # bundle CJS del servidor (generado por esbuild)
+└── server-dist/appkit.mjs   # bundle ESM del servidor (generado por esbuild)
 ```
 
 ## Funcionalidades integradas
@@ -274,8 +274,8 @@ Para desarrollar directamente contra recursos de Databricks, el flujo anterior s
 > **De un clon limpio a una app funcionando:** sigue [docs/es/setup.md](docs/es/setup.md). Es el camino único de configuración.
 
 ```bash
-npm run bundle      # compila el frontend (Vite) y el servidor (esbuild -> server-dist/index.cjs)
-npm start           # ejecuta el bundle de producción (node server-dist/index.cjs)
+npm run bundle      # compila el frontend (Vite) y el servidor (esbuild -> server-dist/appkit.mjs)
+npm start           # ejecuta el bundle de producción (node server-dist/appkit.mjs)
 ```
 
 El despliegue usa un **Databricks Asset Bundle** (`databricks.yml`), en tres comandos:
@@ -288,7 +288,7 @@ databricks bundle run ai_prism_auto_config -p <PROFILE> -t dev  # rol de Postgre
 
 `bundle deploy` aprovisiona **toda la infraestructura**: Lakebase serverless (el producto *Autoscaling*: 0.5–16 CU, suspensión automática tras 30 min), un SQL Warehouse serverless, la propia App (con Lakebase y el warehouse conectados como recursos) y el dashboard de costos. `apps deploy` publica el código, porque `bundle deploy` por sí solo no vuelve a publicar el proceso en ejecución. `bundle run ai_prism_auto_config` crea el **rol de Postgres del service principal de la app**, aprovisiona la UDF de Python y el Volume de imágenes (en el catálogo `ai_prism`) y **registra a quien despliega como administrador inicial** (tabla `app_admins`). No hace falta ningún paso manual de infraestructura. El host del workspace viene de `-p <PROFILE>`, así que el mismo bundle funciona en AWS, Azure y GCP.
 
-> **Importante:** la App ejecuta los artefactos compilados (`client/dist` + `server-dist/index.cjs`), no el código fuente, y el repositorio no los incluye. **Ejecuta siempre `npm ci --include=dev && npm run bundle` antes de `bundle deploy` / `apps deploy`**; `deploy.sh` / `deploy.ps1` lo hacen por ti.
+> **Importante:** la App ejecuta los artefactos compilados (`client/dist` + `server-dist/appkit.mjs`), no el código fuente, y el repositorio no los incluye. **Ejecuta siempre `npm ci --include=dev && npm run bundle` antes de `bundle deploy` / `apps deploy`**; `deploy.sh` / `deploy.ps1` lo hacen por ti.
 
 **Atajo:** `./deploy.sh <PROFILE>` (Linux/macOS) o `.\deploy.ps1 <PROFILE>` (Windows) ejecuta los tres comandos de arriba en el orden correcto, con `--tag`, `--lakebase-suspend-minutes` y `--usage-policy-id` (ver [docs/es/tags.md](docs/es/tags.md)).
 

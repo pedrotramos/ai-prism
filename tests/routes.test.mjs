@@ -29,7 +29,6 @@ env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
 // importing server/index.js must not bind :8000 — the test listens on port 0
-env.APPKIT_BOOT = '1'
 // these suites drive many turns and API calls as one user; the per-user rate
 // limit (server/middleware/rateLimit.js, read when the app is imported) is off
 // here. Its defaults are asserted by rateLimit.test.js and httpHardening.test.js.
@@ -73,7 +72,7 @@ before(async () => {
   if (SKIP) return
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
-  const { app } = await import('../server/index.ts')
+  const app = (await import('../server/app.ts')).buildApp()
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

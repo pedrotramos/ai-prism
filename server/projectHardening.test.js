@@ -36,7 +36,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID
@@ -154,8 +153,8 @@ if (!SKIP) {
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
 }
+const app = (await import('./app.ts')).buildApp()
 db = { ...(await import('./db/genieSeed.ts')), ...(await import('./db/messages.ts')) }
-const { app } = await import('./index.ts')
 if (!SKIP) {
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)

@@ -169,7 +169,7 @@ tool arguments, e-mails or SQL. Each turn route makes one `chat.turn`, the paren
 `llm.call` and `tool.call` of that turn, so a trace is one turn.
 
 **Export.** Spans are exported only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: AppKit then
-registers the OTLP exporter. Without it, and always with `APPKIT_BOOT=0`, spans are no-ops:
+registers the OTLP exporter. Without it, spans are no-ops:
 nothing is exported and nothing fails. Databricks Apps sets the variable when app telemetry is
 enabled (Beta, supported regions only; the tables must be managed Delta tables in the
 workspace's region). Verified on a live workspace: after a redeploy, spans reach
@@ -315,7 +315,7 @@ after a deploy. The step:
 1. starts `scripts/fake-gateway.mjs` on `127.0.0.1:8787`. It is a fake AI Gateway whose
    shapes (streaming, `tool_calls`, `usage`, embeddings) are pinned to a recording of a
    real gateway (`tests/fixtures/gateway-shapes.live.json`);
-2. starts `node server/index.ts` with `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` pointing at
+2. starts `node server/appkit.ts` with `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` pointing at
    the fake and the CI service's pgvector Postgres;
 3. runs `npm run smoke` with `SMOKE_SKIP_ARTIFACT=0` and `SMOKE_EXPECT_EMAIL`. It checks
    the SPA, identity, models, a chat turn over SSE, persistence, listing, the artifact and
@@ -456,11 +456,14 @@ in between, run `node scripts/migrate.mjs close --role <app SP client id>` (revo
 
 ### 6.2 Rollback
 
-The normal rollback is a **code** rollback. The database schema only goes back with it
-when the new version brought a migration the old one cannot live with (see [§6.4](#64-database-migrations)).
+The normal rollback is a **code** rollback: **redeploy the previous release** (the 2.0.x tag or
+zip). There is no boot switch to flip back to: since 2.1.0 the app has one boot path (AppKit,
+`node server-dist/appkit.mjs`) and the old Express listener is gone. The database schema only
+goes back with the code when the new version brought a migration the old one cannot live with
+(see [§6.4](#64-database-migrations)).
 
-1. Find the last good commit (tag or SHA) whose `client/dist` and `server-dist` were
-   consistent.
+1. Find the previous release (tag or SHA) whose `client/dist` and `server-dist` were
+   consistent, or its release zip.
 2. **Schema:** compare `server/migrations/` in both versions. If the new version brought
    no migration, or its new migration only adds (a table or column the old version
    ignores), leave the database alone: the old version boots fine on a newer database
@@ -688,7 +691,7 @@ The turn has several parts with different costs:
 - **During the response:** tools. Each recorded tool has `duration_ms` in `chat_tool_calls`
   (query below). The `tool_call` and `tool_progress` SSE events show progress.
 - **After the last token:** the `done` event only goes out after embedding, indexing and
-  title (`Promise.all` in `server/index.ts`). A late `done` with a complete response almost
+  title (`Promise.all` in `server/app.ts`). A late `done` with a complete response almost
   always comes from there, not from the model.
 
 **Which tools are slow.** Prefer the traces: with telemetry export on ([§3](#3-telemetry-opentelemetry)), every `tool.call` span carries its `duration_ms`, and reading them needs no access to user rows (see *By trace* below).

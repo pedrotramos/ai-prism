@@ -26,7 +26,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.CITATIONS
@@ -85,7 +84,7 @@ async function query(sql: string, params?: unknown[]) {
 
 describe('C4 against the real C2 server', { skip: SKIP }, () => {
   before(async () => {
-    const { app }: Loose = await import('../../index.ts')
+    const app: Loose = (await import('../../app.ts')).buildApp()
     await new Promise((resolve: Loose) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })

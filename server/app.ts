@@ -1,14 +1,16 @@
-// AI Prism HTTP server: builds the Express app, installs the app-level
+// AI Prism Express app: buildApp() creates it, installs the app-level
 // middleware, mounts the route modules in order, then the static frontend and
-// the final error handler, and listens. Route code lives in server/routes/ and
-// server/domains/chat/turn.ts; see "Server module map" in CONTRIBUTING.md.
+// the final error handler. It never listens: server/appkit.ts (the one boot
+// path, docs/adr/0001-appkit.md) mounts the result inside AppKit's server
+// plugin, and the tests drive it with supertest-style listeners of their own.
+// Route code lives in server/routes/ and server/domains/chat/turn.ts; see
+// "Server module map" in CONTRIBUTING.md.
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { setUsageSink } from './llm.ts'
 import { recordUsage } from './usage.ts'
-import { listenHost } from './requestIdentity.ts'
 import { installMiddleware, finalErrorHandler } from './middleware/index.ts'
 import registerAdminRoutes from './routes/admins.ts'
 import registerModelRoutes from './routes/models.ts'
@@ -35,7 +37,6 @@ import registerDocumentRoutes from './routes/documents.ts'
 import registerTurnRoutes from './domains/chat/turn.ts'
 import registerTurnRunRoutes from './domains/chat/routes/turns.ts'
 import registerToolApprovalRoutes from './routes/toolApprovals.ts'
-import { drainTurns } from './domains/chat/turnRunner.ts'
 import registerMessageRoutes from './domains/chat/routes/messages.ts'
 import registerStaticRoutes from './routes/static.ts'
 import registerHealthRoutes from './routes/health.ts'
@@ -67,7 +68,6 @@ import registerAdminAgentCatalogRoutes from './domains/agents/routes/adminAgentC
 import registerA2aOauthRoutes from './domains/agents/routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import registerEventRoutes from './domains/events/routes.ts'
-import { eventHub } from './domains/events/hub.ts'
 import { startAgentScheduler, startScheduleEngine } from './domains/schedules/index.ts'
 import { schedulesEngineGuard } from './domains/schedules/engineGuard.ts'
 import { readNonProdMarker } from './db/agentScheduler.ts'
@@ -79,14 +79,13 @@ import { APP_VERSION } from './version.ts'
 // Resolve the app root for serving the built frontend. In the bundled CJS
 // build, Node's native __dirname is the bundle's folder (server-dist/); in ESM
 // dev we derive it from import.meta.url. `typeof __dirname` is safe in both.
-// Kept in this entry file: both bundles (server-dist/index.cjs and the AppKit
-// server-dist/appkit.mjs) sit one level below the root, like server/index.ts.
+// Kept in this file: the bundle (server-dist/appkit.mjs) sits one level below
+// the root, like server/app.ts.
 function baseDir() {
   if (typeof __dirname !== 'undefined') return __dirname
   return path.dirname(fileURLToPath(import.meta.url))
 }
 const DIST = path.join(baseDir(), '..', 'client', 'dist')
-const PORT = parseInt(process.env.PORT || '8000', 10)
 
 // every gateway call made while serving a request is priced into the cost
 // ledger (taxímetro) — see server/usage.ts
@@ -97,77 +96,81 @@ logger.info(`AI Prism version ${APP_VERSION ?? 'unknown'}`)
 // the runtime the process actually got (Node version, which OTEL_* variables exist: names only, never values)
 logger.info(`runtime ${JSON.stringify({ node: process.versions.node, otelVars: Object.keys(process.env).filter((k) => k.startsWith('OTEL_')).sort() })}`)
 
-const app = express()
-installMiddleware(app)
+/** Builds the Express app (middleware, routes, static frontend, final error handler). Does not listen. */
+export function buildApp() {
+  const app = express()
+  installMiddleware(app)
 
-// Route modules, mounted in this order. A new endpoint goes in a new
-// server/routes/<name>.js appended to this list (one line). Each module
-// registers its routes directly on `app`, not on an express.Router, so the
-// app-wide :id/:messageId check from installMiddleware applies to them.
-const routes = [
-  registerAdminRoutes,
-  registerModelRoutes,
-  registerSessionRoutes,
-  registerToolsSearchRoutes,
-  registerMcpConnectionRoutes,
-  registerMcpCatalogRoutes,
-  registerUcSkillsRoutes,
-  registerUcSkillsUserRoutes,
-  registerTourRoutes,
-  registerPinRoutes,
-  registerSkillRoutes,
-  registerDeckTemplateRoutes,
-  registerDeckRoutes,
-  registerImageRoutes,
-  registerSpreadsheetRoutes,
-  registerDocumentRoutes,
-  registerTurnRoutes,
-  registerTurnRunRoutes,
-  registerToolApprovalRoutes,
-  registerMessageRoutes,
-  registerHealthRoutes,
-  registerCostRoutes,
-  registerWebSearchRoutes,
-  registerAdminSettingsRoutes,
-  registerProjectRoutes,
-  registerMemoryRoutes,
-  registerAdminUsageRoutes,
-  registerAgentRoutes,
-  registerAdminAgentRoutes,
-  registerAdminScheduleRoutes,
-  registerMcpAppsRoutes,
-  registerEgressRoutes,
-  registerGeoRoutes,
-  registerModelRoutingRoutes,
-  registerShareRoutes,
-  registerArtifactRoutes,
-  registerArtifactVersionRoutes,
-  registerArtifactThumbnailRoutes,
-  registerAdminShareRoutes,
-  registerAdminObservabilityRoutes,
-  registerGenieExportRoutes,
-  registerPreferencesRoutes,
-  registerOauthConnectionRoutes,
-  registerSchedulesRotateKeyRoutes,
-  registerBrandingRoutes,
-  registerStudioAgentRoutes,
-  registerAgentCatalogRoutes,
-  registerAdminAgentShareRoutes,
-  registerAdminAgentCatalogRoutes,
-  registerA2aOauthRoutes,
-  registerNotificationRoutes,
-  registerEventRoutes,
-  registerScheduleRoutes,
-  registerScheduleProposalRoutes,
-  registerScheduleGrantRoutes,
-]
-for (const register of routes) register(app)
+  // Route modules, mounted in this order. A new endpoint goes in a new
+  // server/routes/<name>.js appended to this list (one line). Each module
+  // registers its routes directly on `app`, not on an express.Router, so the
+  // app-wide :id/:messageId check from installMiddleware applies to them.
+  const routes = [
+    registerAdminRoutes,
+    registerModelRoutes,
+    registerSessionRoutes,
+    registerToolsSearchRoutes,
+    registerMcpConnectionRoutes,
+    registerMcpCatalogRoutes,
+    registerUcSkillsRoutes,
+    registerUcSkillsUserRoutes,
+    registerTourRoutes,
+    registerPinRoutes,
+    registerSkillRoutes,
+    registerDeckTemplateRoutes,
+    registerDeckRoutes,
+    registerImageRoutes,
+    registerSpreadsheetRoutes,
+    registerDocumentRoutes,
+    registerTurnRoutes,
+    registerTurnRunRoutes,
+    registerToolApprovalRoutes,
+    registerMessageRoutes,
+    registerHealthRoutes,
+    registerCostRoutes,
+    registerWebSearchRoutes,
+    registerAdminSettingsRoutes,
+    registerProjectRoutes,
+    registerMemoryRoutes,
+    registerAdminUsageRoutes,
+    registerAgentRoutes,
+    registerAdminAgentRoutes,
+    registerAdminScheduleRoutes,
+    registerMcpAppsRoutes,
+    registerEgressRoutes,
+    registerGeoRoutes,
+    registerModelRoutingRoutes,
+    registerShareRoutes,
+    registerArtifactRoutes,
+    registerArtifactVersionRoutes,
+    registerArtifactThumbnailRoutes,
+    registerAdminShareRoutes,
+    registerAdminObservabilityRoutes,
+    registerGenieExportRoutes,
+    registerPreferencesRoutes,
+    registerOauthConnectionRoutes,
+    registerSchedulesRotateKeyRoutes,
+    registerBrandingRoutes,
+    registerStudioAgentRoutes,
+    registerAgentCatalogRoutes,
+    registerAdminAgentShareRoutes,
+    registerAdminAgentCatalogRoutes,
+    registerA2aOauthRoutes,
+    registerNotificationRoutes,
+    registerEventRoutes,
+    registerScheduleRoutes,
+    registerScheduleProposalRoutes,
+    registerScheduleGrantRoutes,
+  ]
+  for (const register of routes) register(app)
 
-// the static frontend after every API route: its catch-all answers the rest
-registerStaticRoutes(app, DIST)
+  // the static frontend after every API route: its catch-all answers the rest
+  registerStaticRoutes(app, DIST)
 
-// last: anything no route caught answers a generic JSON error (detail in the log)
-app.use(finalErrorHandler())
+  // last: anything no route caught answers a generic JSON error (detail in the log)
+  app.use(finalErrorHandler())
+  return app
+}
 
 // No retention timer (D52): the retention, ephemeral, share and turn sweeps run lazily, started by the first authenticated request after an hour
 // (server/maintenance.ts, touched by the auth middleware; RETENTION_SWEEP=off disables them), so an idle app never wakes its database.
@@ -188,27 +191,3 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
     startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate, keepAlive: scheduleKeepAlive, rotation: scheduleRotation })
   })
 }
-
-// SIGTERM (a redeploy): the detached turns this process holds are stopped with keep-the-partial and given a few seconds to commit
-// (server/domains/chat/turnRunner.ts drain). Exactly ONE owner drains: under AppKit (APPKIT_BOOT=1) AppKit owns the signal and the exit, and the turnDrain
-// plugin's shutdown() (server/appkit.ts) runs the drain inside its budget, so no handler is registered here; on the plain boot Node would not
-// exit once a listener exists, so this one drains and exits.
-if (!process.env.NODE_TEST_CONTEXT && process.env.APPKIT_BOOT !== '1') {
-  process.once('SIGTERM', () => {
-    // F5: every open /api/events stream is told `bye shutdown` (its EventSource reconnects with Last-Event-ID, to whichever instance is up)
-    void eventHub.close('shutdown').catch(() => {})
-    void drainTurns(8000)
-      .catch(() => {})
-      .finally(() => process.exit(0))
-  })
-}
-
-// APPKIT_BOOT=1: server/appkit.ts (AppKit `createApp`) mounts this app inside
-// AppKit's server plugin instead of listening here. Default boot path unchanged.
-if (process.env.APPKIT_BOOT !== '1') {
-  app.listen(PORT, listenHost(), () => {
-    logger.info(`AI Prism listening on :${PORT}`)
-  })
-}
-
-export { app }

@@ -28,7 +28,7 @@ test('.gitignore ignores the build output and the stray local files', () => {
   }
   assert.doesNotMatch(read('.gitignore'), /Keep client\/dist/)
   // the check-ignore answer, not just the text
-  const ignored = git('check-ignore', '--no-index', 'client/dist/index.html', 'server-dist/index.cjs', 'x.env.bak').split('\n').filter(Boolean)
+  const ignored = git('check-ignore', '--no-index', 'client/dist/index.html', 'server-dist/appkit.mjs', 'x.env.bak').split('\n').filter(Boolean)
   assert.equal(ignored.length, 3, ignored.join(','))
 })
 
