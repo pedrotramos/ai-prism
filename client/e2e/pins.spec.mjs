@@ -227,7 +227,10 @@ test('J8: 390px touch, keyboard focus on an inactive pinned chat: actions do not
     range.selectNodeContents(span)
     const text = range.getBoundingClientRect()
     const acts = [...li.querySelectorAll('button')].filter((b) => b !== t && b.getBoundingClientRect().width > 0)
-    return { textRight: Math.min(text.right, span.getBoundingClientRect().right), textLeft: text.left, y: t.getBoundingClientRect().top + t.getBoundingClientRect().height / 2, acts: acts.map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, w: r.width, h: r.height } }) }
+    const tb = t.getBoundingClientRect()
+    // a long title is truncated, so its text range overflows the button: the room it is given is the button's content box
+    const room = tb.right - parseFloat(getComputedStyle(t).paddingRight)
+    return { textRight: Math.min(text.right, room), textLeft: text.left, y: t.getBoundingClientRect().top + t.getBoundingClientRect().height / 2, acts: acts.map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, w: r.width, h: r.height } }) }
   })
   expect(geo.acts.length, 'actions are shown on focus').toBeGreaterThanOrEqual(3)
   for (const a of geo.acts) {
