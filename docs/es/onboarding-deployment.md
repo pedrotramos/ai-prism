@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=06e79ec0cca22488273c85f1243b5cd10185d560 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=93bc1c2870d32dae0af4bc256403e03e9577a81b status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -76,7 +76,7 @@ quien hizo el despliegue como **bootstrap de admin**.
   Necesitas `USE CATALOG` y `CREATE SCHEMA` en él.
 - **Tareas programadas (solo si activas `SCHEDULES_ENABLED`; [docs/schedules.md](schedules.md))**: usuarios con `CAN_USE` en la
   app; y, **una sola vez**, un **account admin** para crear la integración de app OAuth pública:
-  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. El mismo paso decide dónde guarda la app las claves de token (la
+  `./deploy.sh --account-profile <ACCOUNT_PROFILE> <PROFILE>`. La integración se crea como conexión **AI agent** (auditoría etiquetada como agente, y las políticas de Unity Catalog que restringen agentes ahora también se aplican a los turnos programados: una política restrictiva aparece como *permission denied* en una ejecución programada); el tipo no se puede cambiar después, así que una integración Standard existente se conserva con un aviso, salvo que vuelvas a ejecutar con `SCHEDULES_OAUTH_RECREATE_AS_AGENT=1` ([docs/es/schedules.md](schedules.md#el-paso-único-del-despliegue)). El mismo paso decide dónde guarda la app las claves de token (la
   escalera del key store): **secretos de Unity Catalog** por defecto, lo que exige que quien despliega sea dueño del schema de
   la app (o que un dueño del schema conceda una vez al service principal de la app `USE CATALOG`, `USE SCHEMA` y
   `CREATE SECRET`); en un metastore en el modelo de privilegios 1.0, donde `CREATE SECRET` no existe, un **secret scope del
