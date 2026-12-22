@@ -10,8 +10,8 @@
 # There is NOTHING TO ROTATE and no secret is created, piped or stored here: the integration is a PUBLIC client (no client secret), and the
 # token key ring lives in Unity Catalog secrets, created and rotated by the app itself. What it does, idempotently:
 #   1. reads the app URL and its service principal (apps get);
-#   2. finds the PUBLIC (confidential:false) custom OAuth app integration "AI Prism - <app> - agendamentos" (pure ASCII: the consent page mangles a non-ASCII name) by name or creates it, and
-#      reconciles its redirect URL (<app url>/api/schedules/grant/callback), scopes and token policy when they drift;
+#   2. finds the PUBLIC (confidential:false) custom OAuth app integration "AI Prism - <app> - agendamentos" (pure ASCII: the consent page mangles a non-ASCII name) by name or creates it
+#      as an AI AGENT connection (is_agent:true, see below), and reconciles its redirect URL (<app url>/api/schedules/grant/callback), scopes and token policy when they drift;
 #   3. picks where the app keeps its token key ring, by the KEY LADDER (design §15.20.3; the deploy decides, the app never switches on its own):
 #        rung 1  uc, on the app schema: grants the app's service principal USE CATALOG, and USE SCHEMA + CREATE SECRET on <catalog>.<schema>.
 #                No other principal gets READ SECRET.
@@ -25,6 +25,16 @@
 #   4. writes the client id and the key-store values (all plain, none is a secret) into the schedules-oauth block of app.yaml, exactly what
 #      server/keyStores.ts keyStoreConfig() accepts (./deploy.sh then publishes the app);
 #   5. pings POST /api/admin/oauth-connection/verify (a warning only; --verify-only does just this, after the publish).
+#
+# AI AGENT connection type (2.1.0). The scheduled turns run as the user without the user present, so the integration is created as "AI agent": its actions are tagged as
+# agent-driven in the audit log and Unity Catalog policies that restrict agents apply on top of the user's own permissions (a restrictive policy shows up as permission denied in a
+# schedule run). The create field is `is_agent: true` on POST /api/2.0/accounts/<account_id>/oauth2/custom-app-integrations. It is NOT in the public API reference or the CLI's typed
+# flags (captured from the account console's own request), so the create goes through `databricks api post` (the typed CLI command would drop an unknown field) and the answer is checked
+# with a GET: `is_agent` true = ok, false = the API ignored the field (the run fails, nothing is deleted), absent = a warning (cannot be verified). If the API rejects the field, the run
+# fails and prints the values to create the connection by hand in Settings > App connections as "AI agent"; re-run and the script finds it by name. The type CANNOT be changed later and an
+# update never sends is_agent. An existing STANDARD integration is therefore never deleted or recreated: the run warns with the migration steps and keeps using it, unless
+# SCHEDULES_OAUTH_RECREATE_AS_AGENT=1: then a NEW agent integration "AI Prism - <app> - agendamentos - agent" is created next to it and the client id switches to it (every user authorizes again).
+# The account id comes from `databricks auth describe -p <ACCOUNT_PROFILE>` (override: SCHEDULES_OAUTH_ACCOUNT_ID).
 #
 # A re-run changes nothing. --recreate-integration is for INCIDENTS only (the integration was deleted or its client id lost): it deletes
 # the integration and creates it again, so every user authorizes again (their stored grants stop working). It prints that BEFORE it deletes.
@@ -173,6 +183,9 @@ name = f'AI Prism - {app} - agendamentos'
 # the name before sched-k5 (a middle dot): the Databricks consent page shows it garbled and refuses the authorization ("Unexpected consent data received"). Written as escapes: this file stays ASCII.
 legacy_name = f'AI Prism \u00b7 {app} \u00b7 agendamentos'
 desired = {'name': name, 'confidential': False, 'redirect_urls': [redirect], 'scopes': scopes, 'token_access_policy': POLICY}
+# the agent-typed twin of an existing STANDARD integration (the type cannot be changed, so a migration creates a new one); pure ASCII too
+agent_name = f'{name} - agent'
+recreate_as_agent = os.environ.get('SCHEDULES_OAUTH_RECREATE_AS_AGENT') == '1'
 
 
 def list_integrations():
@@ -182,16 +195,82 @@ def list_integrations():
     return d if isinstance(d, list) else []
 
 
-def create():
-    """Returns the new client id. A failing CLI call is a SystemExit (nothing was created); an answer without a client id is a ValueError (it WAS created)."""
-    d = cli_json(['account', 'custom-app-integration', 'create', '--json', json.dumps(desired), '-p', account, '-o', 'json'], 'databricks account custom-app-integration create', quiet=True)
+def account_id():
+    v = os.environ.get('SCHEDULES_OAUTH_ACCOUNT_ID', '').strip()
+    if v:
+        return v
+    rc, out, _ = cli(['auth', 'describe', '-p', account, '-o', 'json'])
+    try:
+        d = json.loads(out) if rc == 0 else {}
+    except ValueError:
+        d = {}
+    det = d.get('details') or {}
+    v = det.get('account_id') or ((det.get('configuration') or {}).get('account_id') or {}).get('value') or d.get('account_id') or ''
+    if not v:
+        die(f'could not read the account id of the profile {account} (databricks auth describe); set SCHEDULES_OAUTH_ACCOUNT_ID=<account id> and rerun.')
+    return str(v)
+
+
+def api_path(*extra):
+    return '/'.join(['/api/2.0/accounts', account_id(), 'oauth2/custom-app-integrations', *extra])
+
+
+def manual_steps(body):
+    return ('Create the connection by hand: Databricks account console > Settings > App connections > Add connection, connection type "AI agent", '
+            f'name "{body["name"]}", public client (no client secret), redirect URL {redirect}, scopes {", ".join(scopes)}, '
+            'access token 60 min, refresh token 129600 min (90 days) with single-use refresh tokens and an absolute session lifetime of 525600 min (365 days). '
+            f'Then rerun (the script finds it by name): {recover}')
+
+
+def get_integration(integration_id):
+    """GET through the REST API (the typed CLI answer drops fields it does not know, such as is_agent). None when it cannot be read."""
+    rc, out, _ = cli(['api', 'get', api_path(integration_id), '-p', account])
+    try:
+        d = json.loads(out) if rc == 0 else None
+    except ValueError:
+        d = None
+    return d.get('integration') if isinstance(d, dict) and isinstance(d.get('integration'), dict) else d
+
+
+def agent_flag(d):
+    """True / False when the answer reports is_agent, None when it does not (an old answer, or a field this API version does not return)."""
+    return d.get('is_agent') if isinstance(d, dict) and isinstance(d.get('is_agent'), bool) else None
+
+
+def create(int_name=None):
+    """Returns the new client id. A failing call is a SystemExit (nothing was created); an answer without a client id is a ValueError (it WAS created).
+    The body carries is_agent:true (AI agent connection), through `databricks api post`: the typed CLI command would silently drop that field."""
+    body = {**desired, 'is_agent': True}
+    if int_name:
+        body['name'] = int_name
+    rc, out, err = cli(['api', 'post', api_path(), '--json', json.dumps(body), '-p', account, '-o', 'json'])
+    if rc != 0:
+        if 'is_agent' in err or 'is_agent' in out:
+            die('the API rejected the is_agent field (the AI agent connection type is not in the public API reference). '
+                'Nothing was created. ' + manual_steps(body))
+        die(f'databricks account custom-app-integration create (REST) failed (exit code {rc})')
+    try:
+        d = json.loads(out) if out.strip() else {}
+    except ValueError:
+        d = {}
     if not d.get('client_id'):
         raise ValueError('no client id')
+    got = get_integration(d.get('integration_id')) if d.get('integration_id') else None
+    flag = agent_flag(got)
+    if flag is False:
+        die(f'the integration "{body["name"]}" was created but the API reports is_agent=false: it ignored the field, so it is a STANDARD application. '
+            'It was NOT deleted. Delete it in the account console and create it by hand as "AI agent". ' + manual_steps(body))
+    if flag is None:
+        print('WARNING: the integration was created with is_agent:true but the API answer does not report the type, so it could not be verified. '
+              'Check in Settings > App connections that the connection type is "AI agent".', file=sys.stderr)
     return d['client_id']
 
 
 listed = list_integrations()
 existing = [x for x in listed if x.get('name') == name]
+agent_twin = [x for x in listed if x.get('name') == agent_name]
+if len(agent_twin) > 1:
+    die(f'{len(agent_twin)} integrations are named "{agent_name}": delete the extra ones in the account console and rerun.')
 legacy = [x for x in listed if x.get('name') == legacy_name]
 if len(existing) > 1:
     die(f'{len(existing)} integrations are named "{name}": delete the extra ones in the account console and rerun.')
@@ -204,6 +283,10 @@ if not existing and legacy:
     existing = legacy
     legacy_in_use = True
 recover = f'scripts/schedules-oauth.sh --account-profile {account} --app {app} {profile}'
+if agent_twin and not recreate:
+    # an earlier SCHEDULES_OAUTH_RECREATE_AS_AGENT=1 run created the agent integration: it is the one in use (idempotent), the standard one is left alone
+    existing = agent_twin
+    print(f'NOTE: using the AI agent integration "{agent_name}"; the older standard integration of this app (if any) is not used and was not touched.', file=sys.stderr)
 
 if existing and not recreate and existing[0].get('confidential') is True:
     die(f'the integration "{name}" is a CONFIDENTIAL client and an update cannot change that. Rerun with --recreate-integration: '
@@ -228,8 +311,27 @@ if not existing:
     except ValueError:
         # the create call succeeded: the integration exists, so the rerun finds it by name and reads its client id
         die(f'the integration was created but the CLI answer had no client id; rerun to look it up by name: {recover}')
-    print(f'==> integration created (public client): {name}')
+    print(f'==> integration created (public client, AI agent): {name}')
 else:
+    cur = existing[0]
+    is_agent = agent_flag(get_integration(cur['integration_id'])) if cur.get('integration_id') else None
+    if is_agent is False and not recreate:
+        mig = ('The connection type cannot be changed, so the script keeps using this integration and deletes nothing. To migrate: create a NEW integration as "AI agent" '
+               '(Settings > App connections, or rerun with SCHEDULES_OAUTH_RECREATE_AS_AGENT=1 and the script creates it as "' + agent_name + '"), put its client id in app.yaml as '
+               'OAUTH_CONNECTION_CLIENT_ID (the script does it for you), and every user authorizes the schedules again (their stored grants belong to the old client).')
+        if recreate_as_agent:
+            print(f'==> SCHEDULES_OAUTH_RECREATE_AS_AGENT=1: "{cur.get("name")}" is a standard application; creating "{agent_name}" as AI agent next to it (nothing is deleted); every user must authorize again')
+            try:
+                client_id = create(agent_name)
+            except ValueError:
+                die(f'the integration was created but the CLI answer had no client id; rerun to look it up by name: {recover}')
+            print(f'==> integration created (public client, AI agent): {agent_name}')
+            existing = []  # the new one: no drift to reconcile, the old one stays
+        else:
+            print(f'WARNING: the integration "{cur.get("name")}" is a STANDARD application, not an AI agent connection. ' + mig, file=sys.stderr)
+    elif is_agent is None:
+        print('NOTE: the API does not report the connection type of the existing integration; if it was not created as "AI agent", the type cannot be changed (see SCHEDULES_OAUTH_RECREATE_AS_AGENT).', file=sys.stderr)
+if existing:
     cur = existing[0]
     client_id = cur.get('client_id') or ''
     drift = (cur.get('redirect_urls') or []) != desired['redirect_urls'] or sorted(cur.get('scopes') or []) != sorted(scopes) \
