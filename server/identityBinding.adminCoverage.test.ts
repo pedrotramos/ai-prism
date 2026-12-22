@@ -28,7 +28,7 @@ test('every /api/admin and /api/admins route registration goes through requireAd
     for (const m of text.matchAll(re)) {
       seen.push(`${file}: ${m[2]}`)
       // the middleware chain is on the registration line (`auth, requireAdmin, handler`)
-      if (!/requireAdmin/.test(m[3])) missing.push(`${file}: ${m[2]}`)
+      if (!/requireAdmin/.test(m[3] ?? '')) missing.push(`${file}: ${m[2]}`)
     }
   }
   assert.ok(seen.length > 20, `found only ${seen.length} admin registrations: the scan is broken`)
