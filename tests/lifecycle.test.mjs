@@ -51,7 +51,7 @@ void test('SCHEDULES_ENABLED=1 wires the fire path and starts the engine once th
   await new Promise((r) => setImmediate(r))
   assert.ok(calls.includes('wire') && calls.includes('engine:start'))
   await lc.shutdown()
-  assert.deepEqual(calls.filter((c) => /stop|close|drain/.test(c)).sort(), ['agent:stop', 'drain:8000', 'engine:stop', 'hub:close:shutdown'])
+  assert.deepEqual(calls.filter((c) => /stop|close|drain/.test(c)).sort(), ['agent:stop', 'drain:7500', 'engine:stop', 'hub:close:shutdown'])
 })
 
 void test('a refused engine guard starts no engine', async () => {

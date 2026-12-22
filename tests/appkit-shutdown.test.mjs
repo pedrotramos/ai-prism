@@ -7,7 +7,7 @@
 //
 // Two scenarios: the model call honours the stop (the normal drain), and the model call IGNORES it
 // (a test-only preload strips the AbortSignal from the gateway fetch, so the engine never finishes
-// the turn): the 8 s deadline is reached and the runner's forced end must still leave one row, a
+// the turn): the drain deadline is reached and the runner's forced end must still leave one row, a
 // `cancelled` run and a `done` frame, from ONE shutdown owner.
 //   PGPORT=<own pg17> PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGHOST=127.0.0.1 \
 //     node --test tests/appkit-shutdown.test.mjs
@@ -244,12 +244,12 @@ void test('SIGTERM with a turn streaming over SSE: exits inside the 15 s AppKit 
   }
 })
 
-void test('SIGTERM when the model call IGNORES the stop: the 8 s deadline force-ends the run once (one row, cancelled, SSE done) inside the budget', { skip }, async () => {
+void test('SIGTERM when the model call IGNORES the stop: the drain deadline force-ends the run once (one row, cancelled, SSE done) inside the budget', { skip }, async () => {
   const app = await startScenario('ignore', { ignoreAbort: true })
   try {
     const r = await sigtermDuringTurn(app)
     await assertShutdownOutcome(app, r, 'shutdown_deadline')
-    assert.ok(r.took >= 7_500, `the deadline path was taken (shutdown took ${r.took} ms)`)
+    assert.ok(r.took >= 7_000, `the deadline path was taken (shutdown took ${r.took} ms)`)
     const logged = (app.out.text.match(/turn: drain deadline reached/g) || []).length
     assert.equal(logged, 1, 'one shutdown owner: the deadline was reached and reported once')
   } finally {

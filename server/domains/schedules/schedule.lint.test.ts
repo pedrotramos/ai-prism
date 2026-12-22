@@ -172,8 +172,4 @@ test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space write
   assert.match(m![1]!, /splitOfflineTools/)
 })
 
-test('G-T4 lifecycle.ts starts the engine only behind the engine guard', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'lifecycle.ts'), 'utf8')
-  assert.match(src, /schedulesEngineGuard\(/)
-  assert.match(src, /guard\.ok|\.ok\b/)
-})
+// The engine-guard relationship (no engine unless the guard says ok, none after shutdown) is asserted at runtime in tests/lifecycle.test.mjs; a source grep proved nothing about it (RS-7 QA r1).

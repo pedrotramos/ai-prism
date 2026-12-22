@@ -227,9 +227,9 @@ What remains:
 - RS-7: the `aiPrism()` plugin of `server/lifecycle.ts` owns setup and shutdown, and is the only SIGTERM owner (it replaces
   the old `turnDrain` plugin). `setup()` starts the agent scheduler, notes a leftover `SCHEDULES_IDENTITY`, wires and starts
   the scheduled-task engine (`SCHEDULES_ENABLED=1`, behind the engine guard) and arms the F5 event hub; under `NODE_TEST_CONTEXT`
-  the schedulers stay off. `shutdown()` runs `Promise.allSettled` over `drainTurns(8000)` (live turns committed with
+  the schedulers stay off. `shutdown()` runs `Promise.allSettled` over `drainTurns(7500)` (live turns committed with
   keep-the-partial), `eventHub.close('shutdown')` (`bye` to every `/api/events` stream) and the scheduler stops, inside AppKit's
-  10 s plugin budget; it is idempotent. `buildApp()` starts nothing.
+  10 s plugin budget (one hard deadline of 9.2 s: a step still pending then, such as a scheduler stop waiting for in-flight runs, is logged and abandoned); it is idempotent. `buildApp()` starts nothing.
 - Rollback is a redeploy of the previous release (the 2.0.x tag or zip); see `docs/operations.md` §6.2.
 
 **Live validation (A1b, `ai-prism-ws3`, AppKit boot, no `APPKIT_BOOT` set).** Round 1 on
