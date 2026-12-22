@@ -68,11 +68,6 @@ import registerAdminAgentCatalogRoutes from './domains/agents/routes/adminAgentC
 import registerA2aOauthRoutes from './domains/agents/routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import registerEventRoutes from './domains/events/routes.ts'
-import { startAgentScheduler, startScheduleEngine } from './domains/schedules/index.ts'
-import { schedulesEngineGuard } from './domains/schedules/engineGuard.ts'
-import { readNonProdMarker } from './db/agentScheduler.ts'
-import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotation, wireScheduleFire } from './domains/schedules/fireWiring.ts'
-import { noteLegacySchedulesIdentity } from './domains/schedules/grantDispatch.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -174,20 +169,4 @@ export function buildApp() {
 
 // No retention timer (D52): the retention, ephemeral, share and turn sweeps run lazily, started by the first authenticated request after an hour
 // (server/maintenance.ts, touched by the auth middleware; RETENTION_SWEEP=off disables them), so an idle app never wakes its database.
-// scheduled agents (server/domains/schedules/index.ts; off unless AGENTS_ENABLED=1, which also needs the admin's setting).
-// No stop() on SIGTERM: this boot has no shutdown hook; a run cut off by a redeploy is failed as lease_expired by the
-// next tick of any instance and never re-run (ADR-0018).
-if (!process.env.NODE_TEST_CONTEXT) startAgentScheduler()
-// scheduled tasks (sched-t1/t3; off unless SCHEDULES_ENABLED=1): the engine claims due slots and fires each in this process with the owner's offline grant (the turns run as the user,
-// never as the app SP). No stop(), like the agent scheduler: a dispatch that dies with the process is failed by the next claim.
-// a leftover SCHEDULES_IDENTITY (the retired rollback switch) is ignored and said so once; it never fails boot
-if (!process.env.NODE_TEST_CONTEXT) noteLegacySchedulesIdentity()
-if (!process.env.NODE_TEST_CONTEXT && process.env.SCHEDULES_ENABLED === '1') {
-  wireScheduleFire()
-  // the engine (and with it the keep-alive and the key rotation) starts only inside the deployment of record: a local process sharing the database must never mint
-  // against real grants (server/domains/schedules/engineGuard.ts, design §15.19.3)
-  void schedulesEngineGuard({ nonProd: readNonProdMarker }).then((guard) => {
-    if (!guard.ok) return logger.warn('schedule engine: not started', { code: guard.reason })
-    startScheduleEngine({ onDispatch: onScheduleDispatch, claimGate: scheduleClaimGate, keepAlive: scheduleKeepAlive, rotation: scheduleRotation })
-  })
-}
+// The background workers (agent scheduler, scheduled-task engine, event hub) are not started here: server/lifecycle.ts (the aiPrism plugin) owns their setup and the SIGTERM shutdown.
