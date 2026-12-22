@@ -22,10 +22,21 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 import { disposableDbSkipReason } from './helpers/disposableDb.mjs'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BUDGET_MS = 15_000
-const skip = disposableDbSkipReason(process.env) || false
+// An unset PGPORT is not "the default": the pg default 5432 is somebody's own Postgres. Outside CI the test names its database or does not run.
+const noPort = (() => {
+  if (process.env.CI) return ''
+  try {
+    requirePgPort(process.env)
+    return ''
+  } catch (e) {
+    return `${e.message}; this test never falls back to the pg default 5432`
+  }
+})()
+const skip = noPort || disposableDbSkipReason(process.env) || false
 const work = mkdtempSync(path.join(tmpdir(), 'ai-prism-shutdown-'))
 let distBuild = ''
 const conn = (database) => ({ host: process.env.PGHOST || '127.0.0.1', port: Number(process.env.PGPORT), user: process.env.PGUSER || 'ai_prism', password: process.env.PGPASSWORD || 'ai_prism', database })
