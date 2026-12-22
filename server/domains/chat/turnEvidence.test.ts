@@ -5,20 +5,29 @@
 // A new push without a marker fails here until its author decides which one it is.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { userSide, userSideEvidence } from './turn.ts'
 
 type Loose = any
 
 test('every system message pushed into the model conversation is classified as evidence: user-side | none', () => {
-  const lines = readFileSync(new URL('./turn.ts', import.meta.url), 'utf8').split('\n')
+  // RS-13: the turn body is split across domains/chat/turn/*.ts (turn.ts is the barrel): every file is scanned
+  const dir = new URL('./turn/', import.meta.url)
+  const files = readdirSync(dir).filter((f) => f.endsWith('.ts')).sort()
+  assert.ok(files.includes('prepare.ts'), 'the scan reads turn/prepare.ts')
   const unmarked: string[] = []
-  lines.forEach((l, i) => {
-    if (!/apiMessages\.push\(/.test(l)) return
-    const window = lines.slice(i, i + 3).join(' ')
-    if (!/role: 'system'|\.\.\.\(await|compactionContext/.test(window)) return
-    if (!/evidence: (user-side|none)/.test(`${lines[i - 1] ?? ''} ${l}`)) unmarked.push(`turn.ts:${i + 1}: ${l.trim()}`)
-  })
+  let pushes = 0
+  for (const file of files) {
+    const lines = readFileSync(new URL(file, dir), 'utf8').split('\n')
+    lines.forEach((l, i) => {
+      if (!/apiMessages\.push\(/.test(l)) return
+      pushes++
+      const window = lines.slice(i, i + 3).join(' ')
+      if (!/role: 'system'|\.\.\.\(await|compactionContext/.test(window)) return
+      if (!/evidence: (user-side|none)/.test(`${lines[i - 1] ?? ''} ${l}`)) unmarked.push(`turn/${file}:${i + 1}: ${l.trim()}`)
+    })
+  }
+  assert.ok(pushes > 0, 'the scan saw the turn pushes')
   assert.deepEqual(unmarked, [], 'classify each push with a "// evidence: user-side|none" comment')
 })
 
