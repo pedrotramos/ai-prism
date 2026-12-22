@@ -11,12 +11,14 @@ import { readFileSync } from 'node:fs'
 import { requireAdmin } from './middleware/requireAdmin.ts'
 import { failsClosedWhileUnverified, isAdminPath } from './identityPolicy.ts'
 
+function parseRouteLine(line: string) {
+  const m = line.match(/ROUTE (GET|POST|PUT|PATCH|DELETE) (\/\S+) \[([^\]]*)\]/)
+  return m ? [{ method: m[1]!, path: m[2]!, chain: m[3]!.split(',') }] : []
+}
+
 const table = readFileSync(new URL('../tests/fixtures/routeTable.snapshot.txt', import.meta.url), 'utf8')
   .split('\n')
-  .flatMap((line) => {
-    const m = line.match(/ROUTE (GET|POST|PUT|PATCH|DELETE) (\/\S+) \[([^\]]*)\]/)
-    return m ? [{ method: m[1]!, path: m[2]!, chain: m[3]!.split(',') }] : []
-  })
+  .flatMap(parseRouteLine)
 const adminRoutes = table.filter((r) => r.chain.includes('requireAdmin'))
 const concrete = (p: string) => p.replace(/:[^/]+/g, '1')
 
@@ -25,6 +27,12 @@ test('the route table has the admin routes this test is about (the scan is not b
   for (const must of ['/api/costs', '/api/costs/meta', '/api/deck-templates/default', '/api/deck-templates/:id/scope', '/api/admins']) {
     assert.ok(adminRoutes.some((r) => r.path === must), `${must} is not in the route table as an admin route`)
   }
+})
+
+test('the scanner includes an explicit OPTIONS admin registration', () => {
+  assert.deepEqual(parseRouteLine('ROUTE OPTIONS /api/admin/example [auth,requireAdmin,<anonymous>]'), [
+    { method: 'OPTIONS', path: '/api/admin/example', chain: ['auth', 'requireAdmin', '<anonymous>'] },
+  ])
 })
 
 test('every requireAdmin route of the route table fails closed while unverified (its method, HEAD and OPTIONS for a GET)', () => {

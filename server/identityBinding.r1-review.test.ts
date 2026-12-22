@@ -160,6 +160,8 @@ test('ordinary GET stays available, logs a warning, and never logs the token', a
   const sentinel = 'qa-sentinel-token-secret-r1'
   const response = await requestWithToken('GET', '/api/me', sentinel)
   assert.equal(response.status, 200)
+  const models = await requestWithToken('GET', '/api/models', 'qa-model-read-sentinel')
+  assert.equal(models.status, 200)
   const logs = logLines.join('\n')
   assert.match(logs, /identity-binding:.*allowing a read-only request/)
   assert.equal(logs.includes(sentinel), false)
@@ -176,10 +178,12 @@ test('method-override conventions are ignored because the app has no override mi
 
 test('verified identity passes and a definitive mismatch remains refused', async () => {
   scimDown = false
-  const verified = await requestWithToken('POST', '/__qa/identity-write', VERIFIED_TOKEN, {
-    'x-forwarded-email': VERIFIED_EMAIL,
-  })
-  assert.equal(verified.status, 200)
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    const verified = await requestWithToken(method, '/__qa/identity-write', VERIFIED_TOKEN, {
+      'x-forwarded-email': VERIFIED_EMAIL,
+    })
+    assert.equal(verified.status, 200, method)
+  }
   const mismatch = await requestWithToken('POST', '/__qa/identity-write', MISMATCH_TOKEN, {
     'x-forwarded-email': VERIFIED_EMAIL,
   })
