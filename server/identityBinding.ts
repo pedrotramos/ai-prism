@@ -11,10 +11,14 @@
 // call authz.js uses for groups) closes that: a forged header with a garbage
 // or someone else's token gets 401.
 //
-// Availability first: when the workspace can't answer (timeout, 5xx, a 403 for
-// a missing scope, no DATABRICKS_HOST), the request goes through and a
-// rate-limited warning is logged. Only a definite answer ("this token is
-// invalid" or "this token belongs to someone else") blocks.
+// Availability first, but not for writes (S-01, D19 = B): when the workspace
+// can't answer (timeout, 5xx, a 403 for a missing scope, no DATABRICKS_HOST) a
+// read-only request (GET/HEAD/OPTIONS) goes through with a rate-limited
+// warning. A mutating request fails closed with 503 identity_unverified
+// (Retry-After), and so does every admin route: the binding marks the request
+// `identityUnverified` and requireAdmin, the single definition of "admin
+// route", refuses it. A definite answer ("this token is invalid" or "belongs
+// to someone else") blocks as before; verified requests are unaffected.
 //
 // IDENTITY_BINDING=enforce|warn|off. Default: enforce inside the Apps runtime,
 // off in local dev (LOCAL_DEV_MODE has no real token to check).
@@ -32,6 +36,8 @@ export const RESOLVED_TTL_MS = 5 * 60 * 1000
 // "couldn't verify" is cached briefly so an outage costs one lookup per token
 // per 30 s instead of one per request, and recovers on its own
 export const UNVERIFIED_TTL_MS = 30 * 1000
+/** Seconds a client should wait before retrying after identity_unverified: the unverified cache TTL. */
+export const UNVERIFIED_RETRY_AFTER_S = Math.ceil(UNVERIFIED_TTL_MS / 1000)
 export const MAX_ENTRIES = 5000
 export const WARN_EVERY_MS = 60 * 1000
 const RESOLVE_TIMEOUT_MS = 3000
@@ -77,6 +83,14 @@ export function scimMeResolver({ fetchImpl = fetch, host = workspaceHost, timeou
     }
     throw new Error(`SCIM /Me HTTP ${res.status}`)
   }
+}
+
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** The 503 sent while the identity could not be verified. Carries no token or request text. */
+export function sendIdentityUnverified(res: { status(code: number): { json(body: unknown): unknown }; setHeader?(name: string, value: string): unknown }): unknown {
+  res.setHeader?.('Retry-After', String(UNVERIFIED_RETRY_AFTER_S))
+  return res.status(503).json({ error: 'Não foi possível verificar sua identidade agora. Tente novamente em instantes.', code: 'identity_unverified' })
 }
 
 function tokenHash(token: unknown): string {
@@ -138,12 +152,19 @@ export function createIdentityBinding({
     return entry.value
   }
 
-  async function middleware(req: { token?: string | null; email?: unknown }, res: { status(code: number): { json(body: unknown): unknown } }, next: (err?: unknown) => unknown) {
+  async function middleware(req: { token?: string | null; email?: unknown; method?: string; identityUnverified?: boolean }, res: { status(code: number): { json(body: unknown): unknown }; setHeader?(name: string, value: string): unknown }, next: (err?: unknown) => unknown) {
     const m = mode()
     if (m === 'off') return next()
     const result = await lookup(req.token)
     if (result.kind === 'unverified') {
-      warn('unverified', `could not verify the forwarded token, allowing the request (${result.error})`)
+      if (!READ_METHODS.has(String(req.method || 'GET').toUpperCase())) {
+        // a stream already open is not torn down: only a new request is refused (a turn starts with a POST)
+        warn('unverified:refuse', `could not verify the forwarded token, refusing a mutating request with 503 identity_unverified (${result.error})`)
+        return sendIdentityUnverified(res)
+      }
+      // a read is allowed; requireAdmin refuses it if the route turns out to be an admin route
+      req.identityUnverified = true
+      warn('unverified', `could not verify the forwarded token, allowing a read-only request (${result.error})`)
       return next()
     }
     const claimed = identityKey(req.email)

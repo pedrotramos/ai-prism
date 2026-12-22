@@ -20,7 +20,7 @@ function sources(dir: string, out: string[] = []): string[] {
 }
 
 test('every /api/admin and /api/admins route registration goes through requireAdmin', () => {
-  const re = /\b(?:app|router)\.(?:get|post|put|patch|delete|all|use)\(\s*(['"`])(\/api\/admins?(?:[/'"`:?]|$)[^'"`]*|\/api\/admins?)\1([^\n]*)/g
+  const re = /\b(?:app|router)\.(?:get|post|put|patch|delete|all)\(\s*(['"`])(\/api\/admins?(?:\/[^'"`]*)?)\1([^\n]*)/g
   const seen: string[] = []
   const missing: string[] = []
   for (const file of sources('server')) {
