@@ -1,5 +1,6 @@
 import { execStatement } from '../../warehouse.ts'
 import { identityKey } from '../../requestIdentity.ts'
+import { databricksHost } from '../../lib/workspaceHost.ts'
 
 // Vector Search Indexes as a tool: discovery + text-query execution, governed
 // by the caller's own Unity Catalog grants (on-behalf-of, same as everything
@@ -10,11 +11,6 @@ import { identityKey } from '../../requestIdentity.ts'
 // already computed") requires the caller to already have a query vector,
 // which a natural-language tool can't produce, so those are excluded from
 // discovery entirely.
-function host(): string {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 // The vector-search endpoint/index listing APIs are org-rate-limited fairly
 // aggressively (confirmed live: a couple dozen concurrent requests trips
@@ -60,7 +56,7 @@ interface RetryOpts {
 }
 
 async function apiFetch(path: string, opts: RequestInit, token: string, { attempt = 0, deadline }: RetryOpts = {}): Promise<VsApiResponse> {
-  const res = await fetch(`${host()}${path}`, {
+  const res = await fetch(`${databricksHost()}${path}`, {
     ...opts,
     headers: {
       Authorization: `Bearer ${token}`,

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import pg from 'pg'
 import { logger, consoleLogger } from '../log.ts'
 import { scheduleGrantCallbackLockName, scheduleGrantLockName } from '../lockKeys.ts'
+import { databricksHost } from '../lib/workspaceHost.ts'
 
 const { Client, Pool } = pg
 
@@ -53,15 +54,10 @@ type TxOpts = { admin?: boolean; groups?: unknown }
 const SP_RETRY_MS = 5 * 60 * 1000
 let spToken: { value: string | null; exp: number } = { value: null, exp: 0 }
 
-function oidcHost() {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 async function spAccessToken(): Promise<string> {
   if (spToken.value && Date.now() < spToken.exp - 120_000) return spToken.value
-  const res = await fetch(`${oidcHost()}/oidc/v1/token`, {
+  const res = await fetch(`${databricksHost()}/oidc/v1/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -103,7 +99,7 @@ async function lakebaseHost(): Promise<string> {
     endpointPath = `projects/${proj}/branches/production/endpoints/primary`
   }
   const token = await spAccessToken()
-  const res = await fetch(`${oidcHost()}/api/2.0/postgres/${endpointPath}`, {
+  const res = await fetch(`${databricksHost()}/api/2.0/postgres/${endpointPath}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   if (!res.ok) throw new Error(`lakebase endpoint lookup ${endpointPath}: HTTP ${res.status}`)

@@ -34,6 +34,7 @@ import { waterfallSteps } from '../shared/chartDerive.ts'
 import { chartThemeFromTemplate, type ChartTemplate, type ChartTheme } from '../shared/chart/theme.ts'
 import type { ChartFormat, ChartSpec } from '../shared/chartSpec.ts'
 import { rasterizeChart } from './chartRaster.ts'
+import { colLetter } from '../shared/sheetModel.ts'
 
 // The spec is sanitized model output (sanitizeSpreadsheet in blocks.js): these
 // describe only the fields this module reads, loosely, like the sanitizer's shape.
@@ -205,17 +206,6 @@ function xmlEscape(s: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
-}
-
-// 0-based column index → spreadsheet column letters (0→A, 26→AA).
-function colLetter(idx: number): string {
-  let s = ''
-  let n = idx
-  do {
-    s = String.fromCharCode(65 + (n % 26)) + s
-    n = Math.floor(n / 26) - 1
-  } while (n >= 0)
-  return s
 }
 
 function fmtCode(fmt: string | null | undefined): string | null {

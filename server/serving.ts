@@ -8,6 +8,7 @@
 // tab automatically (with a derived label), the admin flips it on and names it,
 // and only enabled endpoints reach regular users via GET /api/models.
 import { MODELS, deriveMaxOut, DEFAULT_IMAGE_MODEL } from './llm.ts'
+import { databricksHost } from './lib/workspaceHost.ts'
 
 // Image-generation endpoints are served through the SAME task=llm/v1/chat as
 // chat models (sondado ao vivo), so discovery can't tell them apart by task —
@@ -37,11 +38,6 @@ export function deriveModality(id?: string | null): Modality {
   return IMAGE_NAME_RE.test(id || '') ? 'image' : 'chat'
 }
 
-function host() {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 const LIST_TTL_MS = 5 * 60 * 1000
 
@@ -60,7 +56,7 @@ const listCache = new Map<string, { ts: number; endpoints: { id: string }[] }>()
 // and the caller falls back to the curated MODELS list (graceful degradation,
 // same pattern the rest of the app uses).
 export async function listChatEndpoints(token?: string | null): Promise<{ id: string }[]> {
-  const h = host()
+  const h = databricksHost()
   const cached = listCache.get(h)
   if (cached && Date.now() - cached.ts < LIST_TTL_MS) return cached.endpoints
   try {
@@ -100,7 +96,7 @@ const RATES_TIMEOUT_MS = 8000
 export type ListRate = { in: number; out: number }
 export type ListRatesStatus = 'ok' | 'denied' | 'unavailable'
 const ratesCache = new Map<string, { ts: number; rate: ListRate }>() // `${host}|${id}` -> rate
-const rateKey = (id: string) => `${host()}|${id}`
+const rateKey = (id: string) => `${databricksHost()}|${id}`
 
 export function resetListRatesCache() {
   ratesCache.clear()
@@ -193,7 +189,7 @@ export async function fetchListRatesDetailed(
     let ok = false
     for (const token of tokens) {
       try {
-        const res = await doFetch(`${host()}/api/ai-gateway/v2/endpoint-rates:batchGet?${qs}`, {
+        const res = await doFetch(`${databricksHost()}/api/ai-gateway/v2/endpoint-rates:batchGet?${qs}`, {
           headers: { authorization: `Bearer ${token}` },
           redirect: 'manual',
           signal: AbortSignal.timeout(RATES_TIMEOUT_MS),

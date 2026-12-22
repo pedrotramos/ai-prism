@@ -5,6 +5,7 @@
 import { callMcpTool } from '../mcp/mcpClient.ts'
 import { buildGenieOneRefs } from './genieExport.ts'
 import type { QueryProbe, ToolResultRefs } from './genieExport.ts'
+import { databricksHost as host } from '../../lib/workspaceHost.ts'
 
 type Env = Record<string, string | undefined>
 type GenieProgress = { elapsedMs: number; status: string }
@@ -55,12 +56,6 @@ interface GenieApiResponse {
   status?: string
   attachments?: { text?: { content?: string }; query?: { query?: string } }[]
   statement_response?: StatementResponse
-}
-
-function host(env: Env = process.env): string {
-  let h = env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
 }
 
 async function apiFetch(path: string, opts: RequestInit, token: string): Promise<GenieApiResponse> {

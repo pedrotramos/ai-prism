@@ -30,6 +30,7 @@ import { classifyMcpTool } from './mcpToolClass.ts'
 import { MANAGED_WEB_SEARCH_SERVICE } from '../web/webSearch/mcpProviders.ts'
 import { classifyMcpService, catalogAdmits, catalogClass, MANAGED_MCP_CLASSES } from './mcpCredentials.ts'
 import { logger } from '../../log.ts'
+import { databricksHost as host } from '../../lib/workspaceHost.ts'
 
 // An admin-catalog row (db.js listMcpCatalogRows, camelCase).
 interface CatalogRow {
@@ -77,11 +78,6 @@ interface ProbeResult {
 // the option as `null`, but callers pass the user's token.
 const classifyService = classifyMcpService as unknown as ClassifyFn
 
-function host(): string {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 // `serviceName` is the fully-qualified three-part name (catalog.schema.service).
 // It is ONE path segment: encodeURIComponent keeps [A-Za-z0-9_.-] literal (so

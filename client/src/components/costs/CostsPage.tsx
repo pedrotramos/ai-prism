@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ComponentType, KeyboardEvent, ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import * as Icon from '../Icons.tsx'
-import Skeleton from '../Skeleton.tsx'
 import { ProviderMark } from '../ProviderMark.tsx'
 import WebSearchCostTile from './WebSearchCostTile.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
@@ -29,6 +28,7 @@ import {
   shareRows,
 } from './costsData.ts'
 import type { Breakdown, Period } from './costsData.ts'
+import { StatePanel, LoadingRows } from '../observability/parts.tsx'
 
 // Admin Costs page (#/costs): billed cost of this AI Prism installation from
 // the Databricks system tables (GET /api/costs, run with the admin's own
@@ -89,38 +89,6 @@ const segBtn = (on: boolean) =>
   `shrink-0 min-h-11 rounded-control px-3 text-label font-medium transition-colors duration-fast ${
     on ? 'bg-raised text-[var(--text)] shadow-raised' : 'text-[var(--muted)] hover:text-[var(--text)]'
   }`
-
-interface StatePanelProps {
-  icon?: ComponentType<{ size?: number; className?: string }>
-  title: string
-  hint: string
-  role?: string
-  children?: ReactNode
-}
-
-function StatePanel({ icon, title, hint, role, children }: StatePanelProps) {
-  const IconCmp = icon
-  return (
-    <div role={role} className="mx-auto my-8 max-w-lg rounded-panel border border-dashed border-[var(--border)] px-6 py-8 text-center">
-      {IconCmp && <IconCmp size={22} className="mx-auto mb-3 text-[var(--muted)]" />}
-      <h2 className="text-title font-semibold text-[var(--text)]">{title}</h2>
-      <p className="mt-2 text-body text-[var(--muted)]">{hint}</p>
-      {children && <div className="mt-4">{children}</div>}
-    </div>
-  )
-}
-
-function LoadingRows({ label }: { label: string }) {
-  return (
-    <div role="status" aria-live="polite" className="py-4 space-y-3">
-      <p className="text-label text-[var(--muted)]">{label}</p>
-      <Skeleton className="h-40 w-full" rounded="rounded-panel" />
-      {[0, 1, 2, 3].map((i) => (
-        <Skeleton key={i} className="h-8 w-full" />
-      ))}
-    </div>
-  )
-}
 
 export default function CostsPage({ onBack }: { onBack: () => void }) {
   const { t, locale } = useI18n()

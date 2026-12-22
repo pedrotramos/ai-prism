@@ -35,7 +35,7 @@ import {
   DEFAULT_ACCESS_TTL_SECONDS,
   EXPIRING_WINDOW_DAYS,
   IN_FLIGHT_WINDOW_SECONDS,
-  FORBIDDEN_SCOPES,
+  isForbiddenScope,
   GRANT_CALLBACK_PATH,
   INVALID_CLIENT_ERROR,
   KEEP_ALIVE_AFTER_DAYS,
@@ -207,11 +207,6 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
   const redirectBase = defaultRedirectBase(env)
   const clientId = String(env.OAUTH_CONNECTION_CLIENT_ID ?? '').trim()
   return host && redirectBase && clientId ? { host, clientId, redirectBase } : null
-}
-
-/** A scope the forbidden set covers: the scope itself or one under it (`jobs.jobs`, `files.files`). */
-export function isForbiddenScope(scope: string): boolean {
-  return FORBIDDEN_SCOPES.some((f) => scope === f || scope.startsWith(`${f}.`) || scope.startsWith(`${f}:`))
 }
 
 // ---- the platform ----------------------------------------------------------------------------------------------------------------------------------

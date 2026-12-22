@@ -9,7 +9,7 @@
 //   POST   /api/admin/branding/extract-folder   → AI Branding Agent from local brand folder/files (admin only)
 
 import { authed } from '../../../routes/authed.ts'
-import type { Express, Response } from 'express'
+import type { Express } from 'express'
 import { auth } from '../../../middleware/auth.ts'
 import { requireAdmin } from '../../../middleware/requireAdmin.ts'
 import { ensureReady } from '../../../middleware/ensureReady.ts'
@@ -21,11 +21,7 @@ import { logger } from '../../../log.ts'
 import { cleanBrandingImages } from '../sanitizeDsHtml.ts'
 import { redactUrlsInText } from '../../../../shared/branding.ts'
 import { brandFontFile, brandFontsCss, curatedFontFamilies } from '../brandingFonts.ts'
-
-function fail(res: Response, e: unknown, what: string) {
-  logger.warn(`${what} failed`, { err: e })
-  res.status(500).json({ error: 'internal_error' })
-}
+import { failInternal as fail } from '../../../lib/failInternal.ts'
 
 export default function registerBrandingRoutes(app: Express) {
   app.get('/api/branding', auth, async (req, res) => {

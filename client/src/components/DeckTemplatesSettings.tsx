@@ -13,6 +13,7 @@ import { DS_FALLBACK } from '../lib/dsDefaults.ts'
 import { chartColorsOf, isHex as isHexColor } from '../lib/dsSettings.ts'
 import { isChunkLoadError, markStaleChunk } from '../lib/staleChunk.ts'
 import type { ExternalRef } from '../lib/dsExternalRefs.ts'
+import { withTokens } from '../lib/dsTokens.ts'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -631,15 +632,6 @@ function buildTokenStyle(template: DsTemplate | null | undefined): string {
   /* data:end */
   if (vars.length) parts.push(`:root{${vars.join('')}}`)
   return parts.join('')
-}
-
-// Prepend token styles to card HTML
-function withTokens(html: string, tokenStyle: string): string {
-  if (!tokenStyle || typeof html !== 'string') return html
-  const inject = `<style data-ds-tokens>${tokenStyle}</style>`
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + inject)
-  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => m + inject)
-  return inject + html
 }
 
 // One DS slide (authored at the 1280×720 stage) scaled to fill its container

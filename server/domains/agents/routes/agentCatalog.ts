@@ -13,6 +13,7 @@ import { defaultAgentRegistry, errCode, isAgentSource } from '../agents/sources.
 import type { AgentRegistry, Lang, ToolPolicy } from '../agents/sources.ts'
 import { asLang } from '../studioAgentErrors.ts'
 import { logger } from '../../../log.ts'
+import { defaultToolPolicy } from '../defaultToolPolicy.ts'
 
 export interface AgentCatalogRouteDeps {
   auth?: RequestHandler
@@ -22,11 +23,6 @@ export interface AgentCatalogRouteDeps {
 }
 
 const MAX_Q = 100
-
-async function defaultToolPolicy(who: { email: string; token: string }): Promise<ToolPolicy> {
-  const { getToolPolicy } = await import('../../../db/toolPolicy.ts')
-  return getToolPolicy(who.email, who.token)
-}
 
 export default function registerAgentCatalogRoutes(app: Express, deps: AgentCatalogRouteDeps = {}) {
   const auth = deps.auth ?? realAuth
