@@ -17,7 +17,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.IMAGE_GENERATION
@@ -88,7 +87,7 @@ before(async () => {
   const { startFakeGateway } = await import('../../scripts/fake-gateway.mjs')
   gw = await startFakeGateway({ port: 0 })
   env.DATABRICKS_HOST = gw.url
-  const { app } = await import('../../server/index.ts')
+  const app = (await import('../../server/app.ts')).buildApp()
   await new Promise((r) => (server = app.listen(0, '127.0.0.1', r)))
   base = `http://127.0.0.1:${server.address().port}`
   await call('GET', '/api/image-models') // ensureReady: creates the schema on a fresh database

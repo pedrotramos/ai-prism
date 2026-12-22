@@ -36,7 +36,7 @@ export interface ResolveOptions {
 }
 
 function baseDir(): string {
-  // bundled CJS (server-dist/index.cjs, legacy.cjs): __dirname is server-dist/; ESM (source, AppKit chunks): this file's URL
+  // bundled ESM (server-dist/appkit*.mjs): this file's URL is in server-dist/; ESM (source): this file's URL
   if (typeof __dirname !== 'undefined') return __dirname
   return path.dirname(fileURLToPath(import.meta.url))
 }

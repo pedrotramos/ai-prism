@@ -1,9 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "server/index.ts",
     "server/appkit.ts",
-    "server/boot.cjs",
     "server/domains/chat/archive/worker.ts",
     "client/src/main.tsx",
     "tests/run.mjs",

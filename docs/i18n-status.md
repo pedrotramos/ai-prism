@@ -12,8 +12,8 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 
 | English source | English blob | Português (Brasil) | Español | Note |
 |---|---|---|---|---|
-| `CONTRIBUTING.md` | `19b3981` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
-| `README.md` | `199560a` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
+| `CONTRIBUTING.md` | `cc06c2a` | [current](pt-BR/CONTRIBUTING.md) | [current](es/CONTRIBUTING.md) |  |
+| `README.md` | `8922e91` | [current](../README.pt-BR.md) | [current](../README.es.md) |  |
 | `SECURITY.md` | `9d40b6d` | [current](pt-BR/SECURITY.md) | [current](es/SECURITY.md) |  |
 | `dashboards/README.md` | `3bdbcf6` | [current](pt-BR/dashboards/README.md) | [current](es/dashboards/README.md) |  |
 | `docs/README.md` | `8f3732c` | [current](pt-BR/README.md) | [current](es/README.md) |  |
@@ -26,13 +26,13 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-connections.md` | `a2d96e0` | [current](pt-BR/mcp-connections.md) | [current](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `4127d6f` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `b2179a7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
-| `docs/onboarding-deployment.md` | `2024274` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
-| `docs/operations.md` | `d9936a7` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
+| `docs/onboarding-deployment.md` | `06e79ec` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
+| `docs/operations.md` | `a51e0bb` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
 | `docs/schedules.md` | `406cc25` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `25faa37` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
-| `docs/security-threat-model.md` | `b021b76` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
+| `docs/security-threat-model.md` | `65cf144` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `d83e6b3` | [current](pt-BR/setup.md) | [current](es/setup.md) |  |
 | `docs/tags.md` | `12e3b25` | [current](pt-BR/tags.md) | [machine](es/tags.md) |  |
 | `docs/ui-tokens.md` | `b5b9a81` | [outdated](pt-BR/ui-tokens.md) | [outdated](es/ui-tokens.md) |  |

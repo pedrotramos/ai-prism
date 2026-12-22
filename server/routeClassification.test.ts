@@ -5,11 +5,9 @@
 //   node --test server/routeClassification.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-
-process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { app } = await import('./index.ts')
+const app = (await import('./app.ts')).buildApp()
 const { ROUTE_CLASSES, NOT_REACHING, classify } = await import('./routeClassification.ts')
 
 type Layer = { route?: { path?: string; methods: Record<string, boolean> } }

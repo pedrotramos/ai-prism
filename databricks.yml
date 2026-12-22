@@ -411,7 +411,7 @@ resources:
       # job (see bundle/auto_config.py), since it can't be a static app.yaml value.
       # We still set `command` here to pin the entrypoint.
       config:
-        command: ["node", "server-dist/index.cjs"]
+        command: ["node", "server-dist/appkit.mjs"]
 
 # Cloud-agnostic: no host is hardcoded here. The workspace comes from the CLI
 # profile you deploy with (`-p <PROFILE>`), so the SAME bundle deploys to any
