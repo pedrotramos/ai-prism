@@ -91,6 +91,9 @@ case "$1 $2" in
       create) echo '{"integration_id":"int-1","client_id":"cid-fake","client_secret":"secret-fake-never-printed"}' ;;
       *) echo '{}' ;;
     esac ;;
+  "auth describe") echo '{"details":{"account_id":"acct-0001"}}' ;;
+  "api post") echo '{"integration_id":"int-1","client_id":"cid-fake"}' ;;
+  "api get") echo '{"integration_id":"int-1","client_id":"cid-fake","is_agent":true}' ;;
   "grants get") echo '{"privilege_assignments":[]}' ;;
   "--version ") echo "Databricks CLI v\${FAKE_DB_VERSION:-1.20.0}" ;;
   "postgres get-project") exit 1 ;;
