@@ -103,10 +103,13 @@ test('generate_image without a resolved model is a tool error and never reaches 
 
 // Structural backstop only: the behavioural parity (tool offered/omitted + notice on each route) is server/domains/chat/turnImageModel.test.ts.
 test('chat, continue and regenerate all resolve the image model through prepareTurn', () => {
-  const src = fs.readFileSync(new URL('./domains/chat/turn.ts', import.meta.url), 'utf8')
+  // RS-13: the turn lives in domains/chat/turn/ (the barrel turn.ts re-exports it): scan every file of it
+  const dir = new URL('./domains/chat/turn/', import.meta.url)
+  const src = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(new URL(f, dir), 'utf8')).join('\n')
   // the three routes + the headless run build their turn with prepareTurn, which is the only place that resolves
   assert.ok((src.match(/await prepareTurn\(\{/g) || []).length >= 4)
-  const body = src.slice(src.indexOf('async function prepareTurn('))
+  const prepare = fs.readFileSync(new URL('prepare.ts', dir), 'utf8')
+  const body = prepare.slice(prepare.indexOf('async function prepareTurn('))
   assert.match(body, /resolveTurnImageChoice\(req, opts\.imageModel\)/)
   assert.doesNotMatch(body, /opts\.imageModel \|\|/)
 })

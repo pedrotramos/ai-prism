@@ -49,13 +49,14 @@ test('AC5 the fire path never names the SP identity or the headless turn', () =>
 test('AC5 the fire route reaches neither the headless turn nor the agent runner (import closure of routes/schedules.ts)', () => {
   const files = closure(path.join(SERVER, 'domains/schedules/routes/schedules.ts'))
   for (const banned of ['domains/chat/turn.ts', 'domains/schedules/run.ts', 'domains/schedules/headlessResponse.ts', 'domains/schedules/identity.ts']) assert.ok(!files.includes(banned), `${banned} is reachable from the schedule route`)
+  assert.deepEqual(files.filter((f) => f.startsWith('domains/chat/turn/')), [], 'no module of the split turn is reachable from the schedule route')
   for (const f of files) assert.doesNotMatch(read(f), /runTurnHeadless|createHeadlessRequest|createHeadlessResponse/, f)
 })
 
-test('AC5 the scheduled turn itself (turn.ts, between its markers) runs under the caller\'s token: no SP, no headless', () => {
-  const src = fs.readFileSync(path.join(SERVER, 'domains/chat/turn.ts'), 'utf8')
+test('AC5 the scheduled turn itself (turn/scheduled.ts, between its markers) runs under the caller\'s token: no SP, no headless', () => {
+  const src = fs.readFileSync(path.join(SERVER, 'domains/chat/turn/scheduled.ts'), 'utf8')
   const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(src)
-  assert.ok(m, 'turn.ts must wrap startScheduledTurn in // <schedule-turn> ... // </schedule-turn>')
+  assert.ok(m, 'turn/scheduled.ts must wrap startScheduledTurn in // <schedule-turn> ... // </schedule-turn>')
   const body = code(m![1]!)
   assert.match(body, /route:\s*'schedule'/)
   assert.match(body, /runAs:\s*'user'/)
@@ -65,6 +66,24 @@ test('AC5 the scheduled turn itself (turn.ts, between its markers) runs under th
 test('AC5 TurnRunner.start refuses the app SP on the schedule route', () => {
   const src = read('domains/chat/turnRunner.ts')
   assert.match(src, /schedule[\s\S]{0,200}app_sp|app_sp[\s\S]{0,200}schedule/, 'turnRunner.ts must guard route schedule against runAs app_sp')
+})
+
+test('AC5 TurnRunner.start refuses a schedule turn that does not run as the user (runtime, before any run or store access)', async () => {
+  const { createTurnRunner } = await import('../chat/turnRunner.ts')
+  const touched: string[] = []
+  // a store that records any access: the refusal must come before the run is created
+  const store = new Proxy({}, { get: (_t, k) => () => { touched.push(String(k)); throw new Error(`store.${String(k)} touched`) } }) as unknown as NonNullable<Parameters<typeof createTurnRunner>[0]>['store']
+  const runner = createTurnRunner({ store })
+  let ran = 0
+  for (const runAs of ['app_sp', undefined, 'USER', 'sp'] as const) {
+    await assert.rejects(
+      () => runner.start({ ownerEmail: 'a@test.invalid', token: 't', sessionId: '1', route: 'schedule', runAs: runAs as unknown as 'user' }, async () => { ran++ }),
+      /a scheduled turn runs only as the user/,
+      `runAs=${String(runAs)} must be refused`,
+    )
+  }
+  assert.equal(ran, 0, 'the body never ran')
+  assert.deepEqual(touched, [], 'the store was never touched')
 })
 
 test('AC5 (C-09) no scheduler module holds the app SP token, run.ts included (the agent runner runs as its owner through the offline grant)', () => {
@@ -147,7 +166,7 @@ test('G-T4 no server code calls PATCH, PUT or DELETE on /api/2.0/genie/spaces: t
 
 test('G-T4 the schedule route (grant dispatch path) reaches no Genie-space writer, and offline-tool admission is by shared/schedulesOffline.ts', () => {
   for (const f of closure(path.join(SERVER, 'domains/schedules/grantDispatch.ts'))) assert.doesNotMatch(read(f), /genie\/spaces[\s\S]{0,200}(PATCH|PUT|DELETE)/, f)
-  const turn = fs.readFileSync(path.join(SERVER, 'domains/chat/turn.ts'), 'utf8')
+  const turn = fs.readFileSync(path.join(SERVER, 'domains/chat/turn/scheduled.ts'), 'utf8')
   const m = /\/\/ <schedule-turn>([\s\S]*?)\/\/ <\/schedule-turn>/.exec(turn)
   assert.ok(m)
   assert.match(m![1]!, /splitOfflineTools/)
