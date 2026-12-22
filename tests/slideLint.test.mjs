@@ -5,7 +5,7 @@
 // options come from `<!-- opts: {json} -->`. The slide is wrapped by the same
 // buildSlideDocument('check') the render host will use (CSP, no network).
 //   node --test tests/slideLint.test.mjs
-import { test, before, after } from 'node:test'
+import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -17,7 +17,6 @@ import { dsBaselineOf } from '../shared/slideLint/dsBaseline.ts'
 import { buildDeckTokenStyle } from '../shared/deckTokenStyle.ts'
 import { importDesignSystemBundle } from '../client/src/lib/dsImport.ts'
 import { attachDsStylesheet } from '../server/domains/branding/dsStylesheet.ts'
-
 const ROOT = fileURLToPath(new URL('../scripts/fixtures/slide-lint/', import.meta.url))
 const RULES = ['text_overflow', 'out_of_bounds', 'text_overlap', 'misalignment', 'spacing', 'contrast', 'font_fallback', 'broken_asset', 'unknown_token', 'empty_slide', 'text_too_small']
 
@@ -429,4 +428,305 @@ test('anti-overfit: every specimen of control-ds and neutral gives 0 blocking fi
     }
     assert.ok(measured >= 1, `${rel}: a specimen was measured`)
   }
+})
+
+// --- merged from slideLint.qa-f8-adversarial.test.mjs (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+void describe('qa-f8-adversarial', () => {
+// Playwright's own Chromium when installed, else the Google Chrome the unit job ships (as tests/slideLint.test.mjs)
+const launch = async () => { try { return await chromium.launch() } catch { return chromium.launch({ channel: 'chrome' }) } }
+
+test('visible glyph overlap survives a sub-pixel line-box contact at a tight line-height', async () => {
+  const browser = await launch()
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+  try {
+    await page.setContent('<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font:72px/.5 Arial,sans-serif;white-space:nowrap">OVERLAPPING GLYPHS</div><div id="b" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font:72px/.5 Arial,sans-serif;white-space:nowrap">OVERLAPPING GLYPHS</div></section></body>')
+    const geometry = await page.evaluate(() => {
+      const a = document.querySelector('#a')
+      const b = document.querySelector('#b')
+      const textRect = (el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el.firstChild)
+        const rect = range.getClientRects()[0]
+        return { top: rect.top, bottom: rect.bottom, height: rect.height }
+      }
+      const lineHeight = parseFloat(getComputedStyle(a).lineHeight)
+      const first = textRect(a)
+      const yStep = lineHeight - 0.9
+      b.style.top = `${100 + yStep}px`
+      const second = textRect(b)
+      return {
+        lineBoxOverlap: lineHeight - yStep,
+        contentRectOverlap: Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top),
+      }
+    })
+    assert.ok(geometry.lineBoxOverlap < 1)
+    assert.ok(geometry.contentRectOverlap > 10)
+    const report = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+    assert.ok(report.findings.some((finding) => finding.rule === 'text_overlap'), JSON.stringify(geometry))
+  } finally {
+    await browser.close()
+  }
+})
+
+test('a horizontal sub-pixel contact is ignored by the generic one-pixel rule', async () => {
+  const browser = await launch()
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+  try {
+    await page.setContent('<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:100px;top:100px;margin:0;color:#111;font:20px/20px Arial,sans-serif;white-space:nowrap">M</div><div id="b" style="position:absolute;left:100px;top:100px;margin:0;color:#111;font:20px/20px Arial,sans-serif;white-space:nowrap">M</div></section></body>')
+    const overlap = await page.evaluate(() => {
+      const a = document.querySelector('#a')
+      const b = document.querySelector('#b')
+      const range = document.createRange()
+      range.selectNodeContents(a.firstChild)
+      const first = range.getClientRects()[0]
+      b.style.left = `${100 + first.width - 0.9}px`
+      range.selectNodeContents(b.firstChild)
+      const second = range.getClientRects()[0]
+      return Math.min(first.right, second.right) - Math.max(first.left, second.left)
+    })
+    assert.ok(overlap < 1 && overlap > 0)
+    const report = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+    assert.deepEqual(report.findings.filter((finding) => finding.rule === 'text_overlap'), [])
+  } finally {
+    await browser.close()
+  }
+})
+})
+
+// --- merged from slideLint.qa-f8-r2-adversarial.test.mjs (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+void describe('qa-f8-r2-adversarial', () => {
+// Playwright's own Chromium when installed, else the Google Chrome the unit job ships (as tests/slideLint.test.mjs)
+const launch = async () => { try { return await chromium.launch() } catch { return chromium.launch({ channel: 'chrome' }) } }
+
+async function inspectPair({ family, size, text, lineHeightEm, placement }) {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    await page.setContent(`<body style="margin:0"><section style="position:relative;width:1280px;height:720px"><div id="a" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font-family:'${family}',sans-serif;font-size:${size}px;line-height:${lineHeightEm};font-weight:400;white-space:nowrap">${text}</div><div id="b" style="position:absolute;left:80px;top:100px;margin:0;color:#111;font-family:'${family}',sans-serif;font-size:${size}px;line-height:${lineHeightEm};font-weight:400;white-space:nowrap">${text}</div></section></body>`)
+    const geometry = await page.evaluate(({ family, size, text, placement }) => {
+      const first = document.querySelector('#a')
+      const second = document.querySelector('#b')
+      const range = document.createRange()
+      range.selectNodeContents(first.firstChild)
+      const firstRect = range.getBoundingClientRect()
+      const lineHeight = parseFloat(getComputedStyle(first).lineHeight)
+      const clippedHeight = Math.min(firstRect.height, Math.max(lineHeight, 0.75 * size))
+      const delta = placement === 'adjacent-line-boxes' ? lineHeight : clippedHeight - 0.5
+      second.style.top = `${100 + delta}px`
+      range.selectNodeContents(second.firstChild)
+      const secondRect = range.getBoundingClientRect()
+
+      const contexts = [document.createElement('canvas').getContext('2d'), document.createElement('canvas').getContext('2d')]
+      for (const context of contexts) {
+        context.canvas.width = 2000
+        context.canvas.height = 1200
+        context.font = `400 ${size}px "${family}", sans-serif`
+        context.textBaseline = 'alphabetic'
+        context.fillStyle = '#111'
+      }
+      contexts[0].fillText(text, 30, 350)
+      contexts[1].fillText(text, 30, 350 + delta)
+      const pixels = contexts.map((context) => context.getImageData(0, 0, context.canvas.width, context.canvas.height).data)
+      let sharedInkPixels = 0
+      for (let i = 3; i < pixels[0].length; i += 4) {
+        if (pixels[0][i] > 32 && pixels[1][i] > 32) sharedInkPixels++
+      }
+      return {
+        lineHeight,
+        rangeHeight: firstRect.height,
+        clippedHeight,
+        clippedOverlap: Math.max(0, clippedHeight - delta),
+        rangeOverlap: Math.max(0, Math.min(firstRect.bottom, secondRect.bottom) - Math.max(firstRect.top, secondRect.top)),
+        sharedInkPixels,
+      }
+    }, { family, size, text, placement })
+    const report = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+    return { geometry, overlapFindings: report.findings.filter((finding) => finding.rule === 'text_overlap') }
+  } finally {
+    await browser.close()
+  }
+}
+
+test('sub-pixel clipped overlap still detects visible accented Latin ink', async () => {
+  const result = await inspectPair({ family: 'Arial', size: 120, text: 'ÁÉÎẞÅ tall ascenders', lineHeightEm: 0.25, placement: 'sub-pixel' })
+  assert.ok(result.geometry.clippedOverlap > 0 && result.geometry.clippedOverlap < 1)
+  assert.ok(result.geometry.sharedInkPixels > 0, JSON.stringify(result.geometry))
+  assert.ok(result.overlapFindings.length > 0, JSON.stringify(result.geometry))
+})
+
+test('sub-pixel clipped overlap still detects visible CJK ink', async () => {
+  const result = await inspectPair({ family: 'Hiragino Sans GB', size: 120, text: '漢字日本語仮名', lineHeightEm: 0.25, placement: 'sub-pixel' })
+  assert.ok(result.geometry.clippedOverlap > 0 && result.geometry.clippedOverlap < 1)
+  assert.ok(result.geometry.sharedInkPixels > 0, JSON.stringify(result.geometry))
+  assert.ok(result.overlapFindings.length > 0, JSON.stringify(result.geometry))
+})
+
+test('large display numbers at the cutoff stay clean when their rendered pixels do not overlap', async () => {
+  const result = await inspectPair({ family: 'Arial', size: 260, text: '8888888888', lineHeightEm: 0.25, placement: 'sub-pixel' })
+  assert.ok(result.geometry.clippedOverlap > 0 && result.geometry.clippedOverlap < 1)
+  assert.equal(result.geometry.sharedInkPixels, 0, JSON.stringify(result.geometry))
+  assert.deepEqual(result.overlapFindings, [])
+})
+
+test('line-box contact between sparse punctuation with disjoint pixels stays clean', async () => {
+  const result = await inspectPair({ family: 'Arial', size: 48, text: '.', lineHeightEm: 0.4, placement: 'adjacent-line-boxes' })
+  assert.equal(result.geometry.sharedInkPixels, 0, JSON.stringify(result.geometry))
+  assert.deepEqual(result.overlapFindings, [])
+})
+})
+
+// --- merged from slideLint.qa-f8-r3-budget.test.mjs (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+void describe('qa-f8-r3-budget', () => {
+const launch = async () => {
+  try { return await chromium.launch() } catch { return chromium.launch({ channel: 'chrome' }) }
+}
+
+test('budget exhaustion must not silently miss visible glyph collisions', async () => {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    const fillers = Array.from({ length: 400 }, (_, index) =>
+      `<p style="position:absolute;left:${10000 + index * 10}px;top:0;margin:0;font:1px/1px Arial,sans-serif;white-space:nowrap">budget-filler-${index}</p>`
+    ).join('')
+    const text = 'ÁÉÎẞÅ tall ascenders'
+    await page.setContent(`<body style="margin:0"><section style="position:relative;width:1280px;height:720px">${fillers}<div id="a" style="position:absolute;left:80px;top:100px;margin:0;font:400 120px/30px Arial,sans-serif;white-space:nowrap">${text}</div><div id="b" style="position:absolute;left:80px;top:100px;margin:0;font:400 120px/30px Arial,sans-serif;white-space:nowrap">${text}</div></section></body>`)
+    const geometry = await page.evaluate(() => {
+      const first = document.querySelector('#a')
+      const second = document.querySelector('#b')
+      const range = document.createRange()
+      range.selectNodeContents(first.firstChild)
+      const firstRect = range.getBoundingClientRect()
+      const context = document.createElement('canvas').getContext('2d')
+      context.font = getComputedStyle(first).font
+      context.textBaseline = 'alphabetic'
+      context.measureText(first.textContent)
+      const delta = 50
+      second.style.top = `${100 + delta}px`
+      const contexts = [document.createElement('canvas').getContext('2d'), document.createElement('canvas').getContext('2d')]
+      for (const item of contexts) {
+        item.canvas.width = 1800
+        item.canvas.height = 800
+        item.font = getComputedStyle(first).font
+        item.textBaseline = 'alphabetic'
+        item.fillStyle = '#111'
+      }
+      contexts[0].fillText(first.textContent, 20, 300)
+      contexts[1].fillText(second.textContent, 20, 300 + delta)
+      const pixels = contexts.map((item) => item.getImageData(0, 0, item.canvas.width, item.canvas.height).data)
+      let sharedInkPixels = 0
+      for (let index = 3; index < pixels[0].length; index += 4) {
+        if (pixels[0][index] > 32 && pixels[1][index] > 32) sharedInkPixels++
+      }
+      return { delta, rangeHeight: firstRect.height, lineHeight: parseFloat(getComputedStyle(first).lineHeight), sharedInkPixels }
+    })
+    const report = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+    const findings = report.findings.filter((finding) => finding.rule === 'text_overlap')
+    assert.ok(geometry.sharedInkPixels > 0, JSON.stringify(geometry))
+    assert.ok(findings.length > 0, JSON.stringify({ geometry, findings }))
+    assert.ok(report.inkFallback.budget > 0, 'the degraded lines are counted: ' + JSON.stringify(report.inkFallback))
+    await page.close()
+  } finally {
+    await browser.close()
+  }
+})
+
+test('budget fallback is conservative: it may over-report disjoint punctuation (never miss), and says so in inkFallback', async () => {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    const fillers = Array.from({ length: 400 }, (_, index) =>
+      `<p style="position:absolute;left:${10000 + index * 10}px;top:0;margin:0;font:1px/1px Arial,sans-serif;white-space:nowrap">budget-filler-${index}</p>`
+    ).join('')
+    await page.setContent(`<body style="margin:0"><section style="position:relative;width:1280px;height:720px">${fillers}<div id="a" style="position:absolute;left:80px;top:100px;margin:0;font:400 48px/0.4 Arial,sans-serif;white-space:nowrap">.</div><div id="b" style="position:absolute;left:80px;top:117.8px;margin:0;font:400 48px/0.4 Arial,sans-serif;white-space:nowrap">.</div></section></body>`)
+    const geometry = await page.evaluate(() => {
+      const first = document.querySelector('#a')
+      const second = document.querySelector('#b')
+      const range = document.createRange()
+      range.selectNodeContents(first.firstChild)
+      const firstRect = range.getBoundingClientRect()
+      range.selectNodeContents(second.firstChild)
+      const secondRect = range.getBoundingClientRect()
+      const lineHeight = parseFloat(getComputedStyle(first).lineHeight)
+      const fallbackHeight = Math.min(firstRect.height, lineHeight)
+      const contexts = [document.createElement('canvas').getContext('2d'), document.createElement('canvas').getContext('2d')]
+      for (const context of contexts) {
+        context.canvas.width = 200
+        context.canvas.height = 500
+        context.font = '400 48px Arial'
+        context.textBaseline = 'alphabetic'
+      }
+      contexts[0].fillText('.', 30, 250)
+      contexts[1].fillText('.', 30, 267.8)
+      const pixels = contexts.map((context) => context.getImageData(0, 0, 200, 500).data)
+      let sharedInkPixels = 0
+      for (let index = 3; index < pixels[0].length; index += 4) {
+        if (pixels[0][index] > 32 && pixels[1][index] > 32) sharedInkPixels++
+      }
+      return {
+        lineHeight,
+        rangeHeight: firstRect.height,
+        fallbackOverlap: fallbackHeight - (secondRect.top - firstRect.top),
+        sharedInkPixels,
+      }
+    })
+    const report = await lintInPage(page, { dsFontFamilies: [], only: ['text_overlap'] })
+    const findings = report.findings.filter((finding) => finding.rule === 'text_overlap')
+    assert.ok(geometry.fallbackOverlap > 1, JSON.stringify(geometry))
+    assert.equal(geometry.sharedInkPixels, 0, JSON.stringify(geometry))
+    // decision (QA r3, user): an unmeasured line keeps the pre-ink content-area geometry with no tolerance, so it over-reports here
+    assert.ok(findings.length > 0, JSON.stringify({ geometry, findings }))
+    assert.ok(report.inkFallback.budget > 0, JSON.stringify(report.inkFallback))
+  } finally {
+    await browser.close()
+  }
+})
+})
+
+// --- merged from slideLint.qa-r2-spoof.test.mjs (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+void describe('qa-r2-spoof', () => {
+let browser
+let context
+
+before(async () => {
+  try {
+    browser = await chromium.launch()
+  } catch {
+    browser = await chromium.launch({ channel: 'chrome' })
+  }
+  context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+})
+
+after(async () => {
+  await context?.close()
+  await browser?.close()
+})
+
+async function lint(html, template = null) {
+  const page = await context.newPage()
+  try {
+    await page.setContent(buildSlideDocument(html, template, { version: 1, mode: 'check' }), { waitUntil: 'load' })
+    return await lintInPage(page, { dsFontFamilies: [] })
+  } finally {
+    await page.close()
+  }
+}
+
+test('an SVG cannot forge a resolved DS image marker to suppress bounds checking', async () => {
+  const html = '<section style="position:relative;font:20px sans-serif"><p style="margin:80px">Body</p><svg data-ds-asset-id="decorative-motif" src="forged" style="position:absolute;left:-400px;top:0;width:700px;height:720px"><rect width="700" height="720" fill="red"/></svg></section>'
+  const report = await lint(html)
+  assert.ok(report.findings.some((finding) => finding.rule === 'out_of_bounds'), JSON.stringify(report.findings))
+})
+
+test('a DS marker on an offstage text block does not exempt its content', async () => {
+  const html = '<section style="position:relative;font:20px sans-serif"><p data-ds-asset-id="decorative-motif" src="forged" style="position:absolute;left:-40px;top:80px;width:500px">Text stays checked</p></section>'
+  const report = await lint(html)
+  assert.ok(report.findings.some((finding) => finding.rule === 'out_of_bounds' && finding.severity === 'error'), JSON.stringify(report.findings))
+})
+
+test('plain full-bleed overscan and deliberately clipped text still follow literal §4.3 rules', async () => {
+  const html = '<section style="position:relative;background:#fff;color:#111;font:20px sans-serif"><p style="margin:80px">Body</p><img alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" style="position:absolute;left:-400px;top:0;width:1000px;height:720px"><p style="position:absolute;left:200px;top:200px;margin:0;width:240px;height:40px;overflow:hidden;white-space:nowrap">This deliberately clipped headline contains much more text than its visible box can show</p></section>'
+  const report = await lint(html)
+  assert.ok(report.findings.some((finding) => finding.rule === 'out_of_bounds' && finding.severity === 'warn'), JSON.stringify(report.findings))
+  assert.ok(report.findings.some((finding) => finding.rule === 'text_overflow' && finding.severity === 'error'), JSON.stringify(report.findings))
+})
 })

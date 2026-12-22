@@ -1,11 +1,11 @@
 // Tool results from Genie One / Genie Agents carry HTML-ish markup
 // (<details><summary>, comments). parseToolResult turns it into a safe tree:
 // collapsible sections plus markdown text; no raw HTML ever survives.
-import { test } from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseToolResult } from './genieResult.ts'
 import { GENIE_RESULT_SAMPLE } from './genieResult.fixture.ts'
-
+import { performance } from 'node:perf_hooks'
 const md = (text: string) => ({ type: 'md', text })
 
 test('details/summary become collapsible nodes, nested ones nest', () => {
@@ -106,4 +106,52 @@ test('an unclosed script swallows the rest instead of showing as text', () => {
 
 test('boolean, multiple and self-closing attributes are stripped; bare generics stay', () => {
   assert.deepEqual(parseToolResult('<Widget disabled onclick="alert(1)">safe</Widget> <Box a b/> List<String> <Tag/>'), [md('safe  List<String>')])
+})
+
+// --- merged from genieResult.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa', () => {
+test('malformed details/summary nesting is handled without throwing', () => {
+  assert.doesNotThrow(() => parseToolResult('<details><summary>Title</details></summary>'))
+})
+
+test('unknown custom elements and their attributes are stripped while generic types stay literal', () => {
+  const tree = parseToolResult('<widget-card onclick="alert(1)">content</widget-card> and List<String>')
+  const flat = JSON.stringify(tree)
+  assert.ok(!flat.includes('<widget-card'), flat)
+  assert.ok(!flat.includes('onclick'), flat)
+  assert.ok(flat.includes('List<String>'), flat)
+})
+
+test('repeated unterminated tags do not cause quadratic parsing work', () => {
+  const input = '<a'.repeat(64 * 1024)
+  const started = performance.now()
+  parseToolResult(input)
+  const elapsedMs = performance.now() - started
+  assert.ok(elapsedMs < 1000, `parsed ${input.length} characters in ${elapsedMs.toFixed(1)} ms`)
+})
+})
+
+// --- merged from genieResult.qa-r2.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa-r2', () => {
+test('details nesting is capped at eight levels', () => {
+  const tree = parseToolResult('<details>'.repeat(20) + 'x' + '</details>'.repeat(20))
+  const depth = (nodes: typeof tree): number =>
+    Math.max(0, ...nodes.map((node) => (node.type === 'details' ? 1 + depth(node.children) : 0)))
+  assert.equal(depth(tree), 8)
+})
+
+test('unclosed script content is discarded to the end of the result', () => {
+  assert.deepEqual(parseToolResult('ok <script>alert(1)'), [{ type: 'md', text: 'ok' }])
+})
+
+test('a stray less-than sign before a closed script stays inert plain text', () => {
+  assert.deepEqual(parseToolResult('<<script>alert(1)</script>'), [{ type: 'md', text: '<' }])
+})
+
+test('unknown tags with boolean and subsequent attributes are removed', () => {
+  const tree = parseToolResult('<Widget disabled onclick="alert(1)">safe</Widget>')
+  const serialized = JSON.stringify(tree)
+  assert.match(serialized, /safe/)
+  assert.doesNotMatch(serialized, /Widget|disabled|onclick/)
+})
 })

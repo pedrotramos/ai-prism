@@ -1,14 +1,14 @@
 // validateChartSpec (design-charts.md §R.5): remove what cannot render, never substitute. One valid and one fatal case per type, one repaired
 // case per issue code, issues that never carry a label or a value, a 1,000-input property test, compatibleTypes against the old chartViews
 // fit rules, and chartDataSignature (type in, format out).
-import { test } from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHART_TYPES } from './chartSpec.ts'
+import { CHART_TYPES, CHART_LIMITS, MAX_SPEC_BYTES, maxSpecBytes } from './chartSpec.ts'
 import { validateChartSpec, compatibleTypes, chartDataSignature } from './chartSpecValidate.ts'
 import { chartViews } from '../client/src/components/blocks/blockData.ts'
 import { percentStack, sortSeries, waterfallSteps } from './chartDerive.ts'
 import { upgradeChartBlock, downgradeChartBlock } from './chartSpecUpgrade.ts'
-
+import fs from 'node:fs'
 type Loose = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const CTX = { locale: 'pt-BR' }
 const v = (raw: unknown, ctx: Loose = {}): Loose => validateChartSpec(raw, { ...CTX, ...ctx })
@@ -1190,12 +1190,6 @@ test('keys sweep: a series-scoped label needs a label table for that series (hea
   assert.equal(box.spec.format?.highlight, undefined)
   assert.ok(hasIssue(box, 'unknown_label_ref', 'format.highlight.points[0]'))
 })
-
-// ---- C6 QA r1: map row caps -----------------------------------------------------------------------------------------------------------------
-// The choropleth cap is the largest layer a map can draw (5,570 municipalities: a region is one row, so more rows than regions cannot be real data).
-// The point map has its own, smaller cap (a point is a mark, not a region). A cut is never silent: the issue carries how many rows were dropped.
-import fs from 'node:fs'
-import { CHART_LIMITS, MAX_SPEC_BYTES, maxSpecBytes } from './chartSpec.ts'
 const GEO_DIR = new URL('./geo/data/', import.meta.url)
 const munKeys = (): Array<{ k: string; name: string; uf: string }> => JSON.parse(fs.readFileSync(new URL(fs.readdirSync(GEO_DIR).find((f) => f.startsWith('keys.br-mun'))!, GEO_DIR), 'utf8'))
 
@@ -1242,4 +1236,70 @@ test('C6 D83: a choropleth over ITS byte limit is fatal (a table), never a quiet
   const r = v(spec('choropleth', { geo: fat }))
   assert.equal(r.fatal, true)
   assert.deepEqual(codes(r), ['too_large'])
+})
+
+// --- merged from chartSpecValidate.qa-r1.red.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa-r1.red', () => {
+const validate = (type: string, data: unknown, format: unknown = {}) =>
+  validateChartSpec({ v: 2, type, data, format } as never, { locale: 'en' })
+
+test('invalid treemap parent values remove the item with unknown_key', () => {
+  const r = validate('treemap', { items: [
+    { label: 'P', value: 1 },
+    { label: 'child', value: 2, parent: { malformed: true } },
+  ] })
+  assert.deepEqual(r.spec?.data && 'items' in r.spec.data ? r.spec.data.items : [], [{ label: 'P', value: 1 }])
+  assert.ok(r.issues.some((issue) => issue.code === 'unknown_key' && issue.path === 'data.items[1].parent'))
+})
+
+test('highlight and note references with a series require that scatter group to own the label', () => {
+  const r = validate('scatter', { points: [
+    { x: 1, y: 1, label: 'owned-by-A', group: 'A' },
+    { x: 2, y: 2, group: 'B' },
+  ] }, {
+    highlight: { points: [{ series: 'B', label: 'owned-by-A' }] },
+    annotations: [{ kind: 'note', at: { series: 'B', label: 'owned-by-A' }, text: 'note' }],
+  })
+  assert.equal(r.spec?.format?.highlight?.points, undefined)
+  assert.equal(r.spec?.format?.annotations, undefined)
+  assert.ok(r.issues.some((issue) => issue.code === 'unknown_label_ref' && issue.path === 'format.highlight.points[0]'))
+  assert.ok(r.issues.some((issue) => issue.code === 'unknown_label_ref' && issue.path === 'format.annotations[0]'))
+})
+
+test('an explicit null heatmap row label is not coerced to the missing empty key', () => {
+  const r = validate('heatmap', { series: [{ name: 'A', data: [
+    { label: null, value: 1 },
+    { value: 2 },
+  ] }] })
+  assert.deepEqual(r.spec?.data && 'series' in r.spec.data ? r.spec.data.series[0]?.data : [], [{ label: '', value: 2 }])
+  assert.ok(r.issues.some((issue) => issue.code === 'unknown_key' && issue.path === 'data.series[0].data[0]'))
+})
+
+test('an explicit null category label is not coerced to the missing empty key', () => {
+  const r = validate('bar', { series: [{ name: 'A', data: [
+    { label: null, value: 1 },
+    { value: 2 },
+  ] }] })
+  assert.deepEqual(r.spec?.data && 'series' in r.spec.data ? r.spec.data.series[0]?.data : [], [{ label: '', value: 2 }])
+  assert.ok(r.issues.some((issue) => issue.code === 'unknown_key' && issue.path === 'data.series[0].data[0]'))
+})
+
+test('non-string choropleth keys are dropped with unknown_key', () => {
+  const r = validate('choropleth', { geo: [[{ malformed: true }, 1], ['SP', 2]] })
+  assert.deepEqual(r.spec?.data && 'geo' in r.spec.data ? r.spec.data.geo : [], [['SP', 2]])
+  assert.ok(r.issues.some((issue) => issue.code === 'unknown_key' && issue.path === 'data.geo[0]'))
+})
+
+test('long choropleth keys report text_too_long when the output key is cut', () => {
+  const full = 'r'.repeat(70)
+  const r = validate('choropleth', { geo: [[full, 1]] })
+  assert.equal(r.spec?.data && 'geo' in r.spec.data ? r.spec.data.geo[0]?.[0] : undefined, 'r'.repeat(60))
+  assert.ok(r.issues.some((issue) => issue.code === 'text_too_long' && issue.path === 'data.geo[0][0]'))
+})
+
+test('an explicit empty scatter point label is an admitted label reference', () => {
+  const r = validate('scatter', { points: [{ x: 1, y: 1, label: '' }] }, { highlight: { points: [{ label: '' }] } })
+  assert.deepEqual(r.spec?.data && 'points' in r.spec.data ? r.spec.data.points[0]?.label : undefined, '')
+  assert.deepEqual(r.spec?.format?.highlight?.points, [{ label: '' }])
+})
 })

@@ -8,14 +8,14 @@
 //   - no token, code or verifier in an error, a log line or a response.
 //
 //   node --test server/domains/agents/a2aOauth.test.ts
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { a2aConfig } from './a2aGuard.ts'
 import { logger } from '../../log.ts'
 import { createOAuthService, newPkce, openState, parseProviderInput, providerAllowUrl, sealState } from './a2aOauth.ts'
 import { startOauthStub } from '../../../tests/helpers/oauthStub.mjs'
-
+import http from 'node:http'
 const KEY = randomBytes(32)
 const BASE = 'https://prism.example.com'
 const cfg = a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1' })
@@ -533,4 +533,233 @@ test('a newer credential that expired and has no refresh token cannot be renewed
     await assert.rejects(h.svc.accessFor(ANA, 'crm'), { code: 'auth_required', reason: 'oauth_expired' })
     assert.equal(refreshRequests(h).length, 1, 'only the original refresh went out')
   } finally { await h.close() }
+})
+
+// --- merged from a2aOauth-expired-concurrent-refresh.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('expired-concurrent-refresh.qa', () => {
+const gate = () => {
+  let open!: () => void
+  const promise = new Promise<void>((resolve) => { open = resolve })
+  return { promise, open }
+}
+
+test('a refused stale refresh never returns a newer credential that expired during the race', async () => {
+  const firstRequest = gate()
+  const secondRequest = gate()
+  const releaseFirstResponse = gate()
+  const deleteStarted = gate()
+  const releaseDelete = gate()
+  const saveFinished = gate()
+  let requestCount = 0
+  let clock = Date.now()
+  let version = 1
+  let row: { version: string; accessToken: string; refreshToken: string | null; expiresAt: number | null; scopes: string[] } | null = {
+    version: 'v1', accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: clock, scopes: [],
+  }
+  const server = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', async () => {
+      requestCount += 1
+      if (requestCount === 1) {
+        firstRequest.open()
+        await releaseFirstResponse.promise
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ access_token: 'fresh-access', refresh_token: 'fresh-refresh', token_type: 'Bearer', expires_in: 1 }))
+      } else {
+        secondRequest.open()
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'invalid_grant' }))
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const provider = {
+    id: 'crm', displayName: 'CRM', authorizeUrl: `http://127.0.0.1:${address.port}/authorize`,
+    tokenUrl: `http://127.0.0.1:${address.port}/token`, clientId: 'client', scopes: [],
+    hostPatterns: ['api.crm.example.com'], clientSecretRef: null, clientAuth: 'post' as const,
+  }
+  const store = {
+    async provider() { return provider },
+    async getToken() { return row && { ...row } },
+    async saveToken(_who: unknown, _id: string, tokens: { accessToken: string; refreshToken?: string | null; expiresAt?: number | null; scopes?: string[] }) {
+      row = { version: `v${++version}`, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? row?.refreshToken ?? null, expiresAt: tokens.expiresAt ?? null, scopes: tokens.scopes ?? [] }
+      saveFinished.open()
+    },
+    async deleteToken(_who: unknown, _id: string, opts?: { ifVersion?: string }) {
+      deleteStarted.open()
+      await releaseDelete.promise
+      if (!row || (opts?.ifVersion !== undefined && row.version !== opts.ifVersion)) return false
+      row = null
+      return true
+    },
+    async consumeState() { return true },
+    async connections() { return [] },
+  }
+  const deps = { store: store as any, key: () => Buffer.alloc(32, 7), now: () => clock, cfg: () => a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1' }), redirectBase: () => 'https://prism.example.com' }
+  const first = createOAuthService(deps)
+  const second = createOAuthService(deps)
+  const who = { email: 'ana@example.com', token: 'unused' }
+  try {
+    const calls = [first.accessFor(who, 'crm'), second.accessFor(who, 'crm')]
+    await Promise.all([firstRequest.promise, secondRequest.promise])
+    await deleteStarted.promise
+    releaseFirstResponse.open()
+    await saveFinished.promise
+    clock += 2000
+    releaseDelete.open()
+    const results = await Promise.allSettled(calls)
+    const staleRefusal = results[1]
+    assert.ok(staleRefusal)
+    assert.equal(staleRefusal.status, 'rejected', 'the stale refusal must not return a credential that is already expired')
+  } finally {
+    releaseFirstResponse.open()
+    releaseDelete.open()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+})
+
+// --- merged from a2aOauth-refresh-race.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('refresh-race.qa', () => {
+const gate = () => {
+  let open!: () => void
+  const promise = new Promise<void>((resolve) => { open = resolve })
+  return { promise, open }
+}
+
+test('a stale replica invalid_grant cannot delete the token another replica just rotated', async () => {
+  const firstRequest = gate()
+  const secondRequest = gate()
+  const releaseFirstResponse = gate()
+  const deleteStarted = gate()
+  const releaseDelete = gate()
+  const saveFinished = gate()
+  let requestCount = 0
+  let version = 1
+  let row: { version: string; accessToken: string; refreshToken: string | null; expiresAt: number | null; scopes: string[] } | null = {
+    version: 'v1', accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: Date.now(), scopes: [],
+  }
+  const server = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', async () => {
+      requestCount += 1
+      if (requestCount === 1) {
+        firstRequest.open()
+        await releaseFirstResponse.promise
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ access_token: 'fresh-access', refresh_token: 'fresh-refresh', token_type: 'Bearer', expires_in: 3600 }))
+      } else {
+        secondRequest.open()
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'invalid_grant' }))
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const provider = {
+    id: 'crm', displayName: 'CRM', authorizeUrl: `http://127.0.0.1:${address.port}/authorize`,
+    tokenUrl: `http://127.0.0.1:${address.port}/token`, clientId: 'client', scopes: [],
+    hostPatterns: ['api.crm.example.com'], clientSecretRef: null, clientAuth: 'post' as const,
+  }
+  const store = {
+    async provider() { return provider },
+    async providers() { return [provider] },
+    async getToken() { return row && { ...row } },
+    async saveToken(_who: unknown, _id: string, tokens: { accessToken: string; refreshToken?: string | null; expiresAt?: number | null; scopes?: string[] }) {
+      row = { version: `v${++version}`, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? row?.refreshToken ?? null, expiresAt: tokens.expiresAt ?? null, scopes: tokens.scopes ?? [] }
+      saveFinished.open()
+    },
+    // compare-and-delete, decided when the statement runs (after the other replica's save), as one SQL statement is
+    async deleteToken(_who: unknown, _id: string, opts?: { ifVersion?: string }) {
+      deleteStarted.open()
+      await releaseDelete.promise
+      if (!row || (opts?.ifVersion !== undefined && row.version !== opts.ifVersion)) return false
+      row = null
+      return true
+    },
+    async consumeState() { return true },
+    async connections() { return [] },
+  }
+  const now = Date.now()
+  const deps = { store: store as any, key: () => Buffer.alloc(32, 7), now: () => now, cfg: () => a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1' }), redirectBase: () => 'https://prism.example.com' }
+  const first = createOAuthService(deps)
+  const second = createOAuthService(deps)
+  const who = { email: 'ana@example.com', token: 'unused' }
+  try {
+    const calls = [first.accessFor(who, 'crm'), second.accessFor(who, 'crm')]
+    await Promise.all([firstRequest.promise, secondRequest.promise])
+    await deleteStarted.promise
+    releaseFirstResponse.open()
+    await saveFinished.promise
+    releaseDelete.open()
+    await Promise.allSettled(calls)
+    assert.equal(row?.accessToken, 'fresh-access')
+    assert.equal(row?.refreshToken, 'fresh-refresh')
+  } finally {
+    releaseFirstResponse.open()
+    releaseDelete.open()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+})
+
+// --- merged from a2aOauth-replay.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('replay.qa', () => {
+test('a callback state is single-use across OAuth service replicas', async () => {
+  let tokenRequests = 0
+  const server = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      tokenRequests += 1
+      res.writeHead(tokenRequests === 1 ? 200 : 400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(tokenRequests === 1
+        ? { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer', expires_in: 3600 }
+        : { error: 'invalid_grant' }))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const provider = {
+    id: 'crm', displayName: 'CRM', authorizeUrl: `http://127.0.0.1:${address.port}/authorize`,
+    tokenUrl: `http://127.0.0.1:${address.port}/token`, clientId: 'client', scopes: [],
+    hostPatterns: ['api.crm.example.com'], clientSecretRef: null, clientAuth: 'post' as const,
+  }
+  // the two replicas share ONE store, as they share one database: the ledger of used states is part of it (the interface the fix defines)
+  const used = new Set<string>()
+  const store = {
+    async provider() { return provider },
+    async saveToken() {},
+    async consumeState(_who: unknown, id: string) { if (used.has(id)) return false; used.add(id); return true },
+  }
+  const deps = {
+    store: store as any,
+    key: () => Buffer.alloc(32, 7),
+    cfg: () => a2aConfig({ A2A_ALLOW_INSECURE_LOCAL: '1' }),
+    redirectBase: () => 'https://prism.example.com',
+  }
+  const firstReplica = createOAuthService(deps)
+  const secondReplica = createOAuthService(deps)
+  const who = { email: 'ana@example.com', token: 'unused' }
+  try {
+    const begun = await firstReplica.begin(who, 'crm', null)
+    const state = new URL(begun.url).searchParams.get('state')
+    assert.ok(state)
+    await firstReplica.complete(who, { code: 'single-use-code', state, nonce: begun.nonce, provider: 'crm' })
+    const replayError = await secondReplica.complete(who, { code: 'single-use-code', state, nonce: begun.nonce, provider: 'crm' })
+      .then(() => null, (error: unknown) => error)
+    assert.equal(tokenRequests, 1, 'a replay must be rejected before another token exchange')
+    assert.equal(
+      (replayError as { code?: string } | null)?.code,
+      'state_used',
+      'a callback state accepted on one replica must be rejected by every replica',
+    )
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
 })
