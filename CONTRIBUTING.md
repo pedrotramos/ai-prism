@@ -89,6 +89,7 @@ serves the static frontend, and installs the final error handler.
 | Module | What it contains |
 | --- | --- |
 | `server/app.ts` | Creates the `app`, `installMiddleware(app)`, the `routes` list, the static frontend, the final error handler. It exports `buildApp()` and never listens (`server/appkit.ts` mounts it). |
+| `server/lifecycle.ts` | The `aiPrism()` AppKit plugin: `setup()` starts the agent scheduler, the scheduled-task engine and the event hub; `shutdown()` (the only SIGTERM owner) drains live turns, sends `bye` to the event streams and stops the schedulers, inside AppKit's 10 s plugin budget. `buildApp()` starts none of them. |
 | `server/middleware/index.ts` | `installMiddleware(app)` in this order: request id, security headers, `security`, CSRF guard on `/api`, numeric validation of `:id`/`:messageId`, `express.json`. It also exports `upload` (multer) and `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: proxy identity, email-to-token binding, and the cost meter scope. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 for anyone who is not an admin. |

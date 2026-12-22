@@ -1,4 +1,4 @@
-<!-- i18n: source=CONTRIBUTING.md source-hash=cc06c2afb02f2e7edfa164906e609622f30f274e status=current -->
+<!-- i18n: source=CONTRIBUTING.md source-hash=7d49ff18bf07987b248ef24f95b4c658f423b6f8 status=current -->
 # Contribuindo com o AI Prism
 
 [English](../../CONTRIBUTING.md) · **Português (Brasil)** · [Español](../es/CONTRIBUTING.md)
@@ -89,6 +89,7 @@ frontend estático e instala o tratador de erro final.
 | Módulo | O que contém |
 | --- | --- |
 | `server/app.ts` | Cria o `app`, `installMiddleware(app)`, a lista `routes`, o frontend estático, o tratador de erro final. Exporta `buildApp()` e nunca escuta (`server/appkit.ts` o monta). |
+| `server/lifecycle.ts` | O plugin AppKit `aiPrism()`: `setup()` inicia o agendador de agentes, o motor de tarefas agendadas e o hub de eventos; `shutdown()` (único dono do SIGTERM) drena os turnos vivos, envia `bye` aos streams de eventos e para os agendadores, dentro do orçamento de 10 s do plugin no AppKit. `buildApp()` não inicia nenhum deles. |
 | `server/middleware/index.ts` | `installMiddleware(app)` na ordem: request id, cabeçalhos de segurança, `security`, guarda CSRF em `/api`, validação numérica de `:id`/`:messageId`, `express.json`. Também exporta `upload` (multer) e `fixFilename`. |
 | `server/middleware/auth.ts` | `auth`: identidade do proxy, vínculo e-mail↔token e escopo do taxímetro. |
 | `server/middleware/requireAdmin.ts` | `requireAdmin`: 403 para quem não é admin. |
