@@ -7,13 +7,9 @@
 import { listAppAdmins } from './db/admins.ts'
 import { appServiceToken } from './db/pool.ts'
 import { logger } from './log.ts'
+import { databricksHost as host } from './lib/workspaceHost.ts'
+export { databricksHost as workspaceHost } from './lib/workspaceHost.ts'
 
-export function workspaceHost() {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
-const host = workspaceHost
 
 // SCIM /Me with the caller's own forwarded token (iam.current-user:read is
 // auto-granted to Apps OBO tokens). Shared by the group lookup below and by

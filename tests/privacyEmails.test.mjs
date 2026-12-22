@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -13,7 +13,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // The hashed client build and the lockfile carry upstream package authors, so they skip the
 // general domain check. They are still scanned for the employer domain (EMPLOYER_RE below).
-// server-dist/index.cjs is the executable `npm start` runs, so it gets the full check.
+// server-dist/appkit*.mjs is what `npm start` runs, so it gets the full check.
 const SKIP_PATH = /^(client\/dist\/|package-lock\.json$)/
 
 const ALLOWED_DOMAINS = new Map([
@@ -30,8 +30,10 @@ const ALLOWED_DOMAINS = new Map([
   ['contoso.com', 'Microsoft docs placeholder tenant'],
   // Negative fixtures proving the publish guard rejects non-reserved domains.
   ['acme.com', 'fixtureServer publish-guard negative case'],
-  // Upstream author in a bundled third-party licence header inside server-dist/index.cjs (required attribution).
-  ['spam.raszi.hu', 'bundled third-party licence attribution in server-dist/index.cjs'],
+  // Upstream author in a bundled third-party licence header inside server-dist/appkit*.mjs (required attribution).
+  ['spam.raszi.hu', 'bundled third-party licence attribution in server-dist/appkit*.mjs'],
+  // Bundled dotenv (a dependency of the AppKit bundle) shows a vault URI (`dotenv://:key_…@dotenvx.com/…`) in an error message: userinfo, not a mailbox.
+  ['dotenvx.com', 'bundled third-party dotenv vault-URI example in server-dist/appkit*.mjs'],
   // Input-validation fixture (over-long local part).
   ['t.io', 'adminObservability oversized-address case'],
 ])
@@ -65,11 +67,17 @@ test('the matcher flags real domains and passes reserved ones', () => {
 })
 
 // server-dist is build output (not tracked): this runs wherever the build ran (the CI build job runs it right after `npm run bundle`).
-const BUNDLE_BUILT = existsSync(path.join(ROOT, 'server-dist/index.cjs'))
+const BUNDLE_BUILT = existsSync(path.join(ROOT, 'server-dist/appkit.mjs'))
 test('the built runtime bundle is scanned and carries no real fallback address', { skip: !BUNDLE_BUILT && 'server-dist not built (npm run bundle)' }, () => {
-  const bundle = readFileSync(path.join(ROOT, 'server-dist/index.cjs'), 'utf8')
-  assert.deepEqual(offenders(bundle), [])
-  assert.ok(!SKIP_PATH.test('server-dist/index.cjs'), 'server-dist/index.cjs must not be skipped by the guard')
+  const files = readdirSync(path.join(ROOT, 'server-dist')).filter((f) => /^(appkit|archive-worker).*\.mjs$/.test(f))
+  assert.ok(files.includes('appkit.mjs'))
+  // The chunks also hold compressed data blobs (fonts, geometry) whose bytes can spell an address-shaped string by chance: a match counts only when its
+  // domain ends in a TLD a real address would use.
+  const REAL_TLD = /\.(com|org|net|io|dev|co|ai|app|edu|gov|me|us|uk|de|fr|es|pt|br|hu)$/
+  for (const f of files) {
+    assert.deepEqual(offenders(readFileSync(path.join(ROOT, 'server-dist', f), 'utf8')).filter((d) => REAL_TLD.test(d)), [], f)
+    assert.ok(!SKIP_PATH.test(`server-dist/${f}`), `server-dist/${f} must not be skipped by the guard`)
+  }
 })
 
 /** entries: [{ path, buf }]. Returns redacted "<path>: <user>@<domain>" lines. */

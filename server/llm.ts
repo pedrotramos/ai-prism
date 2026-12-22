@@ -4,6 +4,8 @@ import { logger } from './log.ts'
 import { startLlmSpan, finishSpan, recordLlmUsage, withSpan } from './telemetry.ts'
 import type { Span } from '@opentelemetry/api'
 import { SLIDE_KINDS, isSlideKind } from './deckHtmlPolicy.ts'
+import { databricksHost as host } from './lib/workspaceHost.ts'
+export { host }
 
 interface ReasoningFlag {
   param: string
@@ -302,12 +304,6 @@ export function reasoningParams(model: string, effort: string): Record<string, u
   const info = modelById(model)
   if (effort === 'none' && info.reasoning!.noneFields) return { ...info.reasoning!.noneFields }
   return reasoningFields(info.reasoning!.param, effort, info.maxOut) // supportsReasoning checked the flag
-}
-
-export function host() {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
 }
 
 function chatUrl() {

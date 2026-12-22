@@ -1,19 +1,8 @@
 // Citation marks in the chat (design-citations §4 Q1/Q3/Q4): the pure rules behind the chips, the
 // uncertainty marks and the live hold-back. Expected values are written by hand from the design.
-import { test } from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  splitMarks,
-  holdBackPartialMark,
-  liveNumbers,
-  resolveCite,
-  uncItemsFromBlocks,
-  visibleText,
-  safeHttpUrl,
-  type ClientSource,
-  type CitationCtx,
-} from './citationMarks.ts'
-
+import { splitMarks, holdBackPartialMark, liveNumbers, resolveCite, uncItemsFromBlocks, visibleText, safeHttpUrl, type ClientSource, type CitationCtx } from './citationMarks.ts'
 const src = (id: string, n: number | null, extra: Partial<ClientSource> = {}): ClientSource => ({
   id,
   n,
@@ -121,4 +110,42 @@ test('safeHttpUrl accepts http(s) only', () => {
   assert.equal(safeHttpUrl('data:text/html,x'), null)
   assert.equal(safeHttpUrl(undefined), null)
   assert.equal(safeHttpUrl('not a url'), null)
+})
+
+// --- merged from citationMarks.qa-review.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa-review', () => {
+// QA C4 r1: the live hold-back follows the marker grammar, not a fixed length: a valid unfinished marker of
+// any length the parser accepts (24 ids, value <= 40 characters) never shows raw syntax at any offset.
+
+const ids = Array.from({ length: 24 }, (_, i) => i + 1)
+
+test('every partial live citation naming the 24 permitted sources stays hidden while streaming', () => {
+  const marker = `[[${ids.map((n) => `S${n}`).join(',')}]]`
+  for (let i = 0; i < marker.length; i++) {
+    const partial = `Answer ${marker.slice(0, i)}`
+    assert.doesNotMatch(holdBackPartialMark(partial), /\[\[|\]\]/, `offset ${i}`)
+  }
+})
+
+test('every partial persisted citation naming the 24 permitted sources stays hidden while streaming', () => {
+  const marker = `{{cite:${ids.join(',')}}}`
+  for (let i = 0; i < marker.length; i++) {
+    const partial = `Answer ${marker.slice(0, i)}`
+    assert.doesNotMatch(holdBackPartialMark(partial), /\{\{|\}\}/, `offset ${i}`)
+  }
+})
+
+test('every partial uncertainty mark, with the longest value the parser accepts, stays hidden', () => {
+  const value = 'v'.repeat(40)
+  for (const marker of [`[[?u12|${value}]]`, `{{unc:u12|${value}}}`, `[[ S1 , S2 ]]`]) {
+    for (let i = 0; i < marker.length; i++) {
+      assert.doesNotMatch(holdBackPartialMark(`Answer ${marker.slice(0, i)}`), /\[\[|\]\]|\{\{|\}\}/, `${marker} offset ${i}`)
+    }
+  }
+})
+
+test('prose that merely starts like a marker is not held back forever', () => {
+  assert.equal(holdBackPartialMark('Veja [[nota de rodapé sobre o tema'), 'Veja [[nota de rodapé sobre o tema')
+  assert.equal(holdBackPartialMark('Mapa {{ chave: valor'), 'Mapa {{ chave: valor')
+})
 })

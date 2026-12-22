@@ -8,7 +8,7 @@
 ## Context
 
 AI Prism runs an Express app written in JS (`server/index.ts` plus `server/routes/*`), bundled
-by esbuild and served as a Databricks App through `app.yaml` → `node server-dist/index.cjs`.
+by esbuild and served as a Databricks App through `app.yaml` → `node server-dist/appkit.mjs` (2.1.0; it was `index.cjs`, see the amendment).
 The deploy has no `node_modules` (the repo's `.npmrc` sets `omit=dev` and the bundle is
 pre-built), so **all runtime code must be inside the bundle**.
 
@@ -51,8 +51,8 @@ connection under the AppKit boot, OTLP export from the Apps runtime.
 1. **AppKit is the default boot, in strangler mode.** `server()` owns the listener and
    `/health`; the existing Express app is mounted as a sub-app via `appkit.server.extend`. No
    route is rewritten.
-2. **Launcher (option A).** `app.yaml` keeps `command: node server-dist/index.cjs`.
-   `server-dist/index.cjs` is `server/boot.cjs`, copied unbundled: `APPKIT_BOOT=0` →
+2. **Launcher (option A).** `app.yaml` keeps `command: node server-dist/appkit.mjs` (2.1.0; it was `index.cjs`, see the amendment).
+   `server-dist/index.cjs` is `boot.cjs` (removed in 2.1.0), copied unbundled: `APPKIT_BOOT=0` →
    `require('./legacy.cjs')`; anything else → `import('./appkit.mjs')`. Each branch loads only
    its own artifact, so a broken AppKit bundle cannot break the rollback. The launcher logs
    the path it chose (`[boot] APPKIT_BOOT=…`), so a typo such as `false` is visible.
@@ -190,11 +190,8 @@ variables it injects.
 
 ## Follow-ups
 
-- `docs/operations.md` §6.2 (rollback) documents `APPKIT_BOOT=0` as the boot rollback
-  (owned by the operations/telemetry task, not by this change).
-- After one release on AppKit, remove the legacy boot path (`server/boot.cjs`, the listen
-  branch in `server/index.ts`, `legacy.cjs`); rollback then means redeploying the previous
-  release. This also ends the duplicated bundle.
+- ~~`docs/operations.md` §6.2 (rollback) documents `APPKIT_BOOT=0`~~ and ~~remove the legacy boot
+  path after one release~~: both done in the amendment below (2.1.0).
 - Manual spans (`chat.turn`, `llm.call`, `tool.call`, `db.query`) on `@opentelemetry/api`.
 
 ## References
@@ -202,6 +199,49 @@ variables it injects.
 - Package docs: `node_modules/@databricks/appkit/docs/` (v0.76.1): `plugins/server.md`,
   `plugins/lakebase.md`, `configuration.md`, `faq.md`, `privacy.md`, `architecture.md`;
   `node_modules/@databricks/lakebase/README.md`.
-- Code: `server/boot.cjs`, `server/appkit.ts`, `server/index.ts` (seam),
+- Code: `server/appkit.ts`, `server/app.ts` (seam),
   `scripts/build-appkit.mjs`, `scripts/appkit/stubs/`, `tests/appkit-boot.test.mjs`,
   `app.yaml`, `.github/workflows/ci.yml` (G-boot).
+
+## Amendment (2.1.0): AppKit is the only boot path
+
+**Status:** Accepted (2026-12-21). Supersedes the launcher (decision 2) and the `APPKIT_BOOT=0`
+rollback of this ADR.
+
+The follow-up recorded above is done. The release 2.1.0 deletes:
+
+- `boot.cjs` (the `server-dist/index.cjs` launcher) and the `APPKIT_BOOT` switch, in code,
+  `app.yaml`, tests, CI and docs;
+- the legacy bundle `server-dist/legacy.cjs` and `legacy-vendor-*.cjs`, and their build steps in
+  `scripts/build-appkit.mjs` (with the legacy-only `chartRaster` stub);
+- the `listen` branch and the plain-boot SIGTERM handler of the Express entry.
+
+What remains:
+
+- `server/index.ts` is now `server/app.ts` and exports `buildApp()`: it builds the Express app
+  (middleware, routes, static frontend, final error handler) and never listens. `server/appkit.ts`
+  mounts `buildApp()` through `appkit.server.extend`. Tests call `buildApp()` directly.
+- `app.yaml` runs `command: ['node', 'server-dist/appkit.mjs']` (and `databricks.yml` pins the same).
+  `npm start` and the `dev` scripts run the same entry (`node --watch server/appkit.ts`; the local
+  identity fallback `LOCAL_DEV_MODE` is unchanged).
+- RS-7: the `aiPrism()` plugin of `server/lifecycle.ts` owns setup and shutdown, and is the only SIGTERM owner (it replaces
+  the old `turnDrain` plugin). `setup()` starts the agent scheduler, notes a leftover `SCHEDULES_IDENTITY`, wires and starts
+  the scheduled-task engine (`SCHEDULES_ENABLED=1`, behind the engine guard) and arms the F5 event hub; under `NODE_TEST_CONTEXT`
+  the schedulers stay off. `shutdown()` runs `Promise.allSettled` over `drainTurns(7500)` (live turns committed with
+  keep-the-partial), `eventHub.close('shutdown')` (`bye` to every `/api/events` stream) and the scheduler stops, inside AppKit's
+  10 s plugin budget (one hard deadline of 9.2 s: a step still pending then, such as a scheduler stop waiting for in-flight runs, is logged and abandoned); it is idempotent. `buildApp()` starts nothing.
+- Rollback is a redeploy of the previous release (the 2.0.x tag or zip); see `docs/operations.md` §6.2.
+
+**Live validation (A1b, `ai-prism-ws3`, AppKit boot, no `APPKIT_BOOT` set).** Round 1 on
+`integration-w1 @b8393f79` and round 2 on `dev @6ac6bacb` (QA evidence `a1-evidence.md`): `/health`
+200 with `x-request-id`; an unknown `/api` path answers the JSON 404, not the SPA; a streamed chat
+turn (13 token frames, TTFT 7.1 s) persisted in Lakebase; a detached run replayed 3,553 sequenced
+frames without gaps; a Genie One on-behalf-of call audited to the QA identity; Lakebase over TLS
+with certificate verification on; Deck Studio accepted a 39 MB save and refused 50 MB with a JSON
+413; one active instance; a redeploy mid-turn committed one assistant row and shut down inside
+AppKit's budget, and `/api/events` reconnected (round 2, step 9); the SSE hold passed with one drop
+resumed by `Last-Event-ID`. Not testable and deferred (non-blocking): scheduled-task event latency
+(the schedules feature is off on ws3).
+
+**Size.** `server-dist` loses `legacy.cjs` and the two vendor files (about 8.8 MB, measured in the
+PR); every file stays under the 9.5 MB gate of `tests/appkit-boot.test.mjs`.

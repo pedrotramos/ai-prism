@@ -6,7 +6,7 @@
 // App code uses the OTel API only. The exporter is AppKit's: it registers a
 // tracer provider with the OTLP exporter only when OTEL_EXPORTER_OTLP_ENDPOINT
 // is set (the Apps telemetry destination writes them to the UC `otel_spans`
-// table). Without it, and always in the legacy boot (APPKIT_BOOT=0), the API
+// table). Without it the API
 // returns non-recording spans: nothing is exported and the cost is a few object
 // allocations per call, off the token path.
 //

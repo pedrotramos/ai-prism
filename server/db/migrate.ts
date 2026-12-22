@@ -89,8 +89,8 @@ class MigrationError extends Error {
 // ---- files -------------------------------------------------------------------
 
 function baseDir(): string {
-  // bundled CJS (server-dist/index.cjs): __dirname is server-dist/; ESM dev:
-  // this file's folder (server/db/). Same pattern as server/index.js.
+  // bundled ESM (server-dist/appkit*.mjs): the chunk's URL is in server-dist/; ESM dev:
+  // this file's folder (server/db/). Same pattern as server/app.ts.
   if (typeof __dirname !== 'undefined') return __dirname
   return path.dirname(fileURLToPath(import.meta.url))
 }

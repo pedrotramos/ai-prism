@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=73510cf4e45ad571b7d4c5147c6338fb084b0b68 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=b134ff05ab20cae40f890185b4ddb500812605e9 status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -178,7 +178,7 @@ de prompt, argumentos de tool, e-mails ni SQL. Cada ruta de turno produce un `ch
 de todo `llm.call` y `tool.call` de ese turno, así que un trace es un turno.
 
 **Exportación.** Los spans solo se exportan cuando `OTEL_EXPORTER_OTLP_ENDPOINT` está definida: AppKit entonces
-registra el exportador OTLP. Sin ella, y siempre con `APPKIT_BOOT=0`, los spans son no-ops:
+registra el exportador OTLP. Sin ella, los spans son no-ops:
 no se exporta nada y nada falla. Databricks Apps define la variable cuando la telemetría de la app está
 activada (Beta, solo en regiones soportadas; las tablas deben ser Delta administradas en la región del
 workspace). Verificado en un workspace real: tras un redeploy, los spans llegan a
@@ -325,7 +325,7 @@ antes del merge y no solo después del despliegue. El paso:
 1. levanta `scripts/fake-gateway.mjs` en `127.0.0.1:8787`. Es un AI Gateway falso cuyos
    formatos (streaming, `tool_calls`, `usage`, embeddings) están fijados a una grabación de
    un gateway real (`tests/fixtures/gateway-shapes.live.json`);
-2. levanta `node server/index.ts` con `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` apuntando al
+2. levanta `node server/appkit.ts` con `LOCAL_DEV_MODE=1`, `DATABRICKS_HOST` apuntando al
    gateway falso y el Postgres con pgvector del servicio de la CI;
 3. ejecuta `npm run smoke` con `SMOKE_SKIP_ARTIFACT=0` y `SMOKE_EXPECT_EMAIL`. Verifica
    la SPA, la identidad, los modelos, un turno de chat por SSE, la persistencia, el
@@ -468,11 +468,14 @@ detiene entre ambos, ejecuta `node scripts/migrate.mjs close --role <app SP clie
 
 ### 6.2 Rollback
 
-El rollback normal es de **código**. El schema de la base solo vuelve atrás junto con él
-cuando la versión nueva trajo una migración que la anterior no soporta (ver [§6.4](#64-migraciones-de-la-base)).
+El rollback normal es de **código**: **haga el redeploy de la release anterior** (el tag o el
+zip 2.0.x). No hay un interruptor de arranque al que volver: desde la 2.1.0 la app tiene un
+único camino de arranque (AppKit, `node server-dist/appkit.mjs`) y el listener Express antiguo
+se eliminó. El schema de la base solo vuelve atrás junto con el código cuando la versión nueva
+trajo una migración que la anterior no soporta (ver [§6.4](#64-migraciones-de-la-base)).
 
-1. Identifique el último commit bueno (tag o SHA) con `client/dist` y `server-dist`
-   consistentes.
+1. Identifique la release anterior (tag o SHA) con `client/dist` y `server-dist`
+   consistentes, o su zip.
 2. **Schema:** compare `server/migrations/` de las dos versiones. Si la versión nueva no
    trajo migración, o si la migración nueva solo agrega (una tabla o columna que la versión
    anterior ignora), no toque la base: la versión anterior arranca sin problema sobre una
@@ -707,7 +710,7 @@ El turno tiene varias partes con costos distintos:
   `chat_tool_calls` (consulta abajo). Los eventos SSE `tool_call` y `tool_progress` muestran
   el avance.
 - **Después del último token:** el evento `done` solo sale después de embedding, indexación
-  y título (`Promise.all` en `server/index.ts`). Un `done` tardío con la respuesta completa
+  y título (`Promise.all` en `server/app.ts`). Un `done` tardío con la respuesta completa
   casi siempre viene de ahí, no del modelo.
 
 **Qué tools son lentas.** Prefiere los traces: con la exportación de telemetría activada ([§3](#3-telemetría-opentelemetry)), cada span `tool.call` lleva su `duration_ms`, y leerlos no requiere acceso a filas de usuarios (ver *Por trace* más abajo).

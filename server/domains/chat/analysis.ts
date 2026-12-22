@@ -12,6 +12,7 @@ import { matchGeo, type GeoKeyIndex } from '../../../shared/geo/match.ts'
 import { loadGeoKeyIndex } from '../../geoKeys.ts'
 import { classifyLabels } from '../../../shared/chartProfile.ts'
 import type { ChartData, ScatterPoint } from '../../../shared/chartSpec.ts'
+import { fileExt as ext } from '../../../shared/fileExt.ts'
 
 // `any`: untyped JSON from the LLM / spreadsheet cells; shapes are validated at runtime.
 type Json = any
@@ -25,11 +26,6 @@ const MAX_GEO_REGIONS = 250
 const MAX_GEO_POINTS = 500
 const LAT_RE = /^(lat|latitude)$/i
 const LNG_RE = /^(lng|lon|long|longitude)$/i
-
-function ext(name: Json) {
-  const i = name.lastIndexOf('.')
-  return i >= 0 ? name.slice(i + 1).toLowerCase() : ''
-}
 
 function inferType(values: Json) {
   const sample = values.filter((v: Json) => v !== null && v !== undefined && v !== '').slice(0, 200)

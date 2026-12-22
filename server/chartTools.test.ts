@@ -1,14 +1,13 @@
 // update_chart (design-charts §R.5, ADR-C12, CH4): a format-only merge patch over the stored spec of a chart of THIS chat. The data has no channel
 // into the tool; the result is a NEW block with `derivedFrom`, staged like every tool-made artifact; every kind of "not mine" is the same not-found.
 //   node --test server/chartTools.test.ts
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyChartEdit, isChatChartId, knownCharts, UPDATE_CHART_NOT_FOUND } from './chartTools.ts'
+import { applyChartEdit, isChatChartId, knownCharts, UPDATE_CHART_NOT_FOUND, readChatChartTx } from './chartTools.ts'
 import { artifactToolDefs, invokeArtifactTool, knownArtifacts } from './domains/artifacts/artifactTools.ts'
 import { createArtifactStage, applyStagedArtifacts } from './domains/artifacts/artifactPersist.ts'
 import { extractPrismBlocks } from './domains/chat/blocks.ts'
 import type { ChartSpec } from '../shared/chartSpec.ts'
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any
 
@@ -257,4 +256,44 @@ test('an unknown key is refused even when its value is null, at any depth (the d
     assert.equal(r.ok, false, JSON.stringify(format))
     assert.ok(r.issues.some((i: Loose) => i.code === 'unknown_key'), JSON.stringify(format))
   }
+})
+
+// --- merged from chartTools.qa.red.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa.red', () => {
+const stored = {
+  v: 2 as const,
+  type: 'bar' as const,
+  data: { series: [{ name: 'S', data: [{ label: 'A', value: 1 }] }] },
+  format: { title: 'Old', axes: { y: { title: 'Y', zero: true } } },
+}
+
+test('a null-valued data key at the format root is still refused', () => {
+  const result = applyChartEdit(stored, { format: { data: null } })
+  assert.equal(result.ok, false)
+  assert.ok(result.issues.some((issue) => issue.code === 'unknown_key'))
+})
+
+test('a null-valued data key cannot accompany a valid format edit', () => {
+  const result = applyChartEdit(stored, { format: { title: 'New', data: null } })
+  assert.equal(result.ok, false)
+  assert.ok(result.issues.some((issue) => issue.code === 'unknown_key'))
+})
+
+test('a nested null-valued data key is still refused', () => {
+  const result = applyChartEdit(stored, { format: { axes: { y: { data: null } } } })
+  assert.equal(result.ok, false)
+  assert.ok(result.issues.some((issue) => issue.code === 'unknown_key'))
+})
+
+test('a BIGINT-valid 19-digit message id is accepted', () => {
+  assert.equal(isChatChartId('c:9223372036854775807:0'), true)
+})
+
+test('a BIGINT-valid 19-digit session id can read its chart', async () => {
+  const client = {
+    query: async () => ({ rows: [{ blocks: [{ type: 'chart', v: 2, spec: stored, chartId: 'c:41:0' }] }] }),
+  }
+  const result = await readChatChartTx(client as never, 'a@test.invalid', '9223372036854775807', 'c:41:0')
+  assert.deepEqual(result, stored)
+})
 })

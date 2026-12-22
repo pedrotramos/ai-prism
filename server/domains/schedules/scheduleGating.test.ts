@@ -2,12 +2,12 @@
 // simply does not call the tool, and nothing is scheduled without the user's click on the card); a miss costs the user a retry, so the gate leans to offering.
 //
 //   node --test server/domains/schedules/scheduleGating.test.ts
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-
 type Loose = any
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 const { detectCapabilities, shouldClassifyIntent, wantsLiveData } = (await import('../chat/blocks.ts')) as Loose
+const { webSearchForTurn } = (await import('../web/webSearch/index.ts')) as Loose // used by the merged QA round below
 
 const POSITIVE: string[] = [
   // pt-BR (the first five are the phrasings that failed live on ws3, 2026-12-18)
@@ -264,4 +264,66 @@ test('negation matrix: a long hostile message is bounded (no catastrophic backtr
   wantsLiveData('não ' + 'a '.repeat(20000) + 'busque')
   wantsLiveData('busque ' + 'x '.repeat(20000) + 'web')
   assert.ok(Date.now() - t0 < 500)
+})
+
+// --- merged from scheduleGating.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('qa', () => {
+// QA r1 of #408 (sched-intent): adopted in-tree
+
+
+const recurringPhrases = [
+  'de duas em duas horas, confira o preço do ouro',
+  'a cada duas horas, confira o dólar',
+  'every two hours check the price',
+  'check the stock price every other day',
+  'dos veces al día, revisa el precio del oro',
+  'cada dos horas, revisa el tipo de cambio',
+]
+
+test('common number-word and alternate recurrence phrasings open scheduling in pt/en/es', () => {
+  const misses = recurringPhrases
+    .map((text: string) => ({ text, gate: shouldClassifyIntent(text, [], {}), schedule: detectCapabilities(text, [], {}).schedule }))
+    .filter((result: Loose) => !result.gate || !result.schedule)
+  assert.deepEqual(misses, [], `recurrence phrases missed: ${JSON.stringify(misses)}`)
+})
+
+test('Spanish weather asks register web search on a cold start', () => {
+  const text = '¿Cuál es el pronóstico del tiempo para mañana?'
+  const liveData = wantsLiveData(text)
+  const decision = webSearchForTurn({
+    email: 'qa-spanish-weather-cold-start@invalid.test',
+    toolPolicy: {},
+    modelTools: true,
+    env: { WEB_SEARCH_BACKEND: 'auto' },
+    liveData,
+  })
+  assert.deepEqual({ liveData, registered: decision.registered }, { liveData: true, registered: true })
+})
+})
+
+// --- merged from scheduleGating.r2.qa.test.ts (QA round; kept verbatim, wrapped so its helpers stay scoped) ---
+describe('r2.qa', () => {
+const recurring = [
+  'a cada meia hora, confira o preço do ouro',
+  'every half hour, check the stock price',
+  'cada media hora, revisa el precio del oro',
+  'a cada quinze minutos, verifique o status',
+  'every fifteen minutes, check the status',
+  'cada quince minutos, revisa el estado',
+]
+
+test('natural written-number cadence variants open scheduling in pt/en/es', () => {
+  const misses = recurring
+    .map((text) => ({ text, gate: shouldClassifyIntent(text, [], {}), schedule: detectCapabilities(text, [], {}).schedule }))
+    .filter((result) => !result.gate || !result.schedule)
+  assert.deepEqual(misses, [], `recurrence phrasings missed: ${JSON.stringify(misses)}`)
+})
+
+test('an informational question about daily reports does not load scheduling', () => {
+  const text = 'I have a question about daily reports'
+  assert.deepEqual(
+    { gate: shouldClassifyIntent(text, [], {}), schedule: detectCapabilities(text, [], {}).schedule },
+    { gate: false, schedule: false }
+  )
+})
 })

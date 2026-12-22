@@ -22,8 +22,6 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
 
 type Loose = any // JS modules with inferred parameter types, SDK payloads and fakes
-
-process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
 const { buildBlocksInstruction } = await import('../../chat/blocks.ts')

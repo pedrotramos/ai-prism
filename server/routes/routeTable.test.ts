@@ -3,7 +3,7 @@
 // middleware. Splitting server/index.js into modules must not add, drop or
 // re-guard a single route, so any change here has to be deliberate.
 //
-// Imports the app without listening (APPKIT_BOOT=1) and without a database:
+// Imports the app without listening (buildApp()) and without a database:
 // registering routes touches no Postgres or workspace.
 //
 //   node --test server/routes/routeTable.test.ts
@@ -12,11 +12,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-
-process.env.APPKIT_BOOT = '1'
 process.env.LOCAL_DEV_MODE = '1'
 
-const { app } = await import('../index.ts')
+const app = (await import('../app.ts')).buildApp()
 const { JSON_ROUTE_LIMITS } = await import('../middleware/security.ts')
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'dist')

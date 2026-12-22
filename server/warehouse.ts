@@ -3,6 +3,7 @@
 // as the AI Gateway and Lakebase: the user's own OAuth token, so every
 // function call is scoped by their real Unity Catalog grants).
 import { queryTagsFor } from './resourceTags.ts'
+import { databricksHost } from './lib/workspaceHost.ts'
 
 /** One positional/named parameter of the Statement Execution API. */
 interface StatementParameter {
@@ -26,11 +27,6 @@ interface StatementResponse {
   result?: { data_array?: Array<Array<string | null>> }
 }
 
-function host(): string {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 export function warehouseId(): string {
   const id = process.env.SQL_WAREHOUSE_ID
@@ -39,7 +35,7 @@ export function warehouseId(): string {
 }
 
 async function apiFetch(path: string, opts: RequestInit, token: string): Promise<StatementResponse> {
-  const res = await fetch(`${host()}${path}`, {
+  const res = await fetch(`${databricksHost()}${path}`, {
     ...opts,
     headers: {
       Authorization: `Bearer ${token}`,

@@ -1,11 +1,3 @@
-
-
-function host() {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
-
 // Fixed pseudo space id so Genie One's own conversation continuity reuses
 // the existing per-session Genie conversation table (space_id is a free-form
 // key) without a schema change — Genie One has no real spaceId of its own.

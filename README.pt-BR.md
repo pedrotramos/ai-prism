@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=199560afdbf8b7ded7ef2588c5a268952b90d554 status=current -->
+<!-- i18n: source=README.md source-hash=8922e91e58623d353c0509f41ab8da2cae66c8c6 status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -69,7 +69,7 @@ flowchart TB
 
     subgraph runtime["Databricks App runtime"]
         APP["Injects the signed-in user's<br/>OAuth headers<br/>(x-forwarded-email / -access-token)"]
-        SRV["server/index.ts · Express<br/>• on-behalf-of auth<br/>• /api/* routes<br/>• SSE streaming"]
+        SRV["server/app.ts · Express<br/>• on-behalf-of auth<br/>• /api/* routes<br/>• SSE streaming"]
         APP --> SRV
     end
 
@@ -170,7 +170,7 @@ ai-prism/
 │   │   │   └── blocks/             # Chart/Table/Insight/Deck/Spreadsheet + BlockRenderer
 │   │   └── lib/speech.ts         # wrappers da Web Speech API (STT/TTS)
 │   └── dist/                 # build de produção (servido pelo Express)
-└── server-dist/index.cjs   # bundle CJS do servidor (gerado por esbuild)
+└── server-dist/appkit.mjs   # bundle ESM do servidor (gerado por esbuild)
 ```
 
 ## Funcionalidades já embarcadas
@@ -446,8 +446,8 @@ disponível via `.env.example` + `npm run dev`.
 > **De um clone limpo a um app rodando:** siga o [docs/pt-BR/setup.md](docs/pt-BR/setup.md). É o caminho único de setup.
 
 ```bash
-npm run bundle      # build:client (Vite) + build:server (esbuild -> server-dist/index.cjs)
-npm start           # roda o bundle de produção (node server-dist/index.cjs)
+npm run bundle      # build:client (Vite) + build:server (esbuild -> server-dist/appkit.mjs)
+npm start           # roda o bundle de produção (node server-dist/appkit.mjs)
 ```
 
 O deploy usa um **Databricks Asset Bundle** (`databricks.yml`), em três comandos:
@@ -468,7 +468,7 @@ deployer como admin bootstrap** (tabela `app_admins`). Nenhum passo manual de in
 host do workspace vem do `-p <PROFILE>`, então o mesmo bundle roda em AWS/Azure/GCP.
 
 > **Importante:** a App roda os artefatos compilados (`client/dist` +
-> `server-dist/index.cjs`), não o código-fonte, e o repositório não os commita — **sempre rode
+> `server-dist/appkit.mjs`), não o código-fonte, e o repositório não os commita — **sempre rode
 > `npm ci --include=dev && npm run bundle` antes de `bundle deploy` / `apps deploy`**; o
 > `deploy.sh` / `deploy.ps1` fazem isso por você.
 

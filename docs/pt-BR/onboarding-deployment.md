@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=2024274985436e947c55a36a25e6ccf293d71d31 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=06e79ec0cca22488273c85f1243b5cd10185d560 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -96,7 +96,7 @@ Python e o Volume de imagens, e semeia quem deployou como **admin bootstrap**.
 
 ## 2. Build dos artefatos (2 min)
 
-A App roda os artefatos compilados (`client/dist` + `server-dist/index.cjs`), não o
+A App roda os artefatos compilados (`client/dist` + `server-dist/appkit.mjs`), não o
 código-fonte. O repositório não os commita (estão no `.gitignore`), e o `databricks.yml`
 envia as duas pastas ao workspace por `sync.include`. O `deploy.sh`/`deploy.ps1`
 (Opção A abaixo) rodam `npm ci --include=dev` e `npm run bundle` sozinhos antes de todo
@@ -105,7 +105,7 @@ antes de deployar:
 
 ```bash
 npm ci --include=dev   # só na 1ª vez (ver nota sobre devDeps abaixo)
-npm run bundle         # client/dist + server-dist/index.cjs
+npm run bundle         # client/dist + server-dist/appkit.mjs
 ```
 
 > **Nota (devDeps):** neste projeto, `npm install <pkg>` avulso pode podar as

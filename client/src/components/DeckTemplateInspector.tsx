@@ -9,6 +9,7 @@ import { getJSON } from '../api.ts'
 import { useT } from '../lib/i18n.tsx'
 import { DS_FALLBACK } from '../lib/dsDefaults.ts'
 import { useModalDialog } from '../lib/useModalDialog.ts'
+import { withTokens } from '../lib/dsTokens.ts'
 
 // useT()/useI18n() come from i18n.jsx (untyped JS), which infers a one-argument `t`.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
@@ -143,16 +144,6 @@ function buildTokenStyle(template: DsTemplate | null | undefined): string {
   /* data:end */
   if (vars.length) parts.push(`:root{${vars.join('')}}`)
   return parts.join('')
-}
-
-// Prepend the reconstructed token <style> to the top of the card's <head> (or
-// <html>, or the document) so token-driven colors resolve inside the iframe.
-function withTokens(html: string, tokenStyle: string): string {
-  if (!tokenStyle || typeof html !== 'string') return html
-  const inject = `<style data-ds-tokens>${tokenStyle}</style>`
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + inject)
-  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => m + inject)
-  return inject + html
 }
 
 // Sandboxed iframe (scripts allowed for <deck-stage>, but NO same-origin so

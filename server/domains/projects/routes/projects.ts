@@ -51,6 +51,7 @@ import { logger } from '../../../log.ts'
 import { runExtraction } from '../../chat/archive/pool.ts'
 import { ArchiveError } from '../../chat/archive/zipGuard.ts'
 import type { SkippedMember } from '../../chat/archive/zipGuard.ts'
+import { failInternal } from '../../../lib/failInternal.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 const LIMITS: Record<string, number> = { name: 200, description: 2000, instructions: 20000 }
@@ -61,10 +62,7 @@ function send(res: Response, result: unknown, okStatus = 200) {
   return res.status(okStatus).json(result)
 }
 
-function fail(res: Response, e: unknown, what: string) {
-  logger.warn(`projects: ${what} failed`, { err: e })
-  res.status(500).json({ error: 'internal_error' })
-}
+const fail = (res: Response, e: unknown, what: string) => failInternal(res, e, `projects: ${what}`)
 
 /** { fields } or { error } for the project body; `partial` = PATCH (all optional). */
 export function readProjectFields(body: unknown, { partial = false }: { partial?: boolean } = {}) {

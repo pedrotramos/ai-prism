@@ -35,7 +35,6 @@ env.PGDATABASE ||= 'ai_prism'
 env.PGSSLMODE ||= 'disable'
 env.LOCAL_DEV_MODE = '1'
 env.LOCAL_PGVECTOR = '1'
-env.APPKIT_BOOT = '1'
 env.RATE_LIMIT_API_PER_MIN = '0'
 env.RATE_LIMIT_TURNS_PER_MIN = '0'
 delete env.DATABRICKS_CLIENT_ID
@@ -114,7 +113,7 @@ before(async () => {
   env.DATABRICKS_HOST = gw.url
   env.PGDATABASE = DBNAME
   env.PGUSER = APP_ROLE
-  const { app } = await import('../../server/index.ts')
+  const app = (await import('../../server/app.ts')).buildApp()
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })

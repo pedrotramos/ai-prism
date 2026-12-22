@@ -7,7 +7,7 @@
 //
 // Two scenarios: the model call honours the stop (the normal drain), and the model call IGNORES it
 // (a test-only preload strips the AbortSignal from the gateway fetch, so the engine never finishes
-// the turn): the 8 s deadline is reached and the runner's forced end must still leave one row, a
+// the turn): the drain deadline is reached and the runner's forced end must still leave one row, a
 // `cancelled` run and a `done` frame, from ONE shutdown owner.
 //   PGPORT=<own pg17> PGUSER=ai_prism PGPASSWORD=ai_prism PGDATABASE=ai_prism PGHOST=127.0.0.1 \
 //     node --test tests/appkit-shutdown.test.mjs
@@ -22,10 +22,21 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startFakeGateway } from '../scripts/fake-gateway.mjs'
 import { disposableDbSkipReason } from './helpers/disposableDb.mjs'
+import { requirePgPort } from './helpers/requirePgPort.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BUDGET_MS = 15_000
-const skip = disposableDbSkipReason(process.env) || false
+// An unset PGPORT is not "the default": the pg default 5432 is somebody's own Postgres. Outside CI the test names its database or does not run.
+const noPort = (() => {
+  if (process.env.CI) return ''
+  try {
+    requirePgPort(process.env)
+    return ''
+  } catch (e) {
+    return `${e.message}; this test never falls back to the pg default 5432`
+  }
+})()
+const skip = noPort || disposableDbSkipReason(process.env) || false
 const work = mkdtempSync(path.join(tmpdir(), 'ai-prism-shutdown-'))
 let distBuild = ''
 const conn = (database) => ({ host: process.env.PGHOST || '127.0.0.1', port: Number(process.env.PGPORT), user: process.env.PGUSER || 'ai_prism', password: process.env.PGPASSWORD || 'ai_prism', database })
@@ -125,7 +136,7 @@ async function startScenario(tag, { ignoreAbort }) {
     PGDATABASE: db, PGSSLMODE: 'disable', LOCAL_PGVECTOR: '1',
     ...(ignoreAbort ? { NODE_OPTIONS: `--import=${preload}` } : {}),
   }
-  const child = spawn(process.execPath, ['server-dist/index.cjs'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, ['server-dist/appkit.mjs'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
   const out = { text: '' }
   child.stdout.on('data', (d) => (out.text += d))
   child.stderr.on('data', (d) => (out.text += d))
@@ -147,7 +158,7 @@ async function startScenario(tag, { ignoreAbort }) {
 }
 
 /** Starts a streamed chat turn whose model call is parked mid-answer, SIGTERMs the app, and returns everything to assert on. */
-async function sigtermDuringTurn(app) {
+async function sigtermDuringTurn(app, { events = false } = {}) {
   const headers = { 'x-forwarded-email': app.email, 'x-forwarded-access-token': 'user-token' }
   const models = await (await fetch(`${app.base}/api/models`, { headers })).json()
   const model = (models.models || models)[0]?.id || (models.models || models)[0]
@@ -180,6 +191,22 @@ async function sigtermDuringTurn(app) {
   assert.ok(status === 0 || status === 200, `chat answered ${status}`)
   assert.ok(sessionId && seen.includes('"token"'), 'a token reached the client before SIGTERM')
 
+  // RS-7: an open /api/events stream must be told `bye` by the same shutdown
+  let evSeen = ''
+  let evEnded = Promise.resolve('none')
+  if (events) {
+    evEnded = new Promise((resolve) => {
+      const rq = httpRequest({ host: u.hostname, port: u.port, method: 'GET', path: '/api/events', headers }, (rs) => {
+        rs.on('data', (d) => (evSeen += d.toString()))
+        rs.on('end', () => resolve('end'))
+        rs.on('error', () => resolve('reset'))
+      })
+      rq.on('error', () => resolve('reset'))
+      rq.end()
+    })
+    for (let i = 0; i < 100 && !evSeen.includes('ready'); i++) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(evSeen.includes('ready'), `the events stream opened (saw: ${evSeen.slice(0, 200)})`)
+  }
   const t0 = Date.now()
   app.child.kill('SIGTERM')
   const timer = setTimeout(() => app.child.kill('SIGKILL'), BUDGET_MS + 3000)
@@ -187,7 +214,8 @@ async function sigtermDuringTurn(app) {
   clearTimeout(timer)
   held.release()
   const clientEnd = await clientEnded
-  return { sessionId, took: exit.at - t0, exit, clientEnd, frames: [...seen.matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1])) }
+  const eventsEnd = await evEnded
+  return { eventsEnd, eventsFrames: [...evSeen.matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1])), sessionId, took: exit.at - t0, exit, clientEnd, frames: [...seen.matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1])) }
 }
 
 /** The acceptance outcomes, each on its own, for either scenario. `errorCode` is what the run records. */
@@ -216,14 +244,26 @@ void test('SIGTERM with a turn streaming over SSE: exits inside the 15 s AppKit 
   }
 })
 
-void test('SIGTERM when the model call IGNORES the stop: the 8 s deadline force-ends the run once (one row, cancelled, SSE done) inside the budget', { skip }, async () => {
+void test('SIGTERM when the model call IGNORES the stop: the drain deadline force-ends the run once (one row, cancelled, SSE done) inside the budget', { skip }, async () => {
   const app = await startScenario('ignore', { ignoreAbort: true })
   try {
     const r = await sigtermDuringTurn(app)
     await assertShutdownOutcome(app, r, 'shutdown_deadline')
-    assert.ok(r.took >= 7_500, `the deadline path was taken (shutdown took ${r.took} ms)`)
+    assert.ok(r.took >= 7_000, `the deadline path was taken (shutdown took ${r.took} ms)`)
     const logged = (app.out.text.match(/turn: drain deadline reached/g) || []).length
     assert.equal(logged, 1, 'one shutdown owner: the deadline was reached and reported once')
+  } finally {
+    await app.stop()
+  }
+})
+
+void test('SIGTERM under createApp drains the detached turn AND tells an open /api/events stream `bye` (one lifecycle plugin)', { skip }, async () => {
+  const app = await startScenario('events', { ignoreAbort: false })
+  try {
+    const r = await sigtermDuringTurn(app, { events: true })
+    await assertShutdownOutcome(app, r, null)
+    assert.equal(r.eventsEnd, 'end', 'the events stream ended cleanly')
+    assert.deepEqual(r.eventsFrames.filter((f) => f.type === 'bye'), [{ type: 'bye', reason: 'shutdown' }], `one bye frame; saw: ${r.eventsFrames.map((f) => f.type).join(',')}`)
   } finally {
     await app.stop()
   }

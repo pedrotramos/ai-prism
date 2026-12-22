@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=2024274985436e947c55a36a25e6ccf293d71d31 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=06e79ec0cca22488273c85f1243b5cd10185d560 status=current -->
 # Onboarding: tu propio "ChatGPT" en Databricks en unos 20 minutos
 
 [English](../onboarding-deployment.md) · [Português (Brasil)](../pt-BR/onboarding-deployment.md) · **Español**
@@ -100,7 +100,7 @@ quien hizo el despliegue como **bootstrap de admin**.
 
 ## 2. Generar los artefactos (2 min)
 
-La App ejecuta artefactos compilados (`client/dist` + `server-dist/index.cjs`), no el
+La App ejecuta artefactos compilados (`client/dist` + `server-dist/appkit.mjs`), no el
 código fuente. El repositorio no los incluye (están en `.gitignore`) y `databricks.yml`
 envía las dos carpetas al workspace con `sync.include`. `deploy.sh` / `deploy.ps1`
 (Opción A, abajo) ejecutan `npm ci --include=dev` y `npm run bundle` por su cuenta antes de
@@ -109,7 +109,7 @@ cada despliegue y se detienen si alguno falla. Con los comandos manuales (Opció
 
 ```bash
 npm ci --include=dev   # solo la primera vez (ver la nota de devDeps más abajo)
-npm run bundle         # client/dist + server-dist/index.cjs
+npm run bundle         # client/dist + server-dist/appkit.mjs
 ```
 
 > **Nota (devDeps):** en este proyecto, un `npm install <pkg>` sin más puede eliminar las

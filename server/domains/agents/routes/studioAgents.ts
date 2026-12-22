@@ -46,6 +46,7 @@ import type { StudioAgent } from '../../../db/studioAgents.ts'
 import type { ShareRequest } from '../../../db/agentSharing.ts'
 import { errCode } from '../agents/sources.ts'
 import { logger } from '../../../log.ts'
+import { defaultToolPolicy } from '../defaultToolPolicy.ts'
 
 type Loose = any
 type Settings = Awaited<ReturnType<StudioStore['settings']>>
@@ -158,11 +159,6 @@ export async function defaultPrice(model: string, usage: { prompt_tokens: number
   const { priceUsage } = await import('../../../usage.ts')
   return priceUsage(model, usage)?.costUsd ?? null
 }
-async function defaultToolPolicy(who: Who): Promise<Record<string, boolean>> {
-  const { getToolPolicy } = await import('../../../db/toolPolicy.ts')
-  return getToolPolicy(who.email, who.token)
-}
-
 export default function registerStudioAgentRoutes(app: Express, deps: StudioAgentRouteDeps = {}) {
   const auth = deps.auth ?? realAuth
   const ensureReady = deps.ensureReady ?? realEnsureReady

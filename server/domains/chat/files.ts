@@ -6,6 +6,7 @@ import { assertSafeOoxml } from './archive/zipGuard.ts'
 // sample PDF) when there's no module parent, which breaks under bundling/ESM.
 // @ts-expect-error pdf-parse ships no declaration for its lib entry point
 import pdfParse from 'pdf-parse/lib/pdf-parse.js'
+import { fileExt as ext } from '../../../shared/fileExt.ts'
 
 export const MAX_CHARS_PER_FILE = 50_000
 
@@ -19,11 +20,6 @@ export const SUPPORTED_EXTENSIONS = [
   'xls',
   ...TEXT_EXT,
 ]
-
-function ext(name: string): string {
-  const i = name.lastIndexOf('.')
-  return i >= 0 ? name.slice(i + 1).toLowerCase() : ''
-}
 
 function truncate(text: string): string {
   if (text.length <= MAX_CHARS_PER_FILE) return text
