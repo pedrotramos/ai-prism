@@ -12,7 +12,7 @@ import { onScheduleDispatch, scheduleClaimGate, scheduleKeepAlive, scheduleRotat
 import { noteLegacySchedulesIdentity as realNoteLegacySchedulesIdentity } from './domains/schedules/grantDispatch.ts'
 
 /** 8 s of stop-and-commit, then the runner force-ends what is left (cancelled, partial saved) in at most 1.5 s: inside AppKit's 10 s plugin budget. */
-export const DRAIN_MS = 8000
+const DRAIN_MS = 8000
 
 type Stoppable = { stop(): Promise<void> } | null | undefined
 
