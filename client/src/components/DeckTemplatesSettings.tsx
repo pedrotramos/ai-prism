@@ -11,6 +11,7 @@ import { useT } from '../lib/i18n.tsx'
 import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 import { DS_FALLBACK } from '../lib/dsDefaults.ts'
 import { chartColorsOf, isHex as isHexColor } from '../lib/dsSettings.ts'
+import { isChunkLoadError, markStaleChunk } from '../lib/staleChunk.ts'
 import type { ExternalRef } from '../lib/dsExternalRefs.ts'
 import { withTokens } from '../lib/dsTokens.ts'
 
@@ -1162,7 +1163,9 @@ export default function DeckTemplatesSettings({ open, isAdmin = false }: { open:
                           try {
                             await (await import('../lib/starterKit.ts')).downloadStarterKit()
                           } catch (e) {
-                            setImportError((e as Error).message || t('templates.errKitDownload'))
+                            // a stale chunk after a redeploy: the app-wide notice offers the reload; here, the same message instead of the raw error
+                            if (isChunkLoadError(e)) markStaleChunk()
+                            setImportError(isChunkLoadError(e) ? t('errors.staleChunk') : (e as Error).message || t('templates.errKitDownload'))
                           }
                         }}
                         className={quietBtn}
