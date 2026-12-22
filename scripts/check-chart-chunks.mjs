@@ -26,9 +26,8 @@ export function chunkSizes(dist, manifest = JSON.parse(readFileSync(path.join(di
   return { entry: entry ? { file: entry.file, gz: gz(entry.file) } : null, chart: [...chart.values()].sort((a, b) => b.gz - a.gz) }
 }
 
-function main() {
-  const dist = process.argv[2] ?? 'client/dist'
-  const { entry, chart } = chunkSizes(dist)
+/** Prints the report and returns the number of failures (0 = the gate passes). */
+export function evaluate({ entry, chart }) {
   const kb = (n) => `${(n / 1024).toFixed(1)} KB`
   let bad = 0
   console.log(`initial bundle ${entry?.file}: ${kb(entry?.gz ?? 0)} gzip (baseline ${kb(INITIAL_BASELINE_GZ)})`)
@@ -39,6 +38,10 @@ function main() {
     console.log(`${over ? 'FAIL' : 'ok  '} ${kb(c.gz).padStart(9)}  ${c.file}  (${c.why})`)
   }
   console.log(bad ? `\n${bad} chunk(s) over the gate (${kb(CHUNK_LIMIT_GZ)} gzip).` : `\nall ${chart.length} chart chunks <= ${kb(CHUNK_LIMIT_GZ)} gzip; the initial bundle did not grow.`)
-  process.exit(bad ? 1 : 0)
+  return bad
+}
+
+function main() {
+  process.exit(evaluate(chunkSizes(process.argv[2] ?? 'client/dist')) ? 1 : 0)
 }
 if (import.meta.url === `file://${process.argv[1]}`) main()

@@ -1,14 +1,10 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ComponentProps, Dispatch, SetStateAction } from 'react'
+import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from 'react'
 import Sidebar from '../components/Sidebar.tsx'
 import HistoryPage from '../components/HistoryPage.tsx'
 import CostsPage from '../components/costs/CostsPage.tsx'
 import ObservabilityPage from '../components/observability/ObservabilityPage.tsx'
-import SettingsModal from '../components/SettingsModal.tsx'
 import VoiceOverlay from '../components/VoiceOverlay.tsx'
-import DeckStudio from '../components/DeckStudio.tsx'
-import SpreadsheetStudio from '../components/SpreadsheetStudio.tsx'
-import DocumentStudio from '../components/DocumentStudio.tsx'
 import type { CatalogAgent } from '../lib/agentCatalog.ts'
 import AgentsTab from '../components/agentsHub/AgentsTab.tsx'
 import AgentsPanel from '../components/agents/AgentsPanel.tsx'
@@ -53,6 +49,19 @@ import type { TurnActions } from './hooks/useTurnStream.ts'
 // The Agent Studio (canvas library included) and its "Create agent" form are their own chunks: nothing of them loads until the route opens.
 const AgentStudio = lazy(() => import('../components/agentStudio/AgentStudio.tsx'))
 const AgentStudioEntry = lazy(() => import('../components/agentsHub/AgentStudioEntry.tsx'))
+// Settings and the three artifact Studios (with the admin tabs, the pptx/xlsx/docx tooling they pull in) are not needed for first paint: each is its own chunk,
+// fetched the first time it opens and then kept mounted (they render nothing while closed, so behavior is unchanged). A chunk that no longer exists after a
+// deploy raises the app-wide stale-chunk notice (lib/staleChunk.ts, installed in main.tsx).
+const SettingsModal = lazy(() => import('../components/SettingsModal.tsx'))
+const DeckStudio = lazy(() => import('../components/DeckStudio.tsx'))
+const SpreadsheetStudio = lazy(() => import('../components/SpreadsheetStudio.tsx'))
+const DocumentStudio = lazy(() => import('../components/DocumentStudio.tsx'))
+/** Mounts its lazy child from the first time `open` is true (never before, so the chunk is not fetched), and keeps it mounted afterwards. */
+function AfterFirstOpen({ open, children }: { open: boolean; children: ReactNode }) {
+  const [seen, setSeen] = useState(open)
+  if (open && !seen) setSeen(true)
+  return seen ? <Suspense fallback={null}>{children}</Suspense> : null
+}
 function StudioLoading() {
   const t = useT()
   return (
@@ -502,6 +511,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
         />
       )}
 
+      <AfterFirstOpen open={cfg.settingsOpen}>
       <SettingsModal
         open={cfg.settingsOpen}
         onClose={cfg.closeSettings}
@@ -516,6 +526,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
         personal={personal as unknown as ComponentProps<typeof SettingsModal>['personal']}
         defaults={{ models: cfg.models, model: cfg.newChatModel, onModelChange: cfg.choosePreferredModel, routingAvailable: cfg.routing.available, toolPolicy: cfg.toolPolicy }}
       />
+      </AfterFirstOpen>
 
       <VoiceOverlay
         open={voice.open}
@@ -537,6 +548,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
           e.currentTarget.querySelector<HTMLElement>('[data-studio-close]')?.click()
         }}
       >
+      <AfterFirstOpen open={!!studios.deckStudioId}>
       <DeckStudio
         open={!!studios.deckStudioId}
         deckId={studios.deckStudioId === 'streaming' ? null : studios.deckStudioId}
@@ -554,7 +566,9 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
         models={cfg.models}
         model={cfg.model}
       />
+      </AfterFirstOpen>
       </div>
+      <AfterFirstOpen open={!!studios.spreadsheetStudioId}>
       <SpreadsheetStudio
         open={!!studios.spreadsheetStudioId}
         spreadsheetId={studios.spreadsheetStudioId}
@@ -567,6 +581,8 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
         models={cfg.models}
         model={cfg.model}
       />
+      </AfterFirstOpen>
+      <AfterFirstOpen open={!!studios.documentStudioId}>
       <DocumentStudio
         open={!!studios.documentStudioId}
         documentId={studios.documentStudioId}
@@ -579,6 +595,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
         models={cfg.models}
         model={cfg.model}
       />
+      </AfterFirstOpen>
 
       {shareTarget && (
         <div className="relative z-dialog">
