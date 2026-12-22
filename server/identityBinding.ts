@@ -11,21 +11,23 @@
 // call authz.js uses for groups) closes that: a forged header with a garbage
 // or someone else's token gets 401.
 //
-// Availability first, but not for writes (S-01, D19 = B): when the workspace
-// can't answer (timeout, 5xx, a 403 for a missing scope, no DATABRICKS_HOST) a
-// read-only request (GET/HEAD/OPTIONS) goes through with a rate-limited
-// warning. A mutating request fails closed with 503 identity_unverified
-// (Retry-After), and so does every admin route: the binding marks the request
-// `identityUnverified` and requireAdmin, the single definition of "admin
-// route", refuses it. A definite answer ("this token is invalid" or "belongs
+// Availability first, but not for writes (S-01, D19 = B). In ENFORCE mode only, when
+// the workspace can't answer (timeout, 5xx, a 403 for a missing scope, no
+// DATABRICKS_HOST): a plain read goes through with a rate-limited warning, while
+// a mutation, every admin route (any method) and the OAuth start/callback GETs
+// fail closed with 503 identity_unverified (Retry-After). The rule lives in
+// identityPolicy.ts; requireAdmin keeps a second check, and an implicit OPTIONS
+// is checked before routing (bindIdentityPreflight). warn mode is observe-only
+// and allows as before. A definite answer ("this token is invalid" or "belongs
 // to someone else") blocks as before; verified requests are unaffected.
 //
 // IDENTITY_BINDING=enforce|warn|off. Default: enforce inside the Apps runtime,
 // off in local dev (LOCAL_DEV_MODE has no real token to check).
 import { createHash } from 'node:crypto'
-import { APPS_RUNTIME_MARKERS, identityKey } from './requestIdentity.ts'
+import { APPS_RUNTIME_MARKERS, identityKey, requestIdentity } from './requestIdentity.ts'
 import { fetchScimMe, workspaceHost } from './authz.ts'
 import { logger } from './log.ts'
+import { failsClosedWhileUnverified, pathOf } from './identityPolicy.ts'
 
 type Env = Record<string, string | undefined>
 type Resolved = { ok: true; identities: string[] } | { ok: false; invalid?: boolean }
@@ -84,8 +86,6 @@ export function scimMeResolver({ fetchImpl = fetch, host = workspaceHost, timeou
     throw new Error(`SCIM /Me HTTP ${res.status}`)
   }
 }
-
-const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 /** The 503 sent while the identity could not be verified. Same {error, code} shape as admin_required; the client maps the key to its own copy. Carries no token or request text. */
 export function sendIdentityUnverified(res: { status(code: number): { json(body: unknown): unknown }; setHeader?(name: string, value: string): unknown }): unknown {
@@ -152,18 +152,19 @@ export function createIdentityBinding({
     return entry.value
   }
 
-  async function middleware(req: { token?: string | null; email?: unknown; method?: string; identityUnverified?: boolean }, res: { status(code: number): { json(body: unknown): unknown }; setHeader?(name: string, value: string): unknown }, next: (err?: unknown) => unknown) {
+  async function middleware(req: { token?: string | null; email?: unknown; method?: string; originalUrl?: string; url?: string; identityUnverified?: boolean }, res: { status(code: number): { json(body: unknown): unknown }; setHeader?(name: string, value: string): unknown }, next: (err?: unknown) => unknown) {
     const m = mode()
     if (m === 'off') return next()
     const result = await lookup(req.token)
     if (result.kind === 'unverified') {
-      if (!READ_METHODS.has(String(req.method || 'GET').toUpperCase())) {
+      // S-01 applies in enforce only: warn is observe-only and keeps allowing everything it allowed before
+      if (m === 'enforce' && failsClosedWhileUnverified(req.method, req.originalUrl ?? req.url)) {
         // a stream already open is not torn down: only a new request is refused (a turn starts with a POST)
-        warn('unverified:refuse', `could not verify the forwarded token, refusing a mutating request with 503 identity_unverified (${result.error})`)
+        warn('unverified:refuse', `could not verify the forwarded token, refusing a request with 503 identity_unverified (${result.error})`)
         return sendIdentityUnverified(res)
       }
-      // a read is allowed; requireAdmin refuses it if the route turns out to be an admin route
-      req.identityUnverified = true
+      // a read is allowed; requireAdmin still refuses it if the route turns out to be an admin route, and /api/models skips its admin cleanup
+      if (m === 'enforce') req.identityUnverified = true
       warn('unverified', `could not verify the forwarded token, allowing a read-only request (${result.error})`)
       return next()
     }
@@ -189,6 +190,18 @@ export function createIdentityBinding({
 
 // the app-wide instance used by auth() in server/index.js
 const appBinding = createIdentityBinding()
+/**
+ * Pre-routing guard (S-01): Express answers an implicit OPTIONS without running any route middleware, so auth() never sees it.
+ * For an OPTIONS on an admin path it runs the same identity check here, before routing. Everything else passes untouched.
+ */
+export function bindIdentityPreflight(req: { method?: string; originalUrl?: string; url?: string; headers?: Record<string, unknown> }, res: Parameters<typeof appBinding.middleware>[1], next: (err?: unknown) => unknown): void {
+  const url = req.originalUrl ?? req.url
+  if (String(req.method).toUpperCase() !== 'OPTIONS' || !failsClosedWhileUnverified('OPTIONS', pathOf(url))) return void next()
+  const { email, token } = requestIdentity(req as never) as { email?: string; token?: string }
+  if (!email || !token) return void next()
+  appBinding.middleware({ email, token, method: 'OPTIONS', originalUrl: String(url) }, res, next).catch(next)
+}
+
 export function bindIdentity(req: object, res: Parameters<typeof appBinding.middleware>[1], next: (err?: unknown) => unknown): void {
   // the middleware reads only token and email
   appBinding.middleware(req as Parameters<typeof appBinding.middleware>[0], res, next).catch(next)

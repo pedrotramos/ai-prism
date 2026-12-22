@@ -1,38 +1,56 @@
-// S-01 (D19 = B): "admin route" is defined in ONE place, requireAdmin. The binding marks a read it let through
-// while the identity is unverified; requireAdmin refuses such a request with 503. This test fails if an admin
-// route is registered without requireAdmin, so a new admin route is covered automatically or the build breaks.
+// S-01 (D19 = B): an "admin route" is a route behind requireAdmin, and the policy that refuses it while the identity is
+// unverified lives in server/identityPolicy.ts (a path registry, because a feature gate before requireAdmin and an
+// implicit OPTIONS never reach it). This test is driven by the mounted route table (tests/fixtures/routeTable.snapshot.txt,
+// itself checked against the live app by tests/routeTable.snapshot.test.mjs and server/routes/routeTable.test.ts): it fails
+// if ANY route with requireAdmin in its chain, under any method (plus HEAD and OPTIONS for a GET), escapes the policy.
 //
 //   node --test server/identityBinding.adminCoverage.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { requireAdmin } from './middleware/requireAdmin.ts'
+import { failsClosedWhileUnverified, isAdminPath } from './identityPolicy.ts'
 
-function sources(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name)
-    if (name === 'node_modules') continue
-    if (statSync(p).isDirectory()) sources(p, out)
-    else if (p.endsWith('.ts') && !/\.test\.|\.qa|\.review|\.red\./.test(p)) out.push(p)
-  }
-  return out
-}
+const table = readFileSync(new URL('../tests/fixtures/routeTable.snapshot.txt', import.meta.url), 'utf8')
+  .split('\n')
+  .flatMap((line) => {
+    const m = line.match(/ROUTE (GET|POST|PUT|PATCH|DELETE) (\/\S+) \[([^\]]*)\]/)
+    return m ? [{ method: m[1]!, path: m[2]!, chain: m[3]!.split(',') }] : []
+  })
+const adminRoutes = table.filter((r) => r.chain.includes('requireAdmin'))
+const concrete = (p: string) => p.replace(/:[^/]+/g, '1')
 
-test('every /api/admin and /api/admins route registration goes through requireAdmin', () => {
-  const re = /\b(?:app|router)\.(?:get|post|put|patch|delete|all)\(\s*(['"`])(\/api\/admins?(?:\/[^'"`]*)?)\1([^\n]*)/g
-  const seen: string[] = []
-  const missing: string[] = []
-  for (const file of sources('server')) {
-    const text = readFileSync(file, 'utf8')
-    for (const m of text.matchAll(re)) {
-      seen.push(`${file}: ${m[2]}`)
-      // the middleware chain is on the registration line (`auth, requireAdmin, handler`)
-      if (!/requireAdmin/.test(m[3] ?? '')) missing.push(`${file}: ${m[2]}`)
-    }
+test('the route table has the admin routes this test is about (the scan is not broken)', () => {
+  assert.ok(adminRoutes.length >= 80, `found only ${adminRoutes.length} requireAdmin routes`)
+  for (const must of ['/api/costs', '/api/costs/meta', '/api/deck-templates/default', '/api/deck-templates/:id/scope', '/api/admins']) {
+    assert.ok(adminRoutes.some((r) => r.path === must), `${must} is not in the route table as an admin route`)
   }
-  assert.ok(seen.length > 20, `found only ${seen.length} admin registrations: the scan is broken`)
-  assert.deepEqual(missing, [], 'admin routes without requireAdmin fail open during a SCIM outage')
+})
+
+test('every requireAdmin route of the route table fails closed while unverified (its method, HEAD and OPTIONS for a GET)', () => {
+  const escaped: string[] = []
+  for (const { method, path } of adminRoutes) {
+    const methods = method === 'GET' ? ['GET', 'HEAD', 'OPTIONS'] : [method, 'OPTIONS']
+    for (const m of methods) if (!failsClosedWhileUnverified(m, concrete(path))) escaped.push(`${m} ${path}`)
+  }
+  assert.deepEqual(escaped, [], 'admin routes that would be served while the identity is unverified: add their path to ADMIN_PATHS in server/identityPolicy.ts')
+})
+
+test('the path registry has no admin path that the route table does not know (no stale entries)', () => {
+  const stale = ['/api/admin/x', '/api/admins', '/api/costs', '/api/costs/meta'].filter((p) => !isAdminPath(p))
+  assert.deepEqual(stale, [])
+  const known = new Set(table.map((r) => r.path))
+  for (const p of ['/api/deck-templates/default', '/api/deck-templates/:id/scope']) assert.ok(known.has(p), p)
+})
+
+test('plain reads stay allowed while unverified; the stateful GETs are refused (ruled as writes)', () => {
+  for (const url of ['/api/me', '/api/models', '/api/sessions', '/api/search?q=x', '/api/keepalive', '/api/events', '/api/turns/abc/events', '/api/sessions/1/export', '/api/a2a/oauth', '/api/schedules/grant']) {
+    assert.equal(failsClosedWhileUnverified('GET', url), false, url)
+  }
+  for (const url of ['/api/a2a/oauth/github/start?agent=a2a:1', '/api/a2a/oauth/github/callback?code=x&state=y', '/api/schedules/grant/start', '/api/schedules/grant/callback?code=x']) {
+    assert.equal(failsClosedWhileUnverified('GET', url), true, url)
+  }
+  for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) assert.equal(failsClosedWhileUnverified(m, '/api/me'), true, m)
 })
 
 test('requireAdmin refuses a request marked identityUnverified with 503 identity_unverified before any lookup', async () => {

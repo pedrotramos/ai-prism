@@ -16,6 +16,7 @@ import { csrfGuard } from '../csrfGuard.ts'
 import { requestId } from './requestId.ts'
 import { security, jsonBodyParser } from './security.ts'
 import { rateLimit } from './rateLimit.ts'
+import { bindIdentityPreflight } from '../identityBinding.ts'
 import { warnRejectedEnvOrigins } from '../egressSetting.ts'
 
 export { auth } from './auth.ts'
@@ -36,6 +37,8 @@ export function installMiddleware(app: Express): void {
   app.use('/api', csrfGuard())
   // per-user token buckets (RATE_LIMIT_API_PER_MIN / RATE_LIMIT_TURNS_PER_MIN)
   app.use(rateLimit())
+  // S-01: an implicit OPTIONS on an admin path never reaches auth() or requireAdmin, so its identity check runs here, before routing
+  app.use('/api', function unverifiedAdminPreflight(req, res, next) { bindIdentityPreflight(req, res, next) })
   // every :id / :messageId is a BIGINT key: anything else skips the route (404)
   app.param(['id', 'messageId'], numericIdParam)
   // JSON body limit per route class (JSON_ROUTE_LIMITS in security.ts: 1mb by
