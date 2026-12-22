@@ -18,7 +18,7 @@ import { canGrant, newShareToken, normalizeRoleFor, OWNER_RANK, requireRank, rol
 import type { ShareMode, ShareRole } from '../domains/artifacts/shareAccess.ts'
 import { acknowledgmentKeys, buildSnapshot, publicSnapshot, SHARE_SNAPSHOT_MAX_BYTES, SnapshotTooLargeError } from '../domains/artifacts/shareSnapshot.ts'
 import type { ArtifactInput, ShareSnapshot, ThreadMessage } from '../domains/artifacts/shareSnapshot.ts'
-import { fetchActiveMessages } from '../db.ts'
+import { fetchActiveMessages } from '../db/messages.ts'
 import { VersionsShareAbort, attachShareVersions, getSharedVersion, listSharedVersions, prepareVersionsShare, VERSIONS_MANIFEST, VERSIONS_MANIFEST_BYTES } from './shareVersions.ts'
 import { withLeaseWrite } from '../domains/artifacts/artifactLease.ts'
 import { shareAccessOf } from '../domains/artifacts/shareAccess.ts'

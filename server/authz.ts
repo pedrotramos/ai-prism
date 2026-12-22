@@ -4,7 +4,8 @@
 // resolved through SCIM /Me with the caller's own forwarded token. A SCIM
 // failure (e.g. missing IAM scope on the app) degrades gracefully: group
 // admins simply don't match, email admins keep working.
-import { listAppAdmins, appServiceToken } from './db.ts'
+import { listAppAdmins } from './db/admins.ts'
+import { appServiceToken } from './db/pool.ts'
 import { logger } from './log.ts'
 
 export function workspaceHost() {

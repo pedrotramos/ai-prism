@@ -24,7 +24,8 @@
 // Gateway (e.g. a firecrawl_mcp in their own catalog.schema) and can hide
 // curated ones; users see only the visible set and still connect OBO.
 import { listMcpServer, primeMcpServerCache } from './mcpClient.ts'
-import { listMcpCatalogRows, appServiceToken } from '../../db.ts'
+import { listMcpCatalogRows } from '../../db/mcpCatalog.ts'
+import { appServiceToken } from '../../db/pool.ts'
 import { classifyMcpTool } from './mcpToolClass.ts'
 import { MANAGED_WEB_SEARCH_SERVICE } from '../web/webSearch/mcpProviders.ts'
 import { classifyMcpService, catalogAdmits, catalogClass, MANAGED_MCP_CLASSES } from './mcpCredentials.ts'

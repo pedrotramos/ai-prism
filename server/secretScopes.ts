@@ -7,7 +7,7 @@
 // Nothing here logs, and an error carries a FIXED CODE and a fixed message: never the response body (it may echo a value), the token, the request body, the scope,
 // the key name or the URL. The wire shape below is documented behaviour that T0 has not yet confirmed on a live workspace: every assumption is in SECRET_SCOPES, in
 // one place, and goes into the PR body under "Checked by T0".
-import { appServiceToken } from './db.ts'
+import { appServiceToken } from './db/pool.ts'
 import { workspaceHost } from './authz.ts'
 
 export const SECRET_SCOPES = Object.freeze({

@@ -14,7 +14,14 @@
 // members are never passed in (the thread loader does not even select them), so they cannot leak.
 import { complete as llmComplete, AUX_FAST_MODEL } from '../../llm.ts'
 import { applyCompaction } from '../chat/compaction.ts'
-import { hasPriorGenieUse, listSeedThread, listCompactions, claimGenieSeed, renewGenieSeedClaim, releaseGenieSeedClaim } from '../../db.ts'
+import {
+  hasPriorGenieUse,
+  listSeedThread,
+  claimGenieSeed,
+  renewGenieSeedClaim,
+  releaseGenieSeedClaim,
+} from '../../db/genieSeed.ts'
+import { listCompactions } from '../../db/messages.ts'
 import { logger } from '../../log.ts'
 import { randomUUID } from 'node:crypto'
 

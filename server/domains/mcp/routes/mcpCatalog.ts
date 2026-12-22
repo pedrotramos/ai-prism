@@ -1,6 +1,6 @@
 import { authed } from '../../../routes/authed.ts'
 import type { Express } from 'express'
-import { upsertMcpCatalogEntry, deleteMcpCatalogEntry, setMcpToolClass } from '../../../db.ts'
+import { upsertMcpCatalogEntry, deleteMcpCatalogEntry, setMcpToolClass } from '../../../db/mcpCatalog.ts'
 import { mcpToolClassBody } from '../../../../shared/contracts/toolApprovals.ts'
 import {
   inspectMcpService,

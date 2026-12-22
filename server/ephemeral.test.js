@@ -125,7 +125,7 @@ if (!SKIP) {
   env.PGDATABASE = DB
   env.PGUSER = APP_ROLE
 }
-db = await import('./db.ts')
+db = { ...(await import('./db/messages.ts')), ...(await import('./db/search.ts')), ...(await import('./db/sessions.ts')) }
 retention = await import('./retention.ts')
 if (!SKIP) {
   const { startFakeGateway } = await import('../scripts/fake-gateway.mjs')

@@ -1,4 +1,5 @@
-import { ensureSchema, rememberGrantsCaller, runAppGrantsFromApp } from '../db.ts'
+import { ensureSchema } from '../db/lifecycle.ts'
+import { rememberGrantsCaller, runAppGrantsFromApp } from '../db/pool.ts'
 import { logger, consoleLogger } from '../log.ts'
 
 interface Deps {

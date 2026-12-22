@@ -1,6 +1,6 @@
 import { authed } from './authed.ts'
 import type { Express, RequestHandler } from 'express'
-import * as db from '../db.ts'
+import * as db from '../db/images.ts'
 import { getImageBytes as realGetImageBytes } from '../imageStore.ts'
 import { auth as realAuth } from '../middleware/auth.ts'
 import { ensureReady as realEnsureReady } from '../middleware/ensureReady.ts'

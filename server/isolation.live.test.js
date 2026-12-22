@@ -85,7 +85,7 @@ async function superuser(sql, params = [], database = ADMIN_DB) {
 let raw // superuser on the scratch database: fixtures and ground truth, no RLS
 let app // the app role: every assertion goes through it
 const fx = {}
-const { fetchActiveMessages } = await import('./db.ts')
+const { fetchActiveMessages } = await import('./db/messages.ts')
 
 before(async () => {
   if (SKIP) return

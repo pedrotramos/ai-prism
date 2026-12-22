@@ -117,7 +117,7 @@ async function prepareDatabase() {
 
 async function setup() {
   await prepareDatabase()
-  db = await import('./db.ts')
+  db = { ...(await import('./db/admins.ts')), ...(await import('./db/deckTemplates.ts')), ...(await import('./db/decks.ts')), ...(await import('./db/documents.ts')), ...(await import('./db/genieSeed.ts')), ...(await import('./db/images.ts')), ...(await import('./db/lifecycle.ts')), ...(await import('./db/mcpCatalog.ts')), ...(await import('./db/mcpConnections.ts')), ...(await import('./db/messages.ts')), ...(await import('./db/modelOverrides.ts')), ...(await import('./db/search.ts')), ...(await import('./db/sessions.ts')), ...(await import('./db/skills.ts')), ...(await import('./db/spreadsheets.ts')), ...(await import('./db/toolPolicy.ts')), ...(await import('./db/usageLedger.ts')) }
   await db.ensureSchema(A, 'token-a')
 
   const sA = await db.createSession(A, 'token-a', 'Sessão da Ana', 'm1', null, [])

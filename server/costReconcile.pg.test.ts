@@ -37,7 +37,7 @@ async function skipReason() {
   }
 }
 const SKIP = (await skipReason()) || false
-const db = await import('./db.ts')
+const db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/messages.ts')), ...(await import('./db/sessions.ts')), ...(await import('./db/usageLedger.ts')) }
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `recon-${RUN}@test.invalid`

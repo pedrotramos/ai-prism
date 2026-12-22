@@ -1,6 +1,6 @@
 import { authed } from '../../../routes/authed.ts'
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express'
-import * as db from '../../../db.ts'
+import * as db from '../../../db/mcpConnections.ts'
 import { embed, cosineSim } from '../../../llm.ts'
 import {
   searchExternalMcpConnections,

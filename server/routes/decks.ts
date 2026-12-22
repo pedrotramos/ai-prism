@@ -1,7 +1,14 @@
 import { authed } from './authed.ts'
 import { deckDocVersion } from '../../shared/slideDocument.ts'
 import type { Express, Request, RequestHandler, Response } from 'express'
-import { getSelectedDeckTemplate as realGetSelectedDeckTemplate, getDeck as realGetDeck, updateDeckSlides, claimDeckTweak, releaseDeckTweak, artifactBusy } from '../db.ts'
+import { getSelectedDeckTemplate as realGetSelectedDeckTemplate } from '../db/deckTemplates.ts'
+import {
+  getDeck as realGetDeck,
+  updateDeckSlides,
+  claimDeckTweak,
+  releaseDeckTweak,
+  artifactBusy,
+} from '../db/decks.ts'
 import { keepLease, setArtifactPhase } from '../domains/artifacts/artifactLease.ts'
 import { createDeckReviewer, leaseOutcomeOf } from '../deckReview.ts'
 import { langOfRequest } from '../lib/versionErrors.ts'

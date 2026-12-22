@@ -19,7 +19,6 @@ on:
     paths:
       - server/migrations/**
       - server/db/**
-      - server/db.ts
       - server/domains/chat/turnRunner.ts
       - server/isolation.test.js
       - server/rls.test.js

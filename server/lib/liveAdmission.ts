@@ -5,7 +5,7 @@
 // The answer to a caller below the rank is `403 share_read_only` when she can see the chat (she is a live recipient), and the chat's
 // own 404 when she cannot (a stranger learns nothing). Every turn route asks BEFORE the SSE stream opens or the turn lock is taken.
 import type { Response } from 'express'
-import { getSession } from '../db.ts'
+import { getSession } from '../db/sessions.ts'
 
 export const SHARE_READ_ONLY = 'share_read_only'
 

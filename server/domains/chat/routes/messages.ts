@@ -2,7 +2,13 @@
 // prompt, persist deck-questions answers.
 import { authed } from '../../../routes/authed.ts'
 import type { Express, Request, Response } from 'express'
-import { addMessage, getMessageRaw, activateVariant, getMessageBlocks, setDeckQuestionsAnswers } from '../../../db.ts'
+import {
+  addMessage,
+  getMessageRaw,
+  activateVariant,
+  getMessageBlocks,
+  setDeckQuestionsAnswers,
+} from '../../../db/messages.ts'
 import { historyRewriteAccess } from '../../../db/projects.ts'
 import { sanitizeQuestionAnswers } from '../blocks.ts'
 import { auth } from '../../../middleware/auth.ts'

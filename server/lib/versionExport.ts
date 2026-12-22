@@ -4,7 +4,7 @@
 import type { Request, Response } from 'express'
 import { setArtifactHeaders } from '../domains/artifacts/artifactHeaders.ts'
 import { sendVersionError } from './versionErrors.ts'
-import type { getSelectedDeckTemplate as realGetTemplate } from '../db.ts'
+import type { getSelectedDeckTemplate as realGetTemplate } from '../db/deckTemplates.ts'
 import type { renderXlsx as realRenderXlsx } from '../xlsx-export.ts'
 import type { renderDocx as realRenderDocx } from '../docx-export.ts'
 import type { renderPptxFromOps as realRenderPptxFromOps } from '../decks.ts'

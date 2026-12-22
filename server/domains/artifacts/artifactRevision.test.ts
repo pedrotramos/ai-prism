@@ -435,7 +435,8 @@ for (const k of KINDS) {
     await q(`UPDATE ${k.table} SET tweak_claim_until = now() - interval '1 second' WHERE id = $1`, [id])
     const ok = await call('POST', `${k.api}/${id}/tweak`, A, { instruction: 'x', preview: false })
     assert.equal(ok.status, 200)
-    const { SPREADSHEET_TWEAK_LEASE_SECONDS, DOCUMENT_TWEAK_LEASE_SECONDS } = await import('../../db.ts') as any
+    const { SPREADSHEET_TWEAK_LEASE_SECONDS } = await import('../../db/spreadsheets.ts')
+    const { DOCUMENT_TWEAK_LEASE_SECONDS } = await import('../../db/documents.ts')
     assert.equal(k.name === 'document' ? DOCUMENT_TWEAK_LEASE_SECONDS : SPREADSHEET_TWEAK_LEASE_SECONDS, 120)
   })
 
@@ -587,7 +588,7 @@ test('updated_by: a deck save records the caller too', { skip: SKIP }, async () 
 // ---- IDOR at the db layer: another user's ids never claim, write or release ------------------
 
 test('IDOR: with another user\'s ids, claim and update match no row and release clears nothing', { skip: SKIP }, async () => {
-  const db = await import('../../db.ts')
+  const db = { ...(await import('../../db/documents.ts')), ...(await import('../../db/spreadsheets.ts')) }
   const pairs = [
     { k: KINDS[0]!, claim: db.claimSpreadsheetTweak, release: db.releaseSpreadsheetTweak, update: (u: string, id: string, rev: number | null, c: string | null) => db.updateSpreadsheet(u, 'tok', id, 'x', SHEET_SPEC, rev, c) },
     { k: KINDS[1]!, claim: db.claimDocumentTweak, release: db.releaseDocumentTweak, update: (u: string, id: string, rev: number | null, c: string | null) => db.updateDocument(u, 'tok', id, 'x', '# x', rev, c) },

@@ -4,17 +4,11 @@ import { parseSkillModes } from '../../skills/ucSkills/modes.ts'
 import { cleanStoredBlocks } from '../../branding/sanitizeDsHtml.ts'
 import { authed } from '../../../routes/authed.ts'
 import type { Express } from 'express'
-import {
-  getSession,
-  listSessions,
-  updateSession,
-  deleteSession,
-  listMessages,
-  touchDatabase,
-  listCompactions,
-  searchSessionsByVector,
-  listSessionImagePaths,
-} from '../../../db.ts'
+import { listSessionImagePaths } from '../../../db/images.ts'
+import { touchDatabase } from '../../../db/lifecycle.ts'
+import { listMessages, listCompactions } from '../../../db/messages.ts'
+import { searchSessionsByVector } from '../../../db/search.ts'
+import { getSession, listSessions, updateSession, deleteSession } from '../../../db/sessions.ts'
 import { embed } from '../../../llm.ts'
 import { setUsageSession } from '../../../usage.ts'
 import { deleteImageFile } from '../../../imageStore.ts'

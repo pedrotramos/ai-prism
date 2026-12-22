@@ -13,7 +13,7 @@ import {
   setDeckTemplateScope,
   setDefaultDeckTemplate,
   setDeckTemplateLogoMarks,
-} from '../db.ts'
+} from '../db/deckTemplates.ts'
 import { sanitizeLogoMarkInput } from '../../shared/logoMarks.ts'
 import { isAdmin } from '../authz.ts'
 import { labelDesignAssets } from '../llm.ts'

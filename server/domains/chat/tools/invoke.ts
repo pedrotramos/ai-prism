@@ -1,7 +1,7 @@
 import { execStatement, warehouseId } from '../../../warehouse.ts'
 import { withToolSpan } from '../../../telemetry.ts'
 import { askGenie, askGenieOne } from '../../genie/genie.ts'
-import { getGenieConversationId, setGenieConversationId } from '../../../db.ts'
+import { getGenieConversationId, setGenieConversationId } from '../../../db/genieSeed.ts'
 import { askGenieSeeded } from '../../genie/genieSeed.ts'
 import { chartCandidatesFromRows } from '../analysis.ts'
 import { callMcpTool, McpToolError } from '../../mcp/mcpClient.ts'

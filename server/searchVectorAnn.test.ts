@@ -84,7 +84,7 @@ const QUERY = (() => {
   return v
 })()
 
-let db: typeof import('./db.ts')
+let db: typeof import('./db/lifecycle.ts') & typeof import('./db/pool.ts') & typeof import('./db/search.ts')
 let raw: pg.Client
 const ids: Record<string, any> = {} // any: a bag of fixture ids (strings and string lists)
 
@@ -171,7 +171,7 @@ async function setup() {
   await migrateUp(raw, { log: { log() {}, warn() {} } })
   await applyAppGrants(raw, { role: APP_ROLE, log: { log() {}, warn() {} } })
   env.PGUSER = APP_ROLE
-  db = await import('./db.ts')
+  db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/pool.ts')), ...(await import('./db/search.ts')) }
   await db.ensureSchema(A, 'tok')
 
   // AC3 fixture: A's own sessions, a project A belongs to, a project A left, B's data

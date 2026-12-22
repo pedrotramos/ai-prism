@@ -15,7 +15,7 @@ import { applyAppGrants, prepareOwnerHandoff } from './db/grants.ts'
 import * as cat from './db/agentCatalog.ts'
 import { createOAuthStore, createProviderStore } from './db/a2aOauthStore.ts'
 import { insertOwnedToolCalls } from './ownerScopedWrites.ts'
-import { fetchActiveMessages } from './db.ts'
+import { fetchActiveMessages } from './db/messages.ts'
 import type { Tx } from './db/studioAgentsApi.ts'
 
 const env = process.env

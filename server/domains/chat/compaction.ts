@@ -14,7 +14,7 @@
 // or the replay window), manual (POST /api/sessions/:id/compact, the /compactar
 // command), and the pure helpers used by both.
 import { completeWithUsage } from '../../llm.ts'
-import { insertCompaction, listCompactions } from '../../db.ts'
+import { insertCompaction, listCompactions } from '../../db/messages.ts'
 import { buildToolRecap, withheldCalls } from './toolRecap.ts'
 import { logger } from '../../log.ts'
 
