@@ -1,12 +1,13 @@
-// sched-obs (2): EVERY call that reaches the AI Gateway carries `usage_context` (the cost dashboard scopes spend to AI Prism by usage_context['application']; a call without it
-// shows up as `{}` in system.serving.endpoint_usage and drops out of the dashboard). Two nets: a SOURCE scan that fails when a gateway fetch is written without the tag, and a
-// behavioural check per call site that was missing it (the model router and the intent router, the Unity agents `responses` hop).
-//   node --test server/gatewayUsageContext.test.ts
-import test from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+// sched-obs (2): EVERY call that reaches the AI Gateway carries `usage_context` (the cost dashboard scopes spend to AI Prism by usage_context['application']; a call without it
+// shows up as `{}` in system.serving.endpoint_usage and drops out of the dashboard). Two nets: a SOURCE scan that fails when a gateway fetch is written without the tag, and a
+// behavioural check per call site that was missing it (the model router and the intent router, the Unity agents `responses` hop).
+//   node --test server/gatewayUsageContext.test.ts
 
 const SERVER = path.dirname(fileURLToPath(import.meta.url))
 const walk = (dir: string): string[] =>
@@ -245,4 +246,23 @@ test('sched-obs QA r2: the unity allowlist is ONE GET of the control-plane path,
     const name = label === 'the same shape in another file' ? 'agents/other.ts' : 'domains/agents/agents/unitySource.ts'
     assert.equal(untaggedGatewayFetches([{ name, text }]).length, 1, label)
   }
+})
+
+describe("qa-r2-guard-evasion", () => {
+  test('qa r2 gateway guard rejects an aliased raw fetch', () => {
+    const source = [
+      "const gatewayUrl = '/ai-gateway/typesafe/v1/systemone'",
+      'const request = globalThis.fetch',
+      'await request(gatewayUrl, { method: "POST" })',
+    ].join('\n')
+    assert.equal(untaggedGatewayFetches([{ name: 'alias.ts', text: source }]).length, 1)
+  })
+
+  test('qa r2 gateway guard rejects a raw model POST in the unity allowlist', () => {
+    const source = [
+      "const url = '/serving-endpoints/chat/completions'",
+      'await fetchImpl(url, { method: "POST" })',
+    ].join('\n')
+    assert.equal(untaggedGatewayFetches([{ name: 'domains/agents/agents/unitySource.ts', text: source }]).length, 1)
+  })
 })

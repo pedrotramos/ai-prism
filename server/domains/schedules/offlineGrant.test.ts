@@ -1,15 +1,17 @@
-// offlineGrant without a database (sched-g-t2, design-schedules-jobs.md §15.4): `begin` (the authorize URL), the missing configuration, and the source lint.
-// Everything that touches schedule_grants runs in offlineGrant.pg.test.ts.
-import test from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
-
-import { configFromEnv, createOfflineGrant, OfflineGrantError } from './offlineGrant.ts'
+import { configFromEnv, createOfflineGrant, OfflineGrantError, logGrantEvent } from './offlineGrant.ts'
 import { parseTokenKeys } from '../../tokenKeys.ts'
 import { BASE_SCOPES, OFFLINE_SCOPES } from '../../../shared/schedulesOauth.ts'
+import { setLogWriter } from '../../log.ts'
+
+// offlineGrant without a database (sched-g-t2, design-schedules-jobs.md §15.4): `begin` (the authorize URL), the missing configuration, and the source lint.
+// Everything that touches schedule_grants runs in offlineGrant.pg.test.ts.
+
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const RING = parseTokenKeys(`k0:${randomBytes(32).toString('base64')}`)
@@ -84,8 +86,6 @@ test('begin with a decrypt-only ring (a stale key cache) refuses with key_unavai
 })
 
 // ---- sched-obs (1): the production sink writes ONE info line per mint ----------------------------------------------------------------------------------------
-import { logGrantEvent } from './offlineGrant.ts'
-import { setLogWriter } from '../../log.ts'
 
 function capture(fn: () => void): Array<Record<string, unknown>> {
   const lines: string[] = []
@@ -139,4 +139,18 @@ test('sched-obs QA r1: diagnostic mint events are not failures: ambiguous_retry 
   assert.match(String(out[0]!.msg), /ambiguous_retry/)
   assert.match(String(out[1]!.msg), /possible_reuse/)
   assert.match(String(out[2]!.msg), /failed.*lease_lost/)
+})
+
+describe("qa-sched-obs-grant-log", () => {
+  test('an ambiguous-retry counter is not reported as a failed mint', () => {
+    const lines: string[] = []
+    const previous = setLogWriter((line) => lines.push(line))
+    try {
+      logGrantEvent({ event: 'mint', code: 'ambiguous_retry' })
+    } finally {
+      setLogWriter(previous)
+    }
+    assert.equal(lines.length, 1)
+    assert.doesNotMatch(JSON.parse(lines[0]!).msg, /mint failed/)
+  })
 })

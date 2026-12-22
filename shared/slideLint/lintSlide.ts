@@ -335,7 +335,7 @@ export async function lintSlide(doc: Document, opts: LintOptions): Promise<LintR
         const bg = String(data.bgColor || '')
         // DS-native (design-deck-generation §14.2 D-T1): both colours are the design system's own tokens (opaque #rrggbb: a blended colour is not a token) and the text is still legible (3:1, the large-text AA level).
         // D-T1 accepts that "both colours are tokens" does not prove the DS pairs them (white on a DS accent at 4.48:1 is advisory though the DS may never set that pair): the 3:1 floor bounds the risk.
-        // Do not tighten this to "the DS uses this exact pair" without revising D-T1; tests/qa-s1-policy-regressions.test.mjs pins it.
+        // Do not tighten this to "the DS uses this exact pair" without revising D-T1; tests/slideLint.test.mjs pins it.
         const dsColors = opts.dsBaseline?.colors
         const native = !!dsColors && ratio >= 3 && dsColors.includes(fg.toLowerCase()) && dsColors.includes(bg.toLowerCase())
         add('contrast', 'error', el, rectOf(el.getBoundingClientRect()), {

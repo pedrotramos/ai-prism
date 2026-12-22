@@ -1,15 +1,16 @@
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { artifactToolDefs, invokeArtifactTool, knownArtifacts, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
+import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
+import { extractPrismBlocks } from '../chat/blocks.ts'
+import { buildToolDefs } from '../chat/tools.ts'
+
 // The artifact tools (server/domains/artifacts/artifactTools.js, W2-12): create_/update_ deck,
 // spreadsheet and document through function-calling, over the Prism engines. A
 // tool never writes a row: it STAGES the artifact (server/domains/artifacts/artifactPersist.js)
 // and the answer commit persists it. The engine and the owner-scoped reads are
 // injected here, so these run without a gateway or a database.
 //   node --test server/domains/artifacts/artifactTools.test.js
-import test from 'node:test'
-import assert from 'node:assert/strict'
-import { artifactToolDefs, invokeArtifactTool, knownArtifacts, ARTIFACT_TOOL_KIND } from './artifactTools.ts'
-import { createArtifactStage, applyStagedArtifacts } from './artifactPersist.ts'
-import { extractPrismBlocks } from '../chat/blocks.ts'
-import { buildToolDefs } from '../chat/tools.ts'
 
 type Deps = NonNullable<Parameters<typeof invokeArtifactTool>[4]>
 type Ctx = NonNullable<Parameters<typeof invokeArtifactTool>[3]>
@@ -535,4 +536,74 @@ test('N7-13: arguments within the limit still work (a 190k-character document)',
   const { ctx } = ctxFor()
   await invokeArtifactTool('tok', resolverFor('create_document'), { title: 'Long', markdown: '# Long\n\n' + 'palavra '.repeat(23_000) }, ctx, deps)
   assert.equal(staged(ctx).length, 1)
+})
+
+describe("chartDeckOrdering.qa", () => {
+  // Regression repro: update_chart followed by update_deck in one answer must retain
+  // the chart edit when the deck update rewrites a different slide.
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Loose = any
+
+  const spec = {
+    v: 2,
+    type: 'bar',
+    data: { series: [{ name: 'Sales', data: [{ label: 'A', value: 1 }, { label: 'B', value: 2 }] }] },
+    format: { title: 'Original title' },
+  }
+  const slides = [
+    '<section class="slide"><h2>Old cover</h2></section>',
+    `<section class="slide"><figure data-prism-chart='${JSON.stringify(spec)}'></figure></section>`,
+  ]
+  const deck = { id: '9', sessionId: '1', title: 'Deck', slides, format: 'html' }
+  const defs = artifactToolDefs({
+    deck: true,
+    known: {
+      deck: [{ id: '9', title: 'Deck' }],
+      chart: [{ id: 'd:9:1:0', title: 'Original title', type: 'bar' }],
+    },
+  })
+  const chartTool = defs.find((d) => d.def.function.name === 'update_chart')!.resolver
+  const deckTool = defs.find((d) => d.def.function.name === 'update_deck')!.resolver
+  const lease = { email: 'owner@example.invalid', token: 'fake', kind: 'deck', id: '9', claim: 'c', revision: 1 }
+  const ctx: Loose = {
+    email: 'owner@example.invalid',
+    sessionId: '1',
+    model: 'test',
+    toolCallId: 'chart-call',
+    send: () => {},
+    artifacts: createArtifactStage(),
+    leases: {
+      acquire: async () => ({ lease }),
+      classify: async () => ({ kind: 'deck', id: '9', reason: 'gone' }),
+      release: async () => {},
+      releaseAll: async () => {},
+      announce: () => {},
+      refuse: () => {},
+      isRefused: () => false,
+      get: () => lease,
+    },
+  }
+  const deps: Loose = {
+    getDeck: async () => deck,
+    getSelectedDeckTemplate: async () => null,
+    generateDeckFromOutline: async () => ({ slides: ['<section class="slide"><h2>New cover</h2></section>'] }),
+    getSpreadsheet: async () => null,
+    getDocument: async () => null,
+    readChart: async () => null,
+  }
+  const chartTitle = (html: string) => {
+    const encoded = /data-prism-chart='([^']*)'/.exec(html)?.[1]
+    return encoded ? JSON.parse(encoded.replace(/&amp;/g, '&').replace(/&#39;/g, "'")).format.title : null
+  }
+
+  test('a later update_deck keeps an earlier update_chart on an untouched slide', async () => {
+    await invokeArtifactTool('fake', chartTool, { chart_id: 'd:9:1:0', format: { title: 'Edited title' } }, ctx, deps)
+    ctx.toolCallId = 'deck-call'
+    await invokeArtifactTool('fake', deckTool, { deck_id: '9', slides: [{ index: 0, kind: 'content', headline: 'New cover', content: 'Updated' }] }, ctx, deps)
+
+    const [entry] = ctx.artifacts.entries()
+    assert.equal(entry.block.slides[0], '<section class="slide"><h2>New cover</h2></section>')
+    assert.equal(chartTitle(entry.block.slides[1]), 'Edited title')
+  })
 })
