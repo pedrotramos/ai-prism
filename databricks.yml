@@ -27,6 +27,17 @@ sync:
   include:
     - client/dist/**
     - server-dist/**
+  # `source_code_path: ./` publishes the working tree, so a customer checkout can carry local files
+  # that must never reach the workspace or the app. Gitignored files are already skipped; these are the
+  # dev leftovers that are not (or may not be) ignored. Untracked files in general are refused by
+  # deploy.sh / deploy.ps1 before anything runs (AI_PRISM_ALLOW_UNTRACKED=1 overrides).
+  exclude:
+    - .worktrees/**
+    - .kilobrain/**
+    - "**/*.bak"
+    - "**/*.log"
+    - .env*
+    - agents-t*.md
 
 # Optional pieces an operator turns on by copying a `.example` file in
 # bundle/optional/ to `.yml` (a glob with no match includes nothing). Today:

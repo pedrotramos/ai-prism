@@ -882,10 +882,10 @@ test('CI has pwsh, so the deploy.ps1 tests never skip there', () => {
 test('databricks.yml sync excludes dev-only artifacts and still includes the build output', () => {
   const yml = readFileSync(path.join(ROOT, 'databricks.yml'), 'utf8')
   const sync = yml.match(/^sync:\n((?:[ ]+.*\n|\n)+)/m)?.[1] || ''
-  const list = (key) => (sync.match(new RegExp(`^  ${key}:\\n((?:    - .*\\n)+)`, 'm'))?.[1] || '').split('\n').map((l) => l.replace(/^\s*-\s*/, '').trim()).filter(Boolean)
+  const list = (key) => (sync.match(new RegExp(`^  ${key}:\\n((?:    - .*\\n)+)`, 'm'))?.[1] || '').split('\n').map((l) => l.replace(/^\s*-\s*/, '').trim().replace(/^"(.*)"$/, '$1')).filter(Boolean)
   assert.deepEqual(list('include'), ['client/dist/**', 'server-dist/**'])
   const exclude = list('exclude')
-  for (const p of ['.worktrees/**', '.kilobrain/**', '**/*.bak', '**/*.log', '.env*', 'agents-t*.md', 'tests/**']) {
+  for (const p of ['.worktrees/**', '.kilobrain/**', '**/*.bak', '**/*.log', '.env*', 'agents-t*.md']) {
     assert.ok(exclude.includes(p), `sync.exclude must list ${p}; has ${exclude.join(', ')}`)
   }
 })

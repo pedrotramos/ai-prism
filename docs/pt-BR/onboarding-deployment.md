@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=06e79ec0cca22488273c85f1243b5cd10185d560 status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=c4f4f24c4b03506c4dc6ed8972d2f0c80ac58066 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -115,6 +115,26 @@ npm run bundle         # client/dist + server-dist/appkit.mjs
 ---
 
 ## 3. Deploy da stack completa (5 min)
+
+> **Só arquivos rastreados são publicados.** A origem do bundle é `./`, então o deploy envia a
+> sua árvore de trabalho. Por isso `deploy.sh` / `deploy.ps1` param, antes do build e de
+> qualquer chamada à CLI, quando o checkout tem **arquivos não rastreados que o `.gitignore`
+> não cobre** (uma nota local, um log): eles são listados e nada é implantado. Tire-os da
+> pasta, ignore-os ou faça commit. Arquivos rastreados modificados (um `app.yaml` que você
+> editou) continuam sendo implantados. Para publicar arquivos não rastreados de propósito,
+> rode com `AI_PRISM_ALLOW_UNTRACKED=1`. Uma cópia sem metadados do git (um zip baixado) não
+> é verificada. O `databricks.yml` também exclui do sync restos de desenvolvimento
+> (`.worktrees/`, `.kilobrain/`, `*.bak`, `*.log`, `.env*`, `agents-t*.md`).
+
+> **Só arquivos rastreados são publicados.** A origem do bundle é `./`, então o deploy envia a
+> sua árvore de trabalho. Por isso `deploy.sh` / `deploy.ps1` param, antes do build e de
+> qualquer chamada à CLI, quando o checkout tem **arquivos não rastreados que o `.gitignore`
+> não cobre** (uma nota local, um log): eles são listados e nada é implantado. Tire-os da
+> pasta, ignore-os ou faça commit. Arquivos rastreados modificados (um `app.yaml` que você
+> editou) continuam sendo implantados. Para publicar arquivos não rastreados de propósito,
+> rode com `AI_PRISM_ALLOW_UNTRACKED=1`. Uma cópia sem metadados do git (um zip baixado) não
+> é verificada. O `databricks.yml` também exclui do sync restos de desenvolvimento
+> (`.worktrees/`, `.kilobrain/`, `*.bak`, `*.log`, `.env*`, `agents-t*.md`).
 
 ### Opção A: um comando (recomendado)
 
