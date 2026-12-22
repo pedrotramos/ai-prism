@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=b134ff05ab20cae40f890185b4ddb500812605e9 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7474b18e29979ff974be5f05bafa035618ce223a status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -124,7 +124,7 @@ Mensajes que merecen una alerta manual (el inicio de `msg`, texto exacto):
 | `migrations: applied file changed: …` `[MIGRATION_CHECKSUM]` | Se editó un archivo de migración ya aplicado; el app no arranca | Restaurar el archivo publicado ([§6.4](#64-migraciones-de-la-base)) |
 | `limpeza de imagens da sessão falhou:` | No se borró el archivo del Volume | Limpieza manual si persiste |
 
-**Nota del operador, caída de SCIM (S-01):** en modo `enforce`, mientras el workspace no responde a `SCIM /Me`, las personas pueden abrir y leer sus chats, pero todo lo que cambia datos falla con un mensaje que se puede reintentar ("No pudimos verificar tu identidad en este momento…", HTTP 503 `identity_unverified`, `Retry-After: 30`): enviar un mensaje, crear o editar y toda pantalla de admin. La sesión sigue activa y se recupera sola unos 30 s después de que el workspace responda (la respuesta no verificada se guarda 30 s). Una respuesta que ya está en streaming no se interrumpe. No hay nada que hacer en la app: corrige el workspace o el scope OBO. `IDENTITY_BINDING=warn` es el rollback de emergencia y restaura el permitir-y-avisar para todo.
+**Nota del operador, caída de SCIM (S-01):** en modo `enforce`, mientras el workspace no responde a `SCIM /Me`, las personas pueden abrir y leer sus chats, pero todo lo que cambia datos falla con un mensaje que se puede reintentar ("No pudimos verificar tu identidad en este momento…", HTTP 503 `identity_unverified`, `Retry-After: 30`): enviar un mensaje, crear o editar, conectar un proveedor A2A o una concesión de agendamiento y toda pantalla de admin. La sesión sigue activa y se recupera sola unos 30 s después de que el workspace responda (la respuesta no verificada se guarda 30 s). Una respuesta que ya está en streaming no se interrumpe. No hay nada que hacer en la app: corrige el workspace o el scope OBO. `IDENTITY_BINDING=warn` es el rollback de emergencia y restaura el permitir-y-avisar para todo.
 
 *Consultas de ejemplo:* con la salida de `apps logs` en un archivo local (cada línea JSON puede
 llevar un prefijo del recolector de logs, por eso el `grep -o`):

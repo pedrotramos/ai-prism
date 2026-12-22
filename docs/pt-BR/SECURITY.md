@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=9d40b6d05afbd432ba43430e6b04487884f6e5c6 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=d746e1f95983e89e2e7613d088f384a3fafd533b status=current -->
 # Política de Segurança
 
 [English](../../SECURITY.md) · **Português (Brasil)** · [Español](../es/SECURITY.md)
@@ -79,16 +79,21 @@ token, o mesmo chamado que `server/authz.ts` usa para grupos; o escopo
 - Um resultado definitivo fica em cache por 5 min (um não verificado, como timeout ou 5xx, por 30 s), chaveado pelo `sha256` do token (nunca o token
   em claro), num LRU limitado; requisições simultâneas com o mesmo token fazem uma
   consulta só.
-- **Disponibilidade primeiro:** se o workspace não responde de forma definitiva
-  (timeout de 3 s, 5xx, 403 de escopo, `DATABRICKS_HOST` ausente), a requisição passa e o
-  log registra `identity-binding: could not verify…` no máximo uma vez por minuto. Só
-  uma resposta definitiva bloqueia.
+- **Fecha para alterações (S-01, decisão D19):** se o workspace não responde de forma
+  definitiva (timeout de 3 s, 5xx, 403 de escopo, `DATABRICKS_HOST` ausente), no modo
+  `enforce` uma leitura simples (GET, HEAD, OPTIONS) passa e o log registra
+  `identity-binding: could not verify…` no máximo uma vez por minuto, mas uma
+  **requisição que altera dados** (qualquer outro método), **toda rota de admin**
+  (qualquer método) e os GETs de início/retorno de OAuth (conexões A2A, concessões de
+  agendamento) recebem **503** `{"code":"identity_unverified"}` com `Retry-After`. O
+  cliente mostra uma mensagem para tentar de novo e não desconecta a pessoa; um stream já
+  aberto não é cortado. Uma resposta definitiva continua bloqueando como antes (401).
 
 | `IDENTITY_BINDING` | Efeito |
 |---|---|
 | (não definido) | `enforce` no runtime de Apps; `off` em dev local |
-| `enforce` | Divergência ou token inválido → 401 |
-| `warn` | Divergência ou token inválido **não é rejeitado**: só gera log (`identity-binding: identity_mismatch: …` ou `identity-binding: invalid_token: …`) e a requisição passa. É o **rollback seguro** se um workspace se comportar de forma inesperada (ex.: usuários legítimos recebendo 401) |
+| `enforce` | Divergência ou token inválido → 401; token que não pode ser verificado (workspace fora do ar) → 503 `identity_unverified` para alterações e rotas de admin, leituras liberadas com aviso |
+| `warn` | Divergência ou token inválido **não é rejeitado**: só gera log (`identity-binding: identity_mismatch: …` ou `identity-binding: invalid_token: …`) e a requisição passa (um token não verificável também: o `warn` nunca responde 503). É o **rollback de emergência** se um workspace se comportar de forma inesperada (ex.: usuários legítimos recebendo 401) |
 | `off` | Desliga a verificação (o comportamento anterior; nenhuma consulta ao workspace) |
 
 Defina no `env` do `app.yaml` (o `config.env` do `databricks.yml` não chega ao app).
