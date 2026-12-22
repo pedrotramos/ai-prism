@@ -19,7 +19,7 @@ import type { Loose } from './types.ts'
 // environment.
 const TOOLS_RETRY_MS = 5 * 60 * 1000
 
-let toolsState: Loose = { ready: false, error: null, lastAttempt: 0 }
+const toolsState: Loose = { ready: false, error: null, lastAttempt: 0 }
 
 async function ensureTools(req: Loose) {
   if (toolsState.ready) return toolsState

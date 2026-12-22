@@ -126,7 +126,10 @@ async function finishTurnBody(ctx: Loose, result: Loose, { message = {}, blocksE
   }
   // `result.artifacts.stagedFences()`: the exact text of the fences the server injected for tool-made artifacts. It alone decides which parsed blocks are
   // tool-made; the model's own JSON is never asked (QA r2: an escaped `staged` key defeated every in-band marker).
-  let { content: finalContent, blocks, droppedBlocks } = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx, result.artifacts?.stagedFences?.() ?? [])
+  const extracted = extractPrismBlocks(deckAnswer, chartState.items, selectedTemplate, imageRefs, uncertaintyCtx, result.artifacts?.stagedFences?.() ?? [])
+  let finalContent = extracted.content
+  let blocks = extracted.blocks
+  const droppedBlocks = extracted.droppedBlocks
   // A block that names an existing artifact (`of`) lands on it as vN+1 or lands NOWHERE (item 19, ruling on PR #248): a fence naming a refused artifact, or a
   // same-kind fence the model wrote inline after its update_* was refused, is dropped here (never converted into a new artifact), and the refusal is announced.
   const edits = await applyEditRefusals(finalContent, blocks, result.leases ?? null)

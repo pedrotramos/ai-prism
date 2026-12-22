@@ -51,7 +51,6 @@ const OUTLINE_SLIDE_KINDS = new Set([
 export function sanitizeDeckOutline(raw: Json) {
   if (!raw || typeof raw.title !== 'string' || !raw.title.trim() || !Array.isArray(raw.slides)) return null
   const str = (v: Json, cap: Json) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, cap) : undefined)
-  let mapRoom = MAX_MAP_EXTRA_DECK_CHARS // what the deck's map figures may add beyond the per-slide cap, in all
   const slides = raw.slides
     .slice(0, MAX_HTML_DECK_SLIDES)
     .map((s: Json) => {
