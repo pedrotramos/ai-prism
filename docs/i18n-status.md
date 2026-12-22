@@ -26,11 +26,11 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/mcp-connections.md` | `a2d96e0` | [current](pt-BR/mcp-connections.md) | [current](es/mcp-connections.md) |  |
 | `docs/mcp-microsoft-graph.md` | `4127d6f` | [current](pt-BR/mcp-microsoft-graph.md) | [current](es/mcp-microsoft-graph.md) |  |
 | `docs/oauth-connection.md` | `b2179a7` | [current](pt-BR/oauth-connection.md) | [current](es/oauth-connection.md) |  |
-| `docs/onboarding-deployment.md` | `c4f4f24` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
+| `docs/onboarding-deployment.md` | `1c0f481` | [current](pt-BR/onboarding-deployment.md) | [current](es/onboarding-deployment.md) |  |
 | `docs/operations.md` | `a51e0bb` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
-| `docs/schedules.md` | `406cc25` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
+| `docs/schedules.md` | `7c5c01e` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `25faa37` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
 | `docs/security-threat-model.md` | `65cf144` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `d83e6b3` | [current](pt-BR/setup.md) | [current](es/setup.md) |  |
