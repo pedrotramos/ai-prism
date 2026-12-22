@@ -31,12 +31,10 @@ const AUDIO_EXT = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wm
 const VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v', 'mpeg', 'mpg', 'avi', 'mkv', '3gp']
 
 // Anything with a name/type/size: a File, or a plain object in tests.
+import { fileExt as ext } from '../../../shared/fileExt.ts'
+
 type FileLike = Pick<File, 'name' | 'type'>
 
-function ext(name = ''): string {
-  const i = name.lastIndexOf('.')
-  return i >= 0 ? name.slice(i + 1).toLowerCase() : ''
-}
 export function isAudioFile(file: FileLike): boolean {
   return (file.type || '').startsWith('audio/') || AUDIO_EXT.includes(ext(file.name))
 }

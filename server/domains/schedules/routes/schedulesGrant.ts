@@ -25,6 +25,7 @@ import { readEnvelopePersisted } from '../../../db/agentScheduler.ts'
 import { pauseSchedulesNotAuthorized, resumeSchedulesAfterGrant } from '../../../db/schedules.ts'
 import { logger } from '../../../log.ts'
 import type { GrantView } from '../../../../shared/schedulesOauth.ts'
+import { cookieOf } from '../../../lib/cookies.ts'
 
 /** What a grant does to the owner's schedules: injected by tests, the SQL of server/db/schedules.ts in production. */
 export interface GrantSchedules {
@@ -106,13 +107,6 @@ const scriptJson = (v: unknown) => JSON.stringify(v).replace(/[<>&\u2028\u2029]/
 function one(v: unknown): string | undefined | null {
   if (v === undefined) return undefined
   return typeof v === 'string' ? v : null
-}
-function cookieOf(req: Request, name: string): string {
-  for (const part of String(req.headers.cookie ?? '').split(';')) {
-    const i = part.indexOf('=')
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim().slice(0, 256)
-  }
-  return ''
 }
 const setCookie = (res: Response, name: string, value: string) => res.append('Set-Cookie', `${name}=${value}; Max-Age=${COOKIE_MAX_AGE_S}; Path=/; HttpOnly; Secure; SameSite=Lax`)
 const clearCookie = (res: Response, name: string) => res.append('Set-Cookie', `${name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`)

@@ -14,6 +14,7 @@
 // Lakebase out (fail closed) and the page keeps its caveat.
 import { appServiceToken } from './db/pool.ts'
 import { logger } from './log.ts'
+import { databricksHost } from './lib/workspaceHost.ts'
 
 type Env = Record<string, string | undefined>
 export interface LakebaseIds {
@@ -51,8 +52,7 @@ async function uidOf(path: string, env: Env, deps: Deps): Promise<string | null>
   try {
     const token = await (deps.token || appServiceToken)()
     if (token) {
-      let host = env.DATABRICKS_HOST || ''
-      if (host && !host.startsWith('http')) host = `https://${host}`
+      const host = databricksHost(env)
       const res = await (deps.fetchFn || fetch)(`${host}/api/2.0/postgres/${path}`, { headers: { Authorization: `Bearer ${token}` } })
       if (res.ok) {
         const d = (await res.json()) as { uid?: unknown; status?: { uid?: unknown } } | null

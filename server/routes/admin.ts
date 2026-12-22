@@ -12,7 +12,7 @@
 // in the same transaction (server/db/admin.js). Registering these routes also
 // installs the org-instructions context provider for the turn routes.
 import { authed } from './authed.ts'
-import type { Express, Response } from 'express'
+import type { Express } from 'express'
 import { auth } from '../middleware/auth.ts'
 import { requireAdmin } from '../middleware/requireAdmin.ts'
 import {
@@ -24,20 +24,15 @@ import {
   validateSettingsPatch,
 } from '../db/admin.ts'
 import { installOrgInstructions, invalidateOrgInstructions } from '../domains/chat/orgInstructions.ts'
-import { logger } from '../log.ts'
 import { actorHash } from '../audit.ts'
 import { listAppAdmins } from '../db/admins.ts'
 import { ownerEmail } from '../authz.ts'
+import { failInternal as fail } from '../lib/failInternal.ts'
 
 const ACTION_PREFIX_RE = /^[a-z_.]{1,48}$/
 const ACTOR_RE = /^[A-Za-z0-9:_.-]{1,64}$/
 
 const LIMITS = Object.freeze({ retentionDaysMax: RETENTION_DAYS_MAX, orgInstructionsMaxChars: ORG_INSTRUCTIONS_MAX_CHARS })
-
-function fail(res: Response, e: unknown, what: string) {
-  logger.warn(`${what} failed`, { err: e })
-  res.status(500).json({ error: 'internal_error' })
-}
 
 export default function registerAdminSettingsRoutes(app: Express) {
   installOrgInstructions()

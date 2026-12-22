@@ -47,6 +47,7 @@ import type { ShareRole } from '../shareAccess.ts'
 import { snapshotImageFile, SHARE_SNAPSHOT_MAX_BYTES } from '../shareSnapshot.ts'
 import { auditDenied, auditView } from '../shareAudit.ts'
 import { logger } from '../../../log.ts'
+import { failInternal } from '../../../lib/failInternal.ts'
 
 const ID_RE = /^[0-9]{1,18}$/
 const MAX_RECIPIENTS_AT_CREATE = 50
@@ -77,10 +78,7 @@ function send(res: Response, result: unknown, okStatus = 200) {
   return res.status(okStatus).json(result)
 }
 
-const fail = (res: Response, e: unknown, what: string) => {
-  logger.warn(`shares: ${what} failed`, { err: e })
-  res.status(500).json({ error: 'internal_error' })
-}
+const fail = (res: Response, e: unknown, what: string) => failInternal(res, e, `shares: ${what}`)
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 

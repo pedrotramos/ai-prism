@@ -24,6 +24,7 @@ import type { ProviderStore } from '../../../db/a2aOauthStore.ts'
 import { createA2aStore } from '../agents/a2aSource.ts'
 import type { CatalogEntry } from '../../../db/agentCatalog.ts'
 import { logger } from '../../../log.ts'
+import { cookieOf } from '../../../lib/cookies.ts'
 
 export interface A2aOauthRouteDeps {
   auth?: RequestHandler
@@ -46,13 +47,6 @@ const UNBOUND: ReadonlySet<string> = new Set(['invalid_state', 'state_expired', 
 const RETURN_CODES: ReadonlySet<string> = new Set(['unknown_provider', 'not_configured', 'invalid_state', 'state_expired', 'state_mismatch', 'state_used', 'exchange_failed', 'denied'])
 const code = (res: Response, status: number, c: string) => res.status(status).json({ error: c, code: c })
 
-function cookieOf(req: Request, name: string): string {
-  for (const part of String(req.headers.cookie ?? '').split(';')) {
-    const i = part.indexOf('=')
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim().slice(0, 256)
-  }
-  return ''
-}
 
 export default function registerA2aOauthRoutes(app: Express, deps: A2aOauthRouteDeps = {}) {
   const auth = deps.auth ?? realAuth

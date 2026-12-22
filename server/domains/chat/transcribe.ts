@@ -37,6 +37,8 @@
 // still runs on the prompt + other attachments — same pattern as extractText().
 
 import { fetchTagged, reportUsage } from '../../llm.ts'
+import { databricksHost } from '../../lib/workspaceHost.ts'
+import { fileExt as ext } from '../../../shared/fileExt.ts'
 
 // Audio/video container + codec extensions we accept. Gemini decodes the common
 // containers itself (it extracts the audio track from video), so no local
@@ -56,11 +58,6 @@ const MAX_MEDIA_BYTES = 15 * 1024 * 1024 // 15MB raw → ~20MB base64 body, unde
 // accepts audio/video on Databricks; overridable per workspace.
 // Gemini 3.8 Flash replaces 3.6 (probed 2026-12-14: accepts audio_url, and it is the cheaper of the two).
 export const DEFAULT_MEDIA_MODEL = 'databricks-gemini-3-8-flash'
-
-function ext(name: string): string {
-  const i = name.lastIndexOf('.')
-  return i >= 0 ? name.slice(i + 1).toLowerCase() : ''
-}
 
 export function isMediaFile(filename: string, mimetype: string | null = ''): boolean {
   const m = String(mimetype || '')
@@ -92,11 +89,6 @@ export function transcriptionEnabled(): boolean {
   return !envFlag(process.env.TRANSCRIBE_DISABLED)
 }
 
-function host(): string {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 // The multimodal model endpoint name. TRANSCRIBE_ENDPOINT overrides the default
 // Gemini model (kept for continuity with existing config); TRANSCRIBE_MODEL is
@@ -116,7 +108,7 @@ export function mediaModelName(): string {
 function invocationsUrl(): string {
   const override = (process.env.TRANSCRIBE_URL || '').trim()
   if (override) return override
-  return `${host()}/serving-endpoints/${encodeURIComponent(mediaModel())}/invocations`
+  return `${databricksHost()}/serving-endpoints/${encodeURIComponent(mediaModel())}/invocations`
 }
 
 // A best-effort MIME for the data URI. Gemini keys decoding off the URI's media
@@ -186,7 +178,7 @@ export async function transcribe(
       'disabled'
     )
   }
-  if (!host()) {
+  if (!databricksHost()) {
     throw new TranscriptionError('DATABRICKS_HOST não configurado — sem modelo multimodal.', 'disabled')
   }
   if (buffer.length > MAX_MEDIA_BYTES) {

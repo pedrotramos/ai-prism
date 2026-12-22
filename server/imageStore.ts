@@ -28,6 +28,7 @@
 import { execStatement } from './warehouse.ts'
 import { appServiceToken } from './db/pool.ts'
 import { logger } from './log.ts'
+import { databricksHost } from './lib/workspaceHost.ts'
 
 // Resolve the identity used for Volume/Files API calls: the app SP when
 // available, else the passed-in user token. Cached-token lookup is cheap.
@@ -35,11 +36,6 @@ async function storageToken(userToken: string): Promise<string> {
   return (await appServiceToken()) || userToken
 }
 
-function host(): string {
-  let h = process.env.DATABRICKS_HOST || ''
-  if (h && !h.startsWith('http')) h = `https://${h}`
-  return h
-}
 
 // Generated images live in their OWN catalog/schema/volume — kept separate from
 // the tools catalog (main.default) so AI Prism's image bytes never mix with a
@@ -93,7 +89,7 @@ export async function ensureImageVolume(userToken: string): Promise<void> {
 
 // The Files API addresses a volume file directly by its /Volumes/... path.
 function filesUrl(volumePath: string): string {
-  return `${host()}/api/2.0/fs/files${volumePath}`
+  return `${databricksHost()}/api/2.0/fs/files${volumePath}`
 }
 
 /**
