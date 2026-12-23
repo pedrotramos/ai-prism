@@ -30,7 +30,7 @@ How to translate or update a page: [docs/README.md](README.md#translations).
 | `docs/operations.md` | `7474b18` | [current](pt-BR/operations.md) | [current](es/operations.md) |  |
 | `docs/performance.md` | `aade77e` | [current](pt-BR/performance.md) | [machine](es/performance.md) |  |
 | `docs/release/2.0.0-upgrade.md` | `23a22a7` | [current](pt-BR/release/2.0.0-upgrade.md) | [current](es/release/2.0.0-upgrade.md) |  |
-| `docs/schedules.md` | `7c5c01e` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
+| `docs/schedules.md` | `eb73f28` | [current](pt-BR/schedules.md) | [current](es/schedules.md) |  |
 | `docs/security-faq.md` | `25faa37` | [current](pt-BR/security-faq.md) | [current](es/security-faq.md) |  |
 | `docs/security-threat-model.md` | `e7bcc74` | [current](pt-BR/security-threat-model.md) | [current](es/security-threat-model.md) |  |
 | `docs/setup.md` | `d83e6b3` | [current](pt-BR/setup.md) | [current](es/setup.md) |  |
