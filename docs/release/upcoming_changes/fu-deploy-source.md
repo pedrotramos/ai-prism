@@ -1,0 +1,3 @@
+### Fixed
+
+- **A deploy publishes only what you meant to publish**: `databricks.yml` sets the app source to `./`, so `bundle deploy` uploaded the whole working tree, including untracked files that `.gitignore` does not cover (a local notes file, a log). `deploy.sh` and `deploy.ps1` now stop before the build and before any CLI call when the checkout has untracked, not-ignored files (submodule contents included), list them, and say how to fix it; modified tracked files (an `app.yaml` you edited) still deploy, and a copy without git metadata is not checked. `AI_PRISM_ALLOW_UNTRACKED=1` publishes them on purpose. `databricks.yml` also excludes dev leftovers from the sync (`.worktrees/`, `.kilobrain/`, `*.bak`, `*.log`, `.env*`, `agents-t*.md`).

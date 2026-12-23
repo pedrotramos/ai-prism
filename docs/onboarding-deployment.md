@@ -117,6 +117,16 @@ npm run bundle         # client/dist + server-dist/appkit.mjs
 
 ## 3. Deploy the full stack (5 min)
 
+> **Only tracked files are published.** The bundle source is `./`, so a deploy uploads your
+> working tree. `deploy.sh` / `deploy.ps1` therefore stop, before the build and before any
+> CLI call, when the checkout has **untracked files that `.gitignore` does not cover** (a
+> local notes file, a log): they are listed, and nothing is deployed. Move them out, ignore
+> them, or commit them. Modified tracked files (an `app.yaml` you edited) still deploy. To
+> publish untracked files on purpose, run with `AI_PRISM_ALLOW_UNTRACKED=1`. A copy without
+> git metadata (a downloaded zip) is not checked. `databricks.yml` also excludes dev
+> leftovers from the sync (`.worktrees/`, `.kilobrain/`, `*.bak`, `*.log`, `.env*`,
+> `agents-t*.md`).
+
 ### Option A: one command (recommended)
 
 `deploy.sh` (Linux/macOS) and `deploy.ps1` (Windows) do everything below in the

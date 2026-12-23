@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/onboarding-deployment.md source-hash=93bc1c2870d32dae0af4bc256403e03e9577a81b status=current -->
+<!-- i18n: source=docs/onboarding-deployment.md source-hash=1c0f4818534a69536edefe0b58a1eec0f575f501 status=current -->
 # Onboarding: seu próprio "ChatGPT" no Databricks em ~20 minutos
 
 [English](../onboarding-deployment.md) · **Português (Brasil)** · [Español](../es/onboarding-deployment.md)
@@ -115,6 +115,16 @@ npm run bundle         # client/dist + server-dist/appkit.mjs
 ---
 
 ## 3. Deploy da stack completa (5 min)
+
+> **Só arquivos rastreados são publicados.** A origem do bundle é `./`, então o deploy envia a
+> sua árvore de trabalho. Por isso `deploy.sh` / `deploy.ps1` param, antes do build e de
+> qualquer chamada à CLI, quando o checkout tem **arquivos não rastreados que o `.gitignore`
+> não cobre** (uma nota local, um log): eles são listados e nada é implantado. Tire-os da
+> pasta, ignore-os ou faça commit. Arquivos rastreados modificados (um `app.yaml` que você
+> editou) continuam sendo implantados. Para publicar arquivos não rastreados de propósito,
+> rode com `AI_PRISM_ALLOW_UNTRACKED=1`. Uma cópia sem metadados do git (um zip baixado) não
+> é verificada. O `databricks.yml` também exclui do sync restos de desenvolvimento
+> (`.worktrees/`, `.kilobrain/`, `*.bak`, `*.log`, `.env*`, `agents-t*.md`).
 
 ### Opção A: um comando (recomendado)
 
