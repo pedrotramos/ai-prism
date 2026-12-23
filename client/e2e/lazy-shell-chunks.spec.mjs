@@ -10,7 +10,7 @@ test('first paint does not fetch the Settings chunk; opening Settings does, and 
     const seen = []
     page.on('request', (r) => { if (/\/assets\/SettingsModal-.*\.js/.test(r.url())) seen.push(r.url()) })
     await SCREENS.welcome(page, baseURL)
-    await page.waitForTimeout(500)
+    await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
     expect(seen).toHaveLength(0)
     await clickSettings(page)
     await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
@@ -56,6 +56,10 @@ for (const c of cases) {
     try {
       await page.route(`**/assets/${c.chunk}-*.js`, (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }))
       await page.goto(`${baseURL}/#/chat/${ids.s1}`)
+      // the chat must be fully loaded before the draft is typed, or its load resets the composer
+      await expect(page.locator('[data-artifact-card="deck"] [data-card-primary]').first()).toBeVisible()
+      await expect(page.locator('[data-artifact-card="spreadsheet"] [data-card-primary]').first()).toBeVisible()
+      await expect(page.locator('[data-artifact-card="document"] [data-card-primary]').first()).toBeVisible()
       const box = page.getByRole('textbox', { name: 'Message' })
       await box.fill('unsent draft before the chunk failure')
       let navs = 0
