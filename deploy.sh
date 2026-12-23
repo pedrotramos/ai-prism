@@ -121,6 +121,38 @@ set -- "${POSITIONAL[@]+"${POSITIONAL[@]}"}"
 PROFILE="${1:?usage: ./deploy.sh [options] <PROFILE> [CATALOG]  (see ./deploy.sh --help)}"
 CATALOG="${2:-ai_prism}"
 cd "$(dirname "$0")"
+# --- source guard: only tracked files are published ---
+# databricks.yml sets the app source to `./`, so `bundle deploy` uploads the WORKING TREE: an untracked file that
+# .gitignore does not cover (a local notes file, a log) would land in the workspace and in the app. In a git checkout
+# the deploy stops, before any CLI call and before the build, and lists them. Modified tracked files (app.yaml edited
+# locally) still deploy. AI_PRISM_ALLOW_UNTRACKED=1 is the explicit override. A copy without git metadata is skipped.
+check_untracked_source() {
+  command -v git >/dev/null 2>&1 || return 0
+  local top untracked sub
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
+  [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] || return 0
+  # Names stay git-quoted (one per line; a newline shows as \n), so an odd name cannot forge extra lines.
+  # Untracked files inside submodules (git does not list them from the parent) are added with their path prefix.
+  untracked="$(git ls-files --others --exclude-standard 2>/dev/null)" || return 0
+  sub="$(git submodule foreach --recursive --quiet 'git ls-files --others --exclude-standard | sed "s|^|$displaypath/|"' 2>/dev/null || true)"
+  [ -z "$sub" ] || untracked="${untracked:+$untracked$'\n'}$sub"
+  [ -n "$untracked" ] || return 0
+  if [ "${AI_PRISM_ALLOW_UNTRACKED:-}" = 1 ]; then
+    echo "AI_PRISM_ALLOW_UNTRACKED=1: these untracked files will be published with the app:" >&2
+    printf '%s\n' "$untracked" | head -20 | sed 's/^/  /' >&2
+    return 0
+  fi
+  {
+    echo "Untracked files (not in .gitignore) would be published to the workspace and into the app:"
+    printf '%s\n' "$untracked" | head -20 | sed 's/^/  /'
+    [ "$(printf '%s\n' "$untracked" | grep -c .)" -le 20 ] || echo "  ... and more (git ls-files --others --exclude-standard)"
+    echo "Nothing was deployed. Move them out of this folder, add them to .gitignore (or .git/info/exclude), or commit them;"
+    echo "to publish them on purpose, run again with AI_PRISM_ALLOW_UNTRACKED=1."
+  } >&2
+  exit 1
+}
+check_untracked_source
+
 if [ "$OAUTH_ONLY" = 1 ] && [ -z "$ACCOUNT_PROFILE" ]; then
   echo "--schedules-oauth-only needs --account-profile <account admin profile> (see ./deploy.sh --help)" >&2
   exit 2
@@ -231,34 +263,6 @@ if [ "$OAUTH_ONLY" = 0 ]; then
   echo "==> Lakebase: checking that project $APP is not soft-deleted by an earlier destroy"
   check_lakebase_project "$APP"
 fi
-
-# --- source guard: only tracked files are published ---
-# databricks.yml sets the app source to `./`, so `bundle deploy` uploads the WORKING TREE: an untracked file that
-# .gitignore does not cover (a local notes file, a log) would land in the workspace and in the app. In a git checkout
-# the deploy stops, before the build and before any CLI call, and lists them. Modified tracked files (app.yaml edited
-# locally) still deploy. AI_PRISM_ALLOW_UNTRACKED=1 is the explicit override. A copy without git metadata is skipped.
-check_untracked_source() {
-  command -v git >/dev/null 2>&1 || return 0
-  local top untracked
-  top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
-  [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] || return 0
-  untracked="$(git ls-files --others --exclude-standard 2>/dev/null)" || return 0
-  [ -n "$untracked" ] || return 0
-  if [ "${AI_PRISM_ALLOW_UNTRACKED:-}" = 1 ]; then
-    echo "AI_PRISM_ALLOW_UNTRACKED=1: these untracked files will be published with the app:" >&2
-    printf '%s\n' "$untracked" | head -20 | sed 's/^/  /' >&2
-    return 0
-  fi
-  {
-    echo "Untracked files (not in .gitignore) would be published to the workspace and into the app:"
-    printf '%s\n' "$untracked" | head -20 | sed 's/^/  /'
-    [ "$(printf '%s\n' "$untracked" | grep -c .)" -le 20 ] || echo "  ... and more (git ls-files --others --exclude-standard)"
-    echo "Nothing was deployed. Move them out of this folder, add them to .gitignore (or .git/info/exclude), or commit them;"
-    echo "to publish them on purpose, run again with AI_PRISM_ALLOW_UNTRACKED=1."
-  } >&2
-  exit 1
-}
-check_untracked_source
 
 # --- build: client/dist + server-dist are what the App runs ---
 # They are not committed (the repository carries no build output), so every deploy builds

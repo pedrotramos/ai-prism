@@ -178,6 +178,38 @@ function Wait-IdleDeployment {
 function Read-Text($path) { [System.IO.File]::ReadAllText($path, $Utf8) }
 function Write-Text($path, $text) { [System.IO.File]::WriteAllText($path, $text, $Utf8) }
 
+Set-Location -Path $PSScriptRoot
+# Source guard: only tracked files are published. databricks.yml sets the app source to ./, so `bundle deploy`
+# uploads the WORKING TREE: an untracked file that .gitignore does not cover (a local notes file, a log) would land in
+# the workspace and in the app. In a git checkout the deploy stops, before any CLI call and before the build, and lists
+# them. Modified tracked files (app.yaml edited locally) still deploy. AI_PRISM_ALLOW_UNTRACKED=1 is the explicit
+# override. A copy without git metadata (or without git installed) is skipped.
+function Test-UntrackedSource {
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
+  $top = (& git rev-parse --show-toplevel 2>$null)
+  if ($LASTEXITCODE -ne 0 -or -not $top) { return }
+  if ((Resolve-Path -LiteralPath $top).Path.TrimEnd('\', '/') -ne (Get-Location).Path.TrimEnd('\', '/')) { return }
+  # Names stay git-quoted (one per line), so an odd name cannot forge extra lines. Untracked files inside submodules
+  # (git does not list them from the parent) are added with their path prefix.
+  $untracked = @(& git ls-files --others --exclude-standard 2>$null | Where-Object { $_ })
+  $sub = @()
+  foreach ($path in @(& git submodule foreach --recursive --quiet 'echo $displaypath' 2>$null | Where-Object { $_ })) {
+    $sub += @(& git -C $path ls-files --others --exclude-standard 2>$null | Where-Object { $_ } | ForEach-Object { "$path/$_" })
+  }
+  $untracked = @($untracked + $sub)
+  if ($LASTEXITCODE -ne 0 -or $untracked.Count -eq 0) { return }
+  $shown = ($untracked | Select-Object -First 20 | ForEach-Object { "  $_" }) -join "`n"
+  if ($untracked.Count -gt 20) { $shown += "`n  ... and more (git ls-files --others --exclude-standard)" }
+  if ($env:AI_PRISM_ALLOW_UNTRACKED -eq '1') {
+    [Console]::Error.WriteLine("AI_PRISM_ALLOW_UNTRACKED=1: these untracked files will be published with the app:`n$shown")
+    return
+  }
+  throw ("Untracked files (not in .gitignore) would be published to the workspace and into the app:`n$shown`n" +
+    "Nothing was deployed. Move them out of this folder, add them to .gitignore (or .git/info/exclude), or commit them;`n" +
+    'to publish them on purpose, run again with AI_PRISM_ALLOW_UNTRACKED=1.')
+}
+Test-UntrackedSource
+
 if (-not (Get-Command databricks -ErrorAction SilentlyContinue)) {
   throw 'Databricks CLI not found. Install it with: winget install Databricks.DatabricksCLI (and open a new PowerShell).'
 }
@@ -210,7 +242,6 @@ if ($true) {
   }
 }
 
-Set-Location -Path $PSScriptRoot
 $AppYaml = Join-Path $PSScriptRoot 'app.yaml'
 
 # Lakebase (soft delete): an earlier `databricks bundle destroy` leaves the project
@@ -249,30 +280,6 @@ if (-not $SchedulesOauthOnly) {
   Write-Host "==> Lakebase: checking that project $App is not soft-deleted by an earlier destroy"
   Test-LakebaseProject $App $Perfil
 }
-
-# Source guard: only tracked files are published. databricks.yml sets the app source to ./, so `bundle deploy`
-# uploads the WORKING TREE: an untracked file that .gitignore does not cover (a local notes file, a log) would land in
-# the workspace and in the app. In a git checkout the deploy stops, before the build and before any CLI call, and lists
-# them. Modified tracked files (app.yaml edited locally) still deploy. AI_PRISM_ALLOW_UNTRACKED=1 is the explicit
-# override. A copy without git metadata (or without git installed) is skipped.
-function Test-UntrackedSource {
-  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
-  $top = (& git rev-parse --show-toplevel 2>$null)
-  if ($LASTEXITCODE -ne 0 -or -not $top) { return }
-  if ((Resolve-Path -LiteralPath $top).Path.TrimEnd('\', '/') -ne (Get-Location).Path.TrimEnd('\', '/')) { return }
-  $untracked = @(& git ls-files --others --exclude-standard 2>$null | Where-Object { $_ })
-  if ($LASTEXITCODE -ne 0 -or $untracked.Count -eq 0) { return }
-  $shown = ($untracked | Select-Object -First 20 | ForEach-Object { "  $_" }) -join "`n"
-  if ($untracked.Count -gt 20) { $shown += "`n  ... and more (git ls-files --others --exclude-standard)" }
-  if ($env:AI_PRISM_ALLOW_UNTRACKED -eq '1') {
-    [Console]::Error.WriteLine("AI_PRISM_ALLOW_UNTRACKED=1: these untracked files will be published with the app:`n$shown")
-    return
-  }
-  throw ("Untracked files (not in .gitignore) would be published to the workspace and into the app:`n$shown`n" +
-    "Nothing was deployed. Move them out of this folder, add them to .gitignore (or .git/info/exclude), or commit them;`n" +
-    'to publish them on purpose, run again with AI_PRISM_ALLOW_UNTRACKED=1.')
-}
-Test-UntrackedSource
 
 # Build: client/dist + server-dist are what the App runs. The repository does not commit
 # them, so every deploy builds them here, before anything is deployed. .npmrc has
