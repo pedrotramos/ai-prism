@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express'
 import { isAdmin } from '../authz.ts'
 import { ensureReady } from './ensureReady.ts'
 import { logger } from '../log.ts'
+import { sendIdentityUnverified } from '../identityBinding.ts'
 
 // admin gate for management routes: 403 admin_required for signed-in non-admins; 500 internal_error when the check itself fails.
 // Both answer {error, code} with the same stable key and never a message text.
@@ -10,9 +11,12 @@ import { logger } from '../log.ts'
 // is set here, after authz.isAdmin, and never read from the request.
 export async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<unknown> {
   // email/token were set by auth() (carried on the request object)
-  const r = req as Request & { email: string; token: string; isAdmin?: boolean }
+  const r = req as Request & { email: string; token: string; isAdmin?: boolean; identityUnverified?: boolean }
+  r.isAdmin = false
+  // S-01 (D19 = B): this is the one definition of "admin route". While the identity binding could not verify the token
+  // (SCIM down), no admin route runs, whatever its method; checked before any lookup, so it holds even if the database is down too
+  if (r.identityUnverified) return sendIdentityUnverified(res)
   try {
-    r.isAdmin = false
     await ensureReady(r)
     // C-10: a mutation (anything but GET/HEAD/OPTIONS) revalidates the admin list and SCIM groups; reads may use the 60 s cache
     const fresh = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || 'GET').toUpperCase())

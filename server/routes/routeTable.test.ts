@@ -331,6 +331,8 @@ test('app middleware: installed in order (CSRF guard before rate limit and body 
     'securityMiddleware',
     'csrfGuardMiddleware',
     'rateLimitMiddleware',
+    // S-01: an implicit OPTIONS on an admin path is identity-checked before routing
+    'unverifiedAdminPreflight',
     'jsonBodyParserMiddleware',
     // the two admin families that are never cached (adminShares, adminObservability): mounted before auth and requireAdmin
     'noStore',

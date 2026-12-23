@@ -146,6 +146,7 @@ export default {
   'appError.details': 'Details',
   'appError.network': 'Can\'t reach AI Prism. Check your connection and try again.',
   'appError.unavailable': 'The service is temporarily unavailable. Try again in a moment.',
+  'appError.identityUnverified': 'We couldn’t verify your identity right now, so this change was not made. Your session is still active; try again in a moment.',
   'appError.rateLimited': 'Too many requests right now. Wait a moment and try again.',
   'appError.unauthorized': 'Your session has expired. Reload the page to sign in again.',
   'appError.forbidden': 'You don\'t have permission for this. Ask your workspace admin for access.',
