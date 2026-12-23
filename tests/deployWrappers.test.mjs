@@ -288,6 +288,8 @@ const SHELLS = [
 
 for (const sh of SHELLS) {
   const t = (name, fn) => test(`${sh.name}: ${name}`, { skip: sh.skip }, fn)
+  // same as t, with a block body: `void` marks the promise as deliberately unawaited, so the lint ratchet does not count each new case
+  const tn = (name, fn) => { void test(`${sh.name}: ${name}`, { skip: sh.skip }, fn) }
 
   t('builds before bundle deploy and runs the smoke against the app URL after the auto-config', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
@@ -295,7 +297,7 @@ for (const sh of SHELLS) {
 
   // FU-5: the bundle source is `./`, so `bundle deploy` publishes the working tree. An untracked, not-ignored file (a local
   // notes file) would land in the workspace and the app. The wrapper refuses first, before the build and any CLI call.
-  t('refuses to deploy while untracked, not-ignored files sit in the source tree, naming them and the override', () => {
+  tn('refuses to deploy while untracked, not-ignored files sit in the source tree, naming them and the override', () => {
     const res = sh.run(['DEV'], { git: { untracked: ['notes-local.md', 'scratch/todo.txt'] } })
     assert.notEqual(res.code, 0, res.out)
     assert.ok(res.out.includes('notes-local.md') && res.out.includes('scratch/todo.txt'), res.out)
@@ -304,19 +306,19 @@ for (const sh of SHELLS) {
     assert.equal(res.calls.filter((c) => c.startsWith('npm') || c.startsWith('databricks bundle') || c.startsWith('databricks apps deploy')).length, 0, `nothing may run:\n${res.calls.join('\n')}`)
   })
 
-  t('refuses before invoking any Databricks CLI command for an untracked source file', () => {
+  tn('refuses before invoking any Databricks CLI command for an untracked source file', () => {
     const res = sh.run(['DEV'], { git: { untracked: ['notes-local.md'] } })
     assert.notEqual(res.code, 0, res.out)
     assert.equal(res.calls.filter((call) => call.startsWith('databricks ')).length, 0, `no CLI preflight may run:\n${res.calls.join('\n')}`)
   })
 
-  t('refuses when a tracked submodule contains an untracked file', () => {
+  tn('refuses when a tracked submodule contains an untracked file', () => {
     const res = sh.run(['DEV'], { git: { submodule: true } })
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /nested-module\/local-note\.txt/, res.out)
   })
 
-  t('refuses unusual untracked names including spaces, newlines, Unicode and a leading dash', () => {
+  tn('refuses unusual untracked names including spaces, newlines, Unicode and a leading dash', () => {
     const names = ['space name.txt', 'line\nbreak.txt', 'unicøde.txt', '-leading.txt']
     const res = sh.run(['DEV'], { git: { untracked: names } })
     assert.notEqual(res.code, 0, res.out)
@@ -324,20 +326,20 @@ for (const sh of SHELLS) {
     assert.ok(res.out.includes('line\\nbreak.txt') && res.out.includes('unic\\303\\270de.txt'), res.out)
   })
 
-  t('ignores an ignored directory while refusing a non-ignored directory', () => {
+  tn('ignores an ignored directory while refusing a non-ignored directory', () => {
     const res = sh.run(['DEV'], { git: { ignoredDirectory: true, untracked: ['visible/local.txt'] } })
     assert.notEqual(res.code, 0, res.out)
     assert.ok(res.out.includes('visible/local.txt'), res.out)
     assert.ok(!res.out.includes('ignored-dir/local.txt'), res.out)
   })
 
-  t('refuses an untracked symlink even when its target is ignored', () => {
+  tn('refuses an untracked symlink even when its target is ignored', () => {
     const res = sh.run(['DEV'], { git: { symlink: true } })
     assert.notEqual(res.code, 0, res.out)
     assert.match(res.out, /untracked-link/, res.out)
   })
 
-  t('lists at most 20 untracked paths, then reports that more exist', () => {
+  tn('lists at most 20 untracked paths, then reports that more exist', () => {
     const files = Array.from({ length: 24 }, (_, i) => `scratch-${String(i + 1).padStart(2, '0')}.txt`)
     const res = sh.run(['DEV'], { git: { untracked: files } })
     assert.notEqual(res.code, 0, res.out)
@@ -346,17 +348,17 @@ for (const sh of SHELLS) {
     assert.ok(res.out.includes('... and more'), res.out)
   })
 
-  t('AI_PRISM_ALLOW_UNTRACKED=1 is the explicit override: the deploy goes ahead with the untracked file', () => {
+  tn('AI_PRISM_ALLOW_UNTRACKED=1 is the explicit override: the deploy goes ahead with the untracked file', () => {
     const res = sh.run(['DEV'], { git: { untracked: ['notes-local.md'] }, env: { AI_PRISM_ALLOW_UNTRACKED: '1' } })
     assertBuildDeploySmokeOrder(res)
     assert.ok(res.out.includes('notes-local.md'), 'the override still names what will be published')
   })
 
-  t('a clean checkout, with app.yaml edited locally and an ignored file, still deploys', () => {
+  tn('a clean checkout, with app.yaml edited locally and an ignored file, still deploys', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV'], { git: { modifyAppYaml: true } }))
   })
 
-  t('without git metadata (a downloaded zip) the guard stays out of the way', () => {
+  tn('without git metadata (a downloaded zip) the guard stays out of the way', () => {
     assertBuildDeploySmokeOrder(sh.run(['DEV']))
   })
 
@@ -945,7 +947,7 @@ test('CI has pwsh, so the deploy.ps1 tests never skip there', () => {
 })
 
 // FU-5: dev-only artifacts never ship in the app, tracked or not (the bundle syncs the working tree).
-test('databricks.yml sync excludes dev-only artifacts and still includes the build output', () => {
+void test('databricks.yml sync excludes dev-only artifacts and still includes the build output', () => {
   const yml = readFileSync(path.join(ROOT, 'databricks.yml'), 'utf8')
   const sync = yml.match(/^sync:\n((?:[ ]+.*\n|\n)+)/m)?.[1] || ''
   const list = (key) => (sync.match(new RegExp(`^  ${key}:\\n((?:    - .*\\n)+)`, 'm'))?.[1] || '').split('\n').map((l) => l.replace(/^\s*-\s*/, '').trim().replace(/^"(.*)"$/, '$1')).filter(Boolean)
