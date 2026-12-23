@@ -45,6 +45,7 @@ void test('script exits 1 when the entry grew past the baseline', () => {
   const r = run(fixture({ entryBytes: INITIAL_BASELINE_GZ + 20_000, chartBytes: 1000 }))
   assert.equal(r.status, 1)
   assert.match(r.stdout, /initial bundle grew/)
+  assert.doesNotMatch(r.stdout, /chart chunk\(s\) over/)
 })
 
 void test('script exits 1 when a chart chunk is over 250 KB', () => {

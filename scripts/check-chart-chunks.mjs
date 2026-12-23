@@ -31,13 +31,15 @@ export function evaluate({ entry, chart }) {
   const kb = (n) => `${(n / 1024).toFixed(1)} KB`
   let bad = 0
   console.log(`initial bundle ${entry?.file}: ${kb(entry?.gz ?? 0)} gzip (baseline ${kb(INITIAL_BASELINE_GZ)})`)
-  if (!entry || entry.gz > INITIAL_BASELINE_GZ) (console.log('  FAIL: the initial bundle grew'), bad++)
+  const entryBad = !entry || entry.gz > INITIAL_BASELINE_GZ
+  if (entryBad) (console.log('  FAIL: the initial bundle grew'), bad++)
+  let chartBad = 0
   for (const c of chart) {
     const over = c.gz > CHUNK_LIMIT_GZ
-    if (over) bad++
+    if (over) (bad++, chartBad++)
     console.log(`${over ? 'FAIL' : 'ok  '} ${kb(c.gz).padStart(9)}  ${c.file}  (${c.why})`)
   }
-  console.log(bad ? `\n${bad} chunk(s) over the gate (${kb(CHUNK_LIMIT_GZ)} gzip).` : `\nall ${chart.length} chart chunks <= ${kb(CHUNK_LIMIT_GZ)} gzip; the initial bundle did not grow.`)
+  console.log(bad ? `\n${entryBad ? `the initial bundle is over its baseline (${kb(INITIAL_BASELINE_GZ)} gzip)` : ''}${entryBad && chartBad ? '; ' : ''}${chartBad ? `${chartBad} chart chunk(s) over ${kb(CHUNK_LIMIT_GZ)} gzip` : ''}.` : `\nall ${chart.length} chart chunks <= ${kb(CHUNK_LIMIT_GZ)} gzip; the initial bundle did not grow.`)
   return bad
 }
 
