@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=7c5c01eca9b028b335d9fc8ec6db0c91b17d1e38 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=eb73f28bf2e02a669f81a6d317159e6c61cc532a status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -126,7 +126,7 @@ configuró.
 
 **Comprobación:** la línea `key store:` de arriba y Configuración → Administradores, que muestra la integración (pública,
 client id, política), el llavero y un botón **Verificar** (`POST /api/admin/oauth-connection/verify`, una llamada a propósito
-inválida, nunca cambia nada).
+inválida, nunca cambia nada). Un client conocido responde `400 invalid_request` "Invalid authorization code"; un client id desconocido, `401 invalid_client`.
 
 **Primer despliegue: la primera clave aparece sola, sin reiniciar.** La primera solicitud después de un despliegue aplica las
 migraciones de la base de datos, y la primera clave `k1` necesita la migración 0057. La comprobación de rotación de claves del

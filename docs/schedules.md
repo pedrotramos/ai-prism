@@ -122,7 +122,8 @@ Two people, once. Nothing here repeats.
 
 **Check:** the `key store:` line above, and Settings → Administrators, which shows the integration (public, client id,
 policy), the key ring and a **Verify** button (`POST /api/admin/oauth-connection/verify`, one deliberately invalid call,
-never changes anything).
+never changes anything). A known client answers it with `400 invalid_request` "Invalid authorization code"; an unknown
+client id with `401 invalid_client`.
 
 **First deploy: the first key appears by itself, with no restart.** The first request after a deploy applies the database
 migrations, and the first key `k1` needs migration 0057. The engine's key-rotation check can run before that, so it first

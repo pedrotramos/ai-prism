@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=7c5c01eca9b028b335d9fc8ec6db0c91b17d1e38 status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=eb73f28bf2e02a669f81a6d317159e6c61cc532a status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -123,7 +123,8 @@ Duas pessoas, uma vez. Nada aqui se repete.
 
 **Verificação:** a linha `key store:` acima e Configurações → Administradores, que mostra a integração (pública, client id,
 política), o chaveiro e um botão **Verificar** (`POST /api/admin/oauth-connection/verify`, uma chamada propositalmente
-inválida, nunca altera nada).
+inválida, nunca altera nada). Um client conhecido responde `400 invalid_request` "Invalid authorization code"; um client
+id desconhecido, `401 invalid_client`.
 
 **Primeiro deploy: a primeira chave aparece sozinha, sem reiniciar.** A primeira requisição depois de um deploy aplica as
 migrações do banco, e a primeira chave `k1` precisa da migração 0057. A verificação de rotação de chaves do motor pode rodar

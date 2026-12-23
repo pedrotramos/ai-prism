@@ -181,7 +181,7 @@ export function createOauthConnection(deps: OauthConnectionDeps) {
 
   /**
    * One token-endpoint call with the client credentials and a deliberately invalid authorization code (RFC 6749 §5.2): `invalid_grant`
-   * means the client id is known, `invalid_client` means it is not (the integration was deleted or the id is wrong). Records the outcome as health and returns a fixed
+   * (or, as live Databricks answers, 400 `invalid_request` "Invalid authorization code") means the client id is known, `invalid_client` means it is not (the integration was deleted or the id is wrong). Records the outcome as health and returns a fixed
    * code; the response body and the credentials are never returned or logged.
    */
   async function verify(redirectUri: string): Promise<VerifyResult> {
@@ -196,12 +196,16 @@ export function createOauthConnection(deps: OauthConnectionDeps) {
         body: new URLSearchParams({ client_id: String(deps.env.OAUTH_CONNECTION_CLIENT_ID).trim(), grant_type: 'authorization_code', code: 'ai-prism-verify-invalid-code', redirect_uri: redirectUri }).toString(),
         signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
       })
-      const body = (await res.json().catch(() => ({}))) as { error?: unknown }
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown; error_description?: unknown }
       const err = typeof body?.error === 'string' ? body.error : ''
+      // read only to classify, never stored, logged or returned
+      const desc = typeof body?.error_description === 'string' ? body.error_description.slice(0, 200) : ''
       if (res.status >= 500) result = { ok: false, code: 'http_5xx' }
       else if (err === 'invalid_client' || res.status === 401) result = { ok: false, code: 'invalid_client' }
       else if (err === 'invalid_grant') result = { ok: true }
-      else if (/redirect/i.test(err)) result = { ok: false, code: 'redirect_mismatch' }
+      // live Databricks answers a known client with 400 invalid_request "Invalid authorization code" (no invalid_grant)
+      else if (res.status === 400 && err === 'invalid_request' && /invalid\s+authorization\s+code/i.test(desc)) result = { ok: true }
+      else if (/redirect/i.test(err) || (err === 'invalid_request' && /redirect/i.test(desc))) result = { ok: false, code: 'redirect_mismatch' }
       else result = { ok: false, code: 'internal' }
     } catch (e) {
       const name = (e as { name?: string } | null)?.name

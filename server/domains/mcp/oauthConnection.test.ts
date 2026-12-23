@@ -235,10 +235,10 @@ void test('verify: a success after a recorded failure clears the unreachable sta
     report: async (ok, code) => { stored = ok ? { ...stored, lastOkAt: NOW } : { ...stored, lastErrorAt: NOW, lastErrorCode: code ?? 'internal' } },
     fetch: (async () => new Response(JSON.stringify({ error: 'invalid_request', error_description: 'Invalid authorization code' }), { status: 400 })) as typeof fetch,
   })
-  assert.equal((await oc.capability('a@x.com')).org, 'unreachable')
+  assert.equal((await oc.capability('a@example.com')).org, 'unreachable')
   oc.invalidate()
   assert.deepEqual(await oc.verify('https://a/cb'), { ok: true })
-  assert.equal((await oc.capability('a@x.com')).org, 'ready')
+  assert.equal((await oc.capability('a@example.com')).org, 'ready')
 })
 
 test('verify: network failure and timeout map to fixed codes; an unconfigured app makes no call', async () => {
