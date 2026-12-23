@@ -203,6 +203,44 @@ test('AC7 verify makes exactly one token call, reports the outcome, and never ec
   }
 })
 
+void test('verify classifies the live Databricks token-endpoint answers (probed on a real workspace)', async () => {
+  const cb = 'https://app.example.com/api/oauth-connection/callback'
+  const run = async (status: number, body: unknown) => {
+    const reports: unknown[] = []
+    const oc = make({ report: async (ok, code) => void reports.push([ok, code]), fetch: (async () => new Response(JSON.stringify(body), { status })) as typeof fetch }).oc
+    return { r: await oc.verify(cb), reports }
+  }
+  // known client, invalid code: 400 invalid_request "Invalid authorization code" -> the client is known
+  let x = await run(400, { error: 'invalid_request', error_description: 'Invalid authorization code' })
+  assert.deepEqual(x.r, { ok: true })
+  assert.deepEqual(x.reports, [[true, undefined]])
+  // unknown client id: 401 invalid_client
+  x = await run(401, { error: 'invalid_client', error_description: 'Client authentication failed' })
+  assert.deepEqual(x.r, { ok: false, code: 'invalid_client' })
+  // an invalid_request about something else is still not a proof of a known client
+  x = await run(400, { error: 'invalid_request', error_description: 'Missing parameter: grant_type' })
+  assert.deepEqual(x.r, { ok: false, code: 'internal' })
+  // a bare invalid_request without any description stays internal
+  x = await run(400, { error: 'invalid_request' })
+  assert.deepEqual(x.r, { ok: false, code: 'internal' })
+  // redirect errors keep their code
+  x = await run(400, { error: 'invalid_request', error_description: 'Invalid redirect_uri' })
+  assert.deepEqual(x.r, { ok: false, code: 'redirect_mismatch' })
+})
+
+void test('verify: a success after a recorded failure clears the unreachable state', async () => {
+  let stored: { lastOkAt: number | null; lastErrorAt: number | null; lastErrorCode: string | null } = { lastOkAt: null, lastErrorAt: NOW - 1000, lastErrorCode: 'internal' }
+  const { oc } = make({
+    readHealth: async () => stored,
+    report: async (ok, code) => { stored = ok ? { ...stored, lastOkAt: NOW } : { ...stored, lastErrorAt: NOW, lastErrorCode: code ?? 'internal' } },
+    fetch: (async () => new Response(JSON.stringify({ error: 'invalid_request', error_description: 'Invalid authorization code' }), { status: 400 })) as typeof fetch,
+  })
+  assert.equal((await oc.capability('a@x.com')).org, 'unreachable')
+  oc.invalidate()
+  assert.deepEqual(await oc.verify('https://a/cb'), { ok: true })
+  assert.equal((await oc.capability('a@x.com')).org, 'ready')
+})
+
 test('verify: network failure and timeout map to fixed codes; an unconfigured app makes no call', async () => {
   const calls = { n: 0 }
   const net = make({ fetchCalls: calls, fetch: (async () => { calls.n++; throw new Error('ECONNREFUSED secret-canary') }) as typeof fetch }).oc
