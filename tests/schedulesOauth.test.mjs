@@ -298,7 +298,7 @@ for (const flavor of ['sh', 'ps1']) {
     assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'privilege_model_1_0' })
     assert.match(res.out, /key store: secret_scope/i)
     assert.ok(grantedNothing(b), 'rung 3 grants nothing: the app SP creates its own scope')
-    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0, 'no schema (rung 2 is off) and no scope created by the deploy')
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas' || (c.argv[0] === 'secrets' && c.argv[1] !== 'list-scopes')).length, 0, 'no schema (rung 2 is off), no scope created and no ACL put (the only secrets call is the list-scopes lookup)')
     assert.ok(clientIdOn(b), 'the schedules ARE enabled on the fallback')
   })
 
@@ -396,7 +396,7 @@ for (const flavor of ['sh', 'ps1']) {
   t('--key-store secret_scope (operator): skips detection and every grant; reason operator; K2 reads it back', (b, go) => {
     const res = go(['--key-store', 'secret_scope', ...GRANT_ARGS])
     assert.equal(res.code, 0, res.out)
-    assert.equal(res.calls.filter((c) => c.argv[0] === 'grants' || c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0)
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'grants' || c.argv[0] === 'schemas' || (c.argv[0] === 'secrets' && c.argv[1] !== 'list-scopes')).length, 0)
     assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'operator' })
     assert.ok(clientIdOn(b))
   })
@@ -412,6 +412,58 @@ for (const flavor of ['sh', 'ps1']) {
     assert.equal(res.code, 0, res.out)
     assert.deepEqual(blockEnv(appYaml(b)), {})
     assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas').length, 0)
+  })
+
+  // ---- an app recreated on an existing scope: the new SP has no ACL, so the deploy gives it MANAGE (put-acl only, never a secret) ------------------------
+  const putAcls = (res) => res.calls.filter((c) => c.argv[0] === 'secrets' && c.argv[1] === 'put-acl')
+  const seedScope = (b, acls = {}) => {
+    mkdirSync(b.state, { recursive: true })
+    writeFileSync(path.join(b.state, 'scopes.json'), JSON.stringify({ [SCOPE_NAME]: true }))
+    writeFileSync(path.join(b.state, 'acls.json'), JSON.stringify({ [SCOPE_NAME]: acls }))
+  }
+  const aclsOf = (b) => JSON.parse(readFileSync(path.join(b.state, 'acls.json'), 'utf8'))[SCOPE_NAME]
+
+  t('secret_scope on an EXISTING scope: the app SP gets MANAGE via put-acl (no secret touched, no principal printed)', (b, go) => {
+    seedScope(b, { 'someone@example.com': 'MANAGE' })
+    const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.deepEqual(putAcls(res).map((c) => c.argv.slice(2, 5)), [[SCOPE_NAME, SP, 'MANAGE']])
+    assert.deepEqual(aclsOf(b), { 'someone@example.com': 'MANAGE', [SP]: 'MANAGE' }, 'other ACLs are never removed')
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'secrets' && /secret|delete/.test(c.argv[1]) && c.argv[1] !== 'list-secrets').length, 0, 'no secret is written or deleted')
+    assert.equal(res.out.includes(SP), false, 'principal-free messages')
+    assert.equal(blockEnv(appYaml(b)).SCHEDULES_KEY_STORE, 'secret_scope')
+  })
+
+  t('secret_scope with NO scope yet: no put-acl (the app creates the scope and owns it)', (b, go) => {
+    const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(res.code, 0, res.out)
+    assert.equal(putAcls(res).length, 0)
+    assert.equal(blockEnv(appYaml(b)).SCHEDULES_KEY_STORE, 'secret_scope')
+  })
+
+  t('secret_scope ACL rerun is idempotent: a second run puts nothing', (b, go) => {
+    seedScope(b)
+    go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    const n = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1' })
+    assert.equal(n.code, 0, n.out)
+    assert.equal(putAcls(n).length, 1, 'still the one put-acl of the first run: the second run saw MANAGE and skipped')
+  })
+
+  t('--key-store secret_scope (operator) also ensures the ACL on an existing scope', (b, go) => {
+    seedScope(b)
+    const res = go(['--key-store', 'secret_scope', ...GRANT_ARGS])
+    assert.equal(res.code, 0, res.out)
+    assert.equal(aclsOf(b)[SP], 'MANAGE')
+  })
+
+  t('secret_scope: a put-acl failure warns (no principal), leaves the schedules DISABLED and still ends 0 like the other grant failures', (b, go) => {
+    seedScope(b)
+    const res = go(GRANT_ARGS, { FAKE_PRIV_MODEL_1_0: '1', FAKE_FAIL: 'put-acl' })
+    assert.equal(res.code, 0, res.out)
+    assert.match(res.out, /secret scope/i)
+    assert.match(res.out, /DISABLED/)
+    assert.equal(res.out.includes(SP), false)
+    assert.deepEqual(blockEnv(appYaml(b)), {}, 'disabled, not enabled')
   })
 
   t('--key-store with any other value is a usage error and nothing runs', (b, go) => {

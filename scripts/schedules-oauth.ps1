@@ -374,12 +374,42 @@ function Get-ScopeValues([string]$reason) {
   if ($scope -notmatch '^[A-Za-z0-9_.@-]{1,128}$' -or $scope -match '^\.+$') { return $null }
   @{ SCHEDULES_KEY_STORE = 'secret_scope'; SCHEDULES_KEY_SCOPE = $scope; SCHEDULES_KEY_STORE_REASON = $reason }
 }
+# secret_scope on a scope that ALREADY exists (an app deleted and recreated gets a NEW service principal and nobody holds an ACL on the old scope): the deployer
+# (a workspace admin) gives the app SP MANAGE through put-acl. Idempotent (skipped when the SP already has MANAGE), never removes another ACL, never touches a
+# secret (the key ring is kept). No scope yet -> nothing (the app creates it and owns it). $true = nothing left to do; $false = the ACL could not be ensured.
+function Confirm-ScopeAcl([string]$Scope) {
+  $l = Invoke-Cli @('secrets', 'list-scopes', '-p', $Perfil, '-o', 'json')
+  if ($l.Code -ne 0) { return $false }
+  $rows = @()
+  try {
+    $d = if ([string]::IsNullOrWhiteSpace($l.Out)) { @() } else { $l.Out | ConvertFrom-Json }
+    $rows = if ($d -and $d.PSObject.Properties['scopes']) { @($d.scopes) } else { @($d) }
+  } catch { return $false }
+  if (-not (@($rows | Where-Object { $_ -and $_.name -eq $Scope }).Count)) { return $true }
+  if (-not $sp) { return $false }
+  $a = Invoke-Cli @('secrets', 'list-acls', $Scope, '-p', $Perfil, '-o', 'json')
+  if ($a.Code -ne 0) { return $false }
+  $acls = @()
+  try {
+    $d = if ([string]::IsNullOrWhiteSpace($a.Out)) { @() } else { $a.Out | ConvertFrom-Json }
+    $acls = if ($d -and $d.PSObject.Properties['items']) { @($d.items) } else { @($d) }
+  } catch { return $false }
+  if (@($acls | Where-Object { $_ -and $_.principal -eq $sp -and $_.permission -eq 'MANAGE' }).Count) { return $true }
+  $p = Invoke-Cli @('secrets', 'put-acl', $Scope, $sp, 'MANAGE', '-p', $Perfil)
+  if ($p.Code -ne 0) { return $false }
+  Write-Host '==> key store: the app now has MANAGE on the existing secret scope (its key ring is kept)'
+  $true
+}
+function Resolve-ScopeStore([string]$reason) {
+  $v = Get-ScopeValues $reason
+  if (-not $v) { return @{ Values = $null; Why = 'scope_name' } }
+  if (Confirm-ScopeAcl $v.SCHEDULES_KEY_SCOPE) { return @{ Values = $v; Why = '' } }
+  @{ Values = $null; Why = 'scope_acl' }
+}
 # The key ladder (design 15.20.3): returns @{ Values = hashtable-or-$null; Why = '' }.
 function Resolve-KeyStore {
   if ($KeyStore -eq 'secret_scope') {
-    $v = Get-ScopeValues 'operator'
-    if ($v) { return @{ Values = $v; Why = '' } }
-    return @{ Values = $null; Why = 'scope_name' }
+    return Resolve-ScopeStore 'operator'
   }
   $r = Grant-AppSchema
   if ($r -eq 'ok') {
@@ -396,9 +426,7 @@ function Resolve-KeyStore {
     return @{ Values = @{ SCHEDULES_KEY_STORE = 'uc'; SCHEDULES_KEY_SCHEMA = $OwnedSchema; SCHEDULES_KEY_STORE_REASON = 'privilege_model_1_0' }; Why = '' }
   }
   if ($ownedUc) { return @{ Values = $null; Why = 'sticky_uc' } }  # rung 2's uc is kept (and re-verified) without the opt-in; if it cannot be verified, disable rather than downgrade
-  $v = Get-ScopeValues 'privilege_model_1_0'
-  if ($v) { return @{ Values = $v; Why = '' } }
-  @{ Values = $null; Why = 'scope_name' }
+  Resolve-ScopeStore 'privilege_model_1_0'
 }
 
 $decision = Resolve-KeyStore
@@ -409,6 +437,10 @@ if ($null -eq $decision.Values) {
       "The schedules stay DISABLED. If the move is intended, rerun with -KeyStore secret_scope (an incident tool): $recover")
   } elseif ($decision.Why -eq 'scope_name') {
     [Console]::Error.WriteLine("WARNING: the app name `"$App`" cannot form a valid secret scope name (aiprism-<app>-schedule-keys), so the schedules stay DISABLED.")
+  } elseif ($decision.Why -eq 'scope_acl') {
+    [Console]::Error.WriteLine('WARNING: the key store is a workspace secret scope that already exists, but this deploy could not give the app access to it (the app may have been recreated, ' +
+      'so it is a new service principal; the deployer needs to be a workspace admin or MANAGE on the scope). The schedules stay DISABLED. ' +
+      "Fix the access and rerun: $recover")
   } else {
     [Console]::Error.WriteLine("WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in $Catalog.$Schema " +
       '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. ' +

@@ -113,6 +113,10 @@ if (a === 'secrets') {
     scopes[c] = true; wr('scopes.json', scopes); process.exit(0)
   }
   if (b === 'list-secrets') { out(Object.keys(secrets).filter((k) => k.startsWith(c + '/')).map((k) => ({ key: k.slice(c.length + 1) }))); process.exit(0) }
+  if (b === 'list-scopes') { out(Object.keys(scopes).map((name) => ({ name, backend_type: 'DATABRICKS' }))); process.exit(0) }
+  // ACLs per scope (state/acls.json: {scope: {principal: permission}}); the creator's own MANAGE is not modelled (a recreated app has none)
+  if (b === 'list-acls') { const acls = rd('acls.json', {}); out(Object.entries(acls[c] || {}).map(([principal, permission]) => ({ principal, permission }))); process.exit(0) }
+  if (b === 'put-acl') { const acls = rd('acls.json', {}); (acls[c] = acls[c] || {})[argv[3]] = argv[4]; wr('acls.json', acls); process.exit(0) }
   if (b === 'put-secret') { secrets[c + '/' + argv[3]] = stdin; wr('secrets.json', secrets); process.exit(0) }
 }
 if (a === 'grants') {

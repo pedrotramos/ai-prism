@@ -106,6 +106,15 @@ Two people, once. Nothing here repeats.
    --key-store secret_scope <PROFILE>` (an incident tool; `--key-store uc` is the opposite override; both skip
    detection and are shown as reason `operator`). `scripts/schedules-oauth.sh:344-350,358-361`, `deploy.sh:45-49`.
 
+   **The app was deleted and recreated (`secret_scope`).** A recreated Databricks App gets a **new** service principal, but the
+   scope `aiprism-<app name>-schedule-keys` (with its key ring) still exists and nobody holds an ACL on it any more, so the app logs
+   `token key ring: load failed (key_store_unavailable)` and the card says the key store is unavailable. Run the deploy again with
+   `--account-profile`: when the selected key store is `secret_scope` and the scope already exists, the deploy (run by a workspace admin)
+   gives the app's service principal `MANAGE` on it with `secrets put-acl`. It is idempotent, never removes another ACL, never reads or
+   writes a secret, and prints no principal. The existing key is **kept** (stored grants are encrypted with it, so rotating or deleting it
+   would end them). If the scope does not exist yet, nothing changes: the app creates it. If the ACL cannot be set, the script warns and the
+   schedules stay disabled (exit status 0, like the other grant failures).
+
    **What "disabled" means and how to fix it.** `app.yaml` has no key-store values, schedules show as *not configured*, and
    the script prints a warning with the cause and the command to rerun. The integration still exists. Fix the cause (give the
    app's service principal the grants above, or have the schema owner run them), then rerun
@@ -293,7 +302,7 @@ block shows (`:215-246`, state logic in `client/src/lib/keyStoreCard.ts:33-47`):
 | State on the card | When | What it means and what to do |
 |---|---|---|
 | "There is no usable key yet" (`missing`) | the key ring could not be loaded (`keyRingState = key_unavailable`) | nothing is cached and no key exists yet, or the store could not be reached: transient. The app creates the first key by itself shortly after the first access (see [first deploy](#the-one-time-deploy-step)); if it stays, check that the app can reach the store or rerun the deploy with `--account-profile` |
-| "The key store is not available to the app, so schedules are disabled" (`unavailable`) | `keyRingState = uc_secrets_unavailable` or `key_store_unavailable`: the app is not allowed to use Unity Catalog secrets (or has no usable scope) | **schedules are disabled.** Fix the cause and rerun the deploy with `--account-profile`. On a 1.0 metastore the deploy chooses the secret scope itself, so you should see this only when the grant failed for another reason |
+| "The key store is not available to the app, so schedules are disabled" (`unavailable`) | `keyRingState = uc_secrets_unavailable` or `key_store_unavailable`: the app is not allowed to use Unity Catalog secrets (or has no usable scope) | **schedules are disabled.** Fix the cause and rerun the deploy with `--account-profile`. On a 1.0 metastore the deploy chooses the secret scope itself, so you should see this only when the grant failed for another reason. After an app delete and recreate on `secret_scope`, the scope exists but the new service principal has no access: run the deploy again with `--account-profile` ([details](#the-one-time-deploy-step)) |
 | "The key store is not configured correctly, so schedules are disabled" (`not_configured`) | `keyRingState = not_configured`: the key-store settings are missing or malformed (`key_store_misconfigured`; fails closed) | rerun the deploy |
 | "The secret scope can be read by other people, so no new key is created and nothing new is sealed" (`exposed`) | the scope's ACL is not exactly `{app service principal: MANAGE}`: an extra entry, a name someone else took, or an ACL the app cannot read (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/domains/schedules/keyRotation.ts:141-148`) | stored grants keep decrypting. The app never removes someone else's ACL: a workspace admin removes the extra entry once, and the state clears at the next rotation check. The view also lists the extra principals (`exposedPrincipals`), which the card does not show |
 | "Old keys are still read from another place after a backend switch ({n})" (`draining`) | `keyStore.draining > 0` | nothing to do: they retire by themselves |
