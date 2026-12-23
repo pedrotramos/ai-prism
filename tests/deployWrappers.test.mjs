@@ -484,7 +484,7 @@ for (const sh of SHELLS) {
     const res = sh.run([...sh.account, 'ACCT', 'DEV'], {
       env: { SCHEDULES_OAUTH_SKIP_VERIFY: '1' },
       appYaml: (t) => {
-        const out = t.replace(/# - name: SCHEDULES_KEY_SCHEMA(\r?\n)(\s*)#   value: ''/, "- name: SCHEDULES_KEY_SCHEMA$1$2  value: 'ai_prism_keys'")
+        const out = t.replace(/# - name: SCHEDULES_KEY_SCHEMA(\r?\n)(\s*)# {3}value: ''/, "- name: SCHEDULES_KEY_SCHEMA$1$2  value: 'ai_prism_keys'")
         if (out === t) throw new Error('app.yaml has no SCHEDULES_KEY_SCHEMA entry in the schedules-oauth block')
         return out
       },
