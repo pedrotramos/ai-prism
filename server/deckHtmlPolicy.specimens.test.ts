@@ -1,10 +1,12 @@
-// Per-kind specimens, anchor order, specimen surface, fix and vision prompts (design-slides §4.4, §4.6; task slides-t5).
-//   node --test server/deckHtmlPolicy.specimens.test.ts
-import test from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { pickSpecimens, anchorIndex, specimenSurface as rawSurface, applySpecimenSurface as rawApply, buildSpecimenSection, buildFixMessages, buildVisionMessages, SPECIMEN_MAX_CHARS } from './deckHtmlPolicy.ts'
+import { pickSpecimens, anchorIndex, specimenSurface as rawSurface, applySpecimenSurface as rawApply, buildSpecimenSection, buildFixMessages, buildVisionMessages, SPECIMEN_MAX_CHARS, cssFunctionNames, SURFACE_VALUE_MAX, SURFACE_SCAN_MAX } from './deckHtmlPolicy.ts'
+import { buildSlideDocument } from '../shared/slideDocument.ts'
+
+// Per-kind specimens, anchor order, specimen surface, fix and vision prompts (design-slides §4.4, §4.6; task slides-t5).
+//   node --test server/deckHtmlPolicy.specimens.test.ts
 
 type Loose = any
 // the design-system tokens the fixtures' surfaces may reference through var(): what a template's own palette and brand fields define (deckTokenNames)
@@ -352,7 +354,6 @@ test('buildVisionMessages: strict JSON contract, the seven rules, the light-logo
 })
 
 // ---- r3: bounded work on hostile specimens ------------------------------------------------------------------------------------------------------------
-import { cssFunctionNames, SURFACE_VALUE_MAX, SURFACE_SCAN_MAX } from './deckHtmlPolicy.ts'
 
 test('cssFunctionNames: one pass, a step count linear in the input', () => {
   for (const n of [1_000, 24_000, 240_000]) {
@@ -381,4 +382,24 @@ test('specimenSurface: only the first SURFACE_SCAN_MAX characters of a specimen 
   const late = pad(SURFACE_SCAN_MAX + 10) + rule + '<body>x</body>'
   assert.match(specimenSurface(early), /var\(--ink\)/)
   assert.equal(specimenSurface(late), '')
+})
+
+describe("r3CssCustomPropAudit", () => {
+  const specimenSurface = rawSurface
+  const applySpecimenSurface = rawApply
+  test('D120 r2 RED: a surface var cannot activate a remote custom property elsewhere', () => {
+    const remote = 'https://example.invalid/pixel'
+    const surface = specimenSurface('<style>body{background-image:var(--remote-background)}</style><body>x</body>')
+    const slide = `<section class="slide"><style>:root{--remote-background:url(${remote})}</style><p>slide</p></section>`
+    const applied = applySpecimenSurface(slide, surface)
+    const rendered = buildSlideDocument(applied, null, { version: 2, mode: 'view' })
+    assert.doesNotMatch(rendered, /remote-background/)
+  })
+
+  test('D120: remote custom properties in unquoted style attributes are stripped', () => {
+    const remote = 'https://example.invalid/pixel'
+    const section = `<section class=slide style=--remote-background:url(${remote});background-image:var(--remote-background)><p>x</p></section>`
+    const rendered = buildSlideDocument(section, null, { version: 2, mode: 'edit' })
+    assert.doesNotMatch(rendered, /example\.invalid/)
+  })
 })

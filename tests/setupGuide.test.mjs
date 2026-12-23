@@ -1,7 +1,8 @@
-// QA r1 repros (kept): the setup guides deploy once, and the audit key is configured before that deploy.
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+
+// QA r1 repros (kept): the setup guides deploy once, and the audit key is configured before that deploy.
 
 const guides = ['docs/setup.md', 'docs/pt-BR/setup.md', 'docs/es/setup.md']
   .map((file) => ({ file, text: readFileSync(new URL(`../${file}`, import.meta.url), 'utf8') }))

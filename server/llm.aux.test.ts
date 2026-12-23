@@ -1,3 +1,8 @@
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { setLogWriter } from './log.ts'
+import { fetchTagged } from './llm.ts'
+
 // Auxiliary fast-model calls (chat title, intent classifier, asset labels) run on
 // Claude Haiku 5.5 (Haiku 4.5 is being retired). Contract per call:
 //   - model is the single AUX_FAST_MODEL constant (haiku-5-5)
@@ -6,8 +11,6 @@
 //   - failures degrade: title -> trimmed-prompt fallback, intent -> null (regex)
 //
 //   node --test server/llm.aux.test.ts
-import test from 'node:test'
-import assert from 'node:assert/strict'
 
 process.env.DATABRICKS_HOST = 'https://gateway.invalid'
 const llm = await import('./llm.ts')
@@ -256,3 +259,24 @@ for (const [label, content] of emptyReplies) {
     }
   })
 }
+
+describe("qa-sched-obs-retry-predicate", () => {
+  test('fetchTagged does not retry a 400 that does not name usage_context', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const logs: string[] = []
+    const previous = setLogWriter((line) => logs.push(line))
+    const impl = (async (_url: unknown, init?: { body?: unknown }) => {
+      calls.push(JSON.parse(String(init?.body)))
+      return new Response('{"error":"unknown field model","detail":"SENTINEL_BODY_VALUE"}', { status: 400 })
+    }) as typeof fetch
+    try {
+      const response = await fetchTagged('https://qa.test/gateway', { method: 'POST' }, { model: 'qa-probe' }, impl)
+      assert.equal(response.status, 400)
+      assert.equal(calls.length, 1)
+      assert.ok('usage_context' in calls[0]!)
+      assert.doesNotMatch(logs.join('\n'), /SENTINEL_BODY_VALUE/)
+    } finally {
+      setLogWriter(previous)
+    }
+  })
+})
