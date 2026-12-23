@@ -1191,6 +1191,28 @@ test('F6: the project page lists its artifacts (not another project\'s), filters
   await ctx.close()
 })
 
+test('QA: each artifact studio opens from a project artifact after its chat loads', async ({ browser, baseURL }) => {
+  for (const item of [
+    { kind: 'deck', title: 'Project deck', studio: 'deck' },
+    { kind: 'spreadsheet', title: 'Project spreadsheet', studio: 'sheet' },
+    { kind: 'document', title: 'Project document', studio: 'doc' },
+  ]) {
+    const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
+      const project = s.addProject({ name: 'Alpha' })
+      const chat = s.session({ title: 'Plan', project_id: project.id })
+      art(s, project.id, { kind: item.kind, title: item.title, sessionId: chat.id })
+    })
+    try {
+      await go(page, baseURL, `/projects/${server.projects[0].id}`)
+      await page.getByRole('button', { name: item.title, exact: true }).click()
+      await expect(page).toHaveURL(new RegExp(`#/chat/${server.sessions[0].id}$`))
+      await expect(page.locator(`[data-studio="${item.studio}"]`)).toBeVisible({ timeout: 15_000 })
+    } finally {
+      await ctx.close()
+    }
+  }
+})
+
 test('F6: an empty project says so; a failed read is an error with Retry, never the empty state; load more appends', async ({ browser, baseURL }) => {
   const { ctx, page, server } = await open(browser, baseURL, undefined, (s) => {
     const alpha = s.addProject({ name: 'Alpha' })
