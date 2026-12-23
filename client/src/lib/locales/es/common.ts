@@ -149,6 +149,7 @@ const catalog: Record<keyof typeof en, string> = {
   'appError.details': 'Detalles',
   'appError.network': 'No se puede conectar con AI Prism. Revisa tu conexión e inténtalo de nuevo.',
   'appError.unavailable': 'El servicio no está disponible temporalmente. Inténtalo de nuevo en un momento.',
+  'appError.identityUnverified': 'No pudimos verificar tu identidad en este momento, así que el cambio no se realizó. Tu sesión sigue activa; inténtalo de nuevo en un momento.',
   'appError.rateLimited': 'Demasiadas solicitudes ahora. Espera un momento e inténtalo de nuevo.',
   'appError.unauthorized': 'Tu sesión expiró. Recarga la página para volver a entrar.',
   'appError.forbidden': 'No tienes permiso para esto. Pide acceso al admin del workspace.',

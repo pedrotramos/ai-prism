@@ -10,6 +10,8 @@ import { logger } from './log.ts'
 
 // the request fields the catalog code reads (an Express request in the app)
 interface ModelsReq {
+  /** set by the identity binding when it could not verify the token (S-01) */
+  identityUnverified?: boolean
   email: string
   token: string
   isAdmin?: boolean
@@ -32,6 +34,8 @@ let seededPricesReconciled = false
 // `overrides` is the db.js model_catalog_overrides map (untyped JS) and is handed back as is
 export async function reconcileSeededPrices(req: ModelsReq, overrides: any) {
   if (seededPricesReconciled) return overrides
+  // S-01: the cleanup is an admin write behind a GET; it waits for a request whose identity was verified
+  if (req.identityUnverified) return overrides
   const ids = staleSeededPriceIds(overrides)
   if (!ids.length) {
     seededPricesReconciled = true

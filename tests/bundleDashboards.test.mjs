@@ -1,13 +1,14 @@
-// The bundle ships every dashboard in dashboards/ and each one is a well-formed
-// Lakeview export. `databricks bundle validate` checks that the resource is
-// declared and the file exists, but not what is inside the JSON: a widget that
-// points at a dataset that does not exist only shows up as a broken tile after a
-// deploy. This test catches that offline.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+// The bundle ships every dashboard in dashboards/ and each one is a well-formed
+// Lakeview export. `databricks bundle validate` checks that the resource is
+// declared and the file exists, but not what is inside the JSON: a widget that
+// points at a dataset that does not exist only shows up as a broken tile after a
+// deploy. This test catches that offline.
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BUNDLE = readFileSync(path.join(ROOT, 'databricks.yml'), 'utf8')
@@ -100,4 +101,15 @@ test('ai-costs: the dashboard numerator also keeps this installation’s app-tag
     /coalesce\s*\(\s*eu\.usage_context\['ai_prism_app'\]\s*,\s*(:app_tag|'[^']+')\s*\)\s*=\s*\1/i,
     'dashboard rows must match the same app-tag/coalesce scope as the Costs page'
   )
+})
+
+const root = new URL('../databricks.yml', import.meta.url)
+const bundle = readFileSync(fileURLToPath(root), 'utf8')
+
+// The bundle creates the telemetry dashboard as a DRAFT (bundle/auto_config.py only
+// publishes the cost dashboard), so the documented draft route is the right link.
+test('alert descriptions use the documented Lakeview draft dashboard route', () => {
+  const documentedDraftUrl =
+    /\$\{workspace\.host\}\/sql\/dashboardsv3\/\$\{resources\.dashboards\.ai_prism_telemetry\.id\}/g
+  assert.equal((bundle.match(documentedDraftUrl) || []).length, 2)
 })

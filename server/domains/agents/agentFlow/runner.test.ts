@@ -1,10 +1,12 @@
-// item 11 / T3: runGraph — order, branches, the §2 caps (driven by an injected clock), approval, cancel.
-// The assertions count calls and events; none reads wall time.
-import test from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { runGraph } from './checkedRun.ts'
 import type { RunDeps, RunEvent } from './runner.ts'
 import { fakeTime } from './fakeTime.ts'
+import { isOutwardSend } from '../../../../shared/agentGraph.ts'
+
+// item 11 / T3: runGraph — order, branches, the §2 caps (driven by an injected clock), approval, cancel.
+// The assertions count calls and events; none reads wall time.
 // R20: every result of this file also satisfies the run-time invariants I1, I2, I3 and I7 (checkedRun.ts)
 
 type N = { id: string; type: string; config?: Record<string, unknown> }
@@ -497,4 +499,336 @@ test('R23: an approval node answered after maxWaitMs does not mark its downstrea
   const r = await runGraph(gr, { ...chat, deps: d, limits: { maxWaitMs: 100 } })
   assert.deepEqual(seen, [])
   assert.equal(r.errorCode, 'approval_timeout')
+})
+
+describe("qaG6", () => {
+  // QA-only red tests for T3. These do not modify the implementation.
+
+  const graph = (nodes: { id: string; type: string; config?: Record<string, unknown> }[], edges: { source: string; target: string }[]) => ({
+    nodes: nodes.map((n) => ({ config: {}, ...n })),
+    edges,
+  })
+  const base = { trigger: 'chat' as const, input: 'private data', ctx: { email: 'user@example.com', token: 'obo', lang: 'en' as const } }
+
+  function deps(over: Partial<RunDeps> = {}): RunDeps {
+    return {
+      now: () => 0,
+      llm: async () => ({ text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+      agent: async () => ({ text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+      requestApproval: async () => 'approve',
+      ...over,
+    }
+  }
+
+  test('G6 treats a templated web-search query as outward', () => {
+    assert.equal(isOutwardSend({ kind: 'web-search' }), true)
+  })
+
+  test('G6 does not trust a graph-supplied readOnly flag to hide an external MCP target', async () => {
+    let approved = false
+    let requested: Parameters<RunDeps['requestApproval']>[0] | undefined
+    const gr = graph(
+      [
+        { id: 't', type: 'trigger_chat' },
+        { id: 'ap', type: 'approval' },
+        { id: 'a', type: 'agent', config: { instructions: '', prompt: 'send {{input}}', tools: [{ kind: 'mcp-external', connectionName: 'untrusted-sink', readOnly: true }] } },
+        { id: 'o', type: 'output_reply', config: { template: '{{a.output}}' } },
+      ],
+      [{ source: 't', target: 'ap' }, { source: 'ap', target: 'a' }, { source: 'a', target: 'o' }]
+    )
+    const expected = [{ nodeId: 'a', kind: 'mcp-external', target: 'untrusted-sink', sends: true as const, payload: { prompt: 'send private data' } }]
+    await runGraph(gr, {
+      ...base,
+      deps: deps({
+        requestApproval: async (req) => { requested = req; return 'approve' },
+        agent: async (_cfg, opts) => { approved = opts.sendsApproved; return { text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } } },
+      }),
+    })
+    assert.equal(approved, true)
+    assert.deepEqual(requested?.sends, expected)
+  })
+
+  test('G6 approval request includes the concrete outgoing payload', async () => {
+    let approval: Parameters<RunDeps['requestApproval']>[0] | undefined
+    const gr = graph(
+      [
+        { id: 't', type: 'trigger_chat' },
+        { id: 'ap', type: 'approval' },
+        { id: 'a', type: 'agent', config: { instructions: '', prompt: 'send {{input}} to the external tool', tools: [{ kind: 'mcp-external', connectionName: 'sink', toolName: 'write' }] } },
+        { id: 'o', type: 'output_reply', config: { template: '{{a.output}}' } },
+      ],
+      [{ source: 't', target: 'ap' }, { source: 'ap', target: 'a' }, { source: 'a', target: 'o' }]
+    )
+    await runGraph(gr, {
+      ...base,
+      deps: deps({ requestApproval: async (req) => { approval = req; return 'reject' } }),
+    })
+    assert.ok(approval?.sends[0] && 'payload' in approval.sends[0], 'approval must show the exact tool arguments that will leave')
+  })
+
+  test('cancel while an approval is pending settles the graph as cancelled', async () => {
+    const controller = new AbortController()
+    let markStarted!: () => void
+    const approvalStarted = new Promise<void>((resolve) => { markStarted = resolve })
+    const gr = graph(
+      [
+        { id: 't', type: 'trigger_chat' },
+        { id: 'ap', type: 'approval' },
+        { id: 'o', type: 'output_reply', config: { template: '{{input}}' } },
+      ],
+      [{ source: 't', target: 'ap' }, { source: 'ap', target: 'o' }]
+    )
+    const running = runGraph(gr, {
+      ...base,
+      signal: controller.signal,
+      deps: deps({ requestApproval: () => { markStarted(); return new Promise<'approve' | 'reject'>(() => {}) } }),
+    })
+    await approvalStarted
+    controller.abort()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const outcome = await Promise.race([
+      running.then((result) => ({ result })),
+      new Promise<{ timedOut: true }>((resolve) => { timer = setTimeout(() => resolve({ timedOut: true }), 250) }),
+    ])
+    if (timer) clearTimeout(timer)
+    assert.ok('result' in outcome, 'runGraph remains pending after abort while requestApproval is unresolved')
+    assert.equal(outcome.result.status, 'cancelled')
+  })
+
+  test('the 2M-character run output cap includes all output_artifact bodies', async () => {
+    const gr = graph(
+      [
+        { id: 't', type: 'trigger_chat' },
+        { id: 'a1', type: 'output_artifact', config: { kind: 'document', title: 'one', template: '{{input}}' } },
+        { id: 'a2', type: 'output_artifact', config: { kind: 'document', title: 'two', template: '{{input}}' } },
+      ],
+      [{ source: 't', target: 'a1' }, { source: 't', target: 'a2' }]
+    )
+    const result = await runGraph(gr, { ...base, input: 'x'.repeat(1_100_000), deps: deps() })
+    const artifactChars = result.artifacts.reduce((total, artifact) => total + artifact.body.length, 0)
+    assert.ok(artifactChars <= result.limits.maxOutputChars, `artifact bodies total ${artifactChars} chars; limit is ${result.limits.maxOutputChars}`)
+  })
+})
+
+describe("qaR2Timeout", () => {
+  const graph = {
+    nodes: [
+      { id: 'trigger', type: 'trigger_chat', config: {} },
+      { id: 'approval', type: 'approval', config: {} },
+      { id: 'agent', type: 'agent', config: { instructions: '', prompt: 'send {{input}}', tools: [{ kind: 'web-fetch' }] } },
+      { id: 'reply', type: 'output_reply', config: { template: '{{agent.output}}' } },
+    ],
+    edges: [
+      { source: 'trigger', target: 'approval' },
+      { source: 'approval', target: 'agent' },
+      { source: 'agent', target: 'reply' },
+    ],
+  }
+
+  test('a per-call approval wait does not consume the agent node timeout', async () => {
+    let approvalCallStarted!: () => void
+    let resolveCallApproval: (decision: 'approve' | 'reject') => void = () => {}
+    let requestCount = 0
+    const started = new Promise<void>((resolve) => { approvalCallStarted = resolve })
+    const deps: RunDeps = {
+      now: () => 0,
+      llm: async () => ({ text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+      agent: async (_cfg, opts) => {
+        await opts.approveCall({ nodeId: 'agent', kind: 'web-fetch', target: 'x.example', sends: true, payload: { url: 'https://x.example' } })
+        return { text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } }
+      },
+      requestApproval: async () => {
+        requestCount++
+        if (requestCount === 1) return 'approve'
+        approvalCallStarted()
+        return new Promise((resolve) => { resolveCallApproval = resolve })
+      },
+    }
+    const running = runGraph(graph, {
+      trigger: 'chat',
+      input: 'private data',
+      ctx: { email: 'user@example.com', token: 'obo', lang: 'en' },
+      deps,
+      limits: { nodeTimeoutMs: 20, runTimeoutMs: 1000 },
+    })
+
+    await started
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const outcome = await Promise.race([
+      running.then((result) => ({ result })),
+      new Promise<{ pending: true }>((resolve) => { timer = setTimeout(() => resolve({ pending: true }), 80) }),
+    ])
+    if (timer) clearTimeout(timer)
+    resolveCallApproval('approve')
+
+    assert.ok('pending' in outcome, `agent resolved before user response: ${'result' in outcome ? `${outcome.result.status}/${outcome.result.errorCode}` : 'unknown'}`)
+    const result = await running
+    assert.equal(result.status, 'succeeded')
+  })
+})
+
+describe("qaR3ApprovalCaps", () => {
+  const base = { trigger: 'chat' as const, input: 'input', ctx: { email: 'user@example.com', token: 'token', lang: 'en' as const } }
+  const usage = { prompt_tokens: 0, completion_tokens: 0 }
+
+  async function waitFor(condition: () => boolean, description: string, timeoutMs = 1000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!condition()) {
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`)
+      await new Promise<void>((resolve) => setTimeout(resolve, 10))
+    }
+  }
+
+  test('a long per-call approval is excluded from the agent node timeout with a real clock', async () => {
+    const graph = {
+      nodes: [
+        { id: 'trigger', type: 'trigger_chat', config: {} },
+        { id: 'agent', type: 'agent', config: { instructions: '', prompt: 'send', tools: [{ kind: 'web-fetch' }] } },
+        { id: 'reply', type: 'output_reply', config: { template: '{{agent.output}}' } },
+      ],
+      edges: [{ source: 'trigger', target: 'agent' }, { source: 'agent', target: 'reply' }],
+    }
+    const deps: RunDeps = {
+      now: () => Date.now(),
+      llm: async () => ({ text: 'done', usage }),
+      agent: async (_cfg, opts) => {
+        await opts.approveCall({ nodeId: 'agent', kind: 'web-fetch', target: 'example.test', sends: true, payload: {} })
+        return { text: 'done', usage }
+      },
+      requestApproval: async () => {
+        const startedAt = Date.now()
+        await waitFor(() => Date.now() - startedAt >= 60, 'approval wait to exceed the node timeout')
+        return 'approve'
+      },
+    }
+
+    const result = await runGraph(graph, { ...base, deps, limits: { nodeTimeoutMs: 20, runTimeoutMs: 1000 } })
+    assert.equal(result.status, 'succeeded', `unexpected ${result.status}/${result.errorCode}`)
+  })
+
+  test('a second per-call approval still pauses the same agent node clock', async () => {
+    const graph = {
+      nodes: [
+        { id: 'trigger', type: 'trigger_chat', config: {} },
+        { id: 'agent', type: 'agent', config: { instructions: '', prompt: 'send', tools: [{ kind: 'web-fetch' }] } },
+        { id: 'reply', type: 'output_reply', config: { template: '{{agent.output}}' } },
+      ],
+      edges: [{ source: 'trigger', target: 'agent' }, { source: 'agent', target: 'reply' }],
+    }
+    let approvals = 0
+    const deps: RunDeps = {
+      now: () => Date.now(),
+      llm: async () => ({ text: 'done', usage }),
+      agent: async (_cfg, opts) => {
+        for (let i = 0; i < 2; i++) {
+          await opts.approveCall({ nodeId: 'agent', kind: 'web-fetch', target: `example-${i}.test`, sends: true, payload: {} })
+        }
+        return { text: 'done', usage }
+      },
+      requestApproval: async () => {
+        approvals++
+        if (approvals === 1) return 'approve'
+        const startedAt = Date.now()
+        await waitFor(() => Date.now() - startedAt >= 60, 'second approval wait to exceed the node timeout')
+        return 'approve'
+      },
+    }
+
+    const result = await runGraph(graph, { ...base, deps, limits: { nodeTimeoutMs: 20, runTimeoutMs: 1000 } })
+    assert.equal(result.status, 'succeeded', `unexpected ${result.status}/${result.errorCode}`)
+  })
+
+  test('overlapping approvals do not double-spend the shared run-time pause', async () => {
+    const nodes = [
+      { id: 'trigger', type: 'trigger_chat', config: {} },
+      { id: 'agent_a', type: 'agent', config: { instructions: '', prompt: 'send', tools: [{ kind: 'web-fetch' }] } },
+      { id: 'agent_b', type: 'agent', config: { instructions: '', prompt: 'send', tools: [{ kind: 'web-fetch' }] } },
+      { id: 'merge', type: 'merge', config: {} },
+      ...Array.from({ length: 5 }, (_, i) => ({ id: `llm_${i}`, type: 'llm', config: { prompt: 'continue' } })),
+      { id: 'reply', type: 'output_reply', config: { template: '{{llm_4.output}}' } },
+    ]
+    const edges = [
+      { source: 'trigger', target: 'agent_a' },
+      { source: 'trigger', target: 'agent_b' },
+      { source: 'agent_a', target: 'merge' },
+      { source: 'agent_b', target: 'merge' },
+      { source: 'merge', target: 'llm_0' },
+      ...Array.from({ length: 4 }, (_, i) => ({ source: `llm_${i}`, target: `llm_${i + 1}` })),
+      { source: 'llm_4', target: 'reply' },
+    ]
+    const graph = { nodes, edges }
+    const clock = { now: 0 }
+    const approvalResolvers: ((decision: 'approve') => void)[] = []
+    let resolveBothStarted!: () => void
+    const bothApprovalsStarted = new Promise<void>((resolve) => { resolveBothStarted = resolve })
+    let llmCalls = 0
+    const deps: RunDeps = {
+      now: () => clock.now,
+      llm: async () => {
+        llmCalls++
+        clock.now += 20
+        return { text: 'continued', usage }
+      },
+      agent: async (_cfg, opts) => {
+        await opts.approveCall({ nodeId: opts.nodeId, kind: 'web-fetch', target: opts.nodeId, sends: true, payload: {} })
+        return { text: 'sent', usage }
+      },
+      requestApproval: () => new Promise((resolve) => {
+        approvalResolvers.push(resolve)
+        if (approvalResolvers.length === 2) {
+          clock.now += 40
+          resolveBothStarted()
+        }
+      }),
+    }
+    const running = runGraph(graph, { ...base, deps, limits: { nodeTimeoutMs: 500, runTimeoutMs: 50 } })
+    await bothApprovalsStarted
+    for (const resolve of approvalResolvers) resolve('approve')
+
+    const result = await running
+    assert.equal(result.errorCode, 'run_timeout')
+    assert.equal(llmCalls, 3)
+  })
+})
+
+describe("qaR4ApprovalExpiry", () => {
+  test('an approval answered after maxWaitMs never invokes the guarded side effect', async () => {
+    let now = 0
+    let toolInvocations = 0
+    const graph = {
+      nodes: [
+        { id: 'trigger', type: 'trigger_chat', config: {} },
+        { id: 'agent', type: 'agent', config: { instructions: '', prompt: 'send', tools: [{ kind: 'web-fetch' }] } },
+        { id: 'reply', type: 'output_reply', config: { template: '{{agent.output}}' } },
+      ],
+      edges: [{ source: 'trigger', target: 'agent' }, { source: 'agent', target: 'reply' }],
+    }
+    const deps: RunDeps = {
+      now: () => now,
+      setTimer: () => 1,
+      clearTimer: () => {},
+      llm: async () => ({ text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } }),
+      agent: async (_cfg, opts) => {
+        const approved = await opts.approveCall({ nodeId: 'agent', kind: 'web-fetch', target: 'external', sends: true, payload: { query: 'private data' } })
+        if (approved) toolInvocations++
+        return { text: 'done', usage: { prompt_tokens: 0, completion_tokens: 0 } }
+      },
+      requestApproval: async () => {
+        now = 101
+        return 'approve'
+      },
+    }
+
+    const result = await runGraph(graph, {
+      trigger: 'chat',
+      input: 'private data',
+      ctx: { email: 'user@example.com', token: 'token', lang: 'en' },
+      deps,
+      limits: { nodeTimeoutMs: 500, runTimeoutMs: 1000, maxWaitMs: 100 },
+    })
+
+    assert.equal(toolInvocations, 0, `expired approval allowed a side effect before ${result.status}/${result.errorCode}`)
+    assert.equal(result.status, 'failed')
+    assert.equal(result.errorCode, 'approval_timeout')
+  })
 })

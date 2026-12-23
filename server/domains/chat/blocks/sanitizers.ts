@@ -219,7 +219,7 @@ function sanitizeSsChart(raw: Json) {
   if (!raw || typeof raw !== 'object') return null
   // CH3's rule for sheets too: the model's type is never substituted. A known type is kept; anything else is kept as a short plain string (or absent) and
   // reported as `unknown_type`: the exporter writes the table plus a note and no chart (the code only: the kind is model text and is not logged).
-  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : typeof raw.kind === 'string' ? stripXmlInvalid(raw.kind).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 40) || undefined : undefined
+  const kind = SS_CHART_KINDS.has(raw.kind) ? raw.kind : typeof raw.kind === 'string' ? stripXmlInvalid(raw.kind).replace(/\p{Cc}+/gu, ' ').trim().slice(0, 40) || undefined : undefined
   if (kind === undefined || !SS_CHART_KINDS.has(kind)) logger.info('chart_spec sheet issues=unknown_type')
   const tableBlock = Number(raw.tableBlock)
   const categoryColumn = Number(raw.categoryColumn)

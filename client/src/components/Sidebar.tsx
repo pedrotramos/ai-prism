@@ -443,7 +443,8 @@ export default function Sidebar({
         ) : (
           // full width for the title; it gives up room on the
           // right only while the row actions are visible
-          // (hover, keyboard focus inside the row, touch screens)
+          // (hover, keyboard focus inside the row, touch screens); touch
+          // actions are 44px wide, so focus there reserves 4 x 44 / 3 x 44
           <button
             type="button"
             onClick={() => go(onSelect)(sNode.id)}
@@ -451,7 +452,7 @@ export default function Sidebar({
             className={`flex-1 min-w-0 min-h-9 text-left text-label py-2 pl-3 truncate rounded-control ${
               active ? 'text-[var(--text)]' : 'text-[var(--muted)] group-hover:text-[var(--text)]'
             } ${
-              isDeleting ? 'pr-9' : `pr-3 ${foreign ? '' : movable ? 'group-hover:pr-32 group-focus-within:pr-32' : 'group-hover:pr-24 group-focus-within:pr-24'} ${foreign ? '' : active ? (movable ? '[@media(hover:none)]:pr-48' : '[@media(hover:none)]:pr-36') : ''}`
+              isDeleting ? 'pr-9' : `pr-3 ${foreign ? '' : movable ? 'group-hover:pr-32 group-focus-within:pr-32' : 'group-hover:pr-24 group-focus-within:pr-24'} ${foreign ? '' : movable ? `${active ? '[@media(hover:none)]:pr-48 ' : ''}[@media(hover:none)]:group-focus-within:pr-48` : `${active ? '[@media(hover:none)]:pr-36 ' : ''}[@media(hover:none)]:group-focus-within:pr-36`}`
             }`}
             title={sNode.title}
           >

@@ -125,13 +125,12 @@ export function memoryApprovalStore({ timeoutMs = approvalTimeoutMs() }: { timeo
       return new Promise<ApprovalOutcome>((resolve, reject) => {
         const done = settled(r)
         if (done) return resolve(done)
-        let timer: ReturnType<typeof setTimeout> | undefined
         const finish = () => { clearTimeout(timer); r.waiters.delete(onChange); signal?.removeEventListener('abort', onAbort) }
         const onChange = () => { const s = settled(r); if (s) { finish(); resolve(s) } }
         const onAbort = () => { finish(); reject(signal!.reason ?? new DOMException('The operation was aborted.', 'AbortError')) }
         r.waiters.add(onChange)
         signal?.addEventListener('abort', onAbort, { once: true })
-        timer = setTimeout(onChange, Math.max(0, r.expiresAt - Date.now()) + 1)
+        const timer = setTimeout(onChange, Math.max(0, r.expiresAt - Date.now()) + 1)
         if (signal?.aborted) onAbort()
       })
     },

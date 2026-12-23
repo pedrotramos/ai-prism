@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/operations.md source-hash=a51e0bb4c36969a479134af82a99aa84f95c5078 status=current -->
+<!-- i18n: source=docs/operations.md source-hash=7474b18e29979ff974be5f05bafa035618ce223a status=current -->
 # Operación de AI Prism
 
 [English](../operations.md) · [Português (Brasil)](../pt-BR/operations.md) · **Español**
@@ -103,7 +103,8 @@ Mensajes que merecen una alerta manual (el inicio de `msg`, texto exacto):
 | Mensaje (inicio) | Significado | Acción |
 |---|---|---|
 | `AI Prism listening on :<porta>` | El proceso arrancó | Confirmar después de cada despliegue o reinicio |
-| `identity-binding: could not verify the forwarded token, allowing the request (…)` | El workspace no respondió a `SCIM /Me` (timeout, 5xx, scope); la petición pasó sin el vínculo correo ↔ token. Como máximo 1 línea por minuto | Si es frecuente: revisar el workspace y el scope `iam.current-user:read` del token OBO |
+| `identity-binding: could not verify the forwarded token, allowing a read-only request (…)` | El workspace no respondió a `SCIM /Me` (timeout, 5xx, scope); la petición pasó sin el vínculo correo ↔ token. Como máximo 1 línea por minuto | Si es frecuente: revisar el workspace y el scope `iam.current-user:read` del token OBO |
+| `identity-binding: could not verify the forwarded token, refusing a mutating request with 503 identity_unverified (…)` | La misma caída de arriba, en un POST/PUT/PATCH/DELETE: la solicitud se rechazó (S-01). Las rutas de admin también se rechazan, sin esta línea (la lectura pasa primero y `requireAdmin` la rechaza). Como máximo 1 línea por minuto | Revisa el workspace y el scope `iam.current-user:read`; ve la nota del operador abajo |
 | `identity-binding: identity_mismatch: … (IDENTITY_BINDING=warn, allowed)` / `identity-binding: invalid_token: …` | Modo `warn`: la divergencia se registró y la petición pasó | Diagnóstico del rollback; corregir la causa y volver a `enforce` ([SECURITY.md](SECURITY.md#vínculo-entre-correo-y-token-serveridentitybindingts)) |
 | `identity-binding: rejected a request: identity_mismatch` / `invalid_token` | Una petición llegó con un correo que no es del dueño del token, o con un token rechazado por el workspace, y recibió 401 | Ver [§6.5](#65-tokens-y-lakebase); si se repite sin explicación, es señal de un intento de suplantación |
 | `unhandled error on <MÉTODO> <rota> -> <status>:` | Error que ninguna ruta manejó (JSON mal formado, subida grande, excepción); el cliente recibió JSON genérico | Leer el detalle en la propia línea |
@@ -122,6 +123,8 @@ Mensajes que merecen una alerta manual (el inicio de `msg`, texto exacto):
 | `migrations: no privilege to record the schema version (42501: …)` | La identidad del app no puede crear ni escribir `schema_migrations`; el schema 1.x está completo y el app sigue | Ejecutar `scripts/migrate.mjs up` como dueño de las tablas ([§6.4](#64-migraciones-de-la-base)) |
 | `migrations: applied file changed: …` `[MIGRATION_CHECKSUM]` | Se editó un archivo de migración ya aplicado; el app no arranca | Restaurar el archivo publicado ([§6.4](#64-migraciones-de-la-base)) |
 | `limpeza de imagens da sessão falhou:` | No se borró el archivo del Volume | Limpieza manual si persiste |
+
+**Nota del operador, caída de SCIM (S-01):** en modo `enforce`, mientras el workspace no responde a `SCIM /Me`, las personas pueden abrir y leer sus chats, pero todo lo que cambia datos falla con un mensaje que se puede reintentar ("No pudimos verificar tu identidad en este momento…", HTTP 503 `identity_unverified`, `Retry-After: 30`): enviar un mensaje, crear o editar, conectar un proveedor A2A o una concesión de agendamiento y toda pantalla de admin. La sesión sigue activa y se recupera sola unos 30 s después de que el workspace responda (la respuesta no verificada se guarda 30 s). Una respuesta que ya está en streaming no se interrumpe. No hay nada que hacer en la app: corrige el workspace o el scope OBO. `IDENTITY_BINDING=warn` es el rollback de emergencia y restaura el permitir-y-avisar para todo.
 
 *Consultas de ejemplo:* con la salida de `apps logs` en un archivo local (cada línea JSON puede
 llevar un prefijo del recolector de logs, por eso el `grep -o`):
@@ -676,6 +679,7 @@ ya no están: comprueba la precondición antes y empieza el rollback solo cuando
 |---|---|---|
 | HTTP 401 en `/api/*` | Token ausente o vencido | Generar un token nuevo y reintentar |
 | HTTP 401 `{"code":"identity_mismatch"}` o `{"code":"invalid_token"}` | El correo del proxy no es el dueño del token, o el workspace rechazó el token (`server/identityBinding.ts`) | Si afecta a usuarios legítimos, define `IDENTITY_BINDING=warn` en el `env` de `app.yaml`, despliega y lee las líneas `identity-binding:` antes de volver a `enforce` |
+| HTTP 503 `{"code":"identity_unverified"}` | El workspace no pudo verificar el token (`SCIM /Me` caído o lento) y la solicitud es una mutación o una ruta de admin (S-01) | Reintenta en unos 30 s; si persiste, revisa el workspace y el scope OBO. Las lecturas no se ven afectadas |
 | HTTP 403 `{"code":"cross_site_request"}` | Escritura en `/api/*` desde otro origen (`server/csrfGuard.ts`) | Esperado para otro sitio. Si es la propia app, revisa que `DATABRICKS_APP_URL` y el `Host` que reenvía el proxy coincidan con la URL abierta en el navegador |
 | HTTP 302 en la raíz o en el smoke ("redirect de login") | El proxy no aceptó la credencial | Verificar el profile/token y el acceso a la app |
 | `External authorization failed` o SQLSTATE `28000` | Host de Lakebase incorrecto para este workspace | Revisar los recursos y la inyección de `PG_ENDPOINT`/`PGHOST` (ver el comentario en `app.yaml`). No fijar el host en `app.yaml` |

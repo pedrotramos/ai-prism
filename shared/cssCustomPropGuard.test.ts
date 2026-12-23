@@ -1,11 +1,14 @@
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { stripRemoteCustomProps, stripRemoteCustomPropsCss, cssValueFetchesForeign, decodeCssEscapes, hasControlChars } from './cssCustomPropGuard.ts'
+import { buildSlideDocument } from './slideDocument.ts'
+import { decodeHTMLAttribute } from 'entities'
+import { readFileSync } from 'node:fs'
+
 // A slide document never carries a custom property whose value fetches a foreign URL (QA r2): `--x:url(https://…)` is inert until some `var(--x)` elsewhere in the
 // slide (or the DS) uses it, and then the browser fetches it with no click. The guard reads the CSS the way a browser does (escapes and comments decoded) and drops
 // the declaration, wherever it is written: a <style> block, a style attribute, the DS stylesheet.
 //   node --test shared/cssCustomPropGuard.test.ts
-import test from 'node:test'
-import assert from 'node:assert/strict'
-import { stripRemoteCustomProps, stripRemoteCustomPropsCss, cssValueFetchesForeign, decodeCssEscapes } from './cssCustomPropGuard.ts'
-import { buildSlideDocument } from './slideDocument.ts'
 
 const U = 'https://example.invalid/pixel'
 const sty = (css: string) => `<section class="slide"><style>${css}</style><p>t</p></section>`
@@ -195,7 +198,6 @@ test('stripRemoteCustomProps: tokenizing is linear on hostile attribute soup', (
 })
 
 // ---- r4: HTML5 character references (named, legacy without a semicolon, numeric) decoded as the spec says; what cannot be decoded fails closed ----------------
-import { decodeHTMLAttribute } from 'entities'
 
 // Every named reference of the HTML spec whose value is one character CSS reads as syntax. The list is the whole table filtered for those characters (taken from the
 // WHATWG entity table, python's html.entities.html5, 2231 entries: 10 names); the test below checks each against the decoder the guard uses.
@@ -315,7 +317,6 @@ test('the decoder is the HTML spec\'s: the same text the browser decodes (cross-
 })
 
 // ---- r5 (D124): no substitute-and-restore. A C0 control character or an undecodable reference drops the WHOLE style attribute; in a <style> block the whole block's CSS ----
-import { readFileSync } from 'node:fs'
 
 const CONTROLS: Record<string, string> = {
   'raw U+0001': '\u0001',
@@ -412,7 +413,6 @@ test('stripRemoteCustomProps: control characters and references stay linear (ste
 })
 
 // ---- r6: the escape scanner follows the spec bound (1-6 hex digits, one optional whitespace), so a 7th hex character is a literal; and the token style is guarded whole ----
-import { hasControlChars } from './cssCustomPropGuard.ts'
 
 // after the escape: another hex digit, a non-hex character, each kind of whitespace, the end of the text
 const AFTER: Record<string, string> = { 'a hex digit': 'a', 'another hex digit': 'F', 'a digit': '7', 'a non-hex letter': 'g', 'a quote': "'", 'a semicolon': ';', 'a space': ' ', 'a tab': '\t', 'a newline': '\n', 'CRLF': '\r\n', 'a form feed': '\f', 'EOF': '' }
@@ -471,4 +471,17 @@ test('hasControlChars: CRLF continuations keep comment-like text inside a string
   const css = '.k{content:"x\\\r\n/*\\0*/"}'
   assert.equal(hasControlChars(css), true)
   assert.equal(stripRemoteCustomPropsCss(css), '')
+})
+
+describe("r6CssNulEscapeAudit", () => {
+  const escapedNull = String.raw`\000000a`
+
+  test('D124: escaped NUL followed by hex drops the whole style attribute', () => {
+    const html = `<section style="color:red${escapedNull};--payload:url(https://probe.invalid/x);background-image:var(--payload)"></section>`
+    assert.doesNotMatch(stripRemoteCustomProps(html), /style=/)
+  })
+
+  test('D124: escaped NUL followed by hex empties the whole style block', () => {
+    assert.equal(stripRemoteCustomPropsCss(`.probe{color:red${escapedNull}}`), '')
+  })
 })

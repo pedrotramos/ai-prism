@@ -315,3 +315,125 @@ test('sheet: the header X on a never-accepted preview still closes silently', as
   await expect(prompt(page)).toHaveCount(0)
   await ctx.close()
 })
+
+test.describe("qa-w3-9-active-chat", () => {
+  const { ids, routes } = loadFixtures()
+  const blocks = JSON.parse(routes[`GET /api/sessions/${ids.s1}/messages`].body).messages.find((m) => m.id === '60').blocks
+  const deckBlock = blocks.find((b) => b.type === 'deck-html')
+
+  test('reselecting the current chat does not ask to close its dirty studio', async ({ browser, baseURL }) => {
+    const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+    const page = await ctx.newPage()
+    const deck = { id: ids.deck, sessionId: ids.s1, title: deckBlock.title, slides: [...deckBlock.slides], format: 'html' }
+    await ctx.route(`**/api/decks/${ids.deck}`, (route) => route.fulfill({ json: { deck } }))
+
+    await page.goto(`${baseURL}/#/chat/${ids.s1}`, { waitUntil: 'domcontentloaded' })
+    await page.getByText('Open in Slides Studio').first().click()
+    const studio = page.locator('[data-studio="deck"]')
+    await expect(studio).toBeVisible()
+    await studio.getByRole('button', { name: 'Edit', exact: true }).click()
+    await studio.getByRole('button', { name: 'Add slide' }).click()
+    await expect(studio).toHaveAttribute('data-studio-dirty', '')
+
+    const expand = page.getByRole('button', { name: 'Expand sidebar' })
+    if (await expand.isVisible()) await expand.click()
+    await page.getByRole('navigation', { name: 'Conversations' })
+      .getByRole('button', { name: 'Q3 revenue by region — analysis', exact: true }).click()
+
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
+    await expect(studio).toBeVisible()
+    await expect(studio).toHaveAttribute('data-studio-dirty', '')
+    await ctx.close()
+  })
+})
+
+test.describe("qa-w3-9-second-back", () => {
+  const { ids, routes } = loadFixtures()
+  const blocks = JSON.parse(routes[`GET /api/sessions/${ids.s1}/messages`].body).messages.find((m) => m.id === '60').blocks
+  const deckBlock = blocks.find((b) => b.type === 'deck-html')
+
+  test('a second browser Back during a navigation prompt stays ignored and leaves URL aligned after Discard', async ({ browser, baseURL }) => {
+    const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+    const page = await ctx.newPage()
+    const deck = { id: ids.deck, sessionId: ids.s1, title: deckBlock.title, slides: [...deckBlock.slides], format: 'html' }
+    await ctx.route(`**/api/decks/${ids.deck}`, (route) => route.fulfill({ json: { deck } }))
+
+    await page.goto(`${baseURL}/#/chat/${ids.s3}`, { waitUntil: 'domcontentloaded' })
+    const sidebar = async () => {
+      const expand = page.getByRole('button', { name: 'Expand sidebar' })
+      if (await expand.isVisible()) await expand.click()
+      return page.getByRole('navigation', { name: 'Conversations' })
+    }
+    await (await sidebar()).getByRole('button', { name: 'Fix flaky pytest in ingestion job', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s2}$`))
+    await (await sidebar()).getByRole('button', { name: 'Q3 revenue by region — analysis', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
+
+    await page.getByText('Open in Slides Studio').first().click()
+    const studio = page.locator('[data-studio="deck"]')
+    await expect(studio).toBeVisible()
+    await studio.getByRole('button', { name: 'Edit', exact: true }).click()
+    await studio.getByRole('button', { name: 'Add slide' }).click()
+    await expect(studio).toHaveAttribute('data-studio-dirty', '')
+
+    await page.goBack()
+    const prompt = page.getByRole('alertdialog')
+    await expect(prompt).toBeVisible()
+    await page.goBack() // a second popstate while the first leave guard is still awaiting the decision
+    await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
+    await expect(prompt).toBeVisible()
+    await prompt.getByRole('button', { name: 'Discard' }).click()
+
+    await expect(page.getByRole('heading', { name: 'Fix flaky pytest in ingestion job' })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s2}$`))
+    await ctx.close()
+  })
+})
+
+test.describe("qa-w3-9-spreadsheet-pending-save", () => {
+  const { ids } = loadFixtures()
+  const blocks = JSON.parse(loadFixtures().routes[`GET /api/sessions/${ids.s1}/messages`].body).messages.find((m) => m.id === '60').blocks
+  const sheetBlock = blocks.find((b) => b.type === 'spreadsheet')
+  const sheet = { id: ids.sheet, title: sheetBlock.title, sheets: sheetBlock.sheets }
+  const otherChat = 'Fix flaky pytest in ingestion job'
+
+  test('spreadsheet: a failed accepted edit remains available when the user changes chats', async ({ browser, baseURL }) => {
+    const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+    const page = await ctx.newPage()
+    let patchCount = 0
+    await ctx.route(`**/api/spreadsheets/${ids.sheet}/tweak`, (route) =>
+      route.fulfill({ json: { spreadsheet: { ...sheet, title: `${sheet.title} revised` }, model: 'test-model' } }))
+    await ctx.route(`**/api/spreadsheets/${ids.sheet}`, (route) => {
+      if (route.request().method() === 'PATCH') {
+        patchCount++
+        return route.fulfill({ status: 500, json: { error: 'save failed' } })
+      }
+      return route.fulfill({ json: { spreadsheet: sheet } })
+    })
+
+    await page.goto(`${baseURL}/#/chat/${ids.s1}`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: 'Open studio', exact: true }).click()
+    const studio = page.locator('[data-studio="sheet"]')
+    await expect(studio).toBeVisible()
+    const panel = studio.locator('[data-studio-ai-panel]')
+    await panel.getByRole('textbox').fill('Change the workbook title')
+    await panel.getByRole('button', { name: /Apply/ }).click()
+    await expect(panel.getByRole('button', { name: 'Accept & save' })).toBeVisible()
+    await panel.getByRole('button', { name: 'Accept & save' }).click()
+    await expect.poll(() => patchCount).toBe(1)
+    await expect(studio.getByRole('status')).toHaveAttribute('data-save-status', 'error')
+    await expect(studio.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    const expand = page.getByRole('button', { name: 'Expand sidebar' })
+    if (await expand.isVisible()) await expand.click()
+    await page.getByRole('navigation', { name: 'Conversations' })
+      .getByRole('button', { name: otherChat, exact: true }).click()
+
+    // A failed accepted edit is still unsaved, so leaving must be refused until it is saved or explicitly discarded.
+    await expect(page.getByRole('alertdialog')).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`#/chat/${ids.s1}$`))
+    await expect(studio.getByRole('button', { name: 'Retry' })).toBeVisible()
+    await ctx.close()
+  })
+})

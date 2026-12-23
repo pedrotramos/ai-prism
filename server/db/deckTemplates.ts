@@ -42,7 +42,7 @@ export function extractFirstTemplateSlide(html: unknown): string {
   // first element with a `slide` class — scan balanced <div> depth from its start
   const start = /<div[^>]*class="[^"]*\bslide\b[^"]*"[^>]*>/i.exec(html)
   if (!start) return ''
-  let i = start.index
+  const i = start.index
   let depth = 0
   let j = i
   const n = html.length
@@ -60,7 +60,7 @@ export function extractFirstTemplateSlide(html: unknown): string {
       j++
     }
   }
-  let slide = html.slice(i, j)
+  const slide = html.slice(i, j)
   if (!slide) return ''
   // The DS's base typography targets the <section> the <deck-stage> component
   // wraps each slide in (e.g. `section{font-family:var(--font-sans)}`). We pull

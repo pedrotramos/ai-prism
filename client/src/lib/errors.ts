@@ -14,11 +14,13 @@ const MAX_DETAIL = 2000
 // first match wins; ordered from the most specific signal to the vaguest
 type ErrorKind =
   | 'network' | 'unavailable' | 'rateLimited' | 'unauthorized' | 'forbidden' | 'readOnly'
-  | 'shareReadOnly' | 'liveShared' | 'revisionRequired' | 'turnInFlight'
+  | 'identityUnverified' | 'shareReadOnly' | 'liveShared' | 'revisionRequired' | 'turnInFlight'
   | 'tooLarge' | 'timeout' | 'notFound' | 'server' | 'aborted' | 'unknown'
 
 // the codes of live sharing (SH7), each more specific than the status (403, 409, 428) that carries it
+// S-01: the identity could not be verified (workspace SCIM down): 503, retry in a moment; the session is NOT over
 const CODE_RULES: [ErrorKind, RegExp][] = [
+  ['identityUnverified', /identity_unverified/i],
   ['shareReadOnly', /share_read_only/i],
   ['liveShared', /live_shared/i],
   ['revisionRequired', /revision_required/i],

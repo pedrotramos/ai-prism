@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSlideDocument, buildDeckTokenStyle, slideDocVersionOf, SLIDE_STAGE_W, SLIDE_STAGE_H } from './slideDocument.ts'
 import { DECK_ASSET_FALLBACK_CSS, buildDeckAssetMap, resolveDeckAssets } from './deckPlaceholders.ts'
@@ -179,4 +179,22 @@ test('check mode: an unresolved NON-logo asset still reports (kept id + missing 
 
 test('edit mode: a logo-less DS keeps the symbolic logo marker for the save round trip', () => {
   assert.match(buildSlideDocument(LOGO_SLIDE, NO_LOGO_DS, { version: 2, mode: 'edit' }), /<img[^>]*data-ds-logo/)
+})
+
+describe("r4CssEntityAudit", () => {
+  test('D121 RED: HTML named references cannot hide a remote custom property in a style attribute', () => {
+    const section = '<section style="--remote:url&lpar;https&colon;//example.invalid/pixel&rpar;;background-image:var&lpar;--remote&rpar;"></section>'
+    const rendered = buildSlideDocument(section, null, { version: 1, mode: 'view' })
+    assert.doesNotMatch(rendered, /example\.invalid/)
+  })
+})
+
+describe("r5CssMarkerCollisionAudit", () => {
+  test('D122 RED: attacker-supplied marker text cannot create a declaration after filtering', () => {
+    const marker = '\u00010\u0001'
+    const section = `<section style="--seed:url(https://seed.invalid/pixel);color:red&bogus;${marker}--payload:url(https://payload.invalid/pixel);background-image:var(--payload)"></section>`
+    const document = buildSlideDocument(section, null, { version: 1, mode: 'view' })
+    const style = document.match(/<section style="([^"]*)"/)?.[1] ?? ''
+    assert.doesNotMatch(style, /;--payload:/)
+  })
 })

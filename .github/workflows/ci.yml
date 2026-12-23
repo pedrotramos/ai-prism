@@ -95,6 +95,10 @@ jobs:
         # so this step proves on every PR that the app still builds from a clean checkout.
         run: npm run bundle
 
+      - name: Bundle budget (initial entry and chart chunks)
+        # Fails when the initial entry chunk grows past the baseline in scripts/check-chart-chunks.mjs, or a chart chunk passes 250 KB gzip.
+        run: node scripts/check-chart-chunks.mjs
+
       - name: Privacy guard on the built bundle
         # server-dist is build output, not tracked: scan the one `npm run bundle` just wrote.
         run: node --test tests/privacyEmails.test.mjs

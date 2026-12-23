@@ -111,7 +111,6 @@ export async function resolveUcFunctionRefCached(email: string, token: string, r
 /** A UC identifier as a backtick-quoted SQL identifier (security C-01): control characters are refused (Unicode Cc incl. C0/C1/DEL, Cf incl. bidi and zero-width, lone surrogates, line/paragraph separators), an embedded backtick is doubled. */
 export function quoteIdent(id: unknown): string {
   if (typeof id !== 'string' || !id.length) throw new Error('invalid identifier')
-  // eslint-disable-next-line no-control-regex
   if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(id)) throw new Error('invalid identifier')
   return `\`${id.replace(/`/g, '``')}\``
 }

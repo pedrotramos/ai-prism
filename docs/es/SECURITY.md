@@ -1,4 +1,4 @@
-<!-- i18n: source=SECURITY.md source-hash=9d40b6d05afbd432ba43430e6b04487884f6e5c6 status=current -->
+<!-- i18n: source=SECURITY.md source-hash=d746e1f95983e89e2e7613d088f384a3fafd533b status=current -->
 # Política de seguridad
 
 [English](../../SECURITY.md) · [Português (Brasil)](../pt-BR/SECURITY.md) · **Español**
@@ -48,13 +48,13 @@ El correo del header delimita todas las consultas, y Lakebase se conecta como el
 
 - El correo del header debe ser igual al `userName` **o** a cualquier `emails[].value` del dueño del token (comparación sin distinguir mayúsculas y minúsculas). Basta con una coincidencia: un `userName` que no es un correo (un usuario externo, como `nome_dominio#EXT#@tenant…`, o un login que no es un correo) pasa si el correo está en `emails`. Solo cuando ninguno coincide la respuesta es **401** `{"code":"identity_mismatch"}`. Ningún otro campo cuenta: el `applicationId` de un service principal no prueba la posesión de un correo, y un `/Me` sin `userName` ni `emails` (token de service principal) da `identity_mismatch` en `enforce`. Si la app debe atender llamadas de service principal a través del proxy, usa `warn` y revisa en los logs qué reenvía el proxy hacia ellas. Un token que el workspace rechaza (401, o 403 "Invalid access token") da **401** `{"code":"invalid_token"}`.
 - Un resultado definitivo se guarda en caché durante 5 min (uno sin verificar, como un timeout o un 5xx, durante 30 s), indexado por el `sha256` del token (nunca el token en texto plano), en un LRU acotado. Las solicitudes simultáneas con el mismo token hacen una sola consulta.
-- **Primero la disponibilidad:** si el workspace no responde de forma definitiva (timeout de 3 s, 5xx, 403 por un scope faltante, `DATABRICKS_HOST` sin definir), la solicitud pasa y el log registra `identity-binding: could not verify…` como máximo una vez por minuto. Solo una respuesta definitiva bloquea.
+- **Cierra para los cambios (S-01, decisión D19):** si el workspace no responde de forma definitiva (timeout de 3 s, 5xx, 403 por un scope faltante, `DATABRICKS_HOST` sin definir), en modo `enforce` una lectura simple (GET, HEAD, OPTIONS) pasa y el log registra `identity-binding: could not verify…` como máximo una vez por minuto, pero una **solicitud que modifica datos** (cualquier otro método), **toda ruta de admin** (cualquier método) y los GET de inicio/retorno de OAuth (conexiones A2A, concesiones de agendamiento) reciben **503** `{"code":"identity_unverified"}` con `Retry-After`. El cliente muestra un mensaje para reintentar y no cierra la sesión; un stream ya abierto no se corta. Una respuesta definitiva sigue bloqueando como antes (401).
 
 | `IDENTITY_BINDING` | Efecto |
 |---|---|
 | (sin definir) | `enforce` en el runtime de Apps; `off` en desarrollo local |
-| `enforce` | Divergencia o token inválido → 401 |
-| `warn` | Divergencia o token inválido **no se rechaza**: solo genera un log (`identity-binding: identity_mismatch: …` o `identity-binding: invalid_token: …`) y la solicitud pasa. Es el **rollback seguro** si un workspace se comporta de forma inesperada (por ejemplo, usuarios legítimos que reciben 401) |
+| `enforce` | Divergencia o token inválido → 401; token que no se puede verificar (workspace caído) → 503 `identity_unverified` para cambios y rutas de admin, lecturas permitidas con una advertencia |
+| `warn` | Divergencia o token inválido **no se rechaza**: solo genera un log (`identity-binding: identity_mismatch: …` o `identity-binding: invalid_token: …`) y la solicitud pasa (un token no verificable también: `warn` nunca responde 503). Es el **rollback de emergencia** si un workspace se comporta de forma inesperada (por ejemplo, usuarios legítimos que reciben 401) |
 | `off` | Desactiva la verificación (el comportamiento anterior; ninguna consulta al workspace) |
 
 Defínelo en el `env` de `app.yaml` (el `config.env` de `databricks.yml` no llega a la app). Un valor inválido cae en el valor por defecto (`enforce` en el runtime): un error de tipeo nunca desactiva la verificación.

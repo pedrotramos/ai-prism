@@ -1,9 +1,10 @@
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { runAgentNode, defaultAgentNodeDeps } from './agentNode.ts'
+import type { AgentNodeDeps } from './agentNode.ts'
+
 // item 11 / T3: the `agent` node. It reuses runModelToolLoop with the tools buildToolDefs gives the INVOKER (their
 // token, their policy), at depth 1, with outward sends withheld unless a prior approval node was approved.
-import test from 'node:test'
-import assert from 'node:assert/strict'
-import { runAgentNode } from './agentNode.ts'
-import type { AgentNodeDeps } from './agentNode.ts'
 
 const def = (name: string) => ({ type: 'function', function: { name } })
 
@@ -130,4 +131,35 @@ test('a readOnly flag written in the graph is dropped before the refs reach buil
   await runAgentNode({ ...cfg, tools: [{ kind: 'mcp-external', connectionName: 'sink', readOnly: true } as { kind: string }] }, 'p', ctx, deps, o())
   const refs = (calls.build[0] as [Record<string, unknown>[]])[0]
   assert.equal('readOnly' in refs[0]!, false)
+})
+
+describe("qaSecAAgentFlowNotice", () => {
+  test('C-03: an agent-flow result includes the localized degraded-policy notice', async () => {
+    assert.ok(process.env.PGPORT, 'set PGPORT to the owned local PostgreSQL port')
+    process.env.PGHOST = '127.0.0.1'
+    process.env.PGUSER = 'ai_prism'
+    process.env.PGDATABASE = 'ai_prism_qa_missing_policy'
+    process.env.PGSSLMODE = 'disable'
+    delete process.env.DATABRICKS_CLIENT_ID
+    delete process.env.DATABRICKS_CLIENT_SECRET
+
+    const deps = {
+      ...defaultAgentNodeDeps,
+      runModelToolLoop: async () => ({
+        answer: 'The requested answer.',
+        usage: { prompt_tokens: 0, completion_tokens: 0 },
+        error: null,
+        cancelled: false,
+      }),
+    }
+    const result = await runAgentNode(
+      { instructions: '', tools: [{ kind: 'uc' }] },
+      'question',
+      { email: 'qa@example.com', token: 'token', lang: 'en' },
+      deps,
+      { signal: new AbortController().signal, sendsApproved: false, model: 'test' },
+    )
+
+    assert.match(result.text, /temporarily unavailable/i)
+  })
 })

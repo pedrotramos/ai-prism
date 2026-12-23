@@ -7,7 +7,7 @@ import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { readFileSync } from 'node:fs'
 import { routeToolUsage } from './web-search-cost-fixtures.mjs'
-import { newVariantContext, contextOptions, FETCH_SHIM, AXE_TAGS, VARIANTS, variantName } from './lib.mjs'
+import { newVariantContext, contextOptions, FETCH_SHIM, AXE_TAGS, VARIANTS, variantName, SCREENS, loadFixtures } from './lib.mjs'
 
 // The page builds its default "Last 30 days" period from the browser clock
 // (costsData.js presetPeriod). Every context here freezes Date at NOW, so the
@@ -405,3 +405,89 @@ for (const [locale, label, tip, shot] of [
     await ctx.close()
   })
 }
+
+test.describe("qa-p1-cost-kind-red", () => {
+  const { ids } = loadFixtures()
+  const SUMMARY = {
+    month: { usd: 0.75, resetsAt: '2026-12-01T00:00:00.000Z', timezone: 'UTC', estimated: false, unpriced: true },
+    session: {
+      id: '25',
+      usd: 0.37,
+      estimated: false,
+      unpriced: true,
+      byKind: {
+        chat: { calls: 3, usd: 0.2 },
+        image: { calls: 2, usd: 0.17 },
+      },
+    },
+  }
+
+  async function openCostScreen(browser, baseURL) {
+    const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+    const page = await ctx.newPage()
+    await page.route(/\/api\/usage\/summary\?sessionId=25(?:&|$)/, async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SUMMARY) })
+    })
+    await SCREENS['chat-rich'](page, baseURL, ids)
+    const box = page.getByRole('textbox', { name: 'Message' })
+    await box.fill('/cost')
+    await box.press('Enter')
+    return { ctx, page }
+  }
+
+  test('QA regression probe: /cost exposes the current chat usage by kind', async ({ browser, baseURL }) => {
+    const { ctx, page } = await openCostScreen(browser, baseURL)
+    try {
+      await expect(page.getByText(/Answers\s·\s3×/)).toBeVisible()
+      // the overhead (images among it) is one line that opens into its parts
+      await page.getByTestId('meter-session-overhead').getByRole('button').click()
+      await expect(page.getByText(/Images\s·\s2×/)).toBeVisible()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  test('QA regression probe: /cost warns when some usage has no configured price', async ({ browser, baseURL }) => {
+    const { ctx, page } = await openCostScreen(browser, baseURL)
+    try {
+      await expect(page.getByText('A model you used has no price configured and is not included in the total.', { exact: true })).toBeVisible()
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+test.describe("qa-p1-r2-race", () => {
+  const { ids } = loadFixtures()
+  const SUMMARY = { month: { usd: 0.75 }, session: { id: '25', usd: 0.37, byKind: { chat: { calls: 3, usd: 0.2 } } } }
+
+  test('/cost stays closed when its pending response belongs to the previous conversation', async ({ browser, baseURL }) => {
+    const ctx = await newVariantContext(browser, { theme: 'dark', mobile: false })
+    const page = await ctx.newPage()
+    let release
+    let requestStarted
+    const started = new Promise((resolve) => { requestStarted = resolve })
+    const gate = new Promise((resolve) => { release = resolve })
+    await page.route(/\/api\/usage\/summary\?sessionId=25(?:&|$)/, async (route) => {
+      requestStarted()
+      await gate
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SUMMARY) })
+    })
+    try {
+      await SCREENS['chat-rich'](page, baseURL, ids)
+      const box = page.getByRole('textbox', { name: 'Message' })
+      await box.fill('/cost')
+      await box.press('Enter')
+      await started
+      const response = page.waitForResponse(/\/api\/usage\/summary\?sessionId=25(?:&|$)/)
+      await page.evaluate((id) => { window.location.hash = `#/chat/${id}` }, ids.s2)
+      await expect(page.locator('main h1')).toHaveText('Fix flaky pytest in ingestion job')
+      release()
+      await response
+      await expect(page.getByRole('dialog', { name: 'Spent this month' })).toHaveCount(0)
+    } finally {
+      release()
+      await ctx.close()
+    }
+  })
+})
