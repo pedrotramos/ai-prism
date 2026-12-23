@@ -298,7 +298,7 @@ for (const flavor of ['sh', 'ps1']) {
     assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'privilege_model_1_0' })
     assert.match(res.out, /key store: secret_scope/i)
     assert.ok(grantedNothing(b), 'rung 3 grants nothing: the app SP creates its own scope')
-    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0, 'no schema (rung 2 is off) and no scope created by the deploy')
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'schemas' || (c.argv[0] === 'secrets' && c.argv[1] !== 'list-scopes')).length, 0, 'no schema (rung 2 is off), no scope created and no ACL put (the only secrets call is the list-scopes lookup)')
     assert.ok(clientIdOn(b), 'the schedules ARE enabled on the fallback')
   })
 
@@ -396,7 +396,7 @@ for (const flavor of ['sh', 'ps1']) {
   t('--key-store secret_scope (operator): skips detection and every grant; reason operator; K2 reads it back', (b, go) => {
     const res = go(['--key-store', 'secret_scope', ...GRANT_ARGS])
     assert.equal(res.code, 0, res.out)
-    assert.equal(res.calls.filter((c) => c.argv[0] === 'grants' || c.argv[0] === 'schemas' || c.argv[0] === 'secrets').length, 0)
+    assert.equal(res.calls.filter((c) => c.argv[0] === 'grants' || c.argv[0] === 'schemas' || (c.argv[0] === 'secrets' && c.argv[1] !== 'list-scopes')).length, 0)
     assert.deepEqual(appConfig(appYaml(b)), { ok: true, backend: 'secret_scope', location: SCOPE_NAME, reason: 'operator' })
     assert.ok(clientIdOn(b))
   })

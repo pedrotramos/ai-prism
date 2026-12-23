@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=eb73f28bf2e02a669f81a6d317159e6c61cc532a status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=92c76612404449cac122c4de58b1f15aca21ee28 status=current -->
 # Tarefas agendadas
 
 [English](../schedules.md) · **Português (Brasil)** · [Español](../es/schedules.md)
@@ -106,6 +106,15 @@ Duas pessoas, uma vez. Nada aqui se repete.
    caminho de `uc` para `secret_scope` é a flag do operador `./deploy.sh --account-profile <ACCOUNT_PROFILE>
    --key-store secret_scope <PROFILE>` (uma ferramenta de incidente; `--key-store uc` é a substituição oposta; ambas pulam a
    detecção e aparecem com o motivo `operator`). `scripts/schedules-oauth.sh:344-350,358-361`, `deploy.sh:45-49`.
+
+   **O app foi apagado e recriado (`secret_scope`).** Um Databricks App recriado recebe um service principal **novo**, mas o scope
+   `aiprism-<nome do app>-schedule-keys` (com o seu chaveiro) continua existindo e ninguém mais tem ACL nele, então o app registra
+   `token key ring: load failed (key_store_unavailable)` e o card diz que o key store está indisponível. Rode o deploy de novo com
+   `--account-profile`: quando o key store escolhido é `secret_scope` e o scope já existe, o deploy (rodado por um admin do workspace)
+   dá ao service principal do app `MANAGE` nele com `secrets put-acl`. É idempotente, nunca remove outra ACL, nunca lê nem grava um
+   segredo e não imprime nenhum principal. A chave existente é **mantida** (as autorizações guardadas são cifradas com ela; girá-la ou
+   apagá-la as encerraria). Se o scope ainda não existe, nada muda: o app o cria. Se a ACL não puder ser definida, o script avisa e os
+   agendamentos ficam desativados (status de saída 0, como nas outras falhas de grant).
 
    **O que "desativado" significa e como corrigir.** O `app.yaml` fica sem os valores do key store, os agendamentos aparecem
    como *não configurados* e o script imprime um aviso com a causa e o comando para rodar de novo. A integração continua
@@ -279,7 +288,7 @@ chaves**, o botão **Rotacionar chave agora**, só para incidentes, e um link de
 | Estado no card | Quando | O que significa e o que fazer |
 |---|---|---|
 | "Ainda não há chave utilizável" (`missing`) | o chaveiro não pôde ser carregado (`keyRingState = key_unavailable`) | nada está em cache e ainda não existe chave, ou o store não pôde ser alcançado: transitório. O app cria a primeira chave sozinho logo depois do primeiro acesso (veja [primeiro deploy](#o-passo-único-do-deploy)); se continuar assim, confira se o app alcança o store ou rode o deploy de novo com `--account-profile` |
-| "O armazenamento de chaves não está disponível para o app, então os agendamentos estão desativados" (`unavailable`) | `keyRingState = uc_secrets_unavailable` ou `key_store_unavailable`: o app não pode usar os segredos do Unity Catalog (ou não tem um scope utilizável) | **os agendamentos estão desativados.** Corrija a causa e rode o deploy de novo com `--account-profile`. Em um metastore 1.0 o deploy escolhe sozinho o secret scope, então você só deveria ver isto quando a concessão falhou por outro motivo |
+| "O armazenamento de chaves não está disponível para o app, então os agendamentos estão desativados" (`unavailable`) | `keyRingState = uc_secrets_unavailable` ou `key_store_unavailable`: o app não pode usar os segredos do Unity Catalog (ou não tem um scope utilizável) | **os agendamentos estão desativados.** Corrija a causa e rode o deploy de novo com `--account-profile`. Em um metastore 1.0 o deploy escolhe sozinho o secret scope, então você só deveria ver isto quando a concessão falhou por outro motivo. Depois de apagar e recriar o app em `secret_scope`, o scope existe mas o novo service principal não tem acesso: rode o deploy de novo com `--account-profile` |
 | "O armazenamento de chaves não está configurado corretamente, então os agendamentos estão desativados" (`not_configured`) | `keyRingState = not_configured`: os valores do key store estão ausentes ou malformados (`key_store_misconfigured`; falha fechada) | rode o deploy de novo |
 | "O secret scope pode ser lido por outras pessoas, então nenhuma chave nova é criada e nada novo é selado" (`exposed`) | a ACL do scope não é exatamente `{service principal do app: MANAGE}`: uma entrada extra, um nome que outra pessoa tomou, ou uma ACL que o app não consegue ler (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/domains/schedules/keyRotation.ts:141-148`) | as autorizações guardadas continuam descriptografando. O app nunca remove a ACL de outra pessoa: um administrador do workspace remove a entrada extra uma vez, e o estado some na próxima verificação da rotação. A visão também lista as entidades extras (`exposedPrincipals`), que o card não mostra |
 | "Chaves antigas ainda são lidas de outro lugar depois de uma troca de backend ({n})" (`draining`) | `keyStore.draining > 0` | nada a fazer: elas se aposentam sozinhas |

@@ -447,11 +447,51 @@ def scope_values(reason):
     return {'SCHEDULES_KEY_STORE': 'secret_scope', 'SCHEDULES_KEY_SCOPE': scope, 'SCHEDULES_KEY_STORE_REASON': reason}
 
 
+def ensure_scope_acl(scope):
+    """secret_scope on a scope that ALREADY exists (an app deleted and recreated gets a NEW service principal and nobody holds an ACL on the old scope):
+    the deployer (a workspace admin) gives the app SP MANAGE through put-acl. Idempotent (skipped when the SP already has MANAGE), never removes another ACL,
+    never touches a secret (the key ring is kept: users' stored grants are encrypted with it). No scope yet -> nothing (the app creates it and owns it).
+    Returns True when nothing is left to do, False when the scope exists and the ACL could not be ensured. Nothing the CLI says is printed."""
+    rc, out, _ = cli(['secrets', 'list-scopes', '-p', profile, '-o', 'json'])
+    if rc != 0:
+        return False
+    try:
+        d = json.loads(out) if out.strip() else []
+    except ValueError:
+        return False
+    rows = d.get('scopes', []) if isinstance(d, dict) else d
+    if not any(isinstance(r, dict) and r.get('name') == scope for r in rows or []):
+        return True
+    if not sp:
+        return False
+    rc, out, _ = cli(['secrets', 'list-acls', scope, '-p', profile, '-o', 'json'])
+    if rc != 0:
+        return False
+    try:
+        d = json.loads(out) if out.strip() else []
+    except ValueError:
+        return False
+    acls = d.get('items', []) if isinstance(d, dict) else d
+    if any(isinstance(a, dict) and a.get('principal') == sp and a.get('permission') == 'MANAGE' for a in acls or []):
+        return True
+    rc, _, _ = cli(['secrets', 'put-acl', scope, sp, 'MANAGE', '-p', profile])
+    if rc != 0:
+        return False
+    print('==> key store: the app now has MANAGE on the existing secret scope (its key ring is kept)')
+    return True
+
+
+def scope_decision(reason):
+    v = scope_values(reason)
+    if not v:
+        return None, 'scope_name'
+    return (v, None) if ensure_scope_acl(v['SCHEDULES_KEY_SCOPE']) else (None, 'scope_acl')
+
+
 def decide():
     """The key ladder (design 15.20.3). Returns (values, why_disabled): the key-store values to write, or None with the reason schedules stay off."""
     if key_store_override == 'secret_scope':
-        v = scope_values('operator')
-        return (v, None) if v else (None, 'scope_name')
+        return scope_decision('operator')
     r = grant_app_schema()
     if r == 'ok':
         v = {'SCHEDULES_KEY_STORE': 'uc'}
@@ -468,8 +508,7 @@ def decide():
         return {'SCHEDULES_KEY_STORE': 'uc', 'SCHEDULES_KEY_SCHEMA': OWNED_SCHEMA, 'SCHEDULES_KEY_STORE_REASON': 'privilege_model_1_0'}, None
     if owned_uc:
         return None, 'sticky_uc'  # rung 2's uc is kept (and re-verified) without the opt-in; if it cannot be verified, disable rather than downgrade
-    v = scope_values('privilege_model_1_0')
-    return (v, None) if v else (None, 'scope_name')
+    return scope_decision('privilege_model_1_0')
 
 
 key_values, disabled_because = decide()
@@ -480,6 +519,10 @@ if key_values is None:
               f'The schedules stay DISABLED. If the move is intended, rerun with --key-store secret_scope (an incident tool): {recover}', file=sys.stderr)
     elif disabled_because == 'scope_name':
         print(f'WARNING: the app name "{app}" cannot form a valid secret scope name (aiprism-<app>-schedule-keys), so the schedules stay DISABLED.', file=sys.stderr)
+    elif disabled_because == 'scope_acl':
+        print('WARNING: the key store is a workspace secret scope that already exists, but this deploy could not give the app access to it (the app may have been recreated, '
+              'so it is a new service principal; the deployer needs to be a workspace admin or MANAGE on the scope). The schedules stay DISABLED. '
+              f'Fix the access and rerun: {recover}', file=sys.stderr)
     else:
         print(f'WARNING: UC secrets are unavailable for the app: could not grant its service principal access to create secrets in {catalog}.{schema} '
               '(an old metastore, or the deployer does not own the schema). The integration exists, but the schedules stay DISABLED. '

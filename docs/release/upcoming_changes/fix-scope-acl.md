@@ -1,0 +1,3 @@
+### Fixed
+
+- **Schedules keep working after the Databricks App is deleted and recreated (`secret_scope` key store)**: the recreated app gets a new service principal that holds no ACL on the existing scope `aiprism-<app>-schedule-keys`, so the key ring could not be loaded and schedules never ran. `scripts/schedules-oauth.sh` and `.ps1` now check, when the selected key store is `secret_scope`, whether the scope already exists and then give the app's service principal `MANAGE` on it with `secrets put-acl` (idempotent, never removes another ACL, never touches a secret, no principal printed). The existing key is kept. If the ACL cannot be set the schedules stay disabled with a warning and the exit status is 0, like the other grant failures. See `docs/schedules.md`.

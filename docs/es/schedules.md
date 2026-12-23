@@ -1,4 +1,4 @@
-<!-- i18n: source=docs/schedules.md source-hash=eb73f28bf2e02a669f81a6d317159e6c61cc532a status=current -->
+<!-- i18n: source=docs/schedules.md source-hash=92c76612404449cac122c4de58b1f15aca21ee28 status=current -->
 # Tareas programadas
 
 [English](../schedules.md) · [Português (Brasil)](../pt-BR/schedules.md) · **Español**
@@ -107,6 +107,15 @@ Dos personas, una vez. Nada de esto se repite.
    de `uc` a `secret_scope` es la bandera del operador `./deploy.sh --account-profile <ACCOUNT_PROFILE>
    --key-store secret_scope <PROFILE>` (una herramienta de incidentes; `--key-store uc` es la sustitución opuesta; ambas se
    saltan la detección y aparecen con el motivo `operator`). `scripts/schedules-oauth.sh:344-350,358-361`, `deploy.sh:45-49`.
+
+   **La app se eliminó y se volvió a crear (`secret_scope`).** Una Databricks App recreada recibe un service principal **nuevo**, pero el
+   scope `aiprism-<nombre de la app>-schedule-keys` (con su llavero) sigue existiendo y nadie tiene ya una ACL en él, así que la app
+   registra `token key ring: load failed (key_store_unavailable)` y la tarjeta dice que el key store no está disponible. Ejecute el
+   deploy de nuevo con `--account-profile`: cuando el key store elegido es `secret_scope` y el scope ya existe, el deploy (ejecutado por
+   un admin del workspace) da al service principal de la app `MANAGE` sobre él con `secrets put-acl`. Es idempotente, nunca quita otra ACL,
+   nunca lee ni escribe un secreto y no imprime ningún principal. La clave existente se **conserva** (las autorizaciones guardadas se
+   cifran con ella; rotarla o borrarla las terminaría). Si el scope aún no existe, nada cambia: la app lo crea. Si no se puede definir la
+   ACL, el script avisa y los agendamientos quedan desactivados (código de salida 0, como en los otros fallos de grant).
 
    **Qué significa "desactivado" y cómo corregirlo.** `app.yaml` queda sin los valores del key store, las programaciones
    aparecen como *no configuradas* y el script imprime un aviso con la causa y el comando para volver a ejecutar. La
@@ -284,7 +293,7 @@ en `client/src/lib/keyStoreCard.ts:33-47`):
 | Estado en la tarjeta | Cuándo | Qué significa y qué hacer |
 |---|---|---|
 | "Aún no hay una clave utilizable" (`missing`) | no se pudo cargar el llavero (`keyRingState = key_unavailable`) | no hay nada en caché y aún no existe una clave, o no se pudo alcanzar el store: transitorio. La app crea la primera clave por sí misma poco después del primer acceso (consulta [primer despliegue](#el-paso-único-del-despliegue)); si sigue así, comprueba que la app llega al store o vuelve a ejecutar el despliegue con `--account-profile` |
-| "El almacén de claves no está disponible para la app, así que las programaciones están desactivadas" (`unavailable`) | `keyRingState = uc_secrets_unavailable` o `key_store_unavailable`: la app no puede usar los secretos de Unity Catalog (o no tiene un scope utilizable) | **las programaciones están desactivadas.** Corrige la causa y vuelve a ejecutar el despliegue con `--account-profile`. En un metastore 1.0 el despliegue elige por sí mismo el secret scope, así que solo deberías ver esto cuando la concesión falló por otro motivo |
+| "El almacén de claves no está disponible para la app, así que las programaciones están desactivadas" (`unavailable`) | `keyRingState = uc_secrets_unavailable` o `key_store_unavailable`: la app no puede usar los secretos de Unity Catalog (o no tiene un scope utilizable) | **las programaciones están desactivadas.** Corrige la causa y vuelve a ejecutar el despliegue con `--account-profile`. En un metastore 1.0 el despliegue elige por sí mismo el secret scope, así que solo deberías ver esto cuando la concesión falló por otro motivo. Tras eliminar y recrear la app con `secret_scope`, el scope existe pero el nuevo service principal no tiene acceso: ejecuta el despliegue de nuevo con `--account-profile` |
 | "El almacén de claves no está configurado correctamente, así que las programaciones están desactivadas" (`not_configured`) | `keyRingState = not_configured`: faltan los valores del key store o están mal formados (`key_store_misconfigured`; falla de forma cerrada) | vuelve a ejecutar el despliegue |
 | "El secret scope puede ser leído por otras personas, así que no se crea ninguna clave nueva ni se sella nada nuevo" (`exposed`) | la ACL del scope no es exactamente `{service principal de la app: MANAGE}`: una entrada extra, un nombre que tomó otra persona, o una ACL que la app no puede leer (`key_store_exposed`; `server/keyStores.ts:150-167`, `server/domains/schedules/keyRotation.ts:141-148`) | las autorizaciones guardadas siguen descifrando. La app nunca quita la ACL de otra persona: un administrador del workspace quita la entrada extra una vez, y el estado desaparece en la siguiente comprobación de la rotación. La vista también lista las entidades extra (`exposedPrincipals`), que la tarjeta no muestra |
 | "Aún se leen claves antiguas de otro lugar tras un cambio de backend ({n})" (`draining`) | `keyStore.draining > 0` | nada que hacer: se retiran solas |
