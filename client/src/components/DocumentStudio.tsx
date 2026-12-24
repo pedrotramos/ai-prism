@@ -1,3 +1,4 @@
+import { printDocumentArea } from '../lib/printDocument'
 import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import Markdown from 'react-markdown'
@@ -431,9 +432,8 @@ export default function DocumentStudio({ notify, open, documentId, onClose, push
     }
   }
 
-  // PDF: print just the rendered document. A print stylesheet (index.css)
-  // hides everything except .doc-print-area when printing.
-  const printPdf = () => window.print()
+  // PDF: print a clean copy of the rendered document (see lib/printDocument.ts + the print block in index.css)
+  const printPdf = () => printDocumentArea(printRef.current)
 
   const confirmLeave = (after: 'exit' | 'close' | null) => {
     setConfirm(null)
