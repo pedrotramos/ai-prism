@@ -54,13 +54,14 @@ export async function reconcileSeededPrices(req: ModelsReq, overrides: any) {
 }
 
 /** Removes the `gated` curated models (new endpoints not every workspace serves yet) when the workspace's live chat endpoint list lacks them,
- *  so the first offered model, the default for new chats, is always one that is served. Best-effort: an empty or failed list keeps everything. */
+ *  so the first offered model, the default for new chats, is always one that is served. A gated model needs positive evidence: an empty, failed or
+ *  malformed list drops it too (non-gated models keep the old behaviour: they stay when the list is unknown). */
 export async function dropUnservedGated<T extends { id: string }>(list: T[], token: string, listEndpoints: (t: string) => Promise<{ id: string }[]> = listChatEndpoints): Promise<T[]> {
   const gated = new Set(MODELS.filter((m) => m.gated).map((m) => m.id))
   if (!list.some((m) => gated.has(m.id))) return list
-  const served = await listEndpoints(token).catch(() => [] as { id: string }[])
-  if (!served.length) return list
-  const ids = new Set(served.map((s) => s.id))
+  const raw = await listEndpoints(token).catch(() => null)
+  const served = Array.isArray(raw) ? raw : []
+  const ids = new Set(served.map((s) => s?.id))
   return list.filter((m) => !gated.has(m.id) || ids.has(m.id))
 }
 

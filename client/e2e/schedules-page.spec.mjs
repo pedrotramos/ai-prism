@@ -57,6 +57,7 @@ async function open(browser, { grant = GRANT(), schedules = [sched('1')], runs =
     if (m === 'POST' && tail === 'resume') return (row.status = 'active'), (row.nextRunAt = '2026-12-15T11:00:00.000Z'), json(r, { ok: true })
     if (m === 'POST' && tail === 'run') {
       if (s.runNow === 'run_pending') return json(r, { error: 'run_pending', code: 'run_pending' }, 409)
+      s.runs[id] = [run('r-new', { slotAt: '2026-12-24T12:34:00.000Z', status: 'queued' }), ...(s.runs[id] ?? [])]
       return json(r, { status: 'queued', runId: 'r-new' }, 202)
     }
     if (m === 'PATCH') {
@@ -188,6 +189,23 @@ test('history: 10 runs per page, a Previous/Next pager, no pager for a short lis
   await pager.getByRole('button', { name: 'Previous page' }).click()
   await expect(items).toHaveCount(10)
   expect(s.runQueries).toEqual(['10:0', '10:0', '10:10', '10:20', '10:10'])
+  await ctx.close()
+})
+
+test('Run now returns open history to page 1 and shows the new run', async ({ browser }) => {
+  const runs = { 1: Array.from({ length: 23 }, (_, i) => run(`r${i}`, { slotAt: new Date(Date.UTC(2026, 11, 14, 11) - i * 3600_000).toISOString() })) }
+  const { ctx, page, s, rows } = await open(browser, { runs })
+  const row = rows.first()
+  await row.getByRole('button', { name: 'History' }).click()
+  const items = row.getByTestId('run-item')
+  const pager = row.getByTestId('runs-pager')
+  await pager.getByRole('button', { name: 'Next page' }).click()
+  await expect(pager.getByTestId('runs-pager-status')).toHaveText('Page 2 of 3')
+  await row.getByRole('button', { name: 'Run now' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Run requested' })).toBeVisible()
+  await expect(pager.getByTestId('runs-pager-status')).toHaveText('Page 1 of 3')
+  await expect(items.first().locator('time')).toHaveAttribute('datetime', '2026-12-24T12:34:00.000Z')
+  expect(s.runQueries.at(-1)).toBe('10:0')
   await ctx.close()
 })
 

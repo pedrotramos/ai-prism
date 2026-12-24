@@ -13,7 +13,13 @@ test('a workspace that serves 5.6 keeps it first', async () => {
   const out = await dropUnservedGated(list, 't', async () => [{ id: 'databricks-claude-sonnet-5-6' }, { id: 'databricks-claude-sonnet-5-5' }])
   assert.deepEqual(ids(out), ['databricks-claude-sonnet-5-6', 'databricks-claude-sonnet-5-5', 'custom-x'])
 })
-test('an empty or failed endpoint list is not evidence: nothing is dropped', async () => {
-  assert.deepEqual(ids(await dropUnservedGated(list, 't', async () => [])), ids(list))
-  assert.deepEqual(ids(await dropUnservedGated(list, 't', async () => { throw new Error('boom') })), ids(list))
+
+test('an empty endpoint list does not make an unserved gated model the default', async () => {
+  const expected = ['databricks-claude-sonnet-5-5', 'custom-x']
+  assert.deepEqual(ids(await dropUnservedGated(list, 't', async () => [])), expected)
+})
+
+test('a failed endpoint list does not make an unserved gated model the default', async () => {
+  const expected = ['databricks-claude-sonnet-5-5', 'custom-x']
+  assert.deepEqual(ids(await dropUnservedGated(list, 't', async () => { throw new Error('boom') })), expected)
 })

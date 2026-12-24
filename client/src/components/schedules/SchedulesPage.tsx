@@ -196,14 +196,14 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     }
   }, [])
 
-  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string, resuming = false) => {
+  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string, resuming = false, firstPage = false) => {
     setBusyId(item.id)
     setNotice(null)
     try {
       await fn()
       if (ok) setNotice({ tone: 'ok', text: t(ok) })
       await load()
-      if (openRuns === item.id) void loadRuns(item.id, runsPage)
+      if (openRuns === item.id) void loadRuns(item.id, firstPage ? 1 : runsPage) // a new run lands on page 1 (newest first)
     } catch (e) {
       if (resuming && e instanceof ScheduleApiError && e.code === 'grant_required') {
         // a stale view of the grant: the server says there is none. Read it again and start the authorization (this click is no longer the browser's user gesture, so a blocked window is told)
@@ -384,7 +384,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                         </button>
                       )}
                       {canRunNow(it.status, grantKind) && (
-                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.runNow(it.id), 'schedules.runRequested')} className={`${ghostBtn} ${small}`}>
+                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.runNow(it.id), 'schedules.runRequested', false, true)} className={`${ghostBtn} ${small}`}>
                           {t('schedules.action.runNow')}
                         </button>
                       )}
