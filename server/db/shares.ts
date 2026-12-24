@@ -710,7 +710,17 @@ export interface ForkDeps {
   copyImage: (token: Ident, email: Ident, file: { volumePath: string; contentType: string }) => Promise<{ volumePath: string; contentType: string }>
 }
 
-const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? MODELS[0])?.id ?? 'databricks-claude-sonnet-5-5'
+/** The model of a forked chat: the first model THIS workspace offers (the same filtered catalog as a new chat), never the static first entry. */
+const chatModel = async (email: Ident, token: Ident): Promise<string> => {
+  try {
+    const { getUserModels } = await import('../models.ts')
+    const m = (await getUserModels({ email, token } as never)).find((x: { id: string; modality?: string }) => x.modality !== 'image')
+    if (m) return m.id
+  } catch {
+    // best-effort: fall through to the static catalog minus gated entries
+  }
+  return (MODELS.find((m) => m.modality !== 'image' && !m.gated) ?? MODELS[0])?.id ?? 'databricks-claude-sonnet-5-5'
+}
 
 /**
  * "Fazer minha cópia" (rank >= 1, both modes): a NEW personal chat the caller owns, with her own copy of the messages and artifacts of the
@@ -728,7 +738,7 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return refuse(400, 'version_required')
     const v = await getSharedVersion(c, s.id, n)
     if (!v) return refuse(404, 'share_not_found')
-    return forkVersion(c, email, s, v)
+    return forkVersion(c, email, userToken, s, v)
   })
   if (asVersions) return asVersions
   // the files are copied first, outside the transaction (a slow volume write must not hold a connection): the share is read, its images copied
@@ -784,7 +794,7 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
     // the snapshot of a snapshot share is the stored one; a live share's was built above, at the moment of the copy
     const sn: ShareSnapshot | null = s.mode === 'live' ? (snap as ShareSnapshot) : s.snapshot
     if (!sn) return refuse(404, 'share_not_found')
-    const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, s.title.slice(0, TITLE_MAX), chatModel()])
+    const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, s.title.slice(0, TITLE_MAX), await chatModel(email, userToken)])
     const sid = String(created.rows[0].id)
     const idMap = new Map<string, string>() // `${kind}:${oldId}` → new id
     for (const a of sn.artifacts ?? []) {
@@ -850,9 +860,9 @@ export async function forkShare(email: Ident, userToken: Ident, shareToken: stri
 }
 
 /** A new artifact in a new personal chat of the forker's, v1 `fork`, holding the content of one listed version. No lineage back to the source. */
-async function forkVersion(c: DbClient, email: Ident, s: LoadedShare, v: ArtifactVersion): Promise<{ artifact: { kind: ArtifactKind; id: string } }> {
+async function forkVersion(c: DbClient, email: Ident, userToken: Ident, s: LoadedShare, v: ArtifactVersion): Promise<{ artifact: { kind: ArtifactKind; id: string } }> {
   const body = (v.content && typeof v.content === 'object' ? v.content : {}) as Row
-  const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, v.title.slice(0, TITLE_MAX) || s.title.slice(0, TITLE_MAX), chatModel()])
+  const created = await c.query(`INSERT INTO chat_sessions (user_email, title, model) VALUES ($1, $2, $3) RETURNING id`, [email, v.title.slice(0, TITLE_MAX) || s.title.slice(0, TITLE_MAX), await chatModel(email, userToken)])
   const sid = String(created.rows[0].id)
   // the head trigger names the first version after what wrote it: `fork`
   await withLeaseWrite(c, null, 'fork')

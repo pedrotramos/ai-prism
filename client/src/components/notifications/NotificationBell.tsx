@@ -5,6 +5,7 @@ import { iconBtn } from '../projects/ui.tsx'
 import { notificationsApi } from './notificationsApi.ts'
 import { describeNotification, unreadCount } from './notificationsLogic.ts'
 import type { UserNotification } from './notificationsLogic.ts'
+import type { ActivityItem } from '../../lib/eventNotifications.ts'
 
 // The bell (agents-t8, D3): tells the creator that an administrator approved, rejected or revoked a broad share of their agent. Unread rows only, a
 // count badge, and "mark as read" per row. It polls gently (and not while the tab is hidden), because nothing here is time critical. The admin's
@@ -13,7 +14,14 @@ import type { UserNotification } from './notificationsLogic.ts'
 
 const POLL_MS = 120_000
 
-export default function NotificationBell() {
+interface BellProps {
+  /** finished turns and scheduled runs the user has not opened (server state); each cites its chat */
+  activity?: ActivityItem[]
+  /** goes to the chat; opening it marks the notification read (the unread lists clear on open) */
+  onOpenChat?: (chatId: string) => void
+}
+
+export default function NotificationBell({ activity = [], onOpenChat }: BellProps) {
   const t = useT()
   const uid = useId()
   const [rows, setRows] = useState<UserNotification[]>([])
@@ -73,7 +81,11 @@ export default function NotificationBell() {
       void refresh() // it did not stick: it comes back
     }
   }
-  const n = unreadCount(rows)
+  const n = unreadCount(rows) + activity.length
+  const openChat = (id: string) => {
+    setOpen(false)
+    onOpenChat?.(id)
+  }
 
   return (
     <div ref={root} data-notification-bell>
@@ -104,9 +116,22 @@ export default function NotificationBell() {
               {t('notifications.failed')}
             </p>
           )}
-          {rows.length === 0 && !failed ? (
+          {activity.length > 0 && (
+            <ul className="space-y-1 mb-1" aria-label={t('notifications.activity')}>
+              {activity.map((a) => (
+                <li key={a.id} data-notification-activity data-chat-id={a.chatId}>
+                  <button type="button" className="w-full text-start rounded-control bg-[var(--surface-2)] px-2 py-2 space-y-0.5 focus-visible:outline focus-visible:outline-2" onClick={() => openChat(a.chatId)}>
+                    <span className="block text-label text-[var(--text)] break-words">{t(`notifications.activity.${a.kind}.${a.status}`)}</span>
+                    <span className="block text-caption text-[var(--muted)] truncate">{a.title ?? t('notifications.activity.untitled')}</span>
+                    <span className="block text-label font-semibold text-[var(--accent-text)]">{t('notifications.activity.open')}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {rows.length === 0 && activity.length === 0 && !failed ? (
             <p className="px-2 py-2 text-label text-[var(--muted)]">{t('notifications.empty')}</p>
-          ) : (
+          ) : rows.length === 0 ? null : (
             <ul className="space-y-1">
               {rows.map((r) => {
                 const v = describeNotification(r)

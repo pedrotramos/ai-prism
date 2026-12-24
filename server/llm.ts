@@ -16,6 +16,8 @@ interface ReasoningFlag {
 }
 interface ModelInfo {
   id: string
+  /** Listed only where the workspace serves the endpoint (a live endpoint list that lacks it hides it). A failed or empty list keeps it. */
+  gated?: boolean
   label: string
   provider: string
   blurb?: string
@@ -123,6 +125,9 @@ export const MODELS: ModelInfo[] = [
   // no stream mesmo assim); GLM-5.3 (não o Flash) recusa imagem.
   { id: 'databricks-claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
   { id: 'databricks-claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
+  // Sonnet 5.6 / Opus 5.6 (dez/2026): `gated`, listed only where the workspace positively serves them, and then preferred (models.ts). They sit AFTER the 5.5 pair so every static fallback (MODELS[0], a cold cache) lands on a model every workspace serves. Prices and reasoning flags carried over from 5.5, NOT probed live.
+  { id: 'databricks-claude-sonnet-5-6', label: 'Claude Sonnet 5.6', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, gated: true, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
+  { id: 'databricks-claude-opus-5-6', label: 'Claude Opus 5.6', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, gated: true, reasoning: effortFlag('anthropic') },
   { id: 'databricks-claude-fable-5-1', label: 'Claude Fable 5.1', provider: 'Anthropic', blurb: 'O topo da família Claude: raciocínio profundo e escrita criativa', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true },
   { id: 'databricks-claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'Anthropic', blurb: 'Rápido e muito econômico', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-gpt-6-1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', blurb: 'Agentes, código e raciocínio longo com ótimo custo', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsViaResponses: true, maxOut: 32768, reasoning: effortFlag('openai') },
@@ -702,7 +707,7 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
 
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
-    throw new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`)
+    throw Object.assign(new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`), { status: res.status })
   }
 
   const reader = res.body.getReader()
@@ -820,7 +825,7 @@ async function* streamResponsesRaw(token: string, model: string, messages: ChatM
   const res = await fetchTagged(responsesUrl(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: opts.signal }, body)
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
-    throw new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`)
+    throw Object.assign(new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`), { status: res.status })
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()

@@ -124,6 +124,11 @@ export default function RunPanel({ run, graph, input, onInput, version, picked, 
                       {t('agentStudio.run.stepTimes', { active: formatMs(s.activeMs ?? 0), wait: formatMs(s.waitMs ?? 0) })}
                     </span>
                   )}
+                  {s.status === 'error' && s.message && (
+                    <span className="block text-label text-[var(--danger)] break-words" data-step-error={s.errorCode}>
+                      {s.message}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}

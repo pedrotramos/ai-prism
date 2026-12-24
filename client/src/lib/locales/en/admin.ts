@@ -113,7 +113,6 @@ export default {
   'models.routing.mode.shadow.hint': 'The router is measured on every message but never changes an answer. Auto stays hidden.',
   'models.routing.mode.on': 'On',
   'models.routing.mode.on.hint': 'Auto is offered, and OpenJev picks the model and the level for chats that choose it.',
-  'models.routing.beta': 'Beta',
   'models.routing.tier.complex': 'Complex',
   'models.routing.tier.complex.hint': 'Multi-step analysis, long documents, code and architecture.',
   'models.routing.tier.balanced': 'Balanced',

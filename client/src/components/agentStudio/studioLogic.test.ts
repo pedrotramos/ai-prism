@@ -298,3 +298,14 @@ test('the Studio tour starts by itself only while the browser remembers nothing;
   assert.equal(shouldAutoStartStudioTour(parseTourMemory('skipped')), false)
   assert.equal(shouldAutoStartStudioTour(parseTourMemory('x')), true)
 })
+
+test('reduceRun keeps the reason of a failed step (code and message) next to its meters', () => {
+  let s = reduceRun(initialRun(), { type: 'run.start', runId: 5 })
+  s = reduceRun(s, { type: 'step.start', nodeId: 'llm_1' })
+  s = reduceRun(s, { type: 'step.end', nodeId: 'llm_1', ms: 371, activeMs: 371, waitMs: 0, status: 'error', errorCode: 'model_not_found', message: 'The model is not available.' })
+  assert.equal(s.steps[0]!.errorCode, 'model_not_found')
+  assert.equal(s.steps[0]!.message, 'The model is not available.')
+  s = reduceRun(s, { type: 'step.start', nodeId: 'b' })
+  s = reduceRun(s, { type: 'step.end', nodeId: 'b', ms: 1, activeMs: 1, waitMs: 0, status: 'ok', errorCode: 7, message: {} })
+  assert.equal(s.steps[1]!.errorCode, undefined, 'only strings are kept')
+})

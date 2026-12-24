@@ -450,7 +450,13 @@ test('a 2,000-token stream writes the DOM per batch of tokens, not per token', a
   const { ctx, page, errors } = await open(browser)
   await startStream(page)
   await page.evaluate(() => {
-    window.__work = { batches: 0, records: 0, ticks: 0 }
+    window.__work = { batches: 0, records: 0, ticks: 0, frames: 0 }
+    // the typing runs one paint per animation frame, past the end of the feed: the bound is frames, not feed ticks
+    const countFrame = () => {
+      window.__work.frames++
+      requestAnimationFrame(countFrame)
+    }
+    requestAnimationFrame(countFrame)
     new MutationObserver((list) => {
       window.__work.batches++
       window.__work.records += list.length
@@ -485,9 +491,9 @@ test('a 2,000-token stream writes the DOM per batch of tokens, not per token', a
   await page.waitForTimeout(500)
   const work = await page.evaluate(() => window.__work)
   expect(work.ticks, 'the feed ran as designed: 20 tokens per tick').toBe(100)
-  // at most one DOM batch per tick (+5 for the stream's start and the settle), 20x
+  // at most one DOM batch per animation frame (+5 for the stream's start and the settle), 20x
   // fewer than a write per token would make; and the records stay below one per token
-  expect(work.batches, `DOM mutation batches for 2,000 tokens in ${work.ticks} ticks`).toBeLessThanOrEqual(work.ticks + 5)
+  expect(work.batches, `DOM mutation batches for 2,000 tokens in ${work.frames} frames`).toBeLessThanOrEqual(work.frames + 5)
   expect(work.records, 'DOM mutation records for 2,000 tokens').toBeLessThan(2000)
   await page.evaluate(() => {
     window.__sse.push({ type: 'done' })

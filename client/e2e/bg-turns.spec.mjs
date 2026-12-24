@@ -47,7 +47,7 @@ async function open(browser, { theme = 'dark', uiLang = 'en', initScript, noRun 
   return { ctx, page, s }
 }
 
-test('leave a streaming chat, stream in another, then the unread dot appears on the first and clears when it is opened (no bell)', async ({ browser }) => {
+test('leave a streaming chat, stream in another, then the unread dot appears on the first and clears when it is opened (and the bell lists it until then)', async ({ browser }) => {
   const { ctx, page, s } = await open(browser)
   const sidebar = page.locator('#app-sidebar')
   await sendPrompt(page, 'Question for A')
@@ -75,13 +75,13 @@ test('leave a streaming chat, stream in another, then the unread dot appears on 
   await expect(page.getByText('Answer of B in progress')).toBeVisible()
   await expect(sidebar.getByTestId('chat-unread-dot')).toHaveCount(0)
 
-  // A ends in the background: the dot shows on its row (the list is re-read), and there is no bell row
+  // A ends in the background: the dot shows on its row (the list is re-read), and the bell lists it (unread count 1) until the chat is opened
   s.committedA = true
   s.running = []
   s.unread = [{ sessionId: A, status: 'succeeded' }]
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(sidebar.getByTestId('chat-unread-dot')).toHaveCount(1)
-  await expect(page.locator('button[title="Notifications"]')).toHaveAttribute('aria-label', 'Notifications') // the bell stays as it was: no new row, no unread count
+  await expect(page.locator('button[title="Notifications"]')).toHaveAttribute('aria-label', 'Notifications: 1 unread')
 
   // opening A shows the whole answer once, and clears the dot
   await sidebar.getByText('Q3 revenue by region — analysis').first().click()
@@ -89,6 +89,7 @@ test('leave a streaming chat, stream in another, then the unread dot appears on 
   await expect(page.getByText('Full answer of A')).toHaveCount(1)
   await expect.poll(() => s.calls.includes(`opened ${A}`)).toBe(true)
   await expect(sidebar.getByTestId('chat-unread-dot')).toHaveCount(0)
+  await expect(page.locator('button[title="Notifications"]')).toHaveAttribute('aria-label', 'Notifications') // read by opening the chat
   await ctx.close()
 })
 

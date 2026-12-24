@@ -297,13 +297,21 @@ test('Audit: rows with the actor label or hash, filters, and keyset paging', asy
   await expect(second).not.toContainText('@')
   // the reason is shown as text
   await expect(first).toContainText('left the company')
-  expect(seen.audit[0].searchParams.get('limit')).toBe('25')
+  expect(seen.audit[0].searchParams.get('limit')).toBe('50')
 
-  // paging: the cursor of the last page, appended
-  await main.getByRole('button', { name: 'Load more' }).click()
+  // paging (50 per page): Next opens the page of the cursor the first one returned and REPLACES the rows; Previous goes back
+  const pager = main.getByTestId('audit-pager')
+  await expect(pager.getByTestId('audit-pager-status')).toHaveText('Page 1')
+  await expect(pager.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+  await pager.getByRole('button', { name: 'Next page' }).click()
   await expect(table.getByRole('row', { name: /admins\.add/ })).toBeVisible()
+  await expect(table.getByRole('row', { name: /share\.revoke/ })).toHaveCount(0)
   expect(seen.audit.at(-1).searchParams.get('cursor')).toBe('cur-2')
-  await expect(main.getByRole('button', { name: 'Load more' })).toHaveCount(0)
+  await expect(pager.getByTestId('audit-pager-status')).toHaveText('Page 2')
+  await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  await pager.getByRole('button', { name: 'Previous page' }).click()
+  await expect(table.getByRole('row', { name: /share\.revoke/ })).toBeVisible()
+  await expect(pager.getByTestId('audit-pager-status')).toHaveText('Page 1')
 
   // filters restart the list
   await main.getByLabel('Action starts with').fill('share.')

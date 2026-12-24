@@ -379,6 +379,8 @@ export function makeSSEHandler({ setTarget, accRef, onError, setDeckStudioId, se
   // Cancel any scheduled frame and paint the final accumulated text once, so
   // the last tokens land even if the stream ends between frames. Callers invoke
   // this before their authoritative reload.
+  /** the end of the turn: the typing finishes what is left within a short cap (so the last words are not cut off), then finalize() */
+  handler.drain = () => pacer.drain()
   handler.finalize = () => {
     pacer.flush()
     setTarget({ content: visible() })
@@ -676,6 +678,8 @@ export function useTurnStream({ s, cfg, studios, notifyError, pushToast, t, uiLa
     if (detachedRef.current.has(ctrl)) return
     const knownIds = failure.knownIds
     if (abandonedRef.current.has(handler)) return // the Stop gave up on it: the screen is past this turn; the persisted thread is read when the chat is opened
+    await handler.drain()
+    if (detachedRef.current.has(ctrl) || abandonedRef.current.has(handler)) return // the user left or gave up while the last words were typed
     handler.finalize()
     setStreaming(false)
     abortRef.current = null

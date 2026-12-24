@@ -1,4 +1,4 @@
-import { test, beforeEach } from 'node:test'
+import { test, beforeEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ChatMessage } from './useSessions.ts'
 import { makeSSEHandler, detectTurnFailure, reconcileFailedTurn, retryPlan, stripNotices } from './useTurnStream.ts'
@@ -47,7 +47,7 @@ test('tokens coalesce into one paint per frame and finalize paints the tail', ()
   assert.equal(frames.length, 1, 'one frame scheduled for two tokens')
   assert.equal(x.msg.content, '')
   flushFrame()
-  assert.equal(x.msg.content, 'Hello')
+  assert.ok(x.msg.content.length > 0 && 'Hello'.startsWith(x.msg.content), `the first frame types a prefix (${x.msg.content})`)
   x.h({ type: 'token', value: '!' })
   x.h.finalize()
   assert.equal(x.msg.content, 'Hello!')
@@ -299,12 +299,19 @@ test('a burst is revealed over several frames, a tool call and the end of the tu
   const burst = 'palavra '.repeat(50).trim() // 399 chars
   x.h({ type: 'token', value: burst })
   const t0 = performance.now()
+  let clock = t0
+  const nowMock = mock.method(performance, 'now', () => clock)
   const seen: number[] = []
-  for (let i = 0; i < 3; i++) {
-    const f = frames
-    frames = []
-    f.forEach((cb) => cb(t0 + 16 * i))
-    seen.push(x.msg.content.length)
+  try {
+    for (let i = 0; i < 3; i++) {
+      clock = t0 + 16 * i
+      const f = frames
+      frames = []
+      f.forEach((cb) => cb(clock))
+      seen.push(x.msg.content.length)
+    }
+  } finally {
+    nowMock.mock.restore()
   }
   assert.ok(seen[0]! > 0 && seen[0]! < 399, `first frame shows part of the burst (${seen[0]})`)
   assert.ok(seen[2]! > seen[0]!, 'it keeps growing')

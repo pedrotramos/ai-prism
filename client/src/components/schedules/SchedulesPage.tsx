@@ -2,12 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { offCardKeys } from '../../lib/scheduleOffCard.ts'
 import * as Icon from '../Icons.tsx'
 import Skeleton from '../Skeleton.tsx'
+import Pager from '../Pager.tsx'
+import { pageCount } from '../../../../shared/pagination.ts'
 import { useI18n } from '../../lib/i18n.tsx'
 import { clearResumeIntent, setResumeIntent, takeResumeIntent } from '../../lib/resumeIntent.ts'
 import { fetchGrant, revokeGrant, useGrantAuthorize, useScheduleGrant } from '../../lib/useScheduleGrant.ts'
 import type { AuthorizeState } from '../../lib/useScheduleGrant.ts'
 import { useAssistantName } from '../../lib/branding.tsx'
-import { ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
+import { RUNS_PAGE_SIZE, ScheduleApiError, schedulesApi } from '../../lib/schedulesApi.ts'
 import type { RunItem, ScheduleItem } from '../../lib/schedulesApi.ts'
 import { cadenceLabel, canRunNow, errorKeyOf, runReasonKey, runStatusKey, runTone, scheduleState } from '../../lib/scheduleUi.ts'
 import type { RunTone } from '../../lib/scheduleUi.ts'
@@ -72,6 +74,8 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
   const [notice, setNotice] = useState<Notice>(null)
   const [openRuns, setOpenRuns] = useState<string | null>(null)
   const [runs, setRuns] = useState<RunItem[] | null>(null)
+  const [runsPage, setRunsPage] = useState(1)
+  const [runsTotal, setRunsTotal] = useState(0)
   // the schedule whose Resume is waiting for an authorization: shown on its row, and resumed once the authorization succeeds (never when it fails or is cancelled)
   const [pendingResume, setPendingResume] = useState<string | null>(null)
   const resumeAfterAuth = useRef<string | null>(null)
@@ -177,23 +181,29 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
     void act(item, () => schedulesApi.resume(item.id), undefined, true).finally(() => resuming.current.delete(item.id))
   }
 
-  const loadRuns = useCallback(async (id: string) => {
+  const loadRuns = useCallback(async (id: string, page = 1) => {
     setRuns(null)
+    setRunsPage(page)
     try {
-      setRuns(await schedulesApi.runs(id))
+      const r = await schedulesApi.runs(id, page)
+      // the last page emptied meanwhile (runs deleted): step back to the new last page
+      if (r.runs.length === 0 && page > 1 && r.total > 0) return void (await loadRuns(id, pageCount(r.total, RUNS_PAGE_SIZE)))
+      setRuns(r.runs)
+      setRunsTotal(r.total)
     } catch {
       setRuns([])
+      setRunsTotal(0)
     }
   }, [])
 
-  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string, resuming = false) => {
+  const act = async (item: ScheduleItem, fn: () => Promise<unknown>, ok?: string, resuming = false, firstPage = false) => {
     setBusyId(item.id)
     setNotice(null)
     try {
       await fn()
       if (ok) setNotice({ tone: 'ok', text: t(ok) })
       await load()
-      if (openRuns === item.id) void loadRuns(item.id)
+      if (openRuns === item.id) void loadRuns(item.id, firstPage ? 1 : runsPage) // a new run lands on page 1 (newest first)
     } catch (e) {
       if (resuming && e instanceof ScheduleApiError && e.code === 'grant_required') {
         // a stale view of the grant: the server says there is none. Read it again and start the authorization (this click is no longer the browser's user gesture, so a blocked window is told)
@@ -210,7 +220,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
   const toggleRuns = (id: string) => {
     if (openRuns === id) return setOpenRuns(null)
     setOpenRuns(id)
-    void loadRuns(id)
+    void loadRuns(id, 1)
   }
   const doTurnOff = async () => {
     setTurningOff(true)
@@ -374,7 +384,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                         </button>
                       )}
                       {canRunNow(it.status, grantKind) && (
-                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.runNow(it.id), 'schedules.runRequested')} className={`${ghostBtn} ${small}`}>
+                        <button type="button" disabled={busy} onClick={() => void act(it, () => schedulesApi.runNow(it.id), 'schedules.runRequested', false, true)} className={`${ghostBtn} ${small}`}>
                           {t('schedules.action.runNow')}
                         </button>
                       )}
@@ -416,6 +426,7 @@ export default function SchedulesPage({ onOpenChat, onBack, onOpenMenu, isAdmin 
                             ))}
                           </ul>
                         )}
+                        {runs !== null && <Pager page={runsPage} pages={pageCount(runsTotal, RUNS_PAGE_SIZE)} onPage={(p) => void loadRuns(it.id, p)} testId="runs-pager" />}
                       </div>
                     )}
                   </li>

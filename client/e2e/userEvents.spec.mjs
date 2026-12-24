@@ -38,7 +38,7 @@ async function open(browser, { fakeEs = false } = {}) {
   return { ctx, page, s }
 }
 
-test('a finished scheduled run shows the toast, the unread dot and the new chat row with no reload', async ({ browser }) => {
+test('a finished scheduled run shows the unread dot, the bell row and the new chat row with no reload (a replayed frame never toasts)', async ({ browser }) => {
   const { ctx, page, s } = await open(browser)
   await page.route('**/api/events**', (r) => {
     s.eventUrls.push(r.request().url())
@@ -49,7 +49,8 @@ test('a finished scheduled run shows the toast, the unread dot and the new chat 
   const sidebar = page.locator('#app-sidebar')
   await expect(sidebar.getByText('Weekly revenue digest')).toBeVisible()
   await expect(sidebar.getByTestId('chat-unread-dot')).toBeVisible()
-  await expect(page.getByText('A scheduled task finished')).toBeVisible()
+  await expect(page.locator('[data-notification-badge]')).toHaveText('1') // the bell, not a toast: the frame came before `ready`, so it is history
+  await expect(page.getByText('A scheduled task finished')).toHaveCount(0)
   expect(s.eventUrls.length).toBeGreaterThan(0)
   await ctx.close()
 })

@@ -334,6 +334,8 @@ test('app middleware: installed in order (CSRF guard before rate limit and body 
     // S-01: an implicit OPTIONS on an admin path is identity-checked before routing
     'unverifiedAdminPreflight',
     'jsonBodyParserMiddleware',
+    // fb-sidebar: a response hook on the pin / chat / project mutation routes that publishes the sidebar_changed event
+    'sidebarEventsMiddleware',
     // the two admin families that are never cached (adminShares, adminObservability): mounted before auth and requireAdmin
     'noStore',
     'noStore',

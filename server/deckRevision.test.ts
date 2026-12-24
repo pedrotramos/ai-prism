@@ -425,7 +425,7 @@ test('AI edit: a stale base conflicts before the model is called (preview or not
 test('P5 AC3: a deck edit that names a removed model reaches the app default', { skip: SKIP }, async () => {
   const { MODELS } = await import('./llm.ts')
   const { invalidateUserModels } = await import('./models.ts')
-  const curatedDefaults = MODELS.filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false)
+  const curatedDefaults = MODELS.filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false && !m.gated)
   const removed = curatedDefaults[0]!
   const fallback = curatedDefaults.find((m) => m.id !== removed.id)!.id
   const previous = (await q(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [removed.id]))[0]
@@ -462,7 +462,7 @@ test('P5 AC3: a deck edit that names a removed model reaches the app default', {
 test('P5 AC3: a direct chat API request naming a removed model uses the app default', { skip: SKIP }, async () => {
   const { MODELS } = await import('./llm.ts')
   const { invalidateUserModels } = await import('./models.ts')
-  const curatedDefaults = MODELS.filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false)
+  const curatedDefaults = MODELS.filter((m) => (m.modality || 'chat') === 'chat' && m.defaultOn !== false && !m.gated)
   const removed = curatedDefaults[0]!
   const fallback = curatedDefaults.find((m) => m.id !== removed.id)!.id
   const previous = (await q(`SELECT enabled, removed FROM model_catalog_overrides WHERE endpoint_id = $1`, [removed.id]))[0]

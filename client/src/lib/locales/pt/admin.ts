@@ -116,7 +116,6 @@ const catalog: Record<keyof typeof en, string> = {
   'models.routing.mode.shadow.hint': 'O roteador é medido a cada mensagem, mas nunca muda uma resposta. O Automático fica oculto.',
   'models.routing.mode.on': 'Ligado',
   'models.routing.mode.on.hint': 'O Automático é oferecido e o OpenJev escolhe o modelo e o nível nas conversas que o usam.',
-  'models.routing.beta': 'Beta',
   'models.routing.tier.complex': 'Complexo',
   'models.routing.tier.complex.hint': 'Análise em várias etapas, documentos longos, código e arquitetura.',
   'models.routing.tier.balanced': 'Equilibrado',
