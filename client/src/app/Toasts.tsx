@@ -6,7 +6,7 @@ import { userFacingError } from '../lib/errors.ts'
 import { pt, en, es } from '../lib/locales/index.ts'
 import { ErrorDetails } from './ErrorBoundary.tsx'
 
-// A small ink pill at the bottom centre (the mockup's toast), with an optional
+// A small ink pill at the top right, below the header controls, at most 3 stacked (the mockup's toast), with an optional
 // action. Errors are informative, not blocking: a toast never needs a click to
 // go away. Each
 // toast auto-dismisses, but the timer pauses while the pointer or keyboard
@@ -29,6 +29,7 @@ interface ToastItem extends ToastInput {
   tone: ToastTone
 }
 
+const MAX_TOASTS = 3
 const DISMISS_MS: Record<ToastTone, number> = { info: 6000, error: 8000 }
 
 // every string the UI catalogs can produce: a caller that passes one of these
@@ -46,7 +47,7 @@ export function useToasts() {
     if (!input) return
     const toast: ToastInput & { tone: ToastTone } = typeof input === 'string' ? { message: input, tone: 'info' } : { tone: 'info', ...input }
     if (!toast.message) return
-    setToasts((prev) => [...prev, { ...toast, id: `${Date.now()}-${Math.random()}` }])
+    setToasts((prev) => [...prev, { ...toast, id: `${Date.now()}-${Math.random()}` }].slice(-MAX_TOASTS)) // at most 3 stack: the oldest goes
   }, [])
   // a failure from the backend or the network, mapped to friendly copy with
   // the raw text kept behind "Details"; aborts stay silent
@@ -141,7 +142,7 @@ export default function Toasts({ toasts, onDismiss }: { toasts: ToastItem[]; onD
   return (
     <section
       aria-label={t('shell.notifications')}
-      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-toast flex flex-col items-stretch gap-2 w-[min(35rem,calc(100vw-2rem))] pointer-events-none"
+      className="fixed top-[4.5rem] right-4 z-toast flex flex-col items-stretch gap-2 w-[min(24rem,calc(100vw-2rem))] pointer-events-none"
     >
       <div role="alert" className="flex flex-col gap-2 empty:hidden">
         {list('error')}

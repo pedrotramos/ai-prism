@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Logo from './Logo.tsx'
 import NotificationBell from './notifications/NotificationBell.tsx'
+import type { ActivityItem } from '../lib/eventNotifications.ts'
 import * as Icon from './Icons.tsx'
 import Skeleton from './Skeleton.tsx'
 import { timeGroupKey } from '../lib/date.ts'
@@ -156,6 +157,8 @@ interface SidebarProps {
   unreadSessionIds?: ReadonlySet<string>
   /** chats whose turn ended while the user was elsewhere (bg-turns): the same dot, red when the turn did not finish */
   turnUnread?: ReadonlyMap<string, 'succeeded' | 'failed'>
+  /** the bell's completion rows (finished turns and scheduled runs not opened yet), each linking to its chat */
+  activity?: ActivityItem[]
   projects?: SidebarProject[]
   onOpenProjects?: () => void
   projectsActive: boolean
@@ -224,6 +227,7 @@ export default function Sidebar({
   agentSchedulesActive = false,
   unreadSessionIds,
   turnUnread,
+  activity,
   projects = [],
   onOpenProjects,
   projectsActive,
@@ -966,7 +970,7 @@ export default function Sidebar({
           {spendCard}
           <div className="relative flex items-center justify-between px-1">
             <span className="text-caption text-[var(--muted)]">{t('notifications.title')}</span>
-            <NotificationBell />
+            <NotificationBell activity={activity} onOpenChat={(id) => go(onSelect)(id as unknown as number)} />
           </div>
           <UserMenu
             menuId="user-menu"
