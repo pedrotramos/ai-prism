@@ -8,12 +8,16 @@ import type { UserEvent } from '../../../shared/contracts/userEvents.ts'
 import { KEEPALIVE_IDLE_MS, KEEPALIVE_INPUT_EVENTS } from './keepAlive.ts'
 
 export type { UserEvent }
-type Handler = (e: never) => void
+/** `replay`: the frame came from the server's replay of history (before `ready` on this connection), not from something that just happened. */
+export interface EventMeta {
+  replay: boolean
+}
+type Handler = (e: never, meta: EventMeta) => void
 const handlers = new Map<string, Set<Handler>>()
 const catchUps = new Set<() => void>()
 
 /** Subscribes to one frame type; returns the unsubscribe. A handler that throws never breaks the others. */
-export function onUserEvent<K extends UserEvent['type']>(type: K, fn: (e: Extract<UserEvent, { type: K }>) => void): () => void {
+export function onUserEvent<K extends UserEvent['type']>(type: K, fn: (e: Extract<UserEvent, { type: K }>, meta: EventMeta) => void): () => void {
   const set = handlers.get(type) ?? new Set<Handler>()
   set.add(fn as Handler)
   handlers.set(type, set)
@@ -65,6 +69,8 @@ export function startUserEvents({
   if (!EventSourceCtor || !doc || !win) return () => {}
   const Ctor = EventSourceCtor
   let es: EsLike | null = null
+  // frames of a connection are history until its `ready` (the server replays first, then says ready, then goes live)
+  let replaying = true
   let lastSeq = 0
   let lastInput = now()
   let everOpened = false
@@ -98,6 +104,7 @@ export function startUserEvents({
     everOpened = true
     const cur = new Ctor(lastSeq > 0 ? `/api/events?after=${lastSeq}` : '/api/events')
     es = cur
+    replaying = true
     cur.onmessage = (m) => onMessage(m.data)
     cur.onerror = () => onError(cur)
     armIdle()
@@ -119,9 +126,14 @@ export function startUserEvents({
       close()
       superseded = true
     }
-    for (const fn of [...(handlers.get(ev.type) ?? [])]) call(fn, ev)
+    const meta: EventMeta = { replay: replaying && ev.type !== 'ready' && ev.type !== 'resync' && ev.type !== 'bye' }
+    if (ev.type === 'ready') replaying = false
+    for (const fn of [...(handlers.get(ev.type) ?? [])]) call(fn, ev, meta)
   }
   const onError = (cur: EsLike) => {
+    // the browser reconnects a dropped EventSource by itself (Last-Event-ID) and the server replays history before `ready` again: until that
+    // `ready`, frames on this connection are history, exactly as on a fresh open()
+    replaying = true
     const t = now()
     errors = errors.filter((x) => t - x < ERROR_WINDOW_MS)
     errors.push(t)

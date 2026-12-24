@@ -100,13 +100,14 @@ async function tokenColours(page, bg, fg) {
   }, [bg, fg])
 }
 
-test('error toasts are announced, are an ink pill at the bottom and wait while hovered', async ({ browser, baseURL }) => {
+test('error toasts are announced, are an ink pill at the top right and wait while hovered', async ({ browser, baseURL }) => {
   const { ctx, page } = await open(browser)
   await page.clock.install()
   await page.route('**/api/sessions', (r) => r.fulfill({ status: 503, json: { error: 'AI Gateway returned 503: upstream model temporarily unavailable' } }))
   await page.goto(`${baseURL}/#/chat`)
   const toast = page.getByRole('alert').filter({ hasText: 'The service is temporarily unavailable.' })
   await expect(toast).toBeVisible()
+  await expect(toast).toHaveAttribute('aria-live', 'polite') // an explicit polite live region; the alert meaning stays
   // ink: the action role, not a tinted card; the icon and text read on it
   const ink = await tokenColours(page, '--action', '--on-action')
   const painted = await toast.locator('> div').first().evaluate((el) => {
@@ -117,11 +118,11 @@ test('error toasts are announced, are an ink pill at the bottom and wait while h
   expect(painted.bg).toBe(ink.bg)
   expect(painted.fg).toBe(ink.fg)
   expect(painted.icon).toBe(ink.fg)
-  // bottom centre, as the mockup's toast
+  // top right, below the header controls
   const box = await toast.boundingBox()
   const vp = page.viewportSize()
-  expect(box.y + box.height).toBeGreaterThan(vp.height * 0.8)
-  expect(Math.abs(box.x + box.width / 2 - vp.width / 2)).toBeLessThan(4)
+  expect(box.y).toBeLessThan(vp.height * 0.25)
+  expect(vp.width - (box.x + box.width)).toBeLessThan(40)
   await toast.hover()
   await page.clock.fastForward(20_000)
   await expect(toast).toBeVisible()
