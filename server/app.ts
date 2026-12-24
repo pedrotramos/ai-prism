@@ -68,6 +68,7 @@ import registerAdminAgentCatalogRoutes from './domains/agents/routes/adminAgentC
 import registerA2aOauthRoutes from './domains/agents/routes/a2aOauth.ts'
 import registerNotificationRoutes from './routes/notifications.ts'
 import registerEventRoutes from './domains/events/routes.ts'
+import { installSidebarEvents } from './middleware/sidebarEvents.ts'
 import { logger } from './log.ts'
 import { APP_VERSION } from './version.ts'
 
@@ -95,6 +96,7 @@ logger.info(`runtime ${JSON.stringify({ node: process.versions.node, otelVars: O
 export function buildApp() {
   const app = express()
   installMiddleware(app)
+  installSidebarEvents(app)
 
   // Route modules, mounted in this order. A new endpoint goes in a new
   // server/routes/<name>.js appended to this list (one line). Each module

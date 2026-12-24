@@ -74,3 +74,13 @@ test('withNewSession puts the new chat first, once, and never reorders or duplic
   assert.deepEqual(b.map((s) => s.id), ['2', '1'])
   assert.equal(b[0]?.title, 'Compare a receita…', 'an entry already there is left untouched')
 })
+
+test('withNewSession stamps a row without dates as created now, so the sidebar files it under Today (feedback 4)', () => {
+  type Row = { id: string | number; title?: string; created_at?: string; updated_at?: string }
+  const now = new Date(2026, 11, 24, 9, 30)
+  const [row] = withNewSession<Row>([], { id: '3', title: 'Qual o preço de BTC agora?' }, now)
+  assert.equal(row?.created_at, now.toISOString())
+  assert.equal(row?.updated_at, now.toISOString())
+  const [kept] = withNewSession<Row>([], { id: '4', created_at: '2026-12-01T00:00:00.000Z' }, now)
+  assert.equal(kept?.created_at, '2026-12-01T00:00:00.000Z')
+})

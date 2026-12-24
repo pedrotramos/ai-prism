@@ -3,6 +3,8 @@
 // Same keys in pt/, en/ and es/; merged by ../index.ts (see ../catalogs.test.ts).
 export default {
   // sidebar
+  'sidebar.projectCollapse': 'Collapse {name}',
+  'sidebar.projectExpand': 'Expand {name}',
   'sidebar.newChat': 'New chat',
   'sidebar.home': 'Home (new chat)',
   'sidebar.history': 'History',

@@ -6,6 +6,8 @@ import type en from '../en/sidebar.ts'
 // Typed against the EN catalog: a key missing here (or not in EN) is a type error.
 const catalog: Record<keyof typeof en, string> = {
   // sidebar
+  'sidebar.projectCollapse': 'Recolher {name}',
+  'sidebar.projectExpand': 'Expandir {name}',
   'sidebar.newChat': 'Nova conversa',
   'sidebar.home': 'Início (nova conversa)',
   'sidebar.history': 'Histórico',
