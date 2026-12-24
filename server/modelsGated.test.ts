@@ -23,3 +23,21 @@ test('a failed endpoint list does not make an unserved gated model the default',
   const expected = ['databricks-claude-sonnet-5-5', 'custom-x']
   assert.deepEqual(ids(await dropUnservedGated(list, 't', async () => { throw new Error('boom') })), expected)
 })
+
+test('a malformed endpoint response does not make an unserved gated model the default', async () => {
+  const expected = ['databricks-claude-sonnet-5-5', 'custom-x']
+  const malformed = { endpoints: [{ id: 'databricks-claude-sonnet-5-6' }] } as unknown as { id: string }[]
+  assert.deepEqual(ids(await dropUnservedGated(list, 't', async () => malformed)), expected)
+})
+
+test('a workspace that serves 5.6 prefers it first even when the static order has 5.5 first', async () => {
+  const stat = [{ id: 'databricks-claude-sonnet-5-5' }, { id: 'databricks-claude-opus-5-5' }, { id: 'databricks-claude-sonnet-5-6' }, { id: 'databricks-claude-opus-5-6' }, { id: 'custom-x' }]
+  const out = await dropUnservedGated(stat, 't', async () => [{ id: 'databricks-claude-sonnet-5-6' }, { id: 'databricks-claude-opus-5-6' }, { id: 'databricks-claude-sonnet-5-5' }, { id: 'databricks-claude-opus-5-5' }])
+  assert.deepEqual(ids(out), ['databricks-claude-sonnet-5-6', 'databricks-claude-opus-5-6', 'databricks-claude-sonnet-5-5', 'databricks-claude-opus-5-5', 'custom-x'])
+})
+
+test('the static catalog never starts with a gated model', async () => {
+  const { MODELS } = await import('./llm.ts')
+  assert.ok(!MODELS[0]!.gated)
+  assert.ok(!MODELS.find((m) => m.modality !== 'image')!.gated)
+})

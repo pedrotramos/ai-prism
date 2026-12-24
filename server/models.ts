@@ -21,7 +21,10 @@ type CatalogModel = (typeof MODELS)[number] | ReturnType<typeof buildUserModels>
 // Cache of the user-facing model list (enabled-only, admin-curated). Refreshed
 // from model_catalog_overrides; a short TTL keeps a newly-enabled model showing
 // up quickly without a DB hit on every chat turn. Falls back to static MODELS.
-let userModelsCache: { list: CatalogModel[]; ids: Set<string>; ts: number } = { list: MODELS, ids: new Set(MODELS.map((m) => m.id)), ts: 0 }
+// The static fallback never contains a gated model: without the live endpoint list there is no evidence a workspace serves it.
+const withoutGated = <T extends { id: string; gated?: boolean }>(l: T[]): T[] => l.filter((m) => !m.gated)
+const STATIC_SAFE = withoutGated(MODELS)
+let userModelsCache: { list: CatalogModel[]; ids: Set<string>; ts: number } = { list: STATIC_SAFE, ids: new Set(STATIC_SAFE.map((m) => m.id)), ts: 0 }
 const USER_MODELS_TTL_MS = 30 * 1000
 
 // Once per process: undo curated prices the pre-1.4 seed froze into the
@@ -62,7 +65,9 @@ export async function dropUnservedGated<T extends { id: string }>(list: T[], tok
   const raw = await listEndpoints(token).catch(() => null)
   const served = Array.isArray(raw) ? raw : []
   const ids = new Set(served.map((s) => s?.id))
-  return list.filter((m) => !gated.has(m.id) || ids.has(m.id))
+  const kept = list.filter((m) => !gated.has(m.id) || ids.has(m.id))
+  // preferWhenServed: a gated (newest) model the workspace positively serves goes first, so it is the default for new chats
+  return [...kept.filter((m) => gated.has(m.id)), ...kept.filter((m) => !gated.has(m.id))]
 }
 
 export async function getUserModels(req: ModelsReq) {
@@ -75,7 +80,8 @@ export async function getUserModels(req: ModelsReq) {
     userModelsCache = { list, ids: new Set(list.map((m) => m.id)), ts: Date.now() }
   } catch (e) {
     // never fail the picker — keep whatever we last had (or static MODELS)
-    userModelsCache = { ...userModelsCache, ts: Date.now() }
+    userModelsCache = { ...userModelsCache, list: withoutGated(userModelsCache.list as { id: string; gated?: boolean }[]) as CatalogModel[], ts: Date.now() }
+    userModelsCache.ids = new Set(userModelsCache.list.map((m) => m.id))
   }
   return userModelsCache.list
 }

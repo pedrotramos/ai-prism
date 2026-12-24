@@ -29,7 +29,7 @@ test('recommendedModelIds: curated chat defaults missing from the catalog, never
 
 test('fresh install fallback excludes the previous generation', () => {
   const ids = buildUserModels({}).map((m) => m.id)
-  assert.equal(ids[0], 'databricks-claude-sonnet-5-6')
+  assert.equal(ids[0], 'databricks-claude-sonnet-5-5', 'the static order starts with a model every workspace serves; 5.6 is preferred only after the live filter')
   assert.ok(ids.includes('databricks-claude-sonnet-5-5') && ids.includes('databricks-claude-opus-5-5'), '5.5 stays a default for workspaces that do not serve 5.6')
   assert.ok(!ids.includes('databricks-claude-sonnet-5'))
 })
