@@ -29,7 +29,8 @@ import { mergeProjectChats, useProjectChats } from '../components/projects/usePr
 import { useMonthSpend, type UsageSummary } from '../components/CostMeter.tsx'
 import CostDialog from '../components/CostDialog.tsx'
 import { getJSON } from '../api.ts'
-import { onPinFailure } from '../hooks/usePins.ts'
+import { onPinFailure, refreshPins } from '../hooks/usePins.ts'
+import { applySidebarScope } from '../lib/sidebarSync.ts'
 import { firstNameFromEmail } from '../components/welcome/suggestions.ts'
 import ChatView from './ChatView.tsx'
 import { useT } from '../lib/i18n.tsx'
@@ -261,6 +262,8 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
   }, [pushPinToast, t])
   // F5: one EventSource per tab (/api/events). A finished run puts its chat on the list and says so; the dots reload in their own hooks
   useUserEvents()
+  const sidebarRef = useRef({ reloadProjects: projects.reload, loadSessions: s.loadSessions })
+  sidebarRef.current = { reloadProjects: projects.reload, loadSessions: s.loadSessions }
   const eventsRef = useRef({ loadSessions: s.loadSessions, notify: toasts.pushToast, t, openId: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null })
   eventsRef.current = { loadSessions: s.loadSessions, notify: toasts.pushToast, t, openId: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null }
   useEffect(() => {
@@ -276,8 +279,12 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
       onUserEvent('schedule_run_finished', (e) => said(e, 'shell.eventScheduleDone', 'shell.eventScheduleFailed')),
       onUserEvent('agent_run_finished', (e) => said(e, 'shell.eventAgentDone', 'shell.eventAgentFailed')),
       onUserEvent('turn_finished', (e) => said(e, 'shell.eventTurnDone', 'shell.eventTurnFailed')),
+      // fb-sidebar: a pin, chat or project changed in another tab or device: read that list again, silently (no toast)
+      onUserEvent('sidebar_changed', (e) => applySidebarScope(e.scope, { sessions: () => sidebarRef.current.loadSessions(), projects: () => sidebarRef.current.reloadProjects(), pins: refreshPins })),
       onUserEvent('resync', reloadList),
       onCatchUp(reloadList),
+      onUserEvent('resync', () => void Promise.allSettled([refreshPins(), sidebarRef.current.reloadProjects()])),
+      onCatchUp(() => void Promise.allSettled([refreshPins(), sidebarRef.current.reloadProjects()])),
     ]
     return () => offs.forEach((off) => off())
   }, [])

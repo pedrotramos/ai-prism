@@ -102,7 +102,7 @@ test('0065 down drops the column (rows stay); up again backfills the HISTORICAL 
   const head = (await q(`SELECT max(version)::int AS v FROM ai_prism.schema_migrations`))[0].v
   assert.ok(head >= 65)
   const down = await migrateDown(raw, { log: quiet, to: 64 })
-  assert.deepEqual(down.reverted, [65])
+  assert.ok(down.reverted.includes(65) && down.reverted.every((v) => v >= 65), 'down to 64 reverts 65 (and any newer migration)')
   assert.equal(await colInfo(), undefined, 'the column is gone')
   const old = await seedAgentRun(ANA, '2026-12-02T10:00:00Z')
   await migrateUp(raw, { log: quiet })

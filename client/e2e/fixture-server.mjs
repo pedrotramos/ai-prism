@@ -42,6 +42,8 @@ const MCP_APP_HOSTS = { appHost: '127.0.0.1', workspaceHost: 'adb-1.1.azuredatab
 // route (server/domains/chat/routes/turns.ts). GET /api/turns/:id/events replays `seq > after` (query or Last-Event-ID) and is HELD OPEN until
 // /__fixtures/turn/release (answer completes), /drop (the connection is cut, no run_end: a network blip) or a POST .../cancel (the run ends stopped).
 // /__fixtures/turn/state lists every attach's `after` and the number of cancels. Any other chat probes to a plain 204.
+const eventSubs = new Set()
+let eventSeq = 0
 const TURN_RUN_ID = '00000000-0000-4000-8000-000000000027'
 const sseFrame = (seq, event) => `id: ${seq}\ndata: ${JSON.stringify(event)}\n\n`
 function newTurnState() {
@@ -158,6 +160,19 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
     if (u.pathname === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
       res.write('retry: 60000\n\n')
+      eventSubs.add(res)
+      res.on('close', () => eventSubs.delete(res))
+      return
+    }
+    // e2e hook (fb-sidebar): pushes one frame to every open /api/events stream, as the server's outbox would for a change made in another tab
+    if (u.pathname === '/__e2e/emit-event' && req.method === 'POST') {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => {
+        const frame = `id: ${++eventSeq}\ndata: ${JSON.stringify({ ...JSON.parse(body || '{}'), seq: eventSeq, at: new Date().toISOString() })}\n\n`
+        for (const r of eventSubs) r.write(frame)
+        res.writeHead(204).end()
+      })
       return
     }
     if (u.pathname === `/api/turns/${TURN_RUN_ID}/events` && req.method === 'GET') {

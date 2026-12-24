@@ -1,3 +1,4 @@
+import { stampNow } from '../../lib/date.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJSON, patchJSON, del } from '../../api.ts'
 import { pushHash } from '../../lib/hashRouter.ts'
@@ -89,6 +90,9 @@ export interface Session {
   enabled_tools?: EnabledTool[] | null
   ephemeral?: boolean
   project_id?: string | number | null
+  // a row made on the client (the provisional entry of a new chat) carries its date: without one the sidebar files it under "Mais antigos"
+  created_at?: string
+  updated_at?: string
 }
 
 const DEFAULT_TOOLS = (): EnabledTool[] => [{ kind: 'genie-one' }, { kind: 'image-gen' }]
@@ -119,8 +123,11 @@ export function isMissingConversation({ id, sessions = [], messages = [], error 
  * The list with a just-created chat in front (item 25: the entry shows up before the first token, under its
  * provisional title). A chat already listed is left untouched, so a repeat never duplicates or reorders.
  */
-export function withNewSession<T extends { id: Id }>(list: T[], row: T): T[] {
-  return list.some((x) => String(x.id) === String(row.id)) ? list : [row, ...list]
+export function withNewSession<T extends { id: Id; created_at?: string; updated_at?: string }>(list: T[], row: T, now: Date = new Date()): T[] {
+  if (list.some((x) => String(x.id) === String(row.id))) return list
+  // a client-made row has no dates; without them the sidebar files it under "Mais antigos" until the next reload. It is new: stamp it now (feedback 4)
+  const at = stampNow(now)
+  return [{ ...row, created_at: row.created_at || at, updated_at: row.updated_at || row.created_at || at }, ...list]
 }
 
 /**

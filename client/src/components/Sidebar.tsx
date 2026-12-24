@@ -3,7 +3,8 @@ import Logo from './Logo.tsx'
 import NotificationBell from './notifications/NotificationBell.tsx'
 import * as Icon from './Icons.tsx'
 import Skeleton from './Skeleton.tsx'
-import { timeGroupKey } from '../lib/date.ts'
+import { msUntilMidnight, timeGroupKey } from '../lib/date.ts'
+import { loadCollapsed, saveCollapsed, toggleCollapsed } from '../lib/projectCollapse.ts'
 import { useI18n } from '../lib/i18n.tsx'
 import { pendingBadge } from '../lib/observabilityUi.ts'
 import { fmtMonthTotal } from '../../../shared/costRecon.ts'
@@ -263,6 +264,19 @@ export default function Sidebar({
   const [editingId, setEditingId] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
   const [moving, setMoving] = useState<SidebarSession | null>(null)
+  // feedback 13: project groups folded to their title (per browser); feedback 4: regroup by day when midnight passes
+  const [foldedProjects, setFoldedProjects] = useState(() => loadCollapsed(typeof localStorage === 'undefined' ? null : localStorage))
+  const [, setDayTick] = useState(0)
+  useEffect(() => {
+    const h = setTimeout(() => setDayTick((n) => n + 1), msUntilMidnight())
+    return () => clearTimeout(h)
+  })
+  const toggleProject = (id: string | number) =>
+    setFoldedProjects((prev) => {
+      const next = toggleCollapsed(prev, id)
+      saveCollapsed(typeof localStorage === 'undefined' ? null : localStorage, next)
+      return next
+    })
   const [peek, setPeek] = useState(false)
   const isMobile = useMediaQuery(MOBILE_QUERY)
   const isNarrow = useMediaQuery(NARROW_QUERY)
@@ -891,10 +905,25 @@ export default function Sidebar({
             projectGroups.map((pg) => {
               const hid = `pg-${pg.project.id}`
               const pname = pg.project.name || t('projects.unnamed')
+              const isCollapsed = foldedProjects.has(String(pg.project.id))
+              const listId = `pgl-${pg.project.id}`
               return (
                 <div key={hid} role="group" aria-labelledby={hid} data-testid="sidebar-project-group">
                   <div className="flex items-center gap-1 pr-1">
-                    <h2 id={hid} className="flex-1 min-w-0 px-3 pt-1 pb-1 text-caption font-medium text-[var(--muted)] flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleProject(pg.project.id)}
+                      aria-expanded={!isCollapsed}
+                      aria-controls={listId}
+                      aria-label={t(isCollapsed ? 'sidebar.projectExpand' : 'sidebar.projectCollapse', { name: pname })}
+                      data-testid="sidebar-project-toggle"
+                      className={`${iconBtn} shrink-0 [@media(hover:none)]:w-11 [@media(hover:none)]:h-11`}
+                    >
+                      <span aria-hidden className={`inline-flex transition-transform duration-fast ${isCollapsed ? '' : 'rotate-90'}`}>
+                        <Icon.ChevronRight size={14} />
+                      </span>
+                    </button>
+                    <h2 id={hid} className="flex-1 min-w-0 pr-3 pt-1 pb-1 text-caption font-medium text-[var(--muted)] flex items-center gap-2">
                       <span aria-hidden data-sidebar-project-dot className={`shrink-0 w-2 h-2 rounded-sm ${projectDotClass(pg.project.id)}`} />
                       <button type="button" onClick={go(() => onOpenProject?.(pg.project.id))} className="truncate text-left hover:text-[var(--text)] min-h-6 max-md:min-h-11 [@media(pointer:coarse)]:min-h-11" title={pname}>
                         {pname}
@@ -912,7 +941,7 @@ export default function Sidebar({
                       </button>
                     )}
                   </div>
-                  <ul>{pg.items.map(renderRow)}</ul>
+                  {!isCollapsed && <ul id={listId}>{pg.items.map(renderRow)}</ul>}
                 </div>
               )
             })}

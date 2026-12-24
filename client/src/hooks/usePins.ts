@@ -46,6 +46,16 @@ const mergeLocal = (server: readonly Pin[]): readonly Pin[] => {
   return [...server, ...mine]
 }
 
+/** Reads the list again after another tab or device changed it (a sidebar_changed frame): the server's list wins. */
+export async function refreshPins(): Promise<void> {
+  try {
+    const parsed = pinsResponse.safeParse(await getJSON('/api/pins'))
+    if (parsed.success) set({ pins: parsed.data.pins, loaded: true })
+  } catch {
+    // the next frame or focus reload tries again
+  }
+}
+
 /** Pin (`on`) or unpin one target: the list changes at once and is put back when the server says no. */
 async function togglePin(kind: PinKind, id: string | number, on: boolean): Promise<void> {
   const before = snap.pins
