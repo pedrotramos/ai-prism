@@ -45,7 +45,14 @@ async function open(browser, { grant = GRANT(), schedules = [sched('1')], runs =
     const row = s.schedules.find((x) => x.id === id)
     if (!row) return json(r, { error: 'not_found', code: 'not_found' }, 404)
     const tail = path.split('/')[4]
-    if (m === 'GET' && tail === 'runs') return json(r, { runs: s.runs[id] ?? [] })
+    if (m === 'GET' && tail === 'runs') {
+      const all = s.runs[id] ?? []
+      const q = new URL(req.url()).searchParams
+      const limit = Number(q.get('limit') ?? 10)
+      const offset = Number(q.get('offset') ?? 0)
+      s.runQueries = [...(s.runQueries ?? []), `${limit}:${offset}`]
+      return json(r, { runs: all.slice(offset, offset + limit), total: all.length, limit, offset })
+    }
     if (m === 'POST' && tail === 'pause') return (row.status = 'paused_user'), (row.nextRunAt = null), json(r, { ok: true })
     if (m === 'POST' && tail === 'resume') return (row.status = 'active'), (row.nextRunAt = '2026-12-15T11:00:00.000Z'), json(r, { ok: true })
     if (m === 'POST' && tail === 'run') {
@@ -156,6 +163,31 @@ test('"Run now" while a run is pending: 409 run_pending says so, and nothing els
   await rows.first().getByRole('button', { name: 'Run now' }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'already waiting' })).toBeVisible()
   await expect(rows.first().getByTestId('schedule-state')).toHaveText('Active')
+  await ctx.close()
+})
+
+test('history: 10 runs per page, a Previous/Next pager, no pager for a short list', async ({ browser }) => {
+  const runs = { 1: Array.from({ length: 23 }, (_, i) => run(`r${i}`, { slotAt: new Date(Date.UTC(2026, 11, 14, 11) - i * 3600_000).toISOString() })), 2: [run('x')] }
+  const { ctx, s, rows } = await open(browser, { schedules: [sched('1'), sched('2')], runs })
+  await rows.nth(1).getByRole('button', { name: 'History' }).click()
+  await expect(rows.nth(1).getByTestId('run-item')).toHaveCount(1)
+  await expect(rows.nth(1).getByTestId('runs-pager')).toHaveCount(0)
+  await rows.nth(0).getByRole('button', { name: 'History' }).click()
+  const items = rows.nth(0).getByTestId('run-item')
+  const pager = rows.nth(0).getByTestId('runs-pager')
+  await expect(items).toHaveCount(10)
+  await expect(pager.getByTestId('runs-pager-status')).toHaveText('Page 1 of 3')
+  await expect(pager.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+  await pager.getByRole('button', { name: 'Next page' }).click()
+  await expect(pager.getByTestId('runs-pager-status')).toHaveText('Page 2 of 3')
+  await expect(items).toHaveCount(10)
+  await pager.getByRole('button', { name: 'Next page' }).click()
+  await expect(pager.getByTestId('runs-pager-status')).toHaveText('Page 3 of 3')
+  await expect(items).toHaveCount(3)
+  await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  await pager.getByRole('button', { name: 'Previous page' }).click()
+  await expect(items).toHaveCount(10)
+  expect(s.runQueries).toEqual(['10:0', '10:0', '10:10', '10:20', '10:10'])
   await ctx.close()
 })
 

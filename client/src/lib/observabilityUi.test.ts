@@ -67,7 +67,7 @@ test('activityQuery: from, to and an optional user, encoded', () => {
 })
 
 test('auditQuery: only the filters that are set; the limit is always sent', () => {
-  assert.equal(auditQuery({}), 'limit=25')
+  assert.equal(auditQuery({}), 'limit=50')
   assert.equal(auditQuery({ action: 'share.', actor: 'h2:abc', cursor: 'c 1', limit: 50 }), 'limit=50&action=share.&actor=h2%3Aabc&cursor=c%201')
 })
 

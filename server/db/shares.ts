@@ -710,7 +710,7 @@ export interface ForkDeps {
   copyImage: (token: Ident, email: Ident, file: { volumePath: string; contentType: string }) => Promise<{ volumePath: string; contentType: string }>
 }
 
-const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? MODELS[0])?.id ?? 'databricks-claude-sonnet-5-5'
+const chatModel = (): string => (MODELS.find((m) => m.modality !== 'image') ?? MODELS[0])?.id ?? 'databricks-claude-sonnet-5-6'
 
 /**
  * "Fazer minha cópia" (rank >= 1, both modes): a NEW personal chat the caller owns, with her own copy of the messages and artifacts of the

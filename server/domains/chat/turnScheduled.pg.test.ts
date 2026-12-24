@@ -64,7 +64,7 @@ const offlineCopy = await import('../../../shared/schedulesOffline.ts')
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `sched-${RUN}@test.invalid`
 const USER_TOKEN = `user-token-${RUN}`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 
 let server: Loose
 let base = ''

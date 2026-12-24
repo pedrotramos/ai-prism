@@ -18,7 +18,7 @@ after(async () => {
   await gw?.close()
 })
 
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const textOf = (c: Loose) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: Loose) => x?.text || '').join('') : '')
 const lastUser = (b: Loose) => textOf([...(b?.messages || [])].reverse().find((m: Loose) => m.role === 'user')?.content)
 const systemOf = (b: Loose) => (b?.messages || []).filter((m: Loose) => m.role === 'system').map((m: Loose) => textOf(m.content)).join('\n')

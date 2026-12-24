@@ -50,7 +50,7 @@ if (gw) env.DATABRICKS_HOST = gw.url
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `schedturn-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 
 let server: Loose
 let base = ''

@@ -61,7 +61,7 @@ const { resolvePrice } = await import('./serving.ts')
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `cohesion-${RUN}@test.invalid`
 const STRANGER = `cohesion-other-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const cents = (n: number) => Math.round(n * 100)
 const micros = (n: number) => Math.round(n * 1e6)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

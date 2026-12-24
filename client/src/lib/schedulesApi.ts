@@ -45,9 +45,15 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return j as T
 }
 
+/** Run history: 10 per page. */
+export const RUNS_PAGE_SIZE = 10
+
 export const schedulesApi = {
   list: async () => (await call<{ schedules: ScheduleItem[] }>('GET', '')).schedules,
-  runs: async (id: string) => (await call<{ runs: RunItem[] }>('GET', `/${id}/runs`)).runs,
+  runs: async (id: string, page = 1): Promise<{ runs: RunItem[]; total: number }> => {
+    const j = await call<{ runs: RunItem[]; total?: number }>('GET', `/${id}/runs?limit=${RUNS_PAGE_SIZE}&offset=${(Math.max(1, page) - 1) * RUNS_PAGE_SIZE}`)
+    return { runs: j.runs, total: j.total ?? j.runs.length }
+  },
   pause: (id: string) => call<unknown>('POST', `/${id}/pause`),
   resume: (id: string) => call<unknown>('POST', `/${id}/resume`),
   remove: (id: string) => call<unknown>('DELETE', `/${id}`),

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import * as Icon from '../Icons.tsx'
+import Pager from '../Pager.tsx'
 import { useI18n } from '../../lib/i18n.tsx'
 import { intlLocale } from '../costs/costsData.ts'
 import { AUDIT_PAGE_SIZE, auditActor, auditQuery, shortHash, validActionPrefix, validActorHash } from '../../lib/observabilityUi.ts'
 import { LoadingRows, StatePanel, card, control, getObsJson, primaryBtn, secondaryBtn } from './parts.tsx'
 
-// The Audit tab (GET /api/admin/audit): the admin_audit trail, newest first, keyset-paged, filtered by an action prefix and an actor hash.
+// The Audit tab (GET /api/admin/audit): the admin_audit trail, newest first, keyset-paged (50 per page, a Previous/Next pager over a stack of cursors), filtered by an action prefix and an actor hash.
 // An actor is a keyed hash; the server labels (`actorLabel`) only a CURRENT admin with an e-mail. Details are metadata (a reason, who);
 // they are rendered as text, primitive values only, never as markup.
 
@@ -24,6 +25,7 @@ interface AuditPage {
   nextCursor: string | null
 }
 type Load = { state: 'loading' | 'ok' | 'error' | 'notAdmin'; items: AuditItem[]; next: string | null; more: boolean }
+// cursors[i] is the cursor that opens page i+1 (page 1 has none); a page is only reachable through the cursor the previous page returned.
 
 const DETAIL_MAX = 200
 const cut = (s: string) => (s.length > DETAIL_MAX ? `${s.slice(0, DETAIL_MAX)}…` : s)
@@ -46,17 +48,22 @@ export default function AuditTab() {
   const [invalid, setInvalid] = useState<'action' | 'actor' | null>(null)
   const [reload, setReload] = useState(0)
   const [load, setLoad] = useState<Load>({ state: 'loading', items: [], next: null, more: false })
+  const [page, setPage] = useState(1)
+  const cursors = useRef<Array<string | null>>([null])
   const ctrlRef = useRef<AbortController | null>(null)
 
-  const fetchPage = useCallback((cursor: string | null) => {
+  const fetchPage = useCallback((cursor: string | null, pageNo: number) => {
     ctrlRef.current?.abort()
     const ctrl = new AbortController()
     ctrlRef.current = ctrl
     getObsJson<AuditPage>(`/api/admin/audit?${auditQuery({ ...filters, cursor, limit: AUDIT_PAGE_SIZE })}`, ctrl.signal)
       .then((r) => {
         if (ctrl.signal.aborted) return
-        if (r.ok && r.body) setLoad((l) => ({ state: 'ok', items: cursor ? [...l.items, ...(r.body?.items ?? [])] : r.body?.items ?? [], next: r.body?.nextCursor ?? null, more: false }))
-        else setLoad((l) => (cursor ? { ...l, state: 'error', more: false } : { state: r.status === 403 ? 'notAdmin' : 'error', items: [], next: null, more: false }))
+        if (r.ok && r.body) {
+          cursors.current[pageNo] = r.body.nextCursor ?? null
+          setPage(pageNo)
+          setLoad({ state: 'ok', items: r.body.items ?? [], next: r.body.nextCursor ?? null, more: false })
+        } else setLoad((l) => (cursor ? { ...l, state: 'error', more: false } : { state: r.status === 403 ? 'notAdmin' : 'error', items: [], next: null, more: false }))
       })
       .catch((e) => {
         if (e?.name !== 'AbortError') setLoad((l) => ({ ...l, state: 'error', more: false }))
@@ -65,7 +72,9 @@ export default function AuditTab() {
 
   useEffect(() => {
     setLoad({ state: 'loading', items: [], next: null, more: false })
-    fetchPage(null)
+    cursors.current = [null]
+    setPage(1)
+    fetchPage(null, 1)
     return () => ctrlRef.current?.abort()
   }, [fetchPage, reload])
 
@@ -164,21 +173,18 @@ export default function AuditTab() {
           {load.state === 'error' && (
             <p role="alert" className="text-label text-[var(--danger)]">{t('obs.error.title')}</p>
           )}
-          {load.next && (
-            <div>
-              <button
-                type="button"
-                disabled={load.more}
-                onClick={() => {
-                  setLoad((l) => ({ ...l, more: true }))
-                  fetchPage(load.next)
-                }}
-                className={secondaryBtn}
-              >
-                {t('obs.audit.more')}
-              </button>
-            </div>
-          )}
+          <Pager
+            page={page}
+            hasNext={!!load.next}
+            busy={load.more}
+            testId="audit-pager"
+            onPage={(p) => {
+              const cursor = cursors.current[p - 1] ?? null
+              if (p > 1 && cursor === null) return
+              setLoad((l) => ({ ...l, more: true }))
+              fetchPage(cursor, p)
+            }}
+          />
         </>
       )}
     </div>

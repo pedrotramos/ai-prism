@@ -58,7 +58,7 @@ const { primeMcpServerCache } = await import('./mcpClient.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `mcp-adm-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const ADOPTED_SHARED = 'acme.tools.adopted_shared' // saved pre-#83 (user_mcp_connections row)
 const REF_SHARED = 'acme.tools.session_shared' // written straight into the turn's refs, never classified
 const SLACK = 'system.ai.slack' // curated, per_user

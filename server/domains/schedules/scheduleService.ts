@@ -41,7 +41,7 @@ export interface ScheduleService {
   update(owner: string, id: string, patch: SchedulePatch): Promise<ScheduleView | null>
   setPaused(owner: string, id: string, paused: boolean): Promise<boolean>
   remove(owner: string, id: string): Promise<boolean>
-  runs(owner: string, id: string): Promise<RunView[] | null>
+  runs(owner: string, id: string, page: { limit: number; offset: number }): Promise<{ runs: RunView[]; total: number } | null>
   markOpened(owner: string, sessionId: string): Promise<number>
   unread(owner: string): Promise<string[]>
 }

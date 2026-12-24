@@ -63,7 +63,7 @@ const RUN = randomUUID().slice(0, 8)
 const USER = `src-a-${RUN}@test.invalid`
 const OTHER = `src-b-${RUN}@test.invalid`
 const SP = 'sp-token-not-a-user'
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const GENIE_REF = { kind: 'genie', spaceId: 'fake-space', title: 'Fake space' }
 
 const uc = (fullName: string) => ({ kind: 'uc-table', title: fullName.split('.').pop(), fullName, via: 'Genie Agent Fake space', rows: 4 })

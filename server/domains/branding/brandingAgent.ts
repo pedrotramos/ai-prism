@@ -1027,10 +1027,12 @@ async function defaultPickModel(ctx: AgentContext, wantVision: boolean): Promise
     const models = await getUserModels({ email: ctx.email, token: ctx.token, isAdmin: ctx.isAdmin })
     if (!models?.length) return null
     const preferred = [
+      'databricks-claude-sonnet-5-6',
       'databricks-claude-sonnet-5-5',
       'databricks-claude-haiku-5-5',
       'databricks-gpt-6-1-terra',
       'databricks-gemini-3-8-flash',
+      'databricks-claude-opus-5-6',
       'databricks-claude-opus-5-5',
     ]
     for (const id of preferred) {

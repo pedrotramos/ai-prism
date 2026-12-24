@@ -60,7 +60,7 @@ const { withRunIdentity } = await import('../../runIdentity.ts')
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `gx-a-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const SP = 'sp-token-not-a-user'
 const GENIE_REF = { kind: 'genie-one' }
 const REFS = {

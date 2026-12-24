@@ -323,6 +323,19 @@ test('pause and resume; delete removes the content and the runs; admin_paused re
   assert.deepEqual([(await q(`SELECT 1 FROM schedule_contents WHERE schedule_id = $1`, [s.id])).length, (await q(`SELECT 1 FROM schedule_runs WHERE schedule_id = $1`, [s.id])).length], [0, 0])
 })
 
+test('history pages: limit/offset slice the newest-first list and total counts every run', { skip }, async () => {
+  await clean()
+  const a = owner('a')
+  const s = await make(a)
+  const ids: string[] = []
+  for (let i = 0; i < 12; i++) ids.push((await addRun(s.id, a, { status: 'skipped' })).runId)
+  const p1 = (await S.listScheduleRuns(a, s.id, { limit: 10, offset: 0 }))!
+  const p2 = (await S.listScheduleRuns(a, s.id, { limit: 10, offset: 10 }))!
+  assert.deepEqual([p1.total, p1.runs.length, p2.total, p2.runs.length], [12, 10, 12, 2])
+  assert.equal(new Set([...p1.runs, ...p2.runs].map((x) => x.id)).size, 12)
+  assert.equal((await S.listScheduleRuns(a, s.id, { limit: 10, offset: 50 }))!.runs.length, 0)
+})
+
 test('history and the unread flag: runs newest first with their chat; opening the chat clears the dot, once', { skip }, async () => {
   await clean()
   const a = owner('a')
@@ -330,7 +343,7 @@ test('history and the unread flag: runs newest first with their chat; opening th
   const r1 = await addRun(s.id, a, { session: true })
   const r2 = await addRun(s.id, a, { session: true, opened: true })
   const r3 = await addRun(s.id, a, { status: 'skipped' })
-  const runs = (await S.listScheduleRuns(a, s.id))!
+  const runs = (await S.listScheduleRuns(a, s.id))!.runs
   assert.deepEqual(runs.map((x) => [x.id, x.unread]), [[r1.runId, true], [r2.runId, false], [r3.runId, false]])
   assert.equal(runs[0]!.sessionId, r1.sessionId)
   assert.equal((await S.listScheduleViews(a))[0]!.unread, 1)
@@ -411,7 +424,7 @@ test('a schedule card/history never exposes another user\'s chat id', { skip }, 
   await q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, session_id, finished_at) VALUES ($1::bigint, $2, now(), 'failed', $3::bigint, now())`, [schedule.id, a, foreign])
   await q(`UPDATE schedules SET last_run_at = now(), last_run_status = 'failed' WHERE id = $1::bigint`, [schedule.id])
   const view = (await S.listScheduleViews(a))[0]!
-  const runs = await S.listScheduleRuns(a, schedule.id)
+  const runs = (await S.listScheduleRuns(a, schedule.id))?.runs
   assert.deepEqual({ card: view.lastRunSessionId, history: runs?.[0]?.sessionId }, { card: null, history: null })
 })
 
@@ -425,7 +438,7 @@ test('a run pointing at another user\'s chat: the unread list, the unread count 
   await q(`INSERT INTO schedule_runs (schedule_id, owner_email, slot_at, status, session_id, finished_at) VALUES ($1::bigint, $2, now() + interval '1 hour', 'succeeded', $3::bigint, now())`, [schedule.id, a, foreign])
   assert.deepEqual(await S.unreadRunSessions(a), [mine.sessionId], 'only the owner\'s own chat is listed as unread')
   assert.equal((await S.listScheduleViews(a))[0]!.unread, 1, 'and the count agrees with the list')
-  const runs = (await S.listScheduleRuns(a, schedule.id))!
+  const runs = (await S.listScheduleRuns(a, schedule.id))!.runs
   assert.deepEqual(runs.map((r) => r.sessionId).sort(), [mine.sessionId, null].sort(), 'the history returns no foreign chat id')
   assert.equal(runs.filter((r) => r.unread).length, 1, 'and does not flag the foreign pointer as unread')
 })

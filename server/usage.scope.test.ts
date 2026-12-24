@@ -42,7 +42,7 @@ const db = { ...(await import('./db/lifecycle.ts')), ...(await import('./db/sess
 
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `scope-owner-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const USAGE = { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 }
 
 async function query(sql: string, params?: unknown[]): Promise<Loose[]> {

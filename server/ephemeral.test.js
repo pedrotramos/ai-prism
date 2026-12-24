@@ -57,7 +57,7 @@ const OWNER = `w36-owner-${stamp}@test.invalid`
 const A = `w36-a-${stamp}@test.invalid`
 const B = `w36-b-${stamp}@test.invalid`
 env.APP_OWNER_EMAIL = OWNER
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const HOUR = 60 * 60 * 1000
 
 function opts(database, user = SUPERUSER) {

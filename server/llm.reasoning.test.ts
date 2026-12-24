@@ -54,7 +54,7 @@ test('AC1: with no effort every catalog model sends the pre-W3-7 body', async ()
 
 // The models the probe (docs/…, evidence in the PR) showed accept the control and validate it.
 const FLAGGED: Record<string, string[]> = {
-  anthropic: ['databricks-claude-sonnet-5-5', 'databricks-claude-opus-5-5', 'databricks-claude-haiku-5-5', 'databricks-claude-sonnet-5', 'databricks-claude-opus-5'],
+  anthropic: ['databricks-claude-sonnet-5-6', 'databricks-claude-opus-5-6', 'databricks-claude-sonnet-5-5', 'databricks-claude-opus-5-5', 'databricks-claude-haiku-5-5', 'databricks-claude-sonnet-5', 'databricks-claude-opus-5'],
   openai: [
     'databricks-gpt-6-1-sol', 'databricks-gpt-6-1-terra', 'databricks-gpt-6-luna', 'databricks-gpt-6-astra',
     'databricks-gpt-5-6-luna', 'databricks-gpt-5-6-terra', 'databricks-gpt-5-6-sol',

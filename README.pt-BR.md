@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=8922e91e58623d353c0509f41ab8da2cae66c8c6 status=current -->
+<!-- i18n: source=README.md source-hash=70c7a74ffc6f8733c4def2b2242e9fb33fcd890f status=current -->
 # AI Prism
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
@@ -177,8 +177,8 @@ ai-prism/
 
 ### Chat multimodelo
 - Catálogo curado de modelos via AI Gateway (`server/llm.ts`). A lista default
-  (habilitada numa instalação nova) é a geração atual: Claude Sonnet 5.5 (padrão
-  de chats novos), Opus 5.5, Fable 5.1 e Haiku 5.5; GPT-6.1 Sol e Terra, GPT-6
+  (habilitada numa instalação nova) é a geração atual: Claude Sonnet 5.6 (padrão
+  de chats novos), Opus 5.6, Fable 5.1 e Haiku 5.5; GPT-6.1 Sol e Terra, GPT-6
   Luna e Astra; Gemini 4 Argon e 3.8 Flash; Kimi K3; GLM-5.3 e GLM-5.3 Flash;
   Llama 4 Maverick e Qwen3.5 122B. Cada um traz provedor, suporte a visão e a
   tools e o preço de lista do fornecedor (usado na estimativa de custo da UI).

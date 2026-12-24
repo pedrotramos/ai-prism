@@ -4,7 +4,8 @@
 import { OBSERVABILITY_TABS, cleanAdminReason, resolveObservabilityTabs } from '../../../shared/observability.ts'
 import type { AdminShareRecipient, AdminShareRow, ObservabilityTab, ShareAccess } from '../../../shared/observability.ts'
 
-export const AUDIT_PAGE_SIZE = 25
+/** Audit log: 50 records per page (the server's default and a 200 cap). */
+export const AUDIT_PAGE_SIZE = 50
 const ACTION_PREFIX_RE = /^[a-z_.]{1,48}$/
 const ACTOR_RE = /^[A-Za-z0-9:_.-]{1,64}$/
 

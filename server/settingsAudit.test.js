@@ -60,7 +60,7 @@ const OWNER = `w25-owner-${stamp}@test.invalid`
 const A = `w25-a-${stamp}@test.invalid`
 const B = `w25-b-${stamp}@test.invalid`
 env.APP_OWNER_EMAIL = OWNER
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const DAY = 24 * 60 * 60 * 1000
 
 function opts(database, user = SUPERUSER) {

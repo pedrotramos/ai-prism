@@ -191,8 +191,10 @@ const catalog: Record<keyof typeof en, string> = {
   'modelPicker.auto': 'Automático',
   'modelPicker.auto.blurb': 'O OpenJev escolhe o modelo e o nível de raciocínio de cada mensagem',
   'modelPicker.auto.effortHint': 'O OpenJev escolhe o nível de raciocínio de cada mensagem, então não há nada para ajustar aqui.',
-  'modelPicker.blurb.databricks-claude-sonnet-5-5': 'Equilibrado e rápido — ótimo padrão para agentes',
-  'modelPicker.blurb.databricks-claude-opus-5-5': 'Máxima capacidade para agentes, código e análise longa',
+  'modelPicker.blurb.databricks-claude-sonnet-5-6': 'Equilibrado e rápido — ótimo padrão para agentes',
+  'modelPicker.blurb.databricks-claude-sonnet-5-5': 'Geração anterior do Sonnet (5.5)',
+  'modelPicker.blurb.databricks-claude-opus-5-6': 'Máxima capacidade para agentes, código e análise longa',
+  'modelPicker.blurb.databricks-claude-opus-5-5': 'Geração anterior do Opus (5.5)',
   'modelPicker.blurb.databricks-claude-fable-5-1': 'O topo da família Claude: raciocínio profundo e escrita criativa',
   'modelPicker.blurb.databricks-claude-haiku-5-5': 'Rápido e muito econômico',
   'modelPicker.blurb.databricks-gpt-6-1-sol': 'Agentes, código e raciocínio longo com ótimo custo',
@@ -252,6 +254,11 @@ const catalog: Record<keyof typeof en, string> = {
   'notifications.agentShare.rejectedNamed': 'O compartilhamento do seu agente “{name}” (versão {version}) com {scope} foi rejeitado.',
   'notifications.agentShare.revokedNamed': 'O compartilhamento do seu agente “{name}” (versão {version}) com {scope} foi revogado.',
   'notifications.share.revoked': 'Um administrador revogou um compartilhamento seu.',
+  'pager.label': 'Paginação',
+  'pager.prev': 'Página anterior',
+  'pager.next': 'Próxima página',
+  'pager.page': 'Página {page}',
+  'pager.pageOf': 'Página {page} de {pages}',
 }
 
 export default catalog

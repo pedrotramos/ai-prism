@@ -12,8 +12,10 @@ const { DEFAULT_MEDIA_MODEL } = await import('./domains/chat/transcribe.ts')
 
 // older id -> the newer one of the same family/tier that replaced it
 const SUPERSEDED: Record<string, string> = {
-  'databricks-claude-sonnet-5': 'databricks-claude-sonnet-5-5',
-  'databricks-claude-opus-5': 'databricks-claude-opus-5-5',
+  'databricks-claude-sonnet-5': 'databricks-claude-sonnet-5-6',
+  'databricks-claude-sonnet-5-5': 'databricks-claude-sonnet-5-6',
+  'databricks-claude-opus-5': 'databricks-claude-opus-5-6',
+  'databricks-claude-opus-5-5': 'databricks-claude-opus-5-6',
   'databricks-claude-fable-5': 'databricks-claude-fable-5-1',
   'databricks-claude-haiku-4-5': 'databricks-claude-haiku-5-5',
   'databricks-gpt-5-6-luna': 'databricks-gpt-6-luna',

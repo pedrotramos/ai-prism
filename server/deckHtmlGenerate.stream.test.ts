@@ -20,7 +20,7 @@ after(async () => {
   await gw?.close()
 })
 
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const OUTLINE = { title: 'Live deck', slides: Array.from({ length: 4 }, (_, i) => ({ kind: 'content', headline: `Slide ${i + 1}` })) }
 const lastUser = (b: Loose) => {
   const c = [...(b?.messages || [])].reverse().find((m: Loose) => m.role === 'user')?.content

@@ -84,10 +84,10 @@ function fakeService() {
       calls.push(`remove:${owner}:${id}`)
       return mine(owner, id) ? rows.delete(id) : false
     },
-    async runs(owner, id) {
-      calls.push(`runs:${owner}:${id}`)
+    async runs(owner, id, page) {
+      calls.push(`runs:${owner}:${id}:${page.limit}:${page.offset}`)
       const r = mine(owner, id)
-      return r ? r.runs.map((x) => ({ id: x.id, slotAt: '2026-12-14T11:00:00.000Z', trigger: 'schedule', status: x.status, errorCode: null, sessionId: x.sessionId, finishedAt: null, unread: !!x.sessionId && !x.opened })) : null
+      return r ? { total: r.runs.length, runs: r.runs.slice(page.offset, page.offset + page.limit).map((x) => ({ id: x.id, slotAt: '2026-12-14T11:00:00.000Z', trigger: 'schedule', status: x.status, errorCode: null, sessionId: x.sessionId, finishedAt: null, unread: !!x.sessionId && !x.opened })) } : null
     },
     async markOpened(owner, sessionId) {
       calls.push(`opened:${owner}:${sessionId}`)
@@ -261,6 +261,24 @@ test('"Executar agora": 202 queued; 409 run_pending when a run is already pendin
     answers['6'] = { kind: 'schedules_off' }
     assert.deepEqual(await s.call('POST', '/api/schedules/6/run', ANA), { status: 409, json: { error: 'schedules_off', code: 'schedules_off' } })
     assert.deepEqual(s.runNowCalls, [`${ANA}:1`, `${ANA}:2`, `${ANA}:3`, `${ANA}:4`, `${ANA}:5`, `${ANA}:6`])
+  } finally {
+    await s.close()
+  }
+})
+
+test('run history pagination: 10 per page by default, limit/offset clamped, total reported', async () => {
+  const s = await serve()
+  try {
+    s.add(ANA, '1', { runs: Array.from({ length: 23 }, (_, i) => ({ id: `r${i}`, sessionId: null, opened: false, status: 'succeeded' })) })
+    const first = await s.call('GET', '/api/schedules/1/runs', ANA)
+    assert.equal(first.json!.runs.length, 10)
+    assert.deepEqual([first.json!.total, first.json!.limit, first.json!.offset], [23, 10, 0])
+    const last = await s.call('GET', '/api/schedules/1/runs?offset=20', ANA)
+    assert.deepEqual((last.json!.runs as { id: string }[]).map((x) => x.id), ['r20', 'r21', 'r22'])
+    const big = await s.call('GET', '/api/schedules/1/runs?limit=9999&offset=-5', ANA)
+    assert.deepEqual([big.json!.limit, big.json!.offset, big.json!.runs.length], [50, 0, 23])
+    const junk = await s.call('GET', '/api/schedules/1/runs?limit=x&offset=y', ANA)
+    assert.deepEqual([junk.json!.limit, junk.json!.offset], [10, 0])
   } finally {
     await s.close()
   }

@@ -9,7 +9,7 @@ import { useSettingsUnsaved } from '../lib/settingsUnsaved.tsx'
 
 // Admin section of the Models tab: Smart Routing (v2-scope routing T5). The admin picks the mode (off / shadow / on) and which
 // enabled chat model serves each tier (Complex, Balanced, Fast); OpenJev then picks the tier and the reasoning level per message.
-// GET/PUT /api/admin/model-routing (T2). "On" is badged beta until the held-out gate passes (T6). Tokens only, no fixed colours.
+// GET/PUT /api/admin/model-routing (T2). Tokens only, no fixed colours.
 type Translate = (key: string, vars?: Record<string, unknown>) => string
 type Mode = 'off' | 'shadow' | 'on'
 type Status = 'ok' | 'unset' | 'disabled' | 'no_vision'
@@ -141,7 +141,6 @@ export default function ModelRoutingSection({ open, endpoints, onChanged }: { op
                 <span className="min-w-0">
                   <span id={`${headingId}-${m}`} className="flex items-center gap-1.5 text-label font-semibold">
                     {t(`models.routing.mode.${m}`)}
-                    {m === 'on' && <span className="text-caption font-medium text-accent-text bg-accent-soft rounded-badge px-1.5">{t('models.routing.beta')}</span>}
                   </span>
                   <span id={`${headingId}-${m}-d`} className="block text-caption text-[var(--muted)]">
                     {t(`models.routing.mode.${m}.hint`)}

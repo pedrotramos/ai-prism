@@ -64,7 +64,7 @@ const { approvalHash } = await import('../agents/agents/definition.ts')
 const RUN = randomUUID().slice(0, 8)
 const OWNER = `headless-${RUN}@test.invalid`
 const SP = 'sp-token-not-a-user'
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const DOC_PROMPT = `Crie um documento com o título "Relatório ${RUN}" [fake:tool:create_document]`
 
 let server: Loose

@@ -53,7 +53,7 @@ if (gw) env.DATABRICKS_HOST = gw.url
 const turn = await import('./turn.ts')
 const RUN = randomUUID().slice(0, 8)
 const USER = `real-turn-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-5'
+const MODEL = 'databricks-claude-sonnet-5-6'
 const GENIE_REF = { kind: 'genie', spaceId: 'fake-space', title: 'Fake space' }
 const realInvokeTool = turn.turnDeps.invokeTool
 
