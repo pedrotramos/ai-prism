@@ -165,3 +165,33 @@ test('bye rotate and shutdown are left to the native reconnect (Last-Event-ID); 
   h.setVisible(false); h.setVisible(true)
   assert.equal(h.live().length, 0, 'no listener survives stop()')
 })
+
+test('frames that arrive before `ready` are a replay (history), frames after it are live', () => {
+  const h = env()
+  const seen: Array<[number, boolean | undefined]> = []
+  const off = onUserEvent('schedule_run_finished', (e, meta) => void seen.push([e.seq, meta?.replay]))
+  first().push(sched(1))
+  first().push(sched(2))
+  first().push({ type: 'ready', v: 1, head: 2 })
+  first().push(sched(3))
+  assert.deepEqual(seen, [[1, true], [2, true], [3, false]])
+  off()
+  h.stop()
+})
+
+test('a reopen replays what was missed while away as replay, and live again after its `ready`', () => {
+  const h = env()
+  const seen: Array<[number, boolean | undefined]> = []
+  const off = onUserEvent('schedule_run_finished', (e, meta) => void seen.push([e.seq, meta?.replay]))
+  first().push({ type: 'ready', v: 1, head: 0 })
+  first().push(sched(1))
+  h.setVisible(false)
+  h.setVisible(true)
+  const second = FakeES.all[1]!
+  second.push(sched(2))
+  second.push({ type: 'ready', v: 1, head: 2 })
+  second.push(sched(3))
+  assert.deepEqual(seen, [[1, false], [2, true], [3, false]])
+  off()
+  h.stop()
+})
