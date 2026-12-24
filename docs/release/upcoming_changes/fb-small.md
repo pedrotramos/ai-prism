@@ -1,6 +1,6 @@
 ### Added
 
-- **Claude Opus 5.6 and Sonnet 5.6**: the catalog now leads with `databricks-claude-sonnet-5-6` (default for new chats) and `databricks-claude-opus-5-6`. Sonnet 5.5 and Opus 5.5 stay selectable (and stay enabled where they already were) but are no longer on by default for new installs. Prices and reasoning flags are carried over from 5.5 until probed live.
+- **Claude Opus 5.6 and Sonnet 5.6**: the catalog now leads with `databricks-claude-sonnet-5-6` and `databricks-claude-opus-5-6`. They are listed only where the workspace serves them (the live serving-endpoint list decides; an empty or failed list keeps them). Elsewhere Sonnet 5.5 stays the default for new chats. Prices and reasoning flags are carried over from 5.5 until probed live.
 - **Paged lists**: the schedule run history shows 10 runs per page (`GET /api/schedules/:id/runs?limit&offset`, now also returning `total`), and the admin audit log shows 50 records per page, both with one shared Previous/Next pager in English, Portuguese and Spanish.
 
 ### Changed

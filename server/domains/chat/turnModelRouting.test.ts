@@ -88,9 +88,9 @@ const { withRunIdentity } = await import('../../runIdentity.ts')
 const RUN = randomUUID().slice(0, 8)
 const USER = `route-a-${RUN}@test.invalid`
 const SP = 'sp-token-not-a-user'
-const MODEL = 'databricks-claude-sonnet-5-6' // what the client sends when it picks a model itself
+const MODEL = 'databricks-claude-sonnet-5-5' // what the client sends when it picks a model itself
 const COMPLEX = 'databricks-gpt-6-1-sol' // openai param: the effort is a plain `reasoning_effort` on the wire
-const BALANCED = 'databricks-claude-sonnet-5-6'
+const BALANCED = 'databricks-claude-sonnet-5-5'
 const FAST = 'databricks-claude-haiku-5-5'
 const ENDPOINT = 'system.ai.openjev-qwen35-4b'
 

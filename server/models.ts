@@ -3,7 +3,7 @@
 import { listModelOverrides, clearModelOverridePrices } from './db/modelOverrides.ts'
 import { MODELS } from './llm.ts'
 import { setPriceOverrides } from './usage.ts'
-import { buildUserModels, staleSeededPriceIds } from './serving.ts'
+import { buildUserModels, listChatEndpoints, staleSeededPriceIds } from './serving.ts'
 import { ensureReady } from './middleware/ensureReady.ts'
 import { isAdmin } from './authz.ts'
 import { logger } from './log.ts'
@@ -53,13 +53,24 @@ export async function reconcileSeededPrices(req: ModelsReq, overrides: any) {
   }
 }
 
+/** Removes the `gated` curated models (new endpoints not every workspace serves yet) when the workspace's live chat endpoint list lacks them,
+ *  so the first offered model, the default for new chats, is always one that is served. Best-effort: an empty or failed list keeps everything. */
+export async function dropUnservedGated<T extends { id: string }>(list: T[], token: string, listEndpoints: (t: string) => Promise<{ id: string }[]> = listChatEndpoints): Promise<T[]> {
+  const gated = new Set(MODELS.filter((m) => m.gated).map((m) => m.id))
+  if (!list.some((m) => gated.has(m.id))) return list
+  const served = await listEndpoints(token).catch(() => [] as { id: string }[])
+  if (!served.length) return list
+  const ids = new Set(served.map((s) => s.id))
+  return list.filter((m) => !gated.has(m.id) || ids.has(m.id))
+}
+
 export async function getUserModels(req: ModelsReq) {
   if (Date.now() - userModelsCache.ts < USER_MODELS_TTL_MS) return userModelsCache.list
   try {
     await ensureReady(req)
     const overrides = await reconcileSeededPrices(req, await listModelOverrides(req.email, req.token))
     setPriceOverrides(overrides) // the cost ledger prices with the same catalog
-    const list = buildUserModels(overrides)
+    const list = await dropUnservedGated(buildUserModels(overrides), req.token)
     userModelsCache = { list, ids: new Set(list.map((m) => m.id)), ts: Date.now() }
   } catch (e) {
     // never fail the picker — keep whatever we last had (or static MODELS)

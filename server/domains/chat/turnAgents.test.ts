@@ -60,7 +60,7 @@ const RUN = randomUUID().slice(0, 8)
 const USER = `agt-user-${RUN}@test.invalid`
 const STRANGER = `agt-stranger-${RUN}@test.invalid`
 const SP = 'sp-token-not-a-user'
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 const GRAPH = {
   nodes: [
     { id: 't', type: 'trigger_manual', config: {} },

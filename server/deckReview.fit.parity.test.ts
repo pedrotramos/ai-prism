@@ -30,7 +30,7 @@ after(async () => {
   await gw?.close()
 })
 
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 const OUTLINE = { title: 'Fitted deck', slides: Array.from({ length: 3 }, (_, i) => ({ kind: 'content', headline: `Slide ${i + 1}` })) }
 const LINT = { v: 1, stage: { w: 1280, h: 720 }, findings: [], metrics: { textElements: 1, colorDecls: 0, tokenColorDecls: 0, rawColorDecls: 0, foreignFonts: 0, adherence: 1 }, contrastIncomplete: 0, ms: 1, work: 1 }
 const fixCalls = () => gw.requests.filter((r: Loose) => JSON.stringify(r.body ?? '').includes('corrige problemas VISUAIS')).length

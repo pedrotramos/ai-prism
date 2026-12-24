@@ -36,7 +36,7 @@ after(async () => {
   await gw?.close()
 })
 
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 const ABORT_BUDGET_MS = 1000
 
 const lastUser = (body: Loose) => {

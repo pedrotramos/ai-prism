@@ -57,7 +57,7 @@ const { overridesWith } = { overridesWith: (...ids: string[]) => Object.fromEntr
 
 const RUN = randomUUID().slice(0, 8)
 const USER = `imgturn-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 const ENABLED = 'databricks-gemini-3-1-flash-image'
 const OTHER = 'databricks-gemini-3-1-pro-image'
 const realDeps = turn.turnDeps.imageModels

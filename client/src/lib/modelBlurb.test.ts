@@ -8,7 +8,7 @@ import { pt, en, es } from './locales/index.ts'
 // the same lookup order as i18n.tsx: language → en → pt → key
 const CAT: Record<string, Record<string, string>> = { pt, en, es }
 const tFor = (locale: string) => (k: string) => CAT[locale]![k] ?? en[k] ?? pt[k] ?? k
-const sonnet = { id: 'databricks-claude-sonnet-5-6', blurb: 'Equilibrado e rápido — ótimo padrão para agentes' }
+const sonnet = { id: 'databricks-claude-sonnet-5-5', blurb: 'Equilibrado e rápido — ótimo padrão para agentes' }
 
 test('a seeded blurb renders in en, pt-BR and es', () => {
   assert.equal(modelBlurb(sonnet, tFor('pt')), 'Equilibrado e rápido — ótimo padrão para agentes')

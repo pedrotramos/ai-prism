@@ -119,7 +119,7 @@ async function chat(email, payload) {
     .filter((e) => e.type !== 'run') // the detached turn's first frame (runner-t2)
 }
 
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 const state = {}
 
 test('GET /api/me returns the proxy identity', { skip: SKIP }, async () => {

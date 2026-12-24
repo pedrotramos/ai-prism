@@ -94,7 +94,7 @@ test('a stale effort is not sent once the selected model has no flag', async ({ 
   await ctx.close()
 })
 
-for (const [locale, re] of [['en-US', /^Previous generation of Sonnet/], ['pt-BR', /^Geração anterior do Sonnet/], ['es-ES', /^Generación anterior de Sonnet/]]) {
+for (const [locale, re] of [['en-US', /^Balanced and fast/], ['pt-BR', /^Equilibrado e rápido/], ['es-ES', /^Equilibrado y rápido/]]) {
   test(`blurbs follow the UI language (${locale})`, async ({ browser, baseURL }) => {
     const { ctx, page } = await open(browser, { theme: 'dark', mobile: false }, locale)
     const panel = await openPicker(page, baseURL)
@@ -107,7 +107,7 @@ test('slash-command model blurbs follow the UI language', async ({ browser, base
   const { ctx, page } = await open(browser, { theme: 'dark', mobile: false }, 'en-US')
   await SCREENS.welcome(page, baseURL)
   await page.locator('textarea').first().fill('/model ')
-  await expect(page.getByText(/^Anthropic · Previous generation of Sonnet/)).toBeVisible()
+  await expect(page.getByText(/^Anthropic · Balanced and fast/)).toBeVisible()
   await ctx.close()
 })
 

@@ -16,6 +16,8 @@ interface ReasoningFlag {
 }
 interface ModelInfo {
   id: string
+  /** Listed only where the workspace serves the endpoint (a live endpoint list that lacks it hides it). A failed or empty list keeps it. */
+  gated?: boolean
   label: string
   provider: string
   blurb?: string
@@ -121,9 +123,11 @@ export const MODELS: ModelInfo[] = [
   // toda a geração nova rejeita temperature custom exceto GLM; todas aceitam
   // max_tokens ≥32768; Gemini segue rejeitando stream_options (mas devolve usage
   // no stream mesmo assim); GLM-5.3 (não o Flash) recusa imagem.
-  // Sonnet 5.6 / Opus 5.6 (dez/2026): prices and reasoning flags carried over from 5.5, NOT yet probed live (the ws3 serving-endpoints list needed a re-login).
-  { id: 'databricks-claude-sonnet-5-6', label: 'Claude Sonnet 5.6', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
-  { id: 'databricks-claude-opus-5-6', label: 'Claude Opus 5.6', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
+  // Sonnet 5.6 / Opus 5.6 (dez/2026): `gated`, listed only where the workspace serves them (ws3 does not yet); then 5.5 is the default. Prices and reasoning flags carried over from 5.5, NOT probed live.
+  { id: 'databricks-claude-sonnet-5-6', label: 'Claude Sonnet 5.6', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, gated: true, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
+  { id: 'databricks-claude-opus-5-6', label: 'Claude Opus 5.6', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, gated: true, reasoning: effortFlag('anthropic') },
+  { id: 'databricks-claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'Anthropic', blurb: 'Equilibrado e rápido — ótimo padrão para agentes', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
+  { id: 'databricks-claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'Anthropic', blurb: 'Máxima capacidade para agentes, código e análise longa', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic') },
   { id: 'databricks-claude-fable-5-1', label: 'Claude Fable 5.1', provider: 'Anthropic', blurb: 'O topo da família Claude: raciocínio profundo e escrita criativa', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true },
   { id: 'databricks-claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'Anthropic', blurb: 'Rápido e muito econômico', in: 0.1, out: 0.5, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-gpt-6-1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', blurb: 'Agentes, código e raciocínio longo com ótimo custo', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, toolsViaResponses: true, maxOut: 32768, reasoning: effortFlag('openai') },
@@ -145,8 +149,6 @@ export const MODELS: ModelInfo[] = [
   // Geração anterior — continua curada (flags e preço conhecidos), mas
   // `defaultOn:false`: não entra habilitada num catálogo novo e fica a um clique
   // no "Add model" da aba de admin, com o preço já preenchido.
-  { id: 'databricks-claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'Anthropic', blurb: 'Geração anterior do Sonnet (5.5)', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic', { thinking: { type: 'between_tools' } }) },
-  { id: 'databricks-claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'Anthropic', blurb: 'Geração anterior do Opus (5.5)', in: 4, out: 20, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic') },
   { id: 'databricks-claude-sonnet-5', label: 'Claude Sonnet 5', provider: 'Anthropic', blurb: 'Geração anterior do Sonnet', in: 2, out: 10, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-claude-opus-5', label: 'Claude Opus 5', provider: 'Anthropic', blurb: 'Geração anterior do Opus', in: 5, out: 25, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false, reasoning: effortFlag('anthropic', { thinking: { type: 'disabled' } }) },
   { id: 'databricks-claude-fable-5', label: 'Claude Fable 5', provider: 'Anthropic', blurb: 'Geração anterior do Fable', in: 10, out: 50, vision: true, streamUsage: true, noTemperature: true, tools: true, maxOut: 32768, promptCache: true, defaultOn: false },

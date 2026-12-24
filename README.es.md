@@ -1,4 +1,4 @@
-<!-- i18n: source=README.md source-hash=70c7a74ffc6f8733c4def2b2242e9fb33fcd890f status=current -->
+<!-- i18n: source=README.md source-hash=8922e91e58623d353c0509f41ab8da2cae66c8c6 status=current -->
 # AI Prism
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
@@ -139,7 +139,7 @@ ai-prism/
 ## Funcionalidades integradas
 
 ### Chat multimodelo
-- Catálogo de modelos curado a través del AI Gateway (`server/llm.ts`). La lista predeterminada, habilitada en una instalación nueva, es la generación actual: Claude Sonnet 5.6 (predeterminado para chats nuevos), Opus 5.6, Fable 5.1 y Haiku 5.5; GPT-6.1 Sol y Terra, GPT-6 Luna y Astra; Gemini 4 Argon y 3.8 Flash; Kimi K3; GLM-5.3 y GLM-5.3 Flash; Llama 4 Maverick y Qwen3.5 122B. Cada modelo incluye su proveedor, el soporte de visión y de herramientas, y el precio de lista del proveedor (que se usa para la estimación de costo en la interfaz).
+- Catálogo de modelos curado a través del AI Gateway (`server/llm.ts`). La lista predeterminada, habilitada en una instalación nueva, es la generación actual: Claude Sonnet 5.5 (predeterminado para chats nuevos), Opus 5.5, Fable 5.1 y Haiku 5.5; GPT-6.1 Sol y Terra, GPT-6 Luna y Astra; Gemini 4 Argon y 3.8 Flash; Kimi K3; GLM-5.3 y GLM-5.3 Flash; Llama 4 Maverick y Qwen3.5 122B. Cada modelo incluye su proveedor, el soporte de visión y de herramientas, y el precio de lista del proveedor (que se usa para la estimación de costo en la interfaz).
 - La generación anterior (Sonnet, Opus y Fable 5; Haiku 4.5; GPT-5.6; Gemini 3.6 Flash; GLM-5.2) permanece en el catálogo, pero desactivada. Basta un clic en el botón *Añadir modelo* de la pestaña de administración, con el precio ya cargado. Las organizaciones que ya tenían el catálogo inicializado ven los modelos nuevos en la franja *Modelos recomendados* de la misma pestaña.
 - Los precios curados no quedan congelados en el catálogo de la organización. Hasta que un administrador ingrese un precio propio, se aplica el precio de lista de la app, y las correcciones llegan con la actualización.
 - Puedes cambiar de modelo en cada sesión en cualquier momento (`ModelPicker`). La preferencia se recuerda en `localStorage`.

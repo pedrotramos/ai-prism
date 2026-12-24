@@ -60,7 +60,7 @@ const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 const A = `w24-a-${stamp}@test.invalid`
 const B = `w24-b-${stamp}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 
 function opts(database: string, user = SUPERUSER) {
   return { host: env.PGHOST, port: Number(env.PGPORT), user, password: env.PGPASSWORD, database, ssl: false, connectionTimeoutMillis: 2000 }

@@ -175,7 +175,7 @@ ai-prism/
 
 ### Multi-model chat
 - Curated model catalog through the AI Gateway (`server/llm.ts`). The default list, enabled on a
-  new install, is the current generation: Claude Sonnet 5.6 (default for new chats), Opus 5.6,
+  new install, is the current generation: Claude Sonnet 5.5 (default for new chats), Opus 5.5,
   Fable 5.1, and Haiku 5.5; GPT-6.1 Sol and Terra, GPT-6 Luna and Astra; Gemini 4 Argon and 3.8
   Flash; Kimi K3; GLM-5.3 and GLM-5.3 Flash; Llama 4 Maverick and Qwen3.5 122B. Each model comes
   with its provider, vision and tool support, and the vendor's list price (used for the cost

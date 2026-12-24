@@ -156,7 +156,7 @@ test('N7-12: the create_/update_ artifact chips are localized too, an unknown la
 const RUN = randomUUID().slice(0, 8)
 const USER = `turn-a-${RUN}@test.invalid`
 const OTHER = `turn-b-${RUN}@test.invalid`
-const MODEL = 'databricks-claude-sonnet-5-6'
+const MODEL = 'databricks-claude-sonnet-5-5'
 
 let server: Loose
 let base: Loose
