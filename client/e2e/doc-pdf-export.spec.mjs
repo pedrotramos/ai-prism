@@ -58,10 +58,11 @@ test('document PDF export: A4, full text width, no blank pages', async ({ browse
     expect(pages.length).toBeGreaterThan(1)
     expect(pages.length).toBeLessThan(12)
     const A4 = 595
-    for (const p of pages) {
+    pages.forEach((p, i) => {
       expect(Math.abs(p.width - A4)).toBeLessThan(3) // A4 portrait, not a viewport-sized page
-      expect(p.items.length, 'no blank page').toBeGreaterThan(3)
-    }
+      // no blank pages: every page is substantially filled (the last one may hold just a short tail)
+      expect(p.items.length, `page ${i + 1} of ${pages.length} has text`).toBeGreaterThan(i === pages.length - 1 ? 0 : 10)
+    })
     const all = pages.flatMap((p) => p.items.map((i) => i.str)).join(' ')
     for (const needle of ['Long export memo', 'PARA1', 'PARA14', 'THE-END-MARKER', 'answer', 'a2']) expect(all).toContain(needle)
 

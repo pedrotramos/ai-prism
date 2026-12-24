@@ -1,0 +1,3 @@
+### Fixed
+
+- **Document PDF export layout**: exporting a document from the Document Studio to PDF produced text squeezed into a narrow right-hand column with mostly blank pages. The print stylesheet hid the rest of the app with `visibility:hidden`, which kept the hidden panes in the layout. The export now prints a clean copy of the document (`client/src/lib/printDocument.ts`, print block in `client/src/index.css`): A4 pages with 18/16 mm margins, full text width, headings kept with the next block, and no split lines, rows or images. A Playwright test renders the PDF and checks page size, text and horizontal extent.

@@ -356,43 +356,49 @@ textarea {
 .prose-doc h3 { font-size: 1.2rem; }
 .prose-doc table { width: 100%; }
 
-/* ---- Print (PDF export from the Document Studio) ---- */
+/* ---- Print (PDF export from the Document Studio) ----
+   printDocumentArea() clones the rendered document into #doc-print-root (a direct child of <body>)
+   and sets html.doc-printing. Everything else is display:none, so no hidden pane keeps a layout box
+   (the old `visibility:hidden` approach left the studio's panes in flow: the document printed in a
+   narrow right-hand column with blank pages). */
+@page { size: A4; margin: 18mm 16mm; }
+#doc-print-root { display: none; }
 @media print {
-  /* hide everything, then reveal only the rendered document area */
-  body * { visibility: hidden !important; }
-  .doc-print-area, .doc-print-area * { visibility: visible !important; }
-
-  /* The document is rendered deep inside a fixed, flex, overflow-y:auto modal.
-     Making .doc-print-area absolute (the old approach) positioned it against
-     that clipped scroll parent, so anything past the viewport was cut from the
-     PDF. Instead, neutralize the constraining ancestors so the full document
-     flows naturally across pages: any positioned/overflow/height-capped
-     ancestor between <body> and the print area is reset while printing. The
-     .doc-print-ancestor class is added to those ancestors in DocumentStudio. */
-  html, body,
-  .doc-print-ancestor {
+  html.doc-printing body > *:not(#doc-print-root) { display: none !important; }
+  html.doc-printing, html.doc-printing body {
     position: static !important;
     overflow: visible !important;
     height: auto !important;
     max-height: none !important;
-    display: block !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
   }
-  .doc-print-area {
+  html.doc-printing #doc-print-root {
+    display: block !important;
     position: static !important;
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
-    overflow: visible !important;
-    height: auto !important;
-    max-height: none !important;
     color: #000 !important;
     background: #fff !important;
   }
-  /* let long content break across pages without slicing a line in half */
-  .doc-print-area h1, .doc-print-area h2, .doc-print-area h3 { break-after: avoid; }
-  .doc-print-area p, .doc-print-area li, .doc-print-area tr,
-  .doc-print-area pre, .doc-print-area blockquote { break-inside: avoid; }
+  /* the on-screen "page" card (max-width, border, shadow, padding) is not part of the printed page */
+  #doc-print-root [data-doc-page] {
+    max-width: none !important; width: 100% !important; margin: 0 !important;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: #fff !important;
+  }
+  #doc-print-root .prose-doc { padding: 0 !important; }
+  #doc-print-root img, #doc-print-root svg { max-width: 100%; height: auto; }
+  #doc-print-root pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #doc-print-root table { width: 100%; }
+  /* keep a heading with the block after it; never slice a line, row or figure in half */
+  #doc-print-root h1, #doc-print-root h2, #doc-print-root h3, #doc-print-root h4 { break-after: avoid; }
+  #doc-print-root p, #doc-print-root li, #doc-print-root tr, #doc-print-root pre,
+  #doc-print-root blockquote, #doc-print-root img, #doc-print-root figure { break-inside: avoid; }
+  #doc-print-root p { orphans: 3; widows: 3; }
   .no-print { display: none !important; }
 }
 
