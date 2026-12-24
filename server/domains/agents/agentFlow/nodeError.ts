@@ -1,7 +1,7 @@
 // Why a node failed, as a code the user can act on (names follow design-agent-studio.md). The text of a thrown error can carry a host, a
 // path, a token or an upstream body, so it is read here and never forwarded: only one of these fixed codes leaves (the user-facing line is
 // in ../studioAgentErrors.ts).
-export const NODE_ERROR_CODES = ['model_not_found', 'model_permission_denied', 'model_rate_limited', 'model_timeout', 'model_bad_request', 'model_error', 'node_failed'] as const
+const NODE_ERROR_CODES = ['model_not_found', 'model_permission_denied', 'model_rate_limited', 'model_timeout', 'model_bad_request', 'model_error', 'node_failed'] as const
 export type NodeErrorCode = (typeof NODE_ERROR_CODES)[number]
 
 const UPSTREAM = /^Endpoint .{0,200}? returned (\d{3})\b/
