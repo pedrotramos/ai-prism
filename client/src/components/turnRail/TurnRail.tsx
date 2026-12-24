@@ -27,7 +27,7 @@ interface Props {
 
 /**
  * A thin rail of dashes at the left edge of the thread, one per user turn. The dash of the turn being read is
- * longer; hovering or focusing one opens a card (the prompt, the start of the answer, when it was sent);
+ * coloured (it only grows on hover or keyboard focus); hovering or focusing one opens a card (the prompt, the start of the answer, when it was sent);
  * click/Enter scrolls there. Hidden under three turns and on narrow screens. Rows are found by the data-turn
  * attribute ChatView puts on each user turn.
  */
@@ -179,7 +179,7 @@ export default function TurnRail({ scrollRef, messages, stickToBottomRef, jumpin
               >
                 <span
                   aria-hidden="true"
-                  className={`h-0.5 rounded-pill transition-all duration-fast ${i === active ? 'w-4 bg-fg' : 'w-2 bg-faint group-hover:bg-fg group-focus-visible:bg-fg'}`}
+                  className={`h-0.5 rounded-pill transition-all duration-fast ${i === active ? 'bg-accent' : 'bg-faint'} w-2 group-hover:w-4 group-focus-visible:w-4 group-hover:bg-fg group-focus-visible:bg-fg`}
                 />
               </button>
             </div>
