@@ -77,6 +77,8 @@ test('S3: a project folds to its title, with aria-expanded, and stays folded aft
   await toggle.focus()
   await page.keyboard.press('Enter')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator(`#${await toggle.getAttribute('aria-controls')}`)).toHaveCount(1) // the controlled list stays in the DOM, hidden
+  await expect(page.locator(`#${await toggle.getAttribute('aria-controls')}`)).toBeHidden()
   await expect(page.locator('nav').getByText('Alpha kickoff')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Alpha' }).first()).toBeVisible() // the title stays
   await page.reload()

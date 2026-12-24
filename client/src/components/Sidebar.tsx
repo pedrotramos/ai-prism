@@ -963,7 +963,10 @@ export default function Sidebar({
                       </button>
                     )}
                   </div>
-                  {!isCollapsed && <ul id={listId}>{pg.items.map(renderRow)}</ul>}
+                  {/* always mounted: aria-controls needs its target while folded; folded it is hidden and holds no rows */}
+                  <ul id={listId} hidden={isCollapsed}>
+                    {!isCollapsed && pg.items.map(renderRow)}
+                  </ul>
                 </div>
               )
             })}
