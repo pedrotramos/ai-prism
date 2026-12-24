@@ -4,11 +4,12 @@
 //
 //   GET    /api/schedules                list      GET /api/schedules/unread    sessions with an unread run      POST /api/schedules/opened   mark a run chat opened
 //   PATCH  /api/schedules/:id            edit      POST /api/schedules/:id/(pause|resume)    DELETE /api/schedules/:id
-//   GET    /api/schedules/:id/runs       history   POST /api/schedules/:id/run  "Executar agora"
+//   GET    /api/schedules/:id/runs       history (?limit&offset)   POST /api/schedules/:id/run  "Executar agora"
 // SCHEDULES_ENABLED=1 turns the feature on (404 schedules_disabled otherwise).
 import type { Express, RequestHandler } from 'express'
 import { authed } from '../../../routes/authed.ts'
 import { auth as defaultAuth } from '../../../middleware/auth.ts'
+import { pageBounds } from '../../../../shared/pagination.ts'
 import { logger } from '../../../log.ts'
 import { getFireDeps } from '../fireRuns.ts'
 import type { RunNowResult } from '../fireRuns.ts'
@@ -16,6 +17,10 @@ import { grantUsable } from '../grantUsable.ts'
 import type { GrantStateFn } from '../grantUsable.ts'
 import type { ScheduleService } from '../scheduleService.ts'
 export type { ScheduleService } from '../scheduleService.ts'
+
+/** Run history: 10 per page (the page the client asks for), never more than 50 in one answer. */
+const RUNS_PAGE_SIZE = 10
+const RUNS_PAGE_MAX = 50
 
 type Env = Record<string, string | undefined>
 export interface ScheduleRouteDeps {
@@ -150,9 +155,10 @@ export default function registerScheduleRoutes(app: Express, deps: ScheduleRoute
     if (!id) return notFound(res)
     try {
       res.setHeader('Cache-Control', 'private, no-store')
-      const runs = await svc().runs(authed(req).email, id)
-      if (!runs) return notFound(res)
-      res.json({ runs })
+      const { limit, offset } = pageBounds(req.query, { def: RUNS_PAGE_SIZE, max: RUNS_PAGE_MAX })
+      const page = await svc().runs(authed(req).email, id, { limit, offset })
+      if (!page) return notFound(res)
+      res.json({ runs: page.runs, total: page.total, limit, offset })
     } catch (e) {
       fail(res, e, 'runs')
     }

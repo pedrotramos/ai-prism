@@ -335,7 +335,8 @@ test('fork from a `versions` share takes versionNo: a NEW artifact in the recipi
   const r = await call('POST', `/api/shares/${token}/fork`, CAROL, { versionNo: 2 })
   assert.equal(r.status, 201, r.text)
   assert.equal(r.body.artifact.kind, 'deck')
-  const copy = (await q(`SELECT d.id, d.user_email, d.slides, d.version_no, s.user_email AS chat_owner FROM chat_decks d JOIN chat_sessions s ON s.id = d.session_id WHERE d.id = $1`, [r.body.artifact.id]))[0]
+  const copy = (await q(`SELECT d.id, d.session_id, d.user_email, d.slides, d.version_no, s.user_email AS chat_owner FROM chat_decks d JOIN chat_sessions s ON s.id = d.session_id WHERE d.id = $1`, [r.body.artifact.id]))[0]
+  assert.equal((await q(`SELECT model FROM chat_sessions WHERE id = $1`, [copy.session_id]))[0]?.model, 'databricks-claude-sonnet-5-5')
   assert.equal(copy.user_email, CAROL)
   assert.equal(copy.chat_owner, CAROL)
   assert.notEqual(String(copy.id), id)

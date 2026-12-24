@@ -93,7 +93,6 @@ export default {
   'obs.audit.clear': 'Limpar',
   'obs.audit.invalidAction': 'Use letras minúsculas, pontos e sublinhados, até 48 caracteres.',
   'obs.audit.invalidActor': 'Use só letras, dígitos e : _ . -, até 64 caracteres.',
-  'obs.audit.more': 'Carregar mais',
   'obs.audit.loading': 'Carregando a trilha de auditoria…',
   'obs.audit.empty': 'Nenhuma entrada de auditoria corresponde a estes filtros.',
   'obs.audit.reason': 'Motivo: {reason}',

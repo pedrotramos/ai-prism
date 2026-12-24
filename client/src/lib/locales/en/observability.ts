@@ -93,7 +93,6 @@ export default {
   'obs.audit.clear': 'Clear',
   'obs.audit.invalidAction': 'Use lowercase letters, dots and underscores, up to 48 characters.',
   'obs.audit.invalidActor': 'Use letters, digits and : _ . - only, up to 64 characters.',
-  'obs.audit.more': 'Load more',
   'obs.audit.loading': 'Loading the audit trail…',
   'obs.audit.empty': 'No audit entries match these filters.',
   'obs.audit.reason': 'Reason: {reason}',

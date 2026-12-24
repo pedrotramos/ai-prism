@@ -410,8 +410,8 @@ export async function updateSchedule(ownerEmail: string, id: string, patch: Sche
   return out.view
 }
 
-/** The owner's runs of one schedule, newest first (the last 30), or null when the schedule is not hers. */
-export async function listScheduleRuns(ownerEmail: string, id: string): Promise<RunView[] | null> {
+/** One page of the owner's runs of one schedule, newest first, with the total; null when the schedule is not hers. */
+export async function listScheduleRuns(ownerEmail: string, id: string, page: { limit: number; offset: number } = { limit: 10, offset: 0 }): Promise<{ runs: RunView[]; total: number } | null> {
   if (!isId(id)) return null
   return withTx(ownerEmail, null, async (c: DbClient) => {
     if (!(await c.query(`SELECT 1 FROM schedules WHERE id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rows[0]) return null
@@ -419,10 +419,11 @@ export async function listScheduleRuns(ownerEmail: string, id: string): Promise<
       // a chat id leaves only when the chat is the owner's: the run's own column is a bare foreign key, not an ownership proof
       `SELECT r.id::text, r.slot_at, r.trigger, r.status, r.error_code, c.id::text AS session_id, r.finished_at, (c.id IS NOT NULL AND r.opened_at IS NULL) AS unread
          FROM schedule_runs r LEFT JOIN chat_sessions c ON c.id = r.session_id AND c.user_email = r.owner_email
-        WHERE r.schedule_id = $1::bigint AND r.owner_email = $2 ORDER BY r.slot_at DESC, r.id LIMIT 30`,
-      [id, ownerEmail]
+        WHERE r.schedule_id = $1::bigint AND r.owner_email = $2 ORDER BY r.slot_at DESC, r.id LIMIT $3 OFFSET $4`,
+      [id, ownerEmail, page.limit, page.offset]
     )
-    return r.rows.map((x: Raw): RunView => ({ id: x.id, slotAt: iso(x.slot_at)!, trigger: x.trigger, status: x.status, errorCode: x.error_code, sessionId: x.session_id, finishedAt: iso(x.finished_at), unread: x.unread }))
+    const total = Number((await c.query(`SELECT count(*)::int AS n FROM schedule_runs WHERE schedule_id = $1::bigint AND owner_email = $2`, [id, ownerEmail])).rows[0]?.n ?? 0)
+    return { total, runs: r.rows.map((x: Raw): RunView => ({ id: x.id, slotAt: iso(x.slot_at)!, trigger: x.trigger, status: x.status, errorCode: x.error_code, sessionId: x.session_id, finishedAt: iso(x.finished_at), unread: x.unread })) }
   })
 }
 

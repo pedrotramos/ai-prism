@@ -217,12 +217,13 @@ async function adminSetup(browser, { policy, putStatus = 200, putBody = { ok: tr
   return { ctx, page, dialog, section, puts, setPolicy: (p) => (current = p) }
 }
 
-test('admin: mode off / shadow / on with a beta badge on "on", 3 selects of enabled chat models, and a PUT', async ({ browser }) => {
+test('admin: mode off / shadow / on with no beta badge on "on", 3 selects of enabled chat models, and a PUT', async ({ browser }) => {
   const { ctx, page, section, puts } = await adminSetup(browser)
   const modes = section.getByRole('radiogroup', { name: 'Mode' })
   await expect(modes.getByRole('radio')).toHaveCount(3)
   await expect(modes.getByRole('radio', { name: /Shadow/ })).toBeChecked()
-  await expect(modes.locator('label', { hasText: /^On/ })).toContainText('Beta')
+  await expect(modes.locator('label', { hasText: /^On/ })).not.toContainText('Beta')
+  await expect(modes).not.toContainText('Beta')
   for (const tier of ['Complex', 'Balanced', 'Fast']) {
     const sel = section.getByLabel(tier, { exact: true })
     await expect(sel.locator('option')).toHaveText(['Choose a model', 'Big Model', 'Balanced Model', 'Fast Model'])

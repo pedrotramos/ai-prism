@@ -190,7 +190,9 @@ const catalog: Record<keyof typeof en, string> = {
   'modelPicker.auto': 'Automático',
   'modelPicker.auto.blurb': 'OpenJev elige el modelo y el nivel de razonamiento de cada mensaje',
   'modelPicker.auto.effortHint': 'OpenJev elige el nivel de razonamiento de cada mensaje, así que no hay nada que ajustar aquí.',
+  'modelPicker.blurb.databricks-claude-sonnet-5-6': 'Equilibrado y rápido: un gran valor por defecto para agentes',
   'modelPicker.blurb.databricks-claude-sonnet-5-5': 'Equilibrado y rápido: un gran valor por defecto para agentes',
+  'modelPicker.blurb.databricks-claude-opus-5-6': 'Máxima capacidad para agentes, código y análisis largos',
   'modelPicker.blurb.databricks-claude-opus-5-5': 'Máxima capacidad para agentes, código y análisis largos',
   'modelPicker.blurb.databricks-claude-fable-5-1': 'Lo más alto de la familia Claude: razonamiento profundo y escritura creativa',
   'modelPicker.blurb.databricks-claude-haiku-5-5': 'Rápido y muy económico',
@@ -258,6 +260,11 @@ const catalog: Record<keyof typeof en, string> = {
   'notifications.agentShare.rejectedNamed': 'Compartir tu agente «{name}» (versión {version}) con {scope} fue rechazado.',
   'notifications.agentShare.revokedNamed': 'El uso compartido de tu agente «{name}» (versión {version}) con {scope} fue revocado.',
   'notifications.share.revoked': 'Un administrador revocó un recurso compartido tuyo.',
+  'pager.label': 'Paginación',
+  'pager.prev': 'Página anterior',
+  'pager.next': 'Página siguiente',
+  'pager.page': 'Página {page}',
+  'pager.pageOf': 'Página {page} de {pages}',
 }
 
 export default catalog
