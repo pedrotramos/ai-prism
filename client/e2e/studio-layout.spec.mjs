@@ -45,7 +45,7 @@ async function open(browser, width, { studio = true } = {}) {
 
 const dashes = (page) => page.getByRole('navigation', { name: 'Conversation turns' }).getByRole('button')
 
-for (const width of [1101, 1280, 1440, 1728]) {
+for (const width of [1101, 1280, 1440, 1728, 1920]) {
   test(`composer keeps >= 12 px clearance (ring included) in the chat column with a studio open (${width})`, async ({ browser }) => {
     const { ctx, page, errors } = await open(browser, width)
     await page.locator('[data-tour="composer"] textarea').focus()

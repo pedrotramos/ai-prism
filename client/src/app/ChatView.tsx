@@ -292,6 +292,8 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
     else studios.openDocument(artifact.id)
   }
   const crumbs = shared && projectName ? [{ label: projectName, onClick: () => s.openProjects(String(projectId)) }] : undefined
+  // a studio beside the chat leaves a narrow column: the thread reserves a left gutter for the turn rail (it would sit on the messages)
+  const studioBeside = anyStudioOpen || layout.focused
   const panelToggle = anyStudioOpen || artifact ? { open: anyStudioOpen, onToggle: togglePanel } : null
   // a live manager is not the owner: Share opens the people of the live shares she manages (never above her rank); edit and view have none
   const managerShare = access.live && access.role === 'manage'
@@ -430,7 +432,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
           />
         ) : (
           <ErrorBoundary variant="message" resetKey={s.currentId}>
-            <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+            <div className={`max-w-3xl mx-auto px-4 py-6 space-y-6 ${studioBeside ? 'md:pl-9' : ''}`}>
               {/* h1 (above) → h2 → the h3 of blocks inside answers: no skipped level */}
               <h2 className="sr-only">{t('shell.chatMessages')}</h2>
               {messages.map((m: ChatMessage, i: number) => {
@@ -518,7 +520,7 @@ export default function ChatView({ s, cfg, turn, studios, layout, onOpenMenu, on
       {/* the composer area is its own stacking context above the scrolling chat (sticky table headers sit at z-raised), so its focus ring and menus are never painted over */}
       {!home && (
         <div className="shrink-0 pb-2 relative z-sticky">
-          <div className="max-w-3xl mx-auto">{composerNode}</div>
+          <div className="max-w-3xl mx-auto px-4">{composerNode}</div>
         </div>
       )}
     </main>
