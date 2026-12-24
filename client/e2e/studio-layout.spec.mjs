@@ -10,7 +10,7 @@ import { loadFixtures, newVariantContext } from './lib.mjs'
 const fx = loadFixtures()
 const { ids } = fx
 const SHOTS = process.env.STUDIO_LAYOUT_SHOTS === '1'
-const EVIDENCE = process.env.STUDIO_LAYOUT_DIR || '/Users/pedro.ramos/Projects/Misc/ai-prism/.kilobrain/release-2-0-1/qa/fb-studio-layout-evidence/'
+const EVIDENCE = process.env.STUDIO_LAYOUT_DIR || new URL('../../.kilobrain/release-2-0-1/qa/fb-studio-layout-evidence/', import.meta.url).pathname
 
 const s1 = JSON.parse(fx.routes[`GET /api/sessions/${ids.s1}/messages`].body)
 const docBlock = s1.messages.find((m) => m.id === '60').blocks.find((b) => b.type === 'document')
