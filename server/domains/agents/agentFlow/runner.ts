@@ -13,6 +13,7 @@ import { clampRunLimits, outwardSends, validateGraph } from '../../../../shared/
 import { createRunClock } from './runClock.ts'
 import type { Expiry, RunTiming } from './runClock.ts'
 import type { Graph, GraphEdge, GraphError, GraphNode, RunLimits, RunTrigger } from '../../../../shared/agentGraph.ts'
+import { classifyNodeError } from './nodeError.ts'
 
 export interface Usage {
   prompt_tokens: number
@@ -51,7 +52,7 @@ export interface RunDeps {
 }
 export type RunEvent =
   | { type: 'step.start'; nodeId: string }
-  | { type: 'step.end'; nodeId: string; ms: number; activeMs: number; waitMs: number; status: StepStatus }
+  | { type: 'step.end'; nodeId: string; ms: number; activeMs: number; waitMs: number; status: StepStatus; errorCode?: string }
   | { type: 'awaiting_approval'; stepId: string; sends: ApprovalSend[]; waitLeftMs: number }
 export type StepStatus = 'ok' | 'skipped' | 'error' | 'rejected'
 export interface RunStep {
@@ -327,8 +328,8 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
         // the code of the stop (an expiry or a cap), recorded once, never recomputed
         errorCode = halted.code ?? 'halted'
       } else {
-        errorCode = 'node_failed'
-        halt('failed', 'node_failed', e instanceof Error ? e.message : String(e))
+        errorCode = classifyNodeError(e)
+        halt('failed', errorCode, e instanceof Error ? e.message : String(e))
       }
       state.set(node.id, 'skipped')
     } finally {
@@ -336,7 +337,7 @@ export async function runGraph(graph: unknown, opts: RunOpts): Promise<RunResult
     }
     const t = clock.stopActive(node.id)
     result.steps.push({ nodeId: node.id, type: node.type, status, ms: t.wallMs, activeMs: t.activeMs, waitMs: t.waitMs, ...(errorCode ? { errorCode } : {}) })
-    opts.onEvent?.({ type: 'step.end', nodeId: node.id, ms: t.wallMs, activeMs: t.activeMs, waitMs: t.waitMs, status })
+    opts.onEvent?.({ type: 'step.end', nodeId: node.id, ms: t.wallMs, activeMs: t.activeMs, waitMs: t.waitMs, status, ...(errorCode ? { errorCode } : {}) })
   }
 
   const skip = (node: GraphNode) => {

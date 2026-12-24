@@ -44,6 +44,41 @@ const CATALOG: Record<string, Record<Lang, string>> = {
     en: 'Agents were turned off by an administrator, so this run was not started.',
     es: 'Los agentes fueron desactivados por un administrador, así que esta ejecución no se inició.',
   },
+  model_not_found: {
+    pt: 'O modelo deste passo não está disponível neste workspace. Escolha outro modelo no passo ou peça a um administrador para habilitá-lo.',
+    en: 'The model of this step is not available in this workspace. Pick another model in the step or ask an administrator to enable it.',
+    es: 'El modelo de este paso no está disponible en este workspace. Elige otro modelo en el paso o pide a un administrador que lo habilite.',
+  },
+  model_permission_denied: {
+    pt: 'Você não tem permissão para usar o modelo deste passo. Peça acesso ao endpoint do modelo ou escolha outro modelo.',
+    en: 'You do not have permission to use the model of this step. Ask for access to the model endpoint or pick another model.',
+    es: 'No tienes permiso para usar el modelo de este paso. Pide acceso al endpoint del modelo o elige otro modelo.',
+  },
+  model_rate_limited: {
+    pt: 'O modelo deste passo atingiu o limite de uso agora. Aguarde um pouco e tente de novo.',
+    en: 'The model of this step hit its usage limit right now. Wait a moment and try again.',
+    es: 'El modelo de este paso alcanzó su límite de uso en este momento. Espera un poco e inténtalo de nuevo.',
+  },
+  model_timeout: {
+    pt: 'O modelo deste passo demorou demais para responder. Tente de novo ou use um prompt menor.',
+    en: 'The model of this step took too long to answer. Try again or use a shorter prompt.',
+    es: 'El modelo de este paso tardó demasiado en responder. Inténtalo de nuevo o usa un prompt más corto.',
+  },
+  model_bad_request: {
+    pt: 'O modelo recusou a requisição deste passo. Revise o prompt e as opções do passo ou escolha outro modelo.',
+    en: 'The model rejected the request of this step. Review the prompt and the options of the step or pick another model.',
+    es: 'El modelo rechazó la solicitud de este paso. Revisa el prompt y las opciones del paso o elige otro modelo.',
+  },
+  model_error: {
+    pt: 'O serviço do modelo deste passo falhou. Tente novamente em instantes.',
+    en: 'The model service of this step failed. Please try again in a moment.',
+    es: 'El servicio del modelo de este paso falló. Inténtalo de nuevo en unos instantes.',
+  },
+  node_failed: {
+    pt: 'Um passo do agente falhou e a execução foi encerrada. Veja qual passo está marcado com erro.',
+    en: 'A step of the agent failed and the run was stopped. Check which step is marked with an error.',
+    es: 'Un paso del agente falló y la ejecución se detuvo. Revisa qué paso está marcado con error.',
+  },
   internal_error: {
     pt: 'Algo deu errado ao executar o agente. Tente novamente em instantes.',
     en: 'Something went wrong while running the agent. Please try again in a moment.',

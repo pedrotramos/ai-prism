@@ -702,7 +702,7 @@ async function* streamChatRaw(token: string, model: string, messages: ChatMessag
 
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
-    throw new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`)
+    throw Object.assign(new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`), { status: res.status })
   }
 
   const reader = res.body.getReader()
@@ -820,7 +820,7 @@ async function* streamResponsesRaw(token: string, model: string, messages: ChatM
   const res = await fetchTagged(responsesUrl(), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: opts.signal }, body)
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
-    throw new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`)
+    throw Object.assign(new Error(`Endpoint ${model} returned ${res.status}: ${text.slice(0, 500)}`), { status: res.status })
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
