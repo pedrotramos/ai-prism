@@ -404,6 +404,8 @@ textarea {
      highlight.js palette) gets a print palette here, with a hairline border instead of a dark fill. */
   #doc-print-root pre, #doc-print-root .code-block { border: 1px solid #c8ccd0 !important; background: #fff !important; }
   #doc-print-root .code-block pre { border: 0 !important; }
+  #doc-print-root .code-block-header { background: #fff !important; border-bottom: 1px solid #c8ccd0 !important; }
+  #doc-print-root .code-block-lang { color: #57606a !important; }
   #doc-print-root pre code { background: #fff !important; color: #000 !important; }
   #doc-print-root .hljs-comment, #doc-print-root .hljs-quote { color: #57606a !important; }
   #doc-print-root .hljs-keyword, #doc-print-root .hljs-selector-tag, #doc-print-root .hljs-built_in,
