@@ -25,7 +25,7 @@ export interface StudioSourceDeps {
   /** a monotonic clock (ms); production is performance.now so a wall-clock step never moves a budget */
   now?: () => number
   modelDeps?: (model: string, who: { email: string; token: string }) => Pick<RunDeps, 'llm' | 'agent'> | Promise<Pick<RunDeps, 'llm' | 'agent'>>
-  defaultModel?: () => string | Promise<string>
+  defaultModel?: (who: { email: string; token: string }) => string | Promise<string>
   tagUsage?: <T>(tag: Tag, fn: () => Promise<T>) => Promise<T>
   priceUsage?: (model: string, usage: { prompt_tokens: number; completion_tokens: number }) => number | null | Promise<number | null>
 }
@@ -118,7 +118,7 @@ export function createStudioSource(deps: StudioSourceDeps = {}): AgentSourceAdap
       let output = ''
       let costUsd: number | null = null
       try {
-        model = await (deps.defaultModel ?? defaultModelId)()
+        model = await (deps.defaultModel ?? defaultModelId)(who(c))
         const modelDeps = await (deps.modelDeps ?? defaultModelDeps)(model, who(c))
         const runDeps: RunDeps = { now, ...modelDeps, requestApproval: async () => 'reject' }
         const onEvent = (e: RunEvent) => {
