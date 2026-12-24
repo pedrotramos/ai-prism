@@ -87,7 +87,7 @@ test('a bursty feed grows on most frames, in small steps, and ends exact', async
   await advance(page, 600)
   await sendTokens(page, SECOND)
   await settle(page)
-  await advance(page, 700)
+  await advance(page, 4500) // the typing runs at the measured rate, not at the speed of the burst
   expect(await shown(page), 'every char is on screen').toBe(800)
   const { steps, grew, max } = growth(await page.evaluate(() => window.__frames))
   expect(max, 'no frame reveals a burst').toBeLessThanOrEqual(60)

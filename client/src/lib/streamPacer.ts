@@ -1,26 +1,39 @@
-// smooth-stream: the paced reveal of a streamed answer.
+// smooth-stream: the paced reveal of a streamed answer, typed at a constant speed that follows the model's measured output rate.
 //
-// The network hands the text over in bursts (measured: the gateway sends ~90 chars every ~220 ms, a slow one 400 chars every 600 ms), and the screen
-// used to paint each burst whole on the next frame: the text jumped by hundreds of chars on 3% of the frames and stood still on the rest. The pacer
-// keeps the text that arrived and shows a growing prefix of it, so the visible text grows a little on every frame.
-//
-// The law: every chunk that arrives gets a time budget (the lag it may have behind the network) and the reveal speed each frame is the least that
-// has every pending chunk shown by its deadline. So the lag is bounded by construction (MAX_LAG_MS), a small chunk is shown within a frame or two,
-// and a big one is spread over about the time the next one takes to come (the budget follows the observed pace of the feed).
+// The network hands the text over in bursts (measured: the gateway sends ~90 chars every ~220 ms, a slow one 400 chars every 600 ms). The pacer keeps
+// the text that arrived and shows a growing prefix of it. The law:
+//  - the output rate (chars/ms) is an EWMA over windows of the feed (RATE_WINDOW_MS), so a burst is a sample of the long-run rate, not a spike;
+//  - the reveal speed is (about) that rate while the backlog is inside the lead buffer (LEAD_MS), so the text grows by the same amount on every frame;
+//  - a backlog beyond the lead raises the speed gradually (RAMP_MS per doubling, at most MAX_BOOST x, and the speed itself is slew-limited so it never
+//    jumps), and every chunk is shown within MAX_LAG_MS of its arrival; a stall does not make the speed sprint, it simply runs the backlog down;
+//  - the end of the turn drains what is left within DRAIN_CAP_MS (drain), so the final text is exact and the wait is short.
 //
 // Plain functions over injected time and frame callbacks, so the tests drive it with a fake clock.
 
-/** the most the screen trails the network (ms): the hard bound, reached only by a feed that bursts rarer than this */
-export const MAX_LAG_MS = 600
-/** a chunk is shown no slower than this per char while the pace of the feed is unknown (ms): ~330 chars/s */
-export const MS_PER_CHAR = 3
-/** the pace estimate is stretched by this, so the reveal runs a little slower than the arrival and never stalls waiting for the next burst */
-export const LAG_SLACK = 1.15
+/** the hard bound on the lag behind the network (ms): every chunk is shown by this long after it arrived (the speed is raised for it, bounded by the chunk size over this) */
+export const MAX_LAG_MS = 3000
+/** the rate assumed until the feed has been measured (chars/ms): ~120 chars/s */
+export const DEFAULT_RATE = 0.12
+export const MIN_RATE = 0.02
+export const MAX_RATE = 1
+/** the span of one rate sample (ms) */
+export const RATE_WINDOW_MS = 250
+/** the weight of the newest sample in the rate estimate */
+export const RATE_EWMA = 0.3
+/** the backlog (in ms of typing at the current rate) that is kept as a lead buffer: inside it the speed is exactly the rate */
+export const LEAD_MS = 500
+/** past the lead, the speed grows by one rate for every this many ms of extra backlog */
+export const RAMP_MS = 1500
+export const MAX_BOOST = 3
+/** inside the lead the speed is this much of the rate, so the backlog settles near the lead instead of running dry between bursts */
+export const SLACK = 0.9
+/** the speed changes by at most one rate per this many ms (never a jump) */
+export const SLEW_MS = 400
+/** the end of the turn shows what is left within this long (ms) */
+export const DRAIN_CAP_MS = 1500
 export const FRAME_MS = 1000 / 60
 /** more than this behind at a frame means a replay or a paste, not a live feed: shown at once (live chunks measured: up to ~400 chars) */
 export const INSTANT_BACKLOG = 2500
-/** the weight of the newest chunk in the pace estimate */
-const EWMA = 0.3
 /** a grapheme is never longer than this many UTF-16 units in practice (the longest ZWJ family emoji is 11) */
 const CLUSTER_WINDOW = 48
 
@@ -40,8 +53,10 @@ export interface PacerOptions {
   onVisibility?: (cb: () => void) => () => void
 }
 export interface Pacer {
-  /** the text grew (tokens were appended to what getText returns); `budgetMs` overrides the lag this chunk may have (0: history, shown at the next frame) */
+  /** the text grew (tokens were appended to what getText returns); `budgetMs` is the most this chunk may lag (0: history, shown at the next frame) */
   push: (budgetMs?: number) => void
+  /** the end of the turn: reveal what is left within `capMs` (at a rate that is never slower than the current one); resolves when it is all shown, or at once on flush, freeze, a hidden tab or no motion */
+  drain: (capMs?: number) => Promise<void>
   /** show everything now (a sequence point: a tool call, the blocks, the end of the turn) */
   flush: () => void
   /** Stop: keep what is on screen; nothing more is revealed, not even by flush */
@@ -111,11 +126,6 @@ export function snapFallback(text: string, from: number, want: number): number {
   return from
 }
 
-interface Chunk {
-  end: number
-  deadline: number
-}
-
 export function createPacer(o: PacerOptions): Pacer {
   let shown = 0
   let seen = 0 // length of the text at the last push
@@ -123,11 +133,22 @@ export function createPacer(o: PacerOptions): Pacer {
   let frozen = false
   let last: number | null = null // the time of the previous frame of the current run (null: idle)
   let owed = 0 // chars the clock says are due but a grapheme boundary has not allowed yet
-  let queue: Chunk[] = []
-  let lastPushAt: number | null = null
-  let gapAvg = 0
-  let sizeAvg = 0
+  let rate = DEFAULT_RATE // chars per ms, measured
+  let speed = 0 // chars per ms, now
+  let winStart: number | null = null
+  let winChars = 0
+  let rateKnown = false
+  let hardAt: number | null = null // push(budgetMs): everything is shown by then
+  let queue: { end: number; by: number }[] = [] // every chunk must be fully shown by its `by` (arrival + MAX_LAG_MS)
+  let drainBy: number | null = null
+  let drainWaiters: (() => void)[] = []
 
+  const settleDrain = () => {
+    drainBy = null
+    const w = drainWaiters
+    drainWaiters = []
+    for (const r of w) r()
+  }
   const paint = (n: number) => {
     shown = n
     o.paint(n)
@@ -142,10 +163,12 @@ export function createPacer(o: PacerOptions): Pacer {
   }
   const showAll = () => {
     cancelFrame()
-    queue = []
     owed = 0
+    hardAt = null
+    queue = []
     const total = o.getText().length
     if (total !== shown) paint(total)
+    settleDrain()
   }
   const schedule = () => {
     if (frozen) return
@@ -154,25 +177,32 @@ export function createPacer(o: PacerOptions): Pacer {
   }
 
   function step() {
-    const t = o.now() // the pacer's own clock: the deadlines are on it
+    const t = o.now() // the pacer's own clock
     handle = null
-    if (frozen) return
+    if (frozen) return settleDrain()
     if (o.hidden?.()) return showAll() // the frame ran in a tab that went to the background after the push
     const text = o.getText()
     const total = text.length
-    if (!o.paced || total - shown > INSTANT_BACKLOG) {
-      cancelFrame()
-      queue = []
-      owed = 0
-      if (total !== shown) paint(total)
-      return
-    }
+    if (!o.paced || total - shown > INSTANT_BACKLOG || (hardAt != null && t >= hardAt)) return showAll()
     const dt = last == null ? FRAME_MS : Math.min(Math.max(t - last, 1), 100)
+    const idle = last == null
     last = t
+    const backlog = total - shown
+    // the target speed: the rate inside the lead buffer, gradually more beyond it, enough to keep the hard bound on the lag
+    const ahead = backlog / rate - LEAD_MS
+    let target = rate * Math.min(MAX_BOOST, SLACK + Math.max(0, ahead) / RAMP_MS)
     queue = queue.filter((c) => c.end > shown)
-    let rate = 0 // chars per ms
-    for (const c of queue) rate = Math.max(rate, (c.end - shown) / Math.max(c.deadline - t, dt))
-    owed = Math.min(owed + rate * dt, total - shown)
+    let due = 0
+    for (const c of queue) due = Math.max(due, (c.end - shown) / Math.max(c.by - t, FRAME_MS))
+    target = Math.max(target, due)
+    if (drainBy != null) target = Math.max(target, backlog / Math.max(drainBy - t, FRAME_MS))
+    if (idle || speed === 0) speed = Math.min(target, rate)
+    const maxStep = (rate * dt) / SLEW_MS
+    speed += Math.max(-maxStep, Math.min(maxStep, target - speed))
+    // the end-of-turn cap is a promise: it is met even when the slew would be slower
+    speed = Math.max(speed, due)
+    if (drainBy != null) speed = Math.max(speed, backlog / Math.max(drainBy - t, FRAME_MS))
+    owed = Math.min(owed + speed * dt, backlog)
     const want = shown + Math.floor(owed + 1e-9)
     const next = snapToGrapheme(text, shown, want)
     if (next > shown) {
@@ -180,7 +210,10 @@ export function createPacer(o: PacerOptions): Pacer {
       paint(next)
     }
     if (shown < total) handle = o.raf(step)
-    else cancelFrame()
+    else {
+      cancelFrame()
+      settleDrain()
+    }
   }
 
   return {
@@ -194,28 +227,43 @@ export function createPacer(o: PacerOptions): Pacer {
       const now = o.now()
       const chars = total - seen
       seen = total
-      if (o.hidden?.() && !frozen) return void (total !== shown && paint(total))
+      if (o.hidden?.() && !frozen) return void (total !== shown && paint(total)) // the estimate is left alone
       if (!o.paced) return void schedule()
       if (budgetMs != null) {
-        queue.push({ end: total, deadline: now + budgetMs })
+        hardAt = Math.max(hardAt ?? 0, now + budgetMs)
         return void schedule()
       }
-      // the pace of the feed: the budget of a chunk is about the time its successor takes to come
-      if (lastPushAt != null) {
-        const gap = Math.min(now - lastPushAt, MAX_LAG_MS)
-        gapAvg = gapAvg ? gapAvg * (1 - EWMA) + gap * EWMA : gap
-        sizeAvg = sizeAvg ? sizeAvg * (1 - EWMA) + chars * EWMA : chars
+      queue.push({ end: total, by: now + MAX_LAG_MS })
+      // the output rate: chars per ms over a window of the feed, smoothed
+      if (winStart == null) {
+        winStart = now // the chunk that opens the window only marks its start: its chars were the previous window's
+        winChars = 0
+      } else {
+        winChars += chars
+        const span = now - winStart
+        if (span >= RATE_WINDOW_MS) {
+          const sample = Math.min(MAX_RATE, Math.max(MIN_RATE, winChars / span))
+          rate = rateKnown ? rate * (1 - RATE_EWMA) + sample * RATE_EWMA : sample
+          rateKnown = true
+          winStart = now
+          winChars = 0
+        }
       }
-      lastPushAt = now
-      const perChar = sizeAvg > 0 ? (gapAvg / sizeAvg) * LAG_SLACK : MS_PER_CHAR
-      const budget = Math.min(MAX_LAG_MS, Math.max(FRAME_MS, chars * perChar))
-      queue.push({ end: total, deadline: now + budget })
       schedule()
+    },
+    drain(capMs = DRAIN_CAP_MS) {
+      const total = o.getText().length
+      if (frozen || !o.paced || o.hidden?.() || total <= shown) return Promise.resolve()
+      drainBy = o.now() + capMs
+      schedule()
+      return new Promise<void>((r) => drainWaiters.push(r))
     },
     flush() {
       cancelFrame()
-      queue = []
       owed = 0
+      hardAt = null
+      queue = []
+      settleDrain()
       // after Stop nothing of the buffered answer is revealed any more: the end of the turn shows what the server kept
       if (frozen) return
       const total = o.getText().length
@@ -225,8 +273,8 @@ export function createPacer(o: PacerOptions): Pacer {
     freeze() {
       frozen = true
       cancelFrame()
-      queue = []
       owed = 0
+      settleDrain()
     },
     frozen: () => frozen,
     shown: () => shown,
