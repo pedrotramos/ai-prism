@@ -14,7 +14,7 @@
 //   GET    /api/studio-agents/:id/versions[/:v]       owner, editor { versions, publishedVersion } | the version with its graph
 //   POST   /api/studio-agents/:id/publish             owner, editor { version } → pins that EXISTING version → { publishedVersion, hash } | 404 | 422 (it makes no version)
 //   POST   /api/studio-agents/:id/duplicate           anyone with access → 201 { id } (private to the caller; a run-only user copies the published version)
-//   POST   /api/studio-agents/:id/run                 { input, version? } (version: owner and editor only: any saved version, the latest included) SSE: run.start{runId}, step.start{nodeId}, step.end{nodeId, ms, activeMs, waitMs, status}, token{text},
+//   POST   /api/studio-agents/:id/run                 { input, version? } (version: owner and editor only: any saved version, the latest included) SSE: run.start{runId}, step.start{nodeId}, step.end{nodeId, ms, activeMs, waitMs, status, errorCode?, message?}, token{text},
 //                                                     awaiting_approval{stepId, sends, waitLeftMs}, run.end{status, output, costUsd, errorCode?, message?, timing}
 //   POST   /api/studio-agent-runs/:runId/{approval,cancel}   the runner only
 //   GET    /api/studio-agents/:id/runs, GET /api/studio-agent-runs/:runId   the caller's own runs (never someone else's)
@@ -64,7 +64,7 @@ export interface StudioAgentRouteDeps {
   runGraph?: typeof realRunGraph
   /** the llm and agent deps of a run (the chat model loop with the invoker's tools); the default is built on first use */
   modelDeps?: (model: string, who: Who) => Pick<RunDeps, 'llm' | 'agent'> | Promise<Pick<RunDeps, 'llm' | 'agent'>>
-  defaultModel?: () => string | Promise<string>
+  defaultModel?: (who: Who) => string | Promise<string>
   /** a monotonic clock (ms): the run budgets must not move when the wall clock steps */
   now?: () => number
   /** runs `fn` with the usage of the call tagged as an agent run (ledger kind and gateway usage_context) */
@@ -145,9 +145,10 @@ export async function defaultModelDeps(model: string): Promise<Pick<RunDeps, 'll
   const { makeModelDeps } = await import('../agentFlow/agentNode.ts')
   return makeModelDeps(model)
 }
-export async function defaultModelId(): Promise<string> {
-  const { resolveModelId } = await import('../../../models.ts')
-  return resolveModelId(undefined)
+/** The model of a node with none: the caller's catalog (as the chat reads it) and what the workspace serves, never the cold static default. */
+export async function defaultModelId(who: { email: string; token: string }): Promise<string> {
+  const { resolveRunModel } = await import('../agentFlow/runModel.ts')
+  return resolveRunModel(who)
 }
 async function defaultTagUsage<T>(tag: { kind: 'studio_agent'; agentId: number; runId: number }, fn: () => Promise<T>): Promise<T> {
   const { setUsageKind } = await import('../../../usage.ts')
@@ -519,7 +520,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
     let timing = { wallMs: 0, activeMs: 0, waitMs: 0, approvals: 0 }
     try {
       try {
-        model = await (deps.defaultModel ?? defaultModelId)()
+        model = await (deps.defaultModel ?? defaultModelId)(who)
         const modelDeps = await (deps.modelDeps ?? defaultModelDeps)(model, who)
         const runDeps: RunDeps = {
           now,
@@ -532,7 +533,7 @@ export default function registerStudioAgentRoutes(app: Express, deps: StudioAgen
         }
         const onEvent = (e: RunEvent) => {
           if (e.type === 'step.start') send({ type: 'step.start', nodeId: e.nodeId })
-          else if (e.type === 'step.end') send({ type: 'step.end', nodeId: e.nodeId, ms: e.ms, activeMs: e.activeMs, waitMs: e.waitMs, status: e.status })
+          else if (e.type === 'step.end') send({ type: 'step.end', nodeId: e.nodeId, ms: e.ms, activeMs: e.activeMs, waitMs: e.waitMs, status: e.status, ...(e.errorCode ? { errorCode: e.errorCode, message: runErrorMessage(e.errorCode, lang) } : {}) })
           else send({ type: 'awaiting_approval', stepId: e.stepId, sends: e.sends, waitLeftMs: e.waitLeftMs })
         }
         result = await (deps.tagUsage ?? defaultTagUsage)({ kind: 'studio_agent', agentId: a.id, runId }, () =>

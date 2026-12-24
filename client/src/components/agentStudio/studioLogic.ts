@@ -277,7 +277,7 @@ export function toggleTool(config: Record<string, unknown>, kind: string, on: bo
 
 // ---- a run, from its SSE events ------------------------------------------------------------------------------------------------------
 
-export type StepView = { nodeId: string; status: 'running' | 'awaiting' | 'ok' | 'skipped' | 'error' | 'rejected' | 'stopped'; ms?: number; activeMs?: number; waitMs?: number }
+export type StepView = { nodeId: string; status: 'running' | 'awaiting' | 'ok' | 'skipped' | 'error' | 'rejected' | 'stopped'; ms?: number; activeMs?: number; waitMs?: number; errorCode?: string; message?: string }
 export interface ApprovalView {
   stepId: string
   sends: { nodeId: string; kind: string; target: string | null; sends: true; payload?: unknown }[]
@@ -319,7 +319,7 @@ export function reduceRun(s: RunState, e: Ev): RunState {
       return typeof e.nodeId === 'string' ? { ...s, steps: patchStep(s.steps, e.nodeId, { status: 'running' }) } : s
     case 'step.end':
       return typeof e.nodeId === 'string'
-        ? { ...s, steps: patchStep(s.steps, e.nodeId, { status: e.status as StepView['status'], ms: Number(e.ms) || 0, activeMs: Number(e.activeMs) || 0, waitMs: Number(e.waitMs) || 0 }) }
+        ? { ...s, steps: patchStep(s.steps, e.nodeId, { status: e.status as StepView['status'], ms: Number(e.ms) || 0, activeMs: Number(e.activeMs) || 0, waitMs: Number(e.waitMs) || 0, ...(typeof e.errorCode === 'string' ? { errorCode: e.errorCode } : {}), ...(typeof e.message === 'string' ? { message: e.message } : {}) }) }
         : s
     case 'awaiting_approval': {
       if (typeof e.stepId !== 'string') return s

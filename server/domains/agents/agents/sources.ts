@@ -16,6 +16,7 @@ import { logger } from '../../../log.ts'
 // code from message-like or token-like text, a list can.
 const LOGGABLE_CODES: ReadonlySet<string> = new Set([
   'not_found', 'agents_disabled', 'not_published', 'invalid_graph', 'internal_error', 'rejected', 'cancelled', 'aborted', 'halted', 'node_failed',
+  'model_not_found', 'model_permission_denied', 'model_rate_limited', 'model_timeout', 'model_bad_request', 'model_error',
   'run_deadline', 'run_timeout', 'node_timeout', 'approval_timeout', 'approval_cap',
   'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EPIPE', 'ABORT_ERR',
   'Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError', 'TimeoutError',

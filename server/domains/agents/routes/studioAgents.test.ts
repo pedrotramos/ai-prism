@@ -759,8 +759,8 @@ const LLM_GRAPH = {
 const loopFailing = (err: Error) => ({ buildToolDefs: async () => ({ tools: [], resolvers: new Map() }), runModelToolLoop: async () => ({ answer: '', usage: { prompt_tokens: 0, completion_tokens: 0 }, error: err, cancelled: false }) })
 
 for (const [label, err, code] of [
-  ['a model the workspace does not serve', new Error('Endpoint databricks-claude-sonnet-5-5 returned 404: {"error_code":"RESOURCE_DOES_NOT_EXIST","detail":"https://secret.example dapi0123"}'), 'model_unavailable'],
-  ['a model the caller may not query', new Error('Endpoint databricks-claude-sonnet-5-5 returned 403: PERMISSION_DENIED dapi0123'), 'model_permission'],
+  ['a model the workspace does not serve', new Error('Endpoint databricks-claude-sonnet-5-5 returned 404: {"error_code":"RESOURCE_DOES_NOT_EXIST","detail":"https://secret.example dapi0123"}'), 'model_not_found'],
+  ['a model the caller may not query', new Error('Endpoint databricks-claude-sonnet-5-5 returned 403: PERMISSION_DENIED dapi0123'), 'model_permission_denied'],
 ] as const) {
   test(`run of trigger -> model -> reply with ${label}: the step and the run say why (${code}), never the upstream body`, async () => {
     const h = await start({ runGraph: (g, o) => realRunGraph(g as never, o), modelDeps: () => makeModelDeps('m', loopFailing(err) as never) })

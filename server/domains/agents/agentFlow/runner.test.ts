@@ -194,10 +194,10 @@ test('a model failure fails the run with a reason code on the step, the event an
   const events: RunEvent[] = []
   const r = await runGraph(g([{ id: 't', type: 'trigger_manual' }, llm('a'), out('o', 'x')], [{ source: 't', target: 'a' }, { source: 'a', target: 'o' }]), { ...base, deps: d, onEvent: (e) => events.push(e) })
   assert.equal(r.status, 'failed')
-  assert.equal(r.errorCode, 'model_unavailable')
-  assert.equal(r.steps.find((s) => s.nodeId === 'a')?.errorCode, 'model_unavailable')
+  assert.equal(r.errorCode, 'model_not_found')
+  assert.equal(r.steps.find((s) => s.nodeId === 'a')?.errorCode, 'model_not_found')
   const end = events.find((e) => e.type === 'step.end' && e.nodeId === 'a') as Extract<RunEvent, { type: 'step.end' }>
-  assert.equal(end.errorCode, 'model_unavailable')
+  assert.equal(end.errorCode, 'model_not_found')
 })
 
 test('an agent node call is approved through the run: the request carries the exact arguments and the run signal', async () => {

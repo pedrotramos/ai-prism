@@ -7,17 +7,17 @@ import { classifyNodeError } from './nodeError.ts'
 const upstream = (status: number, body = 'x') => new Error(`Endpoint databricks-claude-sonnet-5-5 returned ${status}: ${body}`)
 
 test('an upstream status maps to a model code', () => {
-  assert.equal(classifyNodeError(upstream(404, '{"error_code":"RESOURCE_DOES_NOT_EXIST"}')), 'model_unavailable')
-  assert.equal(classifyNodeError(upstream(403)), 'model_permission')
-  assert.equal(classifyNodeError(upstream(401)), 'model_permission')
+  assert.equal(classifyNodeError(upstream(404, '{"error_code":"RESOURCE_DOES_NOT_EXIST"}')), 'model_not_found')
+  assert.equal(classifyNodeError(upstream(403)), 'model_permission_denied')
+  assert.equal(classifyNodeError(upstream(401)), 'model_permission_denied')
   assert.equal(classifyNodeError(upstream(429)), 'model_rate_limited')
   assert.equal(classifyNodeError(upstream(504)), 'model_timeout')
   assert.equal(classifyNodeError(upstream(500)), 'model_error')
-  assert.equal(classifyNodeError(upstream(400)), 'model_error')
+  assert.equal(classifyNodeError(upstream(400)), 'model_bad_request')
 })
 
 test('a status carried on the error wins over the text', () => {
-  assert.equal(classifyNodeError(Object.assign(new Error('boom'), { status: 404 })), 'model_unavailable')
+  assert.equal(classifyNodeError(Object.assign(new Error('boom'), { status: 404 })), 'model_not_found')
 })
 
 test('timeouts and network errors', () => {
