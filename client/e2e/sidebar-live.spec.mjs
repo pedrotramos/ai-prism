@@ -84,3 +84,22 @@ test('S3: a project folds to its title, with aria-expanded, and stays folded aft
   await expect(page.locator('nav').getByText('Alpha kickoff')).toHaveCount(0)
   await ctx.close()
 })
+
+test('S4: opening a chat inside a folded project (a link, the bell) unfolds that project', async ({ browser, baseURL }) => {
+  const ctx = await newVariantContext(browser, { theme: 'light', mobile: false })
+  const page = await ctx.newPage()
+  const project = { id: '77', name: 'Alpha', description: '', instructions: '', created_by: ME, created_at: NOW(), updated_at: NOW(), role: 'owner', members: [], files: [] }
+  const inProject = chat(9401, 'Alpha kickoff', '77')
+  await page.addInitScript(() => localStorage.setItem('aip.sidebar.collapsedProjects', JSON.stringify(['77'])))
+  await page.route('**/api/sessions', (route) => route.fulfill({ json: { sessions: [inProject] } }))
+  await page.route(/\/api\/sessions\/9401$/, (route) => route.fulfill({ json: { session: inProject, role: null, busy: null } }))
+  await page.route('**/api/sessions/*/messages', (route) => route.fulfill({ json: { messages: [] } }))
+  await page.route(/\/api\/projects(\?.*)?$/, (route) => route.fulfill({ json: { projects: [project], limits: {} } }))
+  await page.route('**/api/projects/77/sessions**', (route) => route.fulfill({ json: { sessions: [inProject] } }))
+  await page.goto(`${baseURL}/#/chat/9401`)
+  await expect(page.getByTestId('sidebar-project-toggle')).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('nav').getByText('Alpha kickoff')).toBeVisible()
+  await page.getByTestId('sidebar-project-toggle').click() // folding it again sticks while the same chat stays open
+  await expect(page.getByTestId('sidebar-project-toggle')).toHaveAttribute('aria-expanded', 'false')
+  await ctx.close()
+})

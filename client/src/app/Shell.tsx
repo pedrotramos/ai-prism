@@ -11,7 +11,9 @@ import AgentsPanel from '../components/agents/AgentsPanel.tsx'
 import SchedulesPage from '../components/schedules/SchedulesPage.tsx'
 import { useScheduleUnread } from '../lib/useScheduleUnread.ts'
 import { useUserEvents } from '../lib/useUserEvents.ts'
+import type { UserEvent } from '../lib/userEvents.ts'
 import { onCatchUp, onUserEvent } from '../lib/userEvents.ts'
+import { activityNotifications, claimToastAtomic, eventNotice } from '../lib/eventNotifications.ts'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
 import ProjectDetail from '../components/projects/ProjectDetail.tsx'
@@ -268,19 +270,26 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
   eventsRef.current = { loadSessions: s.loadSessions, notify: toasts.pushToast, t, openId: s.view === 'chat' && s.currentId != null ? String(s.currentId) : null }
   useEffect(() => {
     const reloadList = () => void eventsRef.current.loadSessions()
-    const said = (e: { sessionId?: string | number | null; status: string }, done: string, failed: string) => {
+    // history never toasts (a reload or a return after hours replays the retained events): those live in the bell, built from the unread lists.
+    // A live event for a chat that is not open reloads the lists (the bell row) and says so once, briefly: one toast per browser (claimToast)
+    const said = (e: UserEvent, meta: { replay: boolean }) => {
       reloadList()
       const { notify, t: tt, openId } = eventsRef.current
-      if (e.sessionId != null && String(e.sessionId) === openId) return // she is looking at it
-      if (e.status === 'succeeded') notify(tt(done))
-      else if (e.status === 'failed') notify({ message: tt(failed), tone: 'error' })
+      const n = eventNotice(e, { replay: meta.replay, openId })
+      const seq = 'seq' in e ? Number(e.seq) : NaN
+      if (!n || !Number.isFinite(seq)) return
+      void claimToastAtomic(seq).then((won) => won && notify({ message: tt(n.titleKey), tone: n.status === 'failed' ? 'error' : 'info' }))
     }
     const offs = [
-      onUserEvent('schedule_run_finished', (e) => said(e, 'shell.eventScheduleDone', 'shell.eventScheduleFailed')),
-      onUserEvent('agent_run_finished', (e) => said(e, 'shell.eventAgentDone', 'shell.eventAgentFailed')),
-      onUserEvent('turn_finished', (e) => said(e, 'shell.eventTurnDone', 'shell.eventTurnFailed')),
-      // fb-sidebar: a pin, chat or project changed in another tab or device: read that list again, silently (no toast)
-      onUserEvent('sidebar_changed', (e) => applySidebarScope(e.scope, { sessions: () => sidebarRef.current.loadSessions(), projects: () => sidebarRef.current.reloadProjects(), pins: refreshPins })),
+      onUserEvent('schedule_run_finished', said),
+      onUserEvent('agent_run_finished', said),
+      onUserEvent('turn_finished', said),
+      // fb-sidebar: a pin, chat or project changed in another tab or device: read that list again, silently (never a toast). A replayed frame is
+      // history: the catch-up below reads the lists once, so it does nothing here
+      onUserEvent('sidebar_changed', (e, meta) => {
+        if (meta.replay) return
+        applySidebarScope(e.scope, { sessions: () => sidebarRef.current.loadSessions(), projects: () => sidebarRef.current.reloadProjects(), pins: refreshPins })
+      }),
       onUserEvent('resync', reloadList),
       onCatchUp(reloadList),
       onUserEvent('resync', () => void Promise.allSettled([refreshPins(), sidebarRef.current.reloadProjects()])),
@@ -288,6 +297,9 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
     ]
     return () => offs.forEach((off) => off())
   }, [])
+  const openChatId = s.view === 'chat' && s.currentId != null ? String(s.currentId) : null
+  const titleById = new Map(s.sessions.map((x) => [String(x.id), x.title ?? null] as const))
+  const activity = activityNotifications({ turnUnread, scheduleIds: scheduleUnread.ids, openId: openChatId, titleOf: (id) => titleById.get(id) ?? null })
   const act = (plan: ReturnType<typeof planShare>) => {
     // a chat already in a project goes to that project's members
     if (plan.kind === 'open-members') return openMembers(plan.projectId)
@@ -390,6 +402,7 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
         agentSchedulesActive={s.view === 'agentSchedules' && agents.enabled}
         unreadSessionIds={scheduleUnread.ids}
         turnUnread={turnUnread}
+        activity={activity}
         projects={projects.projects as unknown as ComponentProps<typeof Sidebar>['projects']} // type-only: Sidebar types project ids as numbers
         onOpenProjects={() => (closeDrawer(), s.openProjects())}
         projectsActive={s.view === 'projects'}
