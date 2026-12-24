@@ -1,3 +1,4 @@
 ### Fixed
 
 - **Document PDF export layout**: exporting a document from the Document Studio to PDF produced text squeezed into a narrow right-hand column with mostly blank pages. The print stylesheet hid the rest of the app with `visibility:hidden`, which kept the hidden panes in the layout. The export now prints a clean copy of the document (`client/src/lib/printDocument.ts`, print block in `client/src/index.css`): A4 pages with 18/16 mm margins, full text width, headings kept with the next block, and no split lines, rows or images. A Playwright test renders the PDF and checks page size, text and horizontal extent.
+- **Document PDF export in the dark theme and for H5/H6**: the print copy now switches to the light tokens for the print, gives code blocks and syntax highlighting a dark-on-white palette (readable even with print backgrounds off), hides the on-screen copy button, and keeps all heading levels H1 to H6 with the block that follows.

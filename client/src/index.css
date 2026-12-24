@@ -395,10 +395,27 @@ textarea {
   #doc-print-root pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   #doc-print-root table { width: 100%; }
   /* keep a heading with the block after it; never slice a line, row or figure in half */
-  #doc-print-root h1, #doc-print-root h2, #doc-print-root h3, #doc-print-root h4 { break-after: avoid; }
+  #doc-print-root h1, #doc-print-root h2, #doc-print-root h3, #doc-print-root h4, #doc-print-root h5, #doc-print-root h6 { break-after: avoid; }
   #doc-print-root p, #doc-print-root li, #doc-print-root tr, #doc-print-root pre,
   #doc-print-root blockquote, #doc-print-root img, #doc-print-root figure { break-inside: avoid; }
   #doc-print-root p { orphans: 3; widows: 3; }
+  /* Ink on white whatever the screen theme (and even when the browser drops print backgrounds): the tokens are
+     switched to the light theme by printDocumentArea(); what is hard-coded for the dark screen (code block, the
+     highlight.js palette) gets a print palette here, with a hairline border instead of a dark fill. */
+  #doc-print-root pre, #doc-print-root .code-block { border: 1px solid #c8ccd0 !important; background: #fff !important; }
+  #doc-print-root .code-block pre { border: 0 !important; }
+  #doc-print-root pre code { background: #fff !important; color: #000 !important; }
+  #doc-print-root .hljs-comment, #doc-print-root .hljs-quote { color: #57606a !important; }
+  #doc-print-root .hljs-keyword, #doc-print-root .hljs-selector-tag, #doc-print-root .hljs-built_in,
+  #doc-print-root .hljs-name, #doc-print-root .hljs-tag { color: #a0111f !important; }
+  #doc-print-root .hljs-string, #doc-print-root .hljs-attr, #doc-print-root .hljs-template-tag,
+  #doc-print-root .hljs-addition { color: #0a3069 !important; }
+  #doc-print-root .hljs-title, #doc-print-root .hljs-section { color: #6639ba !important; }
+  #doc-print-root .hljs-number, #doc-print-root .hljs-literal, #doc-print-root .hljs-variable,
+  #doc-print-root .hljs-symbol, #doc-print-root .hljs-bullet, #doc-print-root .hljs-meta { color: #0550ae !important; }
+  #doc-print-root .hljs-type { color: #953800 !important; }
+  /* the screen-only code toolbar (language chip + copy button) is not part of a printed page */
+  #doc-print-root .code-block-copy { display: none !important; }
   .no-print { display: none !important; }
 }
 
