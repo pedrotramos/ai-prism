@@ -160,6 +160,7 @@ export async function startFixtureServer({ port = 4173, host = '127.0.0.1', fixt
     if (u.pathname === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
       res.write('retry: 60000\n\n')
+      res.write(`data: ${JSON.stringify({ type: 'ready', v: 1, head: eventSeq })}\n\n`) // history (none) is over: later frames are live
       eventSubs.add(res)
       res.on('close', () => eventSubs.delete(res))
       return
