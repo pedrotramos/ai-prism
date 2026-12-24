@@ -131,6 +131,9 @@ export function startUserEvents({
     for (const fn of [...(handlers.get(ev.type) ?? [])]) call(fn, ev, meta)
   }
   const onError = (cur: EsLike) => {
+    // the browser reconnects a dropped EventSource by itself (Last-Event-ID) and the server replays history before `ready` again: until that
+    // `ready`, frames on this connection are history, exactly as on a fresh open()
+    replaying = true
     const t = now()
     errors = errors.filter((x) => t - x < ERROR_WINDOW_MS)
     errors.push(t)

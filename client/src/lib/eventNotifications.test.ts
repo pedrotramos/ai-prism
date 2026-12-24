@@ -3,7 +3,7 @@
 //   node --test client/src/lib/eventNotifications.test.ts
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eventNotice, claimToast, activityNotifications } from './eventNotifications.ts'
+import { eventNotice, claimToast, claimToastAtomic, activityNotifications } from './eventNotifications.ts'
 import type { UserEvent } from './userEvents.ts'
 
 const turn = (o: Record<string, unknown> = {}) => ({ type: 'turn_finished', seq: 9, at: 'x', runId: 'r', sessionId: '42', status: 'succeeded', ...o }) as UserEvent
@@ -55,4 +55,27 @@ test('navigating to the chat marks it read: it leaves the list', () => {
   assert.equal(activityNotifications({ ...args, openId: null }).length, 2)
   assert.deepEqual(activityNotifications({ ...args, openId: '42' }).map((x) => x.chatId), ['77'])
   assert.deepEqual(activityNotifications({ ...args, openId: '77' }).map((x) => x.chatId), ['42'])
+})
+
+// a minimal Web Locks: exclusive, FIFO, like navigator.locks.request(name, cb)
+function fakeLocks() {
+  let tail: Promise<unknown> = Promise.resolve()
+  return { request: <T>(_n: string, cb: () => T | Promise<T>): Promise<T> => { const run = tail.then(() => cb()); tail = run.catch(() => {}); return run as Promise<T> } }
+}
+
+test('simultaneous tabs: under the lock exactly one claim of the same seq wins, even when each yields between read and write', async () => {
+  const store = new Map<string, string>()
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
+  const locks = fakeLocks()
+  const wins = await Promise.all([1, 2, 3].map(() => claimToastAtomic(12, { locks, storage, now: 100 })))
+  assert.equal(wins.filter(Boolean).length, 1)
+})
+
+test('without Web Locks (or when it refuses) the sync claim is the fallback', async () => {
+  const store = new Map<string, string>()
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
+  assert.equal(await claimToastAtomic(5, { locks: null, storage, now: 1 }), true)
+  assert.equal(await claimToastAtomic(5, { locks: null, storage, now: 1 }), false)
+  const refusing = { request: () => Promise.reject(new Error('SecurityError')) }
+  assert.equal(await claimToastAtomic(6, { locks: refusing as never, storage, now: 1 }), true)
 })

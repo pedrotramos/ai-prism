@@ -45,6 +45,8 @@ async function stubs(ctx, s) {
 }
 const state = () => ({ unread: [], sched: [], opened: [] })
 
+// two animation frames: React has committed whatever the pushed frames caused (no guess about time)
+const settled = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
 const push = (page, frames) => page.evaluate((fs) => fs.forEach((f) => window.__push(f)), frames)
 const ready = (head) => ({ type: 'ready', v: 1, head })
 const bell = (page) => page.locator('[data-notification-trigger]')
@@ -66,7 +68,7 @@ test('a reload with past events shows no toast; the bell still lists what was no
   const { ctx, page } = await openApp(browser, s)
   // the server's replay: past events, then `ready`
   await push(page, [turnFrame(1, B), schedFrame(2, B), turnFrame(3, B, { status: 'failed' }), ready(3)])
-  await page.waitForTimeout(400)
+  await settled(page)
   await expect(page.getByText(TOAST)).toHaveCount(0)
   await expect(badge(page)).toHaveText('1')
   await bell(page).click()
@@ -137,7 +139,9 @@ test('two tabs of one browser: the same live event toasts once', async ({ browse
   for (const p of [p1, p2]) await push(p, [ready(0)])
   s.unread = [{ sessionId: B, status: 'succeeded' }]
   for (const p of [p1, p2]) await push(p, [turnFrame(1, B)])
-  await p1.waitForTimeout(500)
+  await expect.poll(async () => (await p1.getByText('A chat reply is ready').count()) + (await p2.getByText('A chat reply is ready').count())).toBeGreaterThan(0)
+  await settled(p1)
+  await settled(p2)
   const count = (await p1.getByText('A chat reply is ready').count()) + (await p2.getByText('A chat reply is ready').count())
   expect(count).toBe(1)
   await ctx.close()

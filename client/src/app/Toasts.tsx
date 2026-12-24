@@ -144,7 +144,7 @@ export default function Toasts({ toasts, onDismiss }: { toasts: ToastItem[]; onD
       aria-label={t('shell.notifications')}
       className="fixed top-[4.5rem] right-4 z-toast flex flex-col items-stretch gap-2 w-[min(24rem,calc(100vw-2rem))] pointer-events-none"
     >
-      <div role="alert" className="flex flex-col gap-2 empty:hidden">
+      <div role="alert" aria-live="polite" className="flex flex-col gap-2 empty:hidden">
         {list('error')}
       </div>
       <div role="status" aria-live="polite" className="flex flex-col gap-2 empty:hidden">

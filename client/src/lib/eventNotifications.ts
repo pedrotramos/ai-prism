@@ -35,7 +35,7 @@ interface KV {
   getItem(k: string): string | null
   setItem(k: string, v: string): void
 }
-/** Two tabs of one browser see the same event: the first to claim its seq toasts, the others stay quiet (the bell is server state, so it never doubles). */
+/** The sync read/compare/write (the fallback where Web Locks is missing). Two tabs of one browser see the same event: the first to claim its seq toasts, the others stay quiet (the bell is server state, so it never doubles). */
 export function claimToast(seq: number, storage: KV | null = typeof localStorage !== 'undefined' ? localStorage : null, now: number = Date.now()): boolean {
   if (!storage) return true
   try {
@@ -73,4 +73,22 @@ export function activityNotifications({ turnUnread, scheduleIds, openId, titleOf
     out.push({ id: `schedule:${chatId}`, chatId, kind: 'schedule', status: 'succeeded', title: titleOf(chatId) })
   }
   return out
+}
+
+const LOCK_NAME = 'aip-events-toast-claim'
+interface LockManagerLike {
+  request<T>(name: string, cb: () => T | Promise<T>): Promise<T>
+}
+/**
+ * The atomic claim: the read/compare/write runs inside an exclusive Web Lock, which the browser arbitrates across every tab of the origin, so two tabs
+ * delivering the same event at once can never both win. Where `navigator.locks` is missing (or refuses) the sync claim above is the fallback.
+ */
+export async function claimToastAtomic(seq: number, { locks = typeof navigator !== 'undefined' ? ((navigator as { locks?: LockManagerLike }).locks ?? null) : null, storage, now }: { locks?: LockManagerLike | null; storage?: KV | null; now?: number } = {}): Promise<boolean> {
+  const claim = () => claimToast(seq, storage, now)
+  if (!locks) return claim()
+  try {
+    return await locks.request(LOCK_NAME, claim)
+  } catch {
+    return claim()
+  }
 }

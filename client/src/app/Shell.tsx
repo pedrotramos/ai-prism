@@ -13,7 +13,7 @@ import { useScheduleUnread } from '../lib/useScheduleUnread.ts'
 import { useUserEvents } from '../lib/useUserEvents.ts'
 import type { UserEvent } from '../lib/userEvents.ts'
 import { onCatchUp, onUserEvent } from '../lib/userEvents.ts'
-import { activityNotifications, claimToast, eventNotice } from '../lib/eventNotifications.ts'
+import { activityNotifications, claimToastAtomic, eventNotice } from '../lib/eventNotifications.ts'
 import { useAgentsStatus } from '../components/agents/useAgentsStatus.ts'
 import ProjectsPage from '../components/projects/ProjectsPage.tsx'
 import ProjectDetail from '../components/projects/ProjectDetail.tsx'
@@ -274,8 +274,8 @@ export default function Shell({ s, cfg, turn, turnUnread, studios, layout, toast
       const { notify, t: tt, openId } = eventsRef.current
       const n = eventNotice(e, { replay: meta.replay, openId })
       const seq = 'seq' in e ? Number(e.seq) : NaN
-      if (!n || !Number.isFinite(seq) || !claimToast(seq)) return
-      notify({ message: tt(n.titleKey), tone: n.status === 'failed' ? 'error' : 'info' })
+      if (!n || !Number.isFinite(seq)) return
+      void claimToastAtomic(seq).then((won) => won && notify({ message: tt(n.titleKey), tone: n.status === 'failed' ? 'error' : 'info' }))
     }
     const offs = [
       onUserEvent('schedule_run_finished', said),

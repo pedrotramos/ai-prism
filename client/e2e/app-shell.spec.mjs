@@ -107,6 +107,7 @@ test('error toasts are announced, are an ink pill at the top right and wait whil
   await page.goto(`${baseURL}/#/chat`)
   const toast = page.getByRole('alert').filter({ hasText: 'The service is temporarily unavailable.' })
   await expect(toast).toBeVisible()
+  await expect(toast).toHaveAttribute('aria-live', 'polite') // an explicit polite live region; the alert meaning stays
   // ink: the action role, not a tinted card; the icon and text read on it
   const ink = await tokenColours(page, '--action', '--on-action')
   const painted = await toast.locator('> div').first().evaluate((el) => {
