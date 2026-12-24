@@ -132,10 +132,11 @@ test('no studio open: the composer and the rail keep their layout', async ({ bro
   const g = await page.evaluate(() => {
     const m = document.querySelector('main').getBoundingClientRect()
     const r = document.querySelector('[data-tour="composer"]').getBoundingClientRect()
-    return { left: r.left - m.left, right: m.right - r.right }
+    return { left: r.left - m.left, right: m.right - r.right, width: r.width }
   })
   expect(g.left).toBeGreaterThan(100) // centred, max-w-3xl
   expect(Math.abs(g.left - g.right)).toBeLessThan(2)
+  expect(g.width).toBe(768)
   expect(errors).toEqual([])
   await ctx.close()
 })
