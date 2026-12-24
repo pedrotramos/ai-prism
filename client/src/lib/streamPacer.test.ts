@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createPacer, snapFallback, FRAME_MS, MAX_LAG_MS, INSTANT_BACKLOG, DRAIN_CAP_MS, LEAD_MS } from './streamPacer.ts'
+import { createPacer, snapFallback, FRAME_MS, MAX_LAG_MS, DRAIN_CAP_MS, LEAD_MS } from './streamPacer.ts'
 
 // a fake browser: a clock, a frame queue (one frame every FRAME_MS) and a text the test appends to
 function rig(paced = true) {
@@ -35,6 +35,10 @@ function rig(paced = true) {
     feed: (s: string) => {
       text += s
       pacer.push()
+    },
+    feedHistory: (s: string) => {
+      text += s
+      pacer.push(0)
     },
     run: (ms: number) => {
       const end = t + ms
@@ -141,9 +145,10 @@ test('grapheme boundaries stay whole when Intl.Segmenter is unavailable', () => 
   assert.deepEqual(JSON.parse(result.stdout), [0, 0, 0])
 })
 
-test('a replay (a finished answer arriving in one go) shows instantly, no re-typing', () => {
+test('a replay (history, signalled with push(0)) shows at the next frame, no re-typing', () => {
   const r = rig()
-  r.feed(words(INSTANT_BACKLOG + 6000))
+  r.text()
+  r.feedHistory(words(8500))
   r.frame()
   assert.equal(r.paints.length, 1)
   assert.equal(r.paints[0]!.shown, r.text().length)
@@ -364,4 +369,54 @@ test('the lead buffer: inside LEAD_MS of backlog the speed is the measured rate 
   }
   assert.ok(r.text().length - r.pacer.shown() <= (30 * LEAD_MS) / 250 + 30, 'the backlog stays near the lead')
   assert.ok(MAX_LAG_MS >= LEAD_MS)
+})
+
+// QA r1 (#465): neither a deadline nor the size of a live backlog may bypass the slew limiter. Speed moves only by ramping.
+const warm = () => {
+  const r = rig()
+  for (let i = 0; i < 20; i++) {
+    r.feed('a'.repeat(15)) // 60 chars/s
+    r.run(250)
+  }
+  r.run(3000)
+  return r
+}
+
+test('a 2,499-char live burst after a measured 60 chars/s feed starts within the bounded rate', () => {
+  const r = warm()
+  const before = r.pacer.shown()
+  for (let i = 0; i < 2499; i++) r.feed('b')
+  r.frame()
+  assert.ok(r.pacer.shown() - before <= 0.06 * 3 * FRAME_MS + 1, `first-frame growth ${r.pacer.shown() - before}`)
+})
+
+test('a live burst above 2,500 chars is never shown at once: it ramps, per-frame growth changes by little, and it clears in about MAX_LAG_MS', () => {
+  const r = rig()
+  r.feed('x'.repeat(6000))
+  const at = r.now()
+  const sizes: number[] = []
+  let prev = 0
+  for (let i = 0; i < Math.ceil((MAX_LAG_MS * 2 + 1000) / FRAME_MS); i++) {
+    r.frame()
+    sizes.push(r.pacer.shown() - prev)
+    prev = r.pacer.shown()
+    if (prev >= 6000) break
+  }
+  assert.equal(r.pacer.shown(), 6000)
+  assert.ok(sizes[0]! <= 0.12 * 3 * FRAME_MS, `first frame ${sizes[0]}`)
+  for (let i = 1; i < sizes.length; i++) assert.ok(sizes[i]! - sizes[i - 1]! <= 12, `frame ${i} jumps from ${sizes[i - 1]} to ${sizes[i]}`)
+  assert.ok(r.now() - at <= MAX_LAG_MS * 2 + 1000, 'cleared in reasonable time')
+})
+
+test('a stall then a burst: the growth never steps up between two frames by more than the slew allows', () => {
+  const r = warm()
+  for (let i = 0; i < 400; i++) r.feed('c'.repeat(5))
+  const sizes: number[] = []
+  let prev = r.pacer.shown()
+  for (let i = 0; i < 400; i++) {
+    r.frame()
+    sizes.push(r.pacer.shown() - prev)
+    prev = r.pacer.shown()
+  }
+  for (let i = 1; i < sizes.length; i++) assert.ok(sizes[i]! - sizes[i - 1]! <= 4, `frame ${i}: ${sizes[i - 1]} -> ${sizes[i]}`)
 })

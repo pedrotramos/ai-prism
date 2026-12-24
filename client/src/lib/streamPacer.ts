@@ -5,12 +5,12 @@
 //  - the output rate (chars/ms) is an EWMA over windows of the feed (RATE_WINDOW_MS), so a burst is a sample of the long-run rate, not a spike;
 //  - the reveal speed is (about) that rate while the backlog is inside the lead buffer (LEAD_MS), so the text grows by the same amount on every frame;
 //  - a backlog beyond the lead raises the speed gradually (RAMP_MS per doubling, at most MAX_BOOST x, and the speed itself is slew-limited so it never
-//    jumps), and every chunk is shown within MAX_LAG_MS of its arrival; a stall does not make the speed sprint, it simply runs the backlog down;
+//    jumps), the ceiling grows with a huge backlog so it still clears in about MAX_LAG_MS, always through the slew limiter; a stall does not make the speed sprint, it simply runs the backlog down;
 //  - the end of the turn drains what is left within DRAIN_CAP_MS (drain), so the final text is exact and the wait is short.
 //
 // Plain functions over injected time and frame callbacks, so the tests drive it with a fake clock.
 
-/** the hard bound on the lag behind the network (ms): every chunk is shown by this long after it arrived (the speed is raised for it, bounded by the chunk size over this) */
+/** a large backlog is cleared in about this long (ms): the speed ceiling grows with the backlog (reached by ramping, never by a jump) */
 export const MAX_LAG_MS = 3000
 /** the rate assumed until the feed has been measured (chars/ms): ~120 chars/s */
 export const DEFAULT_RATE = 0.12
@@ -32,8 +32,6 @@ export const SLEW_MS = 400
 /** the end of the turn shows what is left within this long (ms) */
 export const DRAIN_CAP_MS = 1500
 export const FRAME_MS = 1000 / 60
-/** more than this behind at a frame means a replay or a paste, not a live feed: shown at once (live chunks measured: up to ~400 chars) */
-export const INSTANT_BACKLOG = 2500
 /** a grapheme is never longer than this many UTF-16 units in practice (the longest ZWJ family emoji is 11) */
 const CLUSTER_WINDOW = 48
 
@@ -139,7 +137,6 @@ export function createPacer(o: PacerOptions): Pacer {
   let winChars = 0
   let rateKnown = false
   let hardAt: number | null = null // push(budgetMs): everything is shown by then
-  let queue: { end: number; by: number }[] = [] // every chunk must be fully shown by its `by` (arrival + MAX_LAG_MS)
   let drainBy: number | null = null
   let drainWaiters: (() => void)[] = []
 
@@ -165,7 +162,6 @@ export function createPacer(o: PacerOptions): Pacer {
     cancelFrame()
     owed = 0
     hardAt = null
-    queue = []
     const total = o.getText().length
     if (total !== shown) paint(total)
     settleDrain()
@@ -183,25 +179,21 @@ export function createPacer(o: PacerOptions): Pacer {
     if (o.hidden?.()) return showAll() // the frame ran in a tab that went to the background after the push
     const text = o.getText()
     const total = text.length
-    if (!o.paced || total - shown > INSTANT_BACKLOG || (hardAt != null && t >= hardAt)) return showAll()
+    if (!o.paced || (hardAt != null && t >= hardAt) || (drainBy != null && t >= drainBy)) return showAll() // explicit signals only, never the size of the backlog
     const dt = last == null ? FRAME_MS : Math.min(Math.max(t - last, 1), 100)
     const idle = last == null
     last = t
     const backlog = total - shown
-    // the target speed: the rate inside the lead buffer, gradually more beyond it, enough to keep the hard bound on the lag
+    // the target speed: the rate inside the lead buffer, gradually more beyond it. The ceiling is MAX_BOOST x the rate, and grows with a large backlog so
+    // that it is cleared in about MAX_LAG_MS; the end-of-turn drain asks for what finishes inside its cap
     const ahead = backlog / rate - LEAD_MS
-    let target = rate * Math.min(MAX_BOOST, SLACK + Math.max(0, ahead) / RAMP_MS)
-    queue = queue.filter((c) => c.end > shown)
-    let due = 0
-    for (const c of queue) due = Math.max(due, (c.end - shown) / Math.max(c.by - t, FRAME_MS))
-    target = Math.max(target, due)
+    const ceiling = Math.max(rate * MAX_BOOST, backlog / (MAX_LAG_MS / 3))
+    let target = Math.min(ceiling, rate * (SLACK + Math.max(0, ahead) / RAMP_MS))
     if (drainBy != null) target = Math.max(target, backlog / Math.max(drainBy - t, FRAME_MS))
     if (idle || speed === 0) speed = Math.min(target, rate)
-    const maxStep = (rate * dt) / SLEW_MS
+    // the speed only ever moves through this limiter (a ramp over SLEW_MS to the target, never a jump in one frame)
+    const maxStep = (Math.max(rate, target) * dt) / SLEW_MS
     speed += Math.max(-maxStep, Math.min(maxStep, target - speed))
-    // the end-of-turn cap is a promise: it is met even when the slew would be slower
-    speed = Math.max(speed, due)
-    if (drainBy != null) speed = Math.max(speed, backlog / Math.max(drainBy - t, FRAME_MS))
     owed = Math.min(owed + speed * dt, backlog)
     const want = shown + Math.floor(owed + 1e-9)
     const next = snapToGrapheme(text, shown, want)
@@ -233,7 +225,6 @@ export function createPacer(o: PacerOptions): Pacer {
         hardAt = Math.max(hardAt ?? 0, now + budgetMs)
         return void schedule()
       }
-      queue.push({ end: total, by: now + MAX_LAG_MS })
       // the output rate: chars per ms over a window of the feed, smoothed
       if (winStart == null) {
         winStart = now // the chunk that opens the window only marks its start: its chars were the previous window's
@@ -262,7 +253,6 @@ export function createPacer(o: PacerOptions): Pacer {
       cancelFrame()
       owed = 0
       hardAt = null
-      queue = []
       settleDrain()
       // after Stop nothing of the buffered answer is revealed any more: the end of the turn shows what the server kept
       if (frozen) return
