@@ -350,6 +350,21 @@ test('AC5b: a run the server ends as failed shows the code and message, and Reje
   await ctx.close()
 })
 
+test('AC5c: a failed model step says why in the step and in the run panel', async ({ browser }) => {
+  const { ctx, page } = await open(browser, LIGHT, { graph: GOOD, revision: 3, versions: [{ version: 1, graph: GOOD, graphHash: 'abcdef0123456789', createdAt: '2026-12-01T00:00:00.000Z' }], published: 1 })
+  await page.getByRole('tab', { name: 'Run' }).click()
+  await page.getByLabel('Input', { exact: true }).fill('Hi')
+  await page.locator('[data-run-start]').click()
+  await runStream(page, { type: 'run.start', runId: 11 })
+  await runStream(page, { type: 'step.start', nodeId: 'llm_1' })
+  await runStream(page, { type: 'step.end', nodeId: 'llm_1', ms: 371, activeMs: 371, waitMs: 0, status: 'error', errorCode: 'model_unavailable', message: 'The model of this step is not available in the workspace.' })
+  await runStream(page, { type: 'run.end', status: 'failed', output: '', costUsd: null, errorCode: 'model_unavailable', message: 'The model of this step is not available in the workspace.', timing: { wallMs: 380, activeMs: 380, waitMs: 0, approvals: 0 } })
+  await expect(page.locator('[data-step-node="llm_1"]')).toContainText('The model of this step is not available in the workspace.')
+  await expect(page.locator('[data-run-result="failed"]')).toContainText('not available in the workspace')
+  await expect(page.locator('[data-run-result="failed"]')).not.toContainText('node_failed')
+  await ctx.close()
+})
+
 test('AC6: the tour starts on a first visit, can be skipped and stays skipped, and is re-run from the Tour button', async ({ browser }) => {
   const { ctx, page } = await open(browser, LIGHT, { graph: GOOD }, { tour: null })
   const dialog = page.getByRole('dialog')

@@ -16,6 +16,8 @@ import { JSON_ROUTE_LIMITS } from '../../../middleware/security.ts'
 import { EMPTY_GRAPH, EDITOR, GOOD_GRAPH, OWNER, STRANGER, USER, fakeStore } from './studioAgentsFake.ts'
 import type { RunOpts, RunResult } from '../agentFlow/runner.ts'
 import { setLogWriter } from '../../../log.ts'
+import { runGraph as realRunGraph } from '../agentFlow/runner.ts'
+import { makeModelDeps } from '../agentFlow/agentNode.ts'
 
 const okResult = (over: Partial<RunResult> = {}): RunResult => ({
   status: 'succeeded',
@@ -30,7 +32,7 @@ const okResult = (over: Partial<RunResult> = {}): RunResult => ({
 })
 
 type Harness = Awaited<ReturnType<typeof start>>
-async function start(opts: { store?: ReturnType<typeof fakeStore>; runGraph?: (g: unknown, o: RunOpts) => Promise<RunResult>; validatePrincipal?: (kind: unknown, p: unknown) => Promise<string>; defaultModel?: () => string | Promise<string> } = {}) {
+async function start(opts: { store?: ReturnType<typeof fakeStore>; runGraph?: (g: unknown, o: RunOpts) => Promise<RunResult>; validatePrincipal?: (kind: unknown, p: unknown) => Promise<string>; defaultModel?: (who?: unknown) => string | Promise<string>; modelDeps?: () => unknown } = {}) {
   const store = opts.store ?? fakeStore()
   const seen: { graph: unknown; opts: RunOpts }[] = []
   const tagged: { kind: string; agentId: number; runId: number }[] = []
@@ -51,7 +53,7 @@ async function start(opts: { store?: ReturnType<typeof fakeStore>; runGraph?: (g
       seen.push({ graph, opts: o })
       return (opts.runGraph ?? (async () => okResult()))(graph, o)
     },
-    modelDeps: () => ({ llm: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }), agent: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }) }),
+    modelDeps: opts.modelDeps ?? (() => ({ llm: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }), agent: async () => ({ text: '', usage: { prompt_tokens: 0, completion_tokens: 0 } }) })),
     defaultModel: opts.defaultModel ?? (() => 'test-model'),
     tagUsage: async (t: { kind: string; agentId: number; runId: number }, fn: () => Promise<unknown>) => {
       tagged.push(t)
@@ -740,6 +742,58 @@ test('four simultaneous starts cannot pass the three-run cap', { timeout: 10_000
   } finally {
     releaseStarts()
     releaseRunners()
+    await h.close()
+  }
+})
+
+// "Executar" of the simplest agent (trigger -> model call -> reply) with the model endpoint faked at the loop: the user sees WHY
+// the model step failed, in the step event and in the run, and nothing of the upstream body.
+const LLM_GRAPH = {
+  nodes: [
+    { id: 'trigger_manual_1', type: 'trigger_manual', config: {} },
+    { id: 'llm_1', type: 'llm', config: { prompt: 'Diga oi' } },
+    { id: 'output_reply_1', type: 'output_reply', config: { template: '{{llm_1}}' } },
+  ],
+  edges: [{ source: 'trigger_manual_1', target: 'llm_1' }, { source: 'llm_1', target: 'output_reply_1' }],
+}
+const loopFailing = (err: Error) => ({ buildToolDefs: async () => ({ tools: [], resolvers: new Map() }), runModelToolLoop: async () => ({ answer: '', usage: { prompt_tokens: 0, completion_tokens: 0 }, error: err, cancelled: false }) })
+
+for (const [label, err, code] of [
+  ['a model the workspace does not serve', new Error('Endpoint databricks-claude-sonnet-5-5 returned 404: {"error_code":"RESOURCE_DOES_NOT_EXIST","detail":"https://secret.example dapi0123"}'), 'model_unavailable'],
+  ['a model the caller may not query', new Error('Endpoint databricks-claude-sonnet-5-5 returned 403: PERMISSION_DENIED dapi0123'), 'model_permission'],
+] as const) {
+  test(`run of trigger -> model -> reply with ${label}: the step and the run say why (${code}), never the upstream body`, async () => {
+    const h = await start({ runGraph: (g, o) => realRunGraph(g as never, o), modelDeps: () => makeModelDeps('m', loopFailing(err) as never) })
+    try {
+      const created = await h.call(OWNER, 'POST', '/api/studio-agents', { name: 'teste' })
+      const id = created.json.id as number
+      const put = await h.call(OWNER, 'PUT', `/api/studio-agents/${id}/graph`, { graph: LLM_GRAPH, baseVersion: 0 })
+      await h.call(OWNER, 'POST', `/api/studio-agents/${id}/publish`, { version: put.json.version })
+      const response = await h.call(OWNER, 'POST', `/api/studio-agents/${id}/run`, { input: 'Oi', lang: 'pt' })
+      const sent = events(response.text)
+      const step = sent.find((e) => e.type === 'step.end' && e.nodeId === 'llm_1')
+      const end = sent.find((e) => e.type === 'run.end')
+      assert.equal(step.status, 'error')
+      assert.equal(step.errorCode, code)
+      assert.ok(step.message && !/node_failed|Algo deu errado/.test(step.message), step.message)
+      assert.equal(end.errorCode, code)
+      assert.equal(end.message, step.message)
+      assert.doesNotMatch(response.text, /secret\.example|dapi0123|RESOURCE_DOES_NOT_EXIST|PERMISSION_DENIED/)
+      assert.equal([...h.store.runs.values()][0]!.errorCode, code)
+    } finally {
+      await h.close()
+    }
+  })
+}
+
+test('the model of a node with no model is resolved for the caller (identity passed to the lookup)', async () => {
+  const seenWho: unknown[] = []
+  const h = await start({ defaultModel: (who) => (seenWho.push(who), 'm') })
+  try {
+    const id = await seeded(h)
+    await h.call(USER, 'POST', `/api/studio-agents/${id}/run`, { input: 'go' })
+    assert.deepEqual(seenWho.map((w) => (w as { email?: string })?.email), [USER])
+  } finally {
     await h.close()
   }
 })
